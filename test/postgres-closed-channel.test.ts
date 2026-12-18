@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Db } from '../src/core/db'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
@@ -264,12 +264,23 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const pgIds: Record<Who, string> = { owner: FIXTURE.owner, ana: (await joinAs(first.people, 'Ana Alves')).id, tito: (await joinAs(first.people, 'Tito Torres')).id }
       const postgresSide = (s: Awaited<ReturnType<typeof server>>): Side => ({
         ids: pgIds,
-        call: (who, method, params) => answerRpc(s.chat, { id: pgIds[who] }, method, params),
-        view: (who, conversationId) => s.chat.view({ id: pgIds[who] }, conversationId),
+        // A call returns once its change committed; its events follow, and are waited for here.
+        call: async (who, method, params) => {
+          try {
+            return await answerRpc(s.chat, { id: pgIds[who] }, method, params)
+          } finally {
+            await s.chat.idle()
+          }
+        },
+        view: async (who, conversationId) => {
+          await s.chat.view({ id: pgIds[who] }, conversationId)
+          await s.chat.idle()
+        },
         events: (who) => s.heard.get(pgIds[who]) ?? [],
         opening: (who) => answerRpc(s.chat, { id: pgIds[who] }, 'snapshot', {}) as Promise<Opening>,
         sendAt: async (who, texts, at) => {
           for (const text of texts) await answerRpc(s.chat, { id: pgIds[who] }, 'sendMessage', { conversationId: ROOM, text }, at)
+          await s.chat.idle()
         }
       })
       const postgres = await scenario(postgresSide(first), async () => {
@@ -336,8 +347,10 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       })
       const { room, guest } = await fixture(people, 'Rui Rocha')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.idle()
       heard.length = 0
       const sent = (await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'one row' }))!
+      await chat.idle()
       expect(await count('SELECT 1 FROM messages WHERE conversation_id = $1', [room])).toBe(1)
       expect((await admin.query('SELECT person_id FROM unread WHERE message_id = $1', [sent.id])).rows).toEqual([{ person_id: guest.id }])
       // One message event for each of its people, then their counts.
@@ -351,6 +364,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const { pool, people, chat, batches } = await server()
       const { room, guest } = await fixture(people, 'Fabi Falha')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.idle()
       batches.length = 0
       // The unread row fails: by then the message is written, in the same transaction.
       await admin.query(`
@@ -362,6 +376,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       } finally {
         await admin.query('DROP TRIGGER proof_fail_unread ON unread; DROP FUNCTION public.proof_fail_unread()')
       }
+      // The failed change let the conversation's queue go: idle settles, and the next change runs.
+      await chat.idle()
       expect(await count('SELECT 1 FROM messages WHERE conversation_id = $1', [room])).toBe(0)
       expect(await count('SELECT 1 FROM unread WHERE person_id = $1', [guest.id])).toBe(0)
       expect(batches).toEqual([])
@@ -369,6 +385,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       // Marking read that fails, by hand or by opening the channel on a page, keeps what was unread and says
       // nothing. The page that failed to open it doesn't count as watching it: what comes next is unread.
       await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'said once' })
+      await chat.idle()
       batches.length = 0
       await admin.query(`
         CREATE FUNCTION public.proof_fail_read() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated failure while reading'; END $$;
@@ -380,6 +397,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       } finally {
         await admin.query('DROP TRIGGER proof_fail_read ON read_state; DROP FUNCTION public.proof_fail_read()')
       }
+      await chat.idle()
       expect(await count('SELECT 1 FROM unread WHERE person_id = $1', [guest.id])).toBe(1)
       expect(batches).toEqual([])
       await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'after the page failed to open it' })
@@ -397,6 +415,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const two = await server()
       const { room, guest } = await fixture(one.people, 'Caio Corre')
       await one.chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await one.chat.idle()
       one.batches.length = 0
       // Hold the channel from a third connection, so both sends start and wait on it before either goes on.
       const hold = await admin.connect()
@@ -412,6 +431,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
         await hold.query('ROLLBACK').catch(() => undefined)
         hold.release()
       }
+      await Promise.all([one.chat.idle(), two.chat.idle()])
       expect(await count('SELECT 1 FROM unread WHERE person_id = $1', [guest.id])).toBe(2)
       const told = [...one.batches, ...two.batches].flat()
       expect(told.filter((d) => d.to === guest.id && d.event.type === 'message')).toHaveLength(2)
@@ -426,6 +446,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const { pool, people, chat, batches } = await server()
       const { room, guest } = await fixture(people, 'Gil Gone')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.idle()
       batches.length = 0
       await admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [guest.id, Date.now()])
       await expect(chat.sendMessage({ id: guest.id }, { conversationId: room, text: 'from the past' })).rejects.toThrow()
@@ -435,7 +456,258 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       for (const method of ['deleteConversation', 'olderMessages', 'leaveChannel', 'searchMessages']) await expect(answerRpc(chat, { id: FIXTURE.owner }, method, { id: room })).rejects.toThrow(/not available on PostgreSQL/)
       expect(await count('SELECT 1 FROM messages WHERE conversation_id = $1', [room])).toBe(0)
       expect(await count('SELECT 1 FROM conversations WHERE id = $1', [room])).toBe(1)
+      await chat.idle()
       expect(batches).toEqual([])
+      await close(pool)
+    }, 60_000)
+
+    // What a listener got, batch by batch, once it was done with each; `until` waits for a state of it. `hold`
+    // keeps the batch it returns a promise for until that promise settles: a slow listener.
+    const listener = (hold?: (out: ChatDelivery[]) => Promise<void> | undefined) => {
+      const done: ChatDelivery[][] = []
+      const waiting: { ready: () => boolean; go: () => void }[] = []
+      const deliver = async (out: ChatDelivery[]): Promise<void> => {
+        await hold?.(out)
+        done.push(out)
+        for (const w of waiting.filter((x) => x.ready())) waiting.splice(waiting.indexOf(w), 1), w.go()
+      }
+      const until = (ready: () => boolean): Promise<void> => (ready() ? Promise.resolve() : new Promise<void>((go) => void waiting.push({ ready, go })))
+      return { done, deliver, until }
+    }
+    const unreadIn = (d: ChatDelivery): number | undefined => (d.event.type === 'conversation' ? (d.event.conversation.unread ?? 0) : undefined)
+    // The count each person's page shows last for a conversation, from the conversation events in the order delivered.
+    const lastCounts = (batches: ChatDelivery[][], room: string): Record<string, number> => {
+      const out: Record<string, number> = {}
+      for (const d of batches.flat()) if (d.event.type === 'conversation' && d.event.conversation.id === room) out[d.to] = unreadIn(d)!
+      return out
+    }
+    const storedCounts = async (room: string, ids: string[]): Promise<Record<string, number>> => {
+      const out: Record<string, number> = {}
+      for (const id of ids) out[id] = await count('SELECT 1 FROM unread u JOIN messages m ON m.id = u.message_id WHERE u.person_id = $1 AND m.conversation_id = $2', [id, room])
+      return out
+    }
+    const lockWaiters = (): Promise<number> => count(`SELECT 1 FROM pg_stat_activity WHERE usename = 'chat_app' AND wait_event_type = 'Lock'`)
+    const untilWaiting = async (n: number): Promise<void> => {
+      for (const end = Date.now() + 10_000; (await lockWaiters()) < n; await new Promise((r) => setTimeout(r, 25))) if (Date.now() > end) throw new Error(`fewer than ${n} calls ever waited on the channel`)
+    }
+
+    it('counts a page as open only once opening it committed, and not after it was closed', async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const heard = listener()
+      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const { room, guest } = await fixture(people, 'Vic Vista')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      const hold = await admin.connect()
+      try {
+        // The page opens the channel while it is held, and closes before the opening could commit.
+        await hold.query('BEGIN')
+        await hold.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [room])
+        const opening = chat.view({ id: guest.id }, room)
+        await untilWaiting(1)
+        await chat.view({ id: guest.id }, null)
+        await hold.query('COMMIT')
+        await opening
+      } finally {
+        await hold.query('ROLLBACK').catch(() => undefined)
+        hold.release()
+      }
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'after the page closed' })
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 1 })
+
+      // A message sent as the page opens it: whichever commits first, it ends up read.
+      const again = await admin.connect()
+      try {
+        await again.query('BEGIN')
+        await again.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [room])
+        const opening = chat.view({ id: guest.id }, room)
+        await untilWaiting(1)
+        const sent = chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'as the page opened' })
+        await again.query('COMMIT')
+        await Promise.all([opening, sent])
+      } finally {
+        await again.query('ROLLBACK').catch(() => undefined)
+        again.release()
+      }
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+      await heard.until(() => lastCounts(heard.done, room)[guest.id] === 0 && heard.done.flat().some((d) => d.event.type === 'message' && d.event.message.text === 'as the page opened'))
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'while it is open' })
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+      await close(pool)
+    }, 60_000)
+
+    it("delivers a conversation's events in the order its changes committed, while a slow listener holds one back", async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      let entered: () => void = () => undefined
+      let release: () => void = () => undefined
+      const inside = new Promise<void>((r) => (entered = r))
+      const gate = new Promise<void>((r) => (release = r))
+      const held = (out: ChatDelivery[]): boolean => out.some((d) => d.event.type === 'message' && d.event.message.text === 'held back')
+      const heard = listener((out) => (held(out) ? (entered(), gate) : undefined))
+      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const { room, guest } = await fixture(people, 'Lia Lenta')
+      const tito = await joinAs(people, 'Tito Tarde')
+      const other = (await fixture(people, 'Ode Outra')).room
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: other, people: [guest.id] })
+      await heard.until(() => heard.done.length === 2)
+      heard.done.length = 0
+
+      // The listener keeps the first batch; the writes that follow don't wait for it.
+      const first = chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'held back' })
+      await inside
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'after it' })
+      await chat.markRead({ id: guest.id }, { conversationId: room })
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id, tito.id] })
+      // Another channel is not held up by this one.
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: other, text: 'elsewhere' })
+      await heard.until(() => heard.done.some((b) => b.some((d) => d.event.type === 'message' && d.event.message.text === 'elsewhere')))
+      release()
+      await first
+      const ofRoom = (): ChatDelivery[][] => heard.done.filter((b) => b.some((d) => (d.event.type === 'message' ? d.event.message.conversationId : d.event.type === 'conversation' ? d.event.conversation.id : '') === room))
+      await heard.until(() => ofRoom().length === 4)
+
+      const label = (b: ChatDelivery[]): string => {
+        const m = b.find((d) => d.event.type === 'message')
+        if (m?.event.type === 'message') return `message ${m.event.message.text}`
+        const c = b.find((d) => d.event.type === 'conversation')
+        return c?.event.type === 'conversation' ? `conversation of ${c.event.conversation.people?.length ?? 0}` : 'other'
+      }
+      expect(ofRoom().map(label)).toEqual(['message held back', 'message after it', 'conversation of 2', 'conversation of 3'])
+      // So each page is left with the count that is stored.
+      expect(lastCounts(heard.done, room)).toEqual(await storedCounts(room, [FIXTURE.owner, guest.id, tito.id]))
+      await close(pool)
+    }, 60_000)
+
+    // The pool as the chat sees it, with the connections it takes from `arm` on numbered: the first one's COMMIT
+    // really commits, and its answer reaches the process only on `release`. `committed(n)` resolves once the
+    // n-th one's commit was answered by the server. Nothing in the chat knows of it.
+    const slowFirstCommit = (pool: Pool) => {
+      let armed = false
+      let taken = 0
+      const told = new Map<number, { done: Promise<void>; tell: () => void }>()
+      const signal = (n: number): { done: Promise<void>; tell: () => void } => {
+        if (!told.has(n)) {
+          let tell: () => void = () => undefined
+          const done = new Promise<void>((r) => (tell = r))
+          told.set(n, { done, tell })
+        }
+        return told.get(n)!
+      }
+      let release: () => void = () => undefined
+      const released = new Promise<void>((r) => (release = r))
+      const slowed = (client: PoolClient, n: number): PoolClient =>
+        new Proxy(client, {
+          get: (c, key) => {
+            const value = Reflect.get(c, key) as unknown
+            if (key !== 'query') return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(c) : value
+            return async (...args: unknown[]) => {
+              const out = await (c.query as (...a: unknown[]) => Promise<unknown>)(...args)
+              if (args[0] === 'COMMIT') {
+                signal(n).tell()
+                if (n === 1) await released
+              }
+              return out
+            }
+          }
+        })
+      const proxied = new Proxy(pool, {
+        get: (target, key) => {
+          if (key !== 'connect') return Reflect.get(target, key)
+          return async () => {
+            const n = armed ? ++taken : 0
+            const client = await target.connect()
+            return n ? slowed(client, n) : client
+          }
+        }
+      })
+      return { pool: proxied, arm: () => void (armed = true), taken: () => taken, committed: (n: number) => signal(n).done, release }
+    }
+
+    it('sees a page as open from the moment its opening committed, even before the process hears of the commit', async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const slow = slowFirstCommit(pool)
+      const chat = new PostgresChat(slow.pool)
+      const { room, guest } = await fixture(people, 'Jana Janela')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      slow.arm()
+      const opening = chat.view({ id: guest.id }, room)
+      await slow.committed(1)
+      // The opening is committed in the database; the process doesn't know yet. A send now must not count for her.
+      const sent = chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'just as it opened' })
+      // A send that went ahead has taken a second connection already: let it commit before the opening is heard.
+      if (slow.taken() > 1) await slow.committed(2)
+      slow.release()
+      await Promise.all([opening, sent])
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+      await close(pool)
+    }, 60_000)
+
+    it('leaves each page with the stored count when two people mark a conversation read at once', async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const slow = slowFirstCommit(pool)
+      const heard = listener()
+      const chat = new PostgresChat(slow.pool, { deliver: heard.deliver })
+      const { room, guest } = await fixture(people, 'Nina Nunca')
+      const tito = await joinAs(people, 'Tito Tanto')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id, tito.id] })
+      for (const text of ['one', 'two']) await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text })
+      await heard.until(() => heard.done.length === 3)
+      slow.arm()
+      // The guest's read commits with tito's two unread in its events, and the process hears of it late.
+      const first = chat.markRead({ id: guest.id }, { conversationId: room })
+      await slow.committed(1)
+      const second = chat.markRead({ id: tito.id }, { conversationId: room })
+      if (slow.taken() > 1) await slow.committed(2)
+      slow.release()
+      await Promise.all([first, second])
+      await heard.until(() => heard.done.length === 5)
+      expect(lastCounts(heard.done, room)).toEqual(await storedCounts(room, [FIXTURE.owner, guest.id, tito.id]))
+      expect(lastCounts(heard.done, room)).toEqual({ [FIXTURE.owner]: 0, [guest.id]: 0, [tito.id]: 0 })
+      await close(pool)
+    }, 60_000)
+
+    it('lets a listener change the conversation it is being told about, after the batch it handles', async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      let chat: PostgresChat
+      const order: string[] = []
+      // The guest's page reads what arrives: on the message, it marks the conversation read and waits for that.
+      const heard = listener(async (out) => {
+        const m = out.find((d) => d.event.type === 'message')
+        if (m?.event.type !== 'message') return
+        order.push('message')
+        await chat.markRead({ id: guestId }, { conversationId: m.event.message.conversationId })
+        order.push('marked')
+      })
+      chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const { room, guest } = await fixture(people, 'Rita Reentra')
+      const guestId = guest.id
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'read me' })
+      await chat.idle()
+      expect(order).toEqual(['message', 'marked'])
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+      expect(lastCounts(heard.done, room)[guest.id]).toBe(0)
+      await close(pool)
+    }, 60_000)
+
+    it("goes on with a conversation's later events after a listener fails on one", async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const heard = listener((out) => (out.some((d) => d.event.type === 'message' && d.event.message.text === 'refused by the listener') ? Promise.reject(new Error('listener down')) : undefined))
+      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const { room, guest } = await fixture(people, 'Fred Falho')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'refused by the listener' })
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'heard after it' })
+      await chat.idle()
+      const texts = heard.done.flatMap((b) => b.flatMap((d) => (d.event.type === 'message' ? [d.event.message.text] : [])))
+      expect([...new Set(texts)]).toEqual(['heard after it'])
+      expect(lastCounts(heard.done, room)[guest.id]).toBe(2)
       await close(pool)
     }, 60_000)
   })
