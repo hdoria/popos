@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Db } from '../src/core/db'
 import { hashSecret, newKey } from '../src/core/people'
 import { PostgresChat } from '../src/core/postgres/chat'
@@ -107,13 +107,26 @@ async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Rec
   const steps: Record<string, unknown> = {}
   const step = async (label: string, p: Promise<unknown>, show?: (value: unknown) => unknown): Promise<void> => void (steps[label] = await outcome(p, show))
 
+  // Search orders hits by time. Give these sends distinct milliseconds on both stores so the order
+  // across channels doesn't depend on how fast the machine is. The paging test covers ties separately.
+  let lastSent = 0
+  const send = async (who: Who, params: { conversationId: string; text: string; threadId?: string }): Promise<unknown> => {
+    lastSent = Math.max(Date.now(), lastSent + 1)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(lastSent)
+    try {
+      return await side.call(who, 'sendMessage', params)
+    } finally {
+      clock.mockRestore()
+    }
+  }
+
   // The keeper lets Ana and Tito in, and they talk, in the channel and in a thread.
   await step('owner adds ana and tito', side.call('owner', 'setChannelPeople', { id: ROOM, people: [side.ids.ana, side.ids.tito] }))
-  await step('owner writes', side.call('owner', 'sendMessage', { conversationId: ROOM, text: 'the launch plan' }))
+  await step('owner writes', send('owner', { conversationId: ROOM, text: 'the launch plan' }))
   const root = idOf('the launch plan')
-  await step('ana replies in the thread', side.call('ana', 'sendMessage', { conversationId: ROOM, text: 'ana likes the launch', threadId: root }))
-  await step('tito writes', side.call('tito', 'sendMessage', { conversationId: ROOM, text: 'tito sets the launch date' }))
-  await step('owner writes in general', side.call('owner', 'sendMessage', { conversationId: FIXTURE.general, text: 'launch party for everyone' }))
+  await step('ana replies in the thread', send('ana', { conversationId: ROOM, text: 'ana likes the launch', threadId: root }))
+  await step('tito writes', send('tito', { conversationId: ROOM, text: 'tito sets the launch date' }))
+  await step('owner writes in general', send('owner', { conversationId: FIXTURE.general, text: 'launch party for everyone' }))
   // Ana's first page has the channel open: it is the chat she is looking at when she is taken out.
   await step('ana opens the channel on her first page', side.view('ana 1', ROOM))
 
@@ -131,8 +144,8 @@ async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Rec
 
   // Taken out while her pages are connected; then the others go on talking there.
   await step('owner takes ana out', side.call('owner', 'setChannelPeople', { id: ROOM, people: [side.ids.tito] }))
-  await step('owner writes after', side.call('owner', 'sendMessage', { conversationId: ROOM, text: 'launch moved, ana is out' }))
-  await step('tito replies after', side.call('tito', 'sendMessage', { conversationId: ROOM, text: 'tito confirms the launch', threadId: root }))
+  await step('owner writes after', send('owner', { conversationId: ROOM, text: 'launch moved, ana is out' }))
+  await step('tito replies after', send('tito', { conversationId: ROOM, text: 'tito confirms the launch', threadId: root }))
 
   // Ana: everything about the channel is refused, or finds nothing; the open channel is still hers.
   const refused = async (label: string, s: Side): Promise<void> => {

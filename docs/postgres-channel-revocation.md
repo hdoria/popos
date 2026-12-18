@@ -1,6 +1,6 @@
 # Taking someone out of a closed channel on PostgreSQL
 
-This page is part of the [PostgreSQL proof](postgres-proof.md). It describes what changes for a person who is taken out of a closed channel while the installation's data lives in PostgreSQL. From the commit of that change, the person gets nothing more from the channel on any page: not the pages they already have open, and not the pages they open later. The other people in the channel are not affected, and the rest of the chat stays available to the person. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+This page is part of the [PostgreSQL proof](postgres-proof.md). It describes what changes for a person who is taken out of a closed channel while the installation's data lives in PostgreSQL. Once the change commits, messages written afterwards reach none of the person's pages, including pages opened later. The other people in the channel are not affected, and the rest of the chat stays available to the person. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
 
 ## What the person taken out gets
 
@@ -65,7 +65,7 @@ One run of the measurement test, on a laptop with PostgreSQL 18.7 in Docker (Col
 | `threadMessages` | 5 | 2.2 | 4 | 2.0 |
 | `searchMessages` | 5 | 4.7 | 5 | 3.9 |
 
-The query counts do not include `BEGIN` and `COMMIT`. They were the same with 3 conversations and with 203. A refused call ends before it reads any message. The times depend on the machine, so use them only to compare calls with each other.
+The query counts do not include `BEGIN` and `COMMIT`. They were the same with 3 conversations and with 203. A refused page request stops before reading messages. A thread request looks up its root to find the conversation, then checks access before reading replies. Neither request returns channel content to someone outside the channel. The times depend on the machine, so use them only to compare calls with each other.
 
 ## Limits
 
