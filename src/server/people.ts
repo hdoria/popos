@@ -298,6 +298,16 @@ export function joinFields(body: string, contentType: string | undefined): { cod
   return { code: text(f['code'], 200) ?? '', name: text(f['name'], 200) ?? '', ...(about !== undefined ? { about } : {}), ...(lang ? { lang } : {}) }
 }
 
+// What /join asks the core: the form's fields, said in the page's language (`lang`). Unsent, what they do stays the invite's.
+export function joinRequest(fields: ReturnType<typeof joinFields>, lang: Lang): { type: 'join'; code: string; name: string; about?: string; lang: Lang } {
+  return { type: 'join', code: fields.code, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}), lang }
+}
+
+// The core's answer to a sign-in (its auth-result), as Signins asks for it: the person, a key of someone removed since, or no one.
+export function signinOf(answer: { person?: Person; removed?: boolean }): Person | { removed: true } | undefined {
+  return answer.person ?? (answer.removed ? { removed: true } : undefined)
+}
+
 // What a removed person's browser reads, instead of everything: nothing about the Tucano itself.
 export const NO_ACCESS_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tucano</title><style>${PAGE_STYLE}</style><main><h2>Você não tem mais acesso a este Tucano. · You no longer have access to this Tucano.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
 
