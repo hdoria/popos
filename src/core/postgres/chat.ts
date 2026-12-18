@@ -212,8 +212,8 @@ export class PostgresChat {
   // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
   // the page keeps what it last opened. Closing takes effect at once. Resolves to whether the person reads the
   // conversation named, so a page refused one has nothing open. `live`: whether the page that said it is still
-  // there, asked in the conversation's turn before opening and again before the person counts as watching it;
-  // once it isn't, the word changes nothing.
+  // there, asked in the conversation's turn before opening, once the conversation is reached and before
+  // marking it read, and before the person counts as watching it; once it isn't, the word changes nothing more.
   view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), live: () => boolean = () => true): Promise<boolean> {
     const mine = ++this.said
     const page = this.pages.get(who.id)
@@ -230,7 +230,8 @@ export class PostgresChat {
         const out = await transaction(this.pool, async (c) => {
           const at = await place(c, who.id, conversationId, 'FOR SHARE')
           const conv = at.conversation
-          if (!at.person) return undefined
+          // Gone while it waited for the conversation: it reads nothing there.
+          if (!at.person || !live()) return undefined
           if (!conv || !sees(at.person, conv, at.ownerId)) return { open: undefined, events: [] }
           return { open: conv.id, events: await markRead(c, at.person.id, conv, readers(at, conv), now) }
         })

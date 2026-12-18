@@ -720,8 +720,8 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
 
       // A new server with `n` pages of Mara's and everything read. `sendAll` writes once in the open channel,
       // the closed one and the other open one, and answers Mara's unread counts there: 0 where she is looking.
-      const start = async (n: number) => {
-        const s = await server(alpha, pool)
+      const start = async (n: number, db: Pool = pool) => {
+        const s = await server(alpha, db)
         const pages: ChatSession[] = []
         for (let i = 0; i < n; i++) pages.push((await s.page(mara.key)).session)
         const where = [FIXTURE.general, room, OPEN]
@@ -872,6 +872,46 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         await t.view(b, OPEN)
         await locked(room, () => Promise.all([t.view(a, room), t.close(b), t.owner.say('sendMessage', { conversationId: room, text: 'behind the switch' })]))
         expect(await t.unread()).toEqual([0, 0, 0])
+      }, 30_000)
+
+      it('lets a page that closes while its opening waits for the conversation read nothing there', async () => {
+        // The pool tells once an opening of the open channel asked for its row: from then on it waits for the lock.
+        let asked: (() => void) | undefined
+        const watched = new Proxy(pool, {
+          get(target, key) {
+            const value = Reflect.get(target, key, target) as unknown
+            if (key !== 'connect') return typeof value === 'function' ? value.bind(target) : value
+            return async (...args: unknown[]) => {
+              if (args.length) return target.connect(...(args as [never]))
+              const client = await target.connect()
+              const query = client.query.bind(client) as (...a: unknown[]) => unknown
+              return new Proxy(client, {
+                get(c, k) {
+                  if (k === 'query')
+                    return (sql: unknown, values?: unknown[], ...rest: unknown[]) => {
+                      const out = query(sql, values, ...rest)
+                      if (typeof sql === 'string' && sql.includes('FOR SHARE') && values?.[0] === OPEN) asked?.()
+                      return out
+                    }
+                  const v = Reflect.get(c, k, c) as unknown
+                  return typeof v === 'function' ? v.bind(c) : v
+                }
+              })
+            }
+          }
+        })
+        const t = await start(2, watched)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, FIXTURE.general)
+        await t.owner.call('sendMessage', { conversationId: OPEN, text: 'unread before the page opens it' })
+        expect(await t.unread()).toEqual([0, 0, 1])
+        const waiting = new Promise<void>((r) => (asked = r))
+        await locked(OPEN, () => t.view(b, OPEN), async () => {
+          await waiting
+          await t.close(b)
+        })
+        expect(await t.unread()).toEqual([0, 0, 1])
       }, 30_000)
 
       it('never lets an opening the closed page asked for take effect while the close waits for the other page', async () => {
