@@ -2,15 +2,22 @@
 // messages they may read, with the rules the SQLite core applies (People.canSeeConversation and
 // People.visibleAt in src/core/people.ts). A closed channel is its people's alone, whatever their role; a DM
 // is its person's; what a channel held before the history limit stays the owner's, with one line in its
-// place for everyone else. The conversations are filtered before their messages are read, in a fixed
-// number of queries however many conversations there are. Each conversation carries the person's unread
-// count, and messages written in the same millisecond keep the order they were written in, as on SQLite.
-// Not here yet: paging, agents and routines.
+// place for everyone else. Each conversation carries the person's unread count, and messages written in the
+// same millisecond keep the order they were written in, as on SQLite.
+//
+// The messages are each conversation's first page, as Db.openingMessages in src/core/db.ts picks it: the
+// newest OPENING_PAGE outside threads with the whole millisecond of the oldest of them, the threads of the
+// newest replies wherever they started, and every routine's request with its reply, each with all its
+// replies. `since` says, per conversation with older messages outside threads, from when its opening is
+// whole. The conversations the person may read are picked first; only theirs are paged, in a fixed number
+// of queries however many conversations there are, and the history limit is read once.
 //
 // Everything is read in one read-only REPEATABLE READ transaction, so the whole opening sees the database as
 // it was at its first query: who the person is now (their role and access come from there, never from the
 // caller), the conversations they are in and those conversations' messages. Someone taken out of a closed
 // channel while an opening runs gets that channel as it was before, and the next opening leaves it out.
+// Not here yet: agents, the routines themselves, and what a message carries beyond its author, text, time
+// and thread (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
@@ -19,11 +26,17 @@ import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
 import { transaction } from './transaction'
 
+// The messages outside threads a conversation's opening brings, as the SQLite core's snapshot pages them
+// (PAGE in src/core/index.ts).
+export const OPENING_PAGE = 100
+
 export interface Opening {
   you: string
   people: Person[]
   conversations: Conversation[]
   messages: Message[]
+  // Per conversation with older messages outside threads to page back to: from when its opening is whole.
+  since?: Record<string, number>
 }
 
 export interface ConversationRow {
@@ -49,19 +62,22 @@ export interface MessageRow {
 }
 
 // The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
-export function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
-  return transaction(pool, (c) => read(c, who.id), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_PAGE): Promise<Opening> {
+  return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
-async function read(db: PoolClient, personId: string): Promise<Opening> {
-  const everyone = (
-    await db.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
-      'SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name'
+async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
+  // Removed people too: a conversation between two people is named after the other one, as on SQLite.
+  const all = (
+    await db.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null; removed: boolean }>(
+      'SELECT id, name, role, about, access, removed_at IS NOT NULL AS removed FROM people ORDER BY created_at, name'
     )
-  ).rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
+  ).rows
+  const everyone = all.filter((r) => !r.removed).map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
+  const names = new Map(all.map((p) => [p.id, p.name]))
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at,
@@ -70,25 +86,129 @@ async function read(db: PoolClient, personId: string): Promise<Opening> {
        FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id
       GROUP BY c.id ORDER BY c.created_at, c.id`
   )
-  const conversations = rows.map(toConversation).filter((c) => sees(person, c, ownerId))
+  const conversations = rows
+    .map(toConversation)
+    .filter((c) => sees(person, c, ownerId))
+    .map((c) => pairLabel(c, person.id, names))
   const ids = conversations.map((c) => c.id)
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
-  const messages = (
-    await db.query<MessageRow>(
-      `SELECT id, conversation_id, author_kind, author_id, text, at, thread_id FROM messages
-        WHERE conversation_id = ANY($1) AND (at >= $3 OR NOT conversation_id = ANY($2))
-        ORDER BY at, seq`,
-      [ids, limited, limit]
-    )
-  ).rows.map(toMessage)
-  const cut = limited.length
-    ? (await db.query<{ conversation_id: string }>('SELECT DISTINCT conversation_id FROM messages WHERE conversation_id = ANY($1) AND at < $2', [limited, limit])).rows.map((r) => r.conversation_id)
-    : []
+  const pages = await firstPages(db, ids, page, limit)
+  const picked = await pagedMessages(db, pages, page, limited, limit)
+  const cut = [...new Set(picked.filter((m) => m.hidden).map((m) => m.conversation_id))]
+  const messages = picked.filter((m) => !m.hidden).map(toMessage)
+  const since: Record<string, number> = {}
+  const shown = new Set(cut)
+  for (const p of pages) {
+    // Where a member's opening has the line in place of what came before the limit, older pages are offered
+    // only while some of them are theirs to read: never from a time before the limit.
+    if (p.edge !== null && (shown.has(p.id) ? p.older_shown : p.older)) since[p.id] = Number(p.edge)
+  }
   const unread = await unreadCounts(db, ids, [person.id])
-  for (const c of conversations) c.unread = unread.get(`${person.id} ${c.id}`) ?? 0
+  const last = new Map(pages.map((p) => [p.id, p.last_at]))
+  for (const c of conversations) {
+    c.unread = unread.get(`${person.id} ${c.id}`) ?? 0
+    const at = last.get(c.id)
+    if (at !== null && at !== undefined) c.lastAt = Number(at)
+  }
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
-  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages] }
+  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since }
+}
+
+interface PageRow {
+  id: string
+  last_at: string | null
+  edge: string | null // the time of the page's oldest message outside threads, when the page is full
+  older: boolean // messages outside threads from before the edge
+  older_shown: boolean // the same, from the history limit on
+}
+
+// For each conversation: when something was last said there, and where its first page of messages outside
+// threads ends. Messages at the edge's millisecond all belong to the page.
+async function firstPages(db: PoolClient, ids: string[], page: number, limit: number): Promise<PageRow[]> {
+  const { rows } = await db.query<PageRow>(
+    `SELECT c.id,
+            (SELECT max(m.at) FROM messages m WHERE m.conversation_id = c.id) AS last_at,
+            e.at AS edge,
+            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at) AS older,
+            EXISTS (SELECT 1 FROM messages o WHERE o.conversation_id = c.id AND o.thread_id IS NULL AND o.at < e.at AND o.at >= $3) AS older_shown
+       FROM unnest($1::text[]) AS c(id)
+       LEFT JOIN LATERAL (
+         SELECT m.at FROM messages m WHERE m.conversation_id = c.id AND m.thread_id IS NULL
+          ORDER BY m.at DESC, m.seq DESC OFFSET $2 LIMIT 1
+       ) e ON true`,
+    [ids, page - 1, limit]
+  )
+  return rows
+}
+
+interface PickedRow extends MessageRow {
+  hidden: boolean
+}
+
+// The first pages' messages, in the order they were written. A message from before the limit in a channel in
+// `limited` comes back as `hidden`, with its conversation only: not its id, author, text, time or thread.
+async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, limited: string[], limit: number): Promise<PickedRow[]> {
+  const { rows } = await db.query<PickedRow>(
+    `WITH pages AS (SELECT * FROM unnest($1::text[], $2::bigint[]) AS p(id, edge)),
+     -- Every root goes with the conversation it was picked in, and only a message of that conversation, or
+     -- a reply there, comes along: a reply's thread id is never followed into another conversation.
+     timeline AS (
+       SELECT m.id, m.conversation_id FROM pages p
+         JOIN messages m ON m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
+     ),
+     -- Use the thread id to break ties among the newest replies. SQLite orders by time alone.
+     threads AS (
+       SELECT r.thread_id AS id, p.id AS conversation_id FROM pages p CROSS JOIN LATERAL (
+         SELECT m.thread_id FROM messages m WHERE m.conversation_id = p.id AND m.thread_id IS NOT NULL
+          ORDER BY m.at DESC, m.thread_id LIMIT $3
+       ) r
+     ),
+     asks AS (
+       SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id
+        WHERE a.author_kind = 'routine' AND a.conversation_id = ANY($1)
+     ),
+     answers AS (
+       SELECT (SELECT r.id FROM messages r
+                WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
+                  AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id)
+                ORDER BY r.at, r.seq LIMIT 1) AS id,
+              asks.conversation_id
+         FROM asks
+     ),
+     roots AS (
+       SELECT id, conversation_id FROM timeline
+       UNION SELECT id, conversation_id FROM threads
+       UNION SELECT id, conversation_id FROM asks
+       UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
+     ),
+     picked AS (
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
+        WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+       UNION
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
+        WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+     ),
+     marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
+     SELECT conversation_id, hidden,
+            CASE WHEN hidden THEN '' ELSE id END AS id,
+            CASE WHEN hidden THEN 'system' ELSE author_kind END AS author_kind,
+            CASE WHEN hidden THEN NULL ELSE author_id END AS author_id,
+            CASE WHEN hidden THEN '' ELSE text END AS text,
+            CASE WHEN hidden THEN 0 ELSE at END AS at,
+            CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id
+       FROM marked ORDER BY marked.at, marked.seq`,
+    [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit]
+  )
+  return rows
+}
+
+// A conversation between two people is named after the other one, as pairLabelFor in src/core/access-policy.ts.
+function pairLabel(c: Conversation, viewerId: string, names: Map<string, string>): Conversation {
+  if (!c.pair) return c
+  const other = c.people?.find((p) => p.id !== viewerId)?.id
+  const name = other ? names.get(other) : undefined
+  return name ? { ...c, label: name, name } : c
 }
 
 // The history limit: when the installation's first invite was made (0 before any). Invites are never deleted

@@ -151,6 +151,31 @@ export function writeHistory(install: Install): void {
   }
 }
 
+// The scenario's conversations, then channels up to `total`, each with three messages and a reply in a thread.
+// Of every four: two open, one closed with the owner and the member, one closed with the admin and the peer
+// (neither the owner nor the member reads it). Called again with a larger total, it adds the channels a direct
+// fill to that total would have, so 100 grown to 1,000 holds the same as 1,000 at once.
+export function fillConversations(install: Install, total: number): void {
+  const db = install.db()
+  const { ids, heritageAt } = install
+  const people: Who[] = ['owner', 'admin', 'member', 'peer']
+  try {
+    const scenario = db.conversations().filter((c) => !c.id.startsWith('filler-channel-')).length
+    for (let i = db.conversations().length - scenario; scenario + i < total; i++) {
+      const id = `filler-channel-${i}`
+      const kind = i % 4
+      const closed: Who[] | undefined = kind === 2 ? ['owner', 'member'] : kind === 3 ? ['admin', 'peer'] : undefined
+      db.createConversation({ id, kind: 'channel', name: id, members: ['scribe'], createdBy: ids[closed?.[0] ?? 'owner'], ...(closed ? { people: closed.map((w) => ({ id: ids[w], since: 0 })) } : {}) })
+      const at = heritageAt + 1_000_000 + i * 10_000
+      const by = (n: number): Who => (closed ? closed[n % 2]! : people[(i + n) % 4]!)
+      for (let n = 0; n < 3; n++) write(db, { id: `${id}-m${n}`, conversationId: id, author: { kind: 'person', id: ids[by(n)] }, text: `${id} message ${n}`, at: at + n * 1000 })
+      write(db, { id: `${id}-r`, conversationId: id, author: { kind: 'person', id: ids[by(1)] }, text: `${id} reply`, at: at + 5000, threadId: `${id}-m0` })
+    }
+  } finally {
+    db.close()
+  }
+}
+
 // ---------- what a person's opening holds, with ids and times left out ----------
 
 export interface Snap {
