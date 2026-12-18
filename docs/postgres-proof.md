@@ -114,6 +114,8 @@ A second join of the same code waits on the row lock, then finds the invite spen
 
 The history limit is the creation time of the installation's first invite. Taking an invite back marks it instead of deleting it, so the first invite stays the first. `PostgresPeople.snapshot`, built by `openingFor` in `src/core/postgres/opening.ts`, returns who the person is, the people, and the conversations and messages they may read. It applies the SQLite rules: a closed channel is only for its people, whatever their role, a DM is only for its person, and channel messages from before the limit are only for the owner. It does not page and has no unread counts yet.
 
+An opening reads everything in one read-only `REPEATABLE READ` transaction on one connection, so all of its queries see the database as it was at the first one. It takes only the person's id from the caller. Their role and access come from that same snapshot, and a person who was removed, or was never there, gets an error and no data. If someone is taken out of a closed channel while an opening runs, that opening shows the channel as it was before. It brings nothing said there afterwards, and the next opening leaves the channel out.
+
 Not supported yet: an invite that brings a removed person back, or one that limits what the person sees. `createInvite` refuses both instead of making an invite that sees everything.
 
 `test/postgres-invites.test.ts` checks, through the server's requests:
@@ -124,7 +126,9 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 - revoked and expired invites and another installation's invite are refused, and nothing is written;
 - a simulated failure in the middle of a join leaves the invite good, with no person, key, activity entry or event, and a new try works;
 - after the PostgreSQL server restarts, the key signs the person in again on new connections, through a new `Signins`, as a web server started again would. No HTTP server runs in the tests;
-- the new person's role, conversations and messages match what the SQLite core shows for the same scenario, and the closed channel stays out of reach until they are added to it.
+- the new person's role, conversations and messages match what the SQLite core shows for the same scenario, and the closed channel stays out of reach until they are added to it;
+- an opening that waits on the messages table while the person is taken out of a closed channel, and something is said there, brings none of it, and the next opening leaves the channel out;
+- an opening takes the role from the database, not from the caller, and a removed person gets no data.
 
 ## Cleaning up
 

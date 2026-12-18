@@ -233,8 +233,9 @@ export class PostgresPeople {
   }
 
   // What this person's chat opens with: who they are, the people, and the conversations and messages they
-  // may read (openingFor, src/core/postgres/opening.ts).
-  snapshot(person: Person): Promise<Opening> {
+  // may read (openingFor, src/core/postgres/opening.ts). Only the id is taken from `person`: their role and
+  // access are read again, and someone removed gets an error.
+  snapshot(person: Pick<Person, 'id'>): Promise<Opening> {
     return openingFor(this.pool, person)
   }
 

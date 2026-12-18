@@ -5,7 +5,12 @@
 // place for everyone else. The conversations are filtered before their messages are read, in a fixed
 // number of queries however many conversations there are. Not here yet: paging, unread counts, agents and
 // routines.
-import type { Pool } from 'pg'
+//
+// Everything is read in one read-only REPEATABLE READ transaction, so the whole opening sees the database as
+// it was at its first query: who the person is now (their role and access come from there, never from the
+// caller), the conversations they are in and those conversations' messages. Someone taken out of a closed
+// channel while an opening runs gets that channel as it was before, and the next opening leaves it out.
+import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
@@ -41,15 +46,34 @@ interface MessageRow {
   thread_id: string | null
 }
 
-export async function openingFor(pool: Pool, person: Person): Promise<Opening> {
+// The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
+export async function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
+  const client = await pool.connect()
+  let broken: Error | undefined
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    const opening = await read(client, who.id)
+    await client.query('COMMIT')
+    return opening
+  } catch (error) {
+    await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
+    throw error
+  } finally {
+    client.release(broken)
+  }
+}
+
+async function read(db: PoolClient, personId: string): Promise<Opening> {
   const everyone = (
-    await pool.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
+    await db.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
       'SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name'
     )
   ).rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
+  const person = everyone.find((p) => p.id === personId)
+  if (!person) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
-  const limit = await historyLimit(pool)
-  const { rows } = await pool.query<ConversationRow>(
+  const limit = await historyLimit(db)
+  const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
@@ -61,7 +85,7 @@ export async function openingFor(pool: Pool, person: Person): Promise<Opening> {
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
   const messages = (
-    await pool.query<MessageRow>(
+    await db.query<MessageRow>(
       `SELECT id, conversation_id, author_kind, author_id, text, at, thread_id FROM messages
         WHERE conversation_id = ANY($1) AND (at >= $3 OR NOT conversation_id = ANY($2))
         ORDER BY at, id`,
@@ -69,7 +93,7 @@ export async function openingFor(pool: Pool, person: Person): Promise<Opening> {
     )
   ).rows.map(toMessage)
   const cut = limited.length
-    ? (await pool.query<{ conversation_id: string }>('SELECT DISTINCT conversation_id FROM messages WHERE conversation_id = ANY($1) AND at < $2', [limited, limit])).rows.map((r) => r.conversation_id)
+    ? (await db.query<{ conversation_id: string }>('SELECT DISTINCT conversation_id FROM messages WHERE conversation_id = ANY($1) AND at < $2', [limited, limit])).rows.map((r) => r.conversation_id)
     : []
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
   return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages] }
@@ -77,8 +101,8 @@ export async function openingFor(pool: Pool, person: Person): Promise<Opening> {
 
 // The history limit: when the installation's first invite was made (0 before any). Invites are never deleted
 // on PostgreSQL (taking one back marks it), so the first one stays the first.
-export async function historyLimit(pool: Pool): Promise<number> {
-  const { rows } = await pool.query<{ at: string | null }>('SELECT min(created_at) AS at FROM invites')
+export async function historyLimit(db: Pool | PoolClient): Promise<number> {
+  const { rows } = await db.query<{ at: string | null }>('SELECT min(created_at) AS at FROM invites')
   return Number(rows[0]?.at ?? 0)
 }
 

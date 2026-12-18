@@ -14,6 +14,7 @@ import { hashSecret } from '../src/core/people'
 import { NAME_LOCK, PostgresPeople, type PersonJoined } from '../src/core/postgres/people'
 import { answerServer, type CoreReply } from '../src/core/postgres/server-messages'
 import { joinFields, joinRequest, signinOf, Signins } from '../src/server/people'
+import { L } from '../src/shared/lang'
 import type { Agent, Conversation, Message, Person } from '../src/shared/types'
 import { write } from './helpers/chat-baseline'
 import { bootCore, type TestCore } from './helpers/core'
@@ -268,6 +269,59 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     expect(await signins.person(`p_${'x'.repeat(43)}`)).toBeUndefined()
     await close(again.pool)
   }, 120_000)
+
+  it('reads an opening from one snapshot, so a removal from a closed channel during it brings none of what follows', async () => {
+    const { pool, people } = await server(alpha)
+    const { code } = await people.createInvite(await owner(people), { role: 'member' })
+    const vera = joined(await ask(people, fromApp(code, 'Vera Vaz'))).person!
+    const room = 'conversation-watch'
+    const limit = await people.historyLimit()
+    await admin.query(`INSERT INTO conversations (id, kind, name, closed, created_by, created_at) VALUES ($1, 'channel', 'alpha-watch', true, $2, $3)`, [room, FIXTURE.owner, limit])
+    await admin.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, $3), ($1, $4, $3)', [room, FIXTURE.owner, limit, vera.id])
+    await admin.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ('watch-before', $1, 'person', $2, 'watch: before the removal', $3)`, [room, FIXTURE.owner, limit + 1])
+    // The messages table is held from another connection: the opening reads who Vera is and her conversations,
+    // then waits to read the messages. Meanwhile Vera leaves the channel and something private is said there.
+    const hold = await admin.connect()
+    let opening: ReturnType<PostgresPeople['snapshot']>
+    try {
+      await hold.query('BEGIN')
+      await hold.query('LOCK TABLE messages IN ACCESS EXCLUSIVE MODE')
+      opening = people.snapshot(vera)
+      const waiting = async (): Promise<number> => count(`SELECT 1 FROM pg_stat_activity WHERE usename = 'chat_app' AND wait_event_type = 'Lock' AND wait_event = 'relation'`)
+      for (const end = Date.now() + 10_000; (await waiting()) < 1; await new Promise((r) => setTimeout(r, 25))) if (Date.now() > end) throw new Error('the opening never waited on the messages')
+      await hold.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2', [room, vera.id])
+      await hold.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ('watch-after', $1, 'person', $2, 'watch: said after the removal', $3)`, [room, FIXTURE.owner, limit + 2])
+      await hold.query('COMMIT')
+    } finally {
+      await hold.query('ROLLBACK').catch(() => undefined)
+      hold.release()
+    }
+    const during = await opening!
+    // As the database was when the opening began: the channel, with what was said there before she left.
+    expect(during.messages.map((m) => m.text)).toContain('watch: before the removal')
+    expect(JSON.stringify(during)).not.toContain('watch: said after the removal')
+    const next = await people.snapshot(vera)
+    expect(next.conversations.map((c) => c.id)).not.toContain(room)
+    expect(JSON.stringify(next)).not.toMatch(/watch: /)
+    await close(pool)
+  }, 60_000)
+
+  it("takes the person's role and access from the database, and opens nothing for someone removed", async () => {
+    const { pool, people } = await server(alpha)
+    const { code } = await people.createInvite(await owner(people), { role: 'member' })
+    const ivo = joined(await ask(people, fromApp(code, 'Ivo Ilha'))).person!
+    const own = await people.snapshot(ivo)
+    expect(own.people.find((p) => p.id === ivo.id)?.role).toBe('member')
+    expect(JSON.stringify(own)).not.toContain('Welcome to Alpha')
+    // A Person read earlier, or made up, that says owner changes nothing.
+    const stale: Person = { ...ivo, role: 'owner' }
+    expect(await people.snapshot(stale)).toEqual(own)
+    await admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [ivo.id, Date.now()])
+    const gone = L('core.people.thatPersonIsNoLongerHere')
+    await expect(people.snapshot(ivo)).rejects.toThrow(gone)
+    await expect(people.snapshot({ id: 'person-never-here' })).rejects.toThrow(gone)
+    await close(pool)
+  }, 60_000)
 
   describe('compared with the SQLite core', () => {
     let core: TestCore
