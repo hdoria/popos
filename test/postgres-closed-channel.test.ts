@@ -454,7 +454,15 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       await expect(chat.markRead({ id: guest.id }, { conversationId: room })).rejects.toThrow()
       await expect(answerRpc(chat, { id: FIXTURE.owner }, 'sendMessage', { conversationId: room })).rejects.toThrow()
       await expect(answerRpc(chat, { id: FIXTURE.owner }, 'sendMessage', { conversationId: room, text: 'x', files: [{ name: 'a.txt', data: 'eA==' }] })).rejects.toThrow(/not supported/)
-      for (const method of ['deleteConversation', 'olderMessages', 'leaveChannel', 'searchMessages']) await expect(answerRpc(chat, { id: FIXTURE.owner }, method, { id: room })).rejects.toThrow(/not available on PostgreSQL/)
+      for (const method of ['deleteConversation', 'leaveChannel']) await expect(answerRpc(chat, { id: FIXTURE.owner }, method, { id: room })).rejects.toThrow(/not available on PostgreSQL/)
+      // Reading back is answered here now: a removed person gets nothing, and a malformed call is refused at the door.
+      await expect(answerRpc(chat, { id: guest.id }, 'olderMessages', { conversationId: room, before: Date.now() })).rejects.toThrow(/no longer/)
+      await expect(answerRpc(chat, { id: guest.id }, 'searchMessages', { q: 'from the past' })).rejects.toThrow(/no longer/)
+      for (const method of ['olderMessages', 'threadMessages', 'searchMessages']) {
+        const refused = answerRpc(chat, { id: FIXTURE.owner }, method, { id: room })
+        await expect(refused).rejects.toThrow()
+        await expect(refused).rejects.not.toThrow(/not available on PostgreSQL/)
+      }
       expect(await count('SELECT 1 FROM messages WHERE conversation_id = $1', [room])).toBe(0)
       expect(await count('SELECT 1 FROM conversations WHERE id = $1', [room])).toBe(1)
       await chat.idle()

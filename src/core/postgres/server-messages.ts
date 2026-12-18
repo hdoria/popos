@@ -37,12 +37,13 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-const CHAT_METHODS = ['snapshot', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
+const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
-// or nothing once the change committed. A refusal, or a failure of the database, rejects with why.
+// a page further back, a thread, the search's hits, or nothing once the change committed. A refusal, or a
+// failure of the database, rejects with why.
 export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
   if (!isChatMethod(method)) throw new Error(`${method} is not available on PostgreSQL yet`)
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -50,6 +51,16 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
   switch (method) {
     case 'snapshot':
       return chat.snapshot(person)
+    case 'olderMessages': {
+      const { conversationId, before, through } = params as Params<'olderMessages'>
+      return chat.olderMessages(person, { conversationId, before, ...(through !== undefined ? { through } : {}) })
+    }
+    case 'threadMessages':
+      return chat.threadMessages(person, { rootId: (params as Params<'threadMessages'>).rootId })
+    case 'searchMessages': {
+      const { q, conversationId } = params as Params<'searchMessages'>
+      return chat.searchMessages(person, { q, ...(conversationId !== undefined ? { conversationId } : {}) }, now)
+    }
     case 'setChannelPeople':
       return void (await chat.setChannelPeople(person, params as Params<'setChannelPeople'>, now))
     case 'markRead':

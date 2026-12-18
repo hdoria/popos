@@ -27,9 +27,10 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
-import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
+import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
+import { olderMessages, searchMessages, threadMessages } from './history'
 import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import { transaction } from './transaction'
 
@@ -79,6 +80,20 @@ export class PostgresChat {
   // What this person's chat opens with (openingFor, src/core/postgres/opening.ts).
   snapshot(who: Pick<Person, 'id'>): Promise<Opening> {
     return openingFor(this.pool, who)
+  }
+
+  // A page further back, a thread whole and the message search, in what the person reads now
+  // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string }): Promise<{ messages: Message[]; since: number }> {
+    return olderMessages(this.pool, who, p)
+  }
+
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
+    return threadMessages(this.pool, who, p)
+  }
+
+  searchMessages(who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
+    return searchMessages(this.pool, who, p, now)
   }
 
   // Who reads a channel: exactly these people (whoever looks after it always stays), which closes it; null
