@@ -140,7 +140,7 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 
 ## Talking in a closed channel
 
-`PostgresChat` in `src/core/postgres/chat.ts` changes who is in a channel, writes messages, marks a conversation read and keeps the conversation each person's page has open. It follows the rules, answers and events of the SQLite core: `setChannelPeople`, `sendMessage`, `markRead` and the page's `viewing` in `src/core/index.ts`, `Runner.send` in `src/core/runs.ts` and `Db.recordActivity` in `src/core/db.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` answers a page's `snapshot`, `setChannelPeople`, `sendMessage` and `markRead` calls with the params, checks and replies of `src/shared/rpc.ts`. It refuses every other method. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+`PostgresChat` in `src/core/postgres/chat.ts` changes who is in a channel, writes messages, marks a conversation read and keeps the conversation each person's page has open. It follows the rules, answers and events of the SQLite core: `setChannelPeople`, `sendMessage`, `markRead` and the page's `viewing` in `src/core/index.ts`, `Runner.send` in `src/core/runs.ts` and `Db.recordActivity` in `src/core/db.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` answers a page's `snapshot`, `olderMessages`, `threadMessages`, `searchMessages`, `setChannelPeople`, `sendMessage` and `markRead` calls with the params, checks and replies of `src/shared/rpc.ts`. It refuses every other method. [Taking someone out of a closed channel](postgres-channel-revocation.md) describes reading back, the pages connected to the chat and what changes for whoever is taken out. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
 
 The rules:
 
@@ -189,8 +189,7 @@ Not supported yet, and refused or left out rather than guessed:
 
 - agents, mentions, pictures and files;
 - routines, set-aside channels and conversations between two people;
-- the inbox;
-- dropping a channel from the open pages of someone taken out of it.
+- the inbox.
 
 On SQLite, `sendMessage` answers before the message is written, and a later failure is only logged. On PostgreSQL it answers after the commit, and a failure rejects the call.
 

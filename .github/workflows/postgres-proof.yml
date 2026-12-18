@@ -31,6 +31,9 @@ on:
       - 'src/core/jobs.ts'
       - 'src/shared/rpc.ts'
       - 'src/shared/rpc-shapes.ts'
+      # Reading back and searching are compared with the SQLite core's history and search.
+      - 'src/core/message-search.ts'
+      - 'src/shared/fold-text.ts'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/postgres-proof.yml'

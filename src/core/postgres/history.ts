@@ -1,0 +1,188 @@
+// Reading back what a conversation holds on PostgreSQL: a page further back (olderMessages), a thread whole
+// (threadMessages) and the message search (searchMessages), with the rules and answers of the SQLite core
+// (those methods in src/core/index.ts, Db.messagesBefore and Db.recentMessages in src/core/db.ts, People.pageFor
+// in src/core/people.ts and src/core/message-search.ts), made asynchronous.
+//
+// Each call reads one read-only REPEATABLE READ snapshot, as an opening does: who the person is now and who
+// is in the conversation come from the database, never from the caller, whose id alone is taken. Someone
+// taken out of a closed channel is refused its pages and threads with the SQLite error, and searching finds
+// nothing of it, from the moment the change that took them out committed. Each call runs a fixed number of
+// queries, however many conversations there are.
+//
+// Not here yet: agents (an agent's message is searched, but unnamed) and labels; the search's 'busy' pause.
+import type { Pool, PoolClient } from 'pg'
+import { foldText } from '../../shared/fold-text'
+import { L } from '../../shared/lang'
+import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
+import { snippetOf } from '../message-search'
+import { historyLimit, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
+import { transaction } from './transaction'
+
+// As on SQLite: messages outside threads per page further back (PAGE in src/core/index.ts), the search's
+// limits (src/core/message-search.ts) and the newest rows it reads (SEARCH_SCAN_ROWS in src/core/db.ts).
+const PAGE = 100
+const THREAD = 100_000
+const SEARCH_MIN = 2
+const SEARCH_MAX_QUERY = 200
+const SEARCH_SCAN = 300
+const SEARCH_SHOW = 8
+const SEARCH_WINDOW_DAYS = 180
+const SEARCH_SCAN_ROWS = 20_000
+
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id'
+
+// Who reads, as the database has them now.
+interface Reader {
+  person: Person
+  ownerId: string
+  limit: number
+}
+
+// A page further back in a conversation the person reads: the PAGE messages outside threads before `before`,
+// with any others of the oldest one's millisecond (all of them back to `through`'s, when it is a message of
+// this conversation, from its thread's first one), with their replies. `since`: from when it's whole now, 0
+// once all of it is or past the history limit.
+export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string }): Promise<{ messages: Message[]; since: number }> {
+  return read(pool, async (c) => {
+    const r = await reader(c, who.id)
+    const conv = reach(r, await conversationAt(c, p.conversationId))
+    const target = p.through ? await messageAt(c, p.through) : undefined
+    const start = target?.threadId ? await messageAt(c, target.threadId) : target
+    const from = start?.conversationId === conv.id ? start.at : undefined
+    // Without `through`, back to the PAGE-th message, and every other one of its millisecond: the next page
+    // starts before it, so a page never splits the messages of one millisecond. SQLite cuts there, and its next
+    // page skips the rest of them.
+    const edge = from ?? (await c.query<{ at: string }>('SELECT at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 ORDER BY at DESC, seq DESC OFFSET $3 LIMIT 1', [conv.id, p.before, PAGE - 1])).rows[0]?.at
+    const { rows: ids } = await c.query<{ id: string; at: string }>('SELECT id, at FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 AND at >= $3 ORDER BY at DESC, seq DESC', [conv.id, p.before, edge ?? 0])
+    const oldest = ids.length ? Number(ids.at(-1)!.at) : Math.min(p.before, from ?? p.before)
+    const more = (await c.query('SELECT 1 FROM messages WHERE conversation_id = $1 AND thread_id IS NULL AND at < $2 LIMIT 1', [conv.id, oldest])).rows.length > 0
+    const since = more ? oldest : 0
+    if (!ids.length) return { messages: [], since }
+    const page = ids.map((m) => m.id)
+    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page])).rows.map(toMessage)
+    const shown = pageFor(r, conv, all)
+    // Past the history limit, to a member, there's nothing more to read.
+    return { messages: shown, since: shown.length < all.length ? 0 : since }
+  })
+}
+
+// A thread whole, in a conversation the person reads: the message that started it and its replies. One
+// that isn't there: nothing.
+export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
+  return read(pool, async (c) => {
+    const r = await reader(c, who.id)
+    const root = await messageAt(c, p.rootId)
+    if (!root) return []
+    const conv = reach(r, await conversationAt(c, root.conversationId))
+    const replies = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND thread_id = $2 ORDER BY at DESC, seq DESC LIMIT $3`, [conv.id, root.id, THREAD])).rows.map(toMessage).reverse()
+    return pageFor(r, conv, [root, ...replies])
+  })
+}
+
+// The messages with these words, newest first, in the conversations the person reads (one of them, when
+// named) and of those only what they see: the same rule as the history. Without accents or case, in the
+// newest messages of the last days, as on SQLite.
+export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
+  return read(pool, async (c) => {
+    const r = await reader(c, who.id)
+    const query = p.q.trim().slice(0, SEARCH_MAX_QUERY)
+    if (query.length < SEARCH_MIN) return []
+    const convs = (await conversations(c, p.conversationId)).filter((conv) => sees(r.person, conv, r.ownerId))
+    if (!convs.length) return []
+    const byId = new Map(convs.map((conv) => [conv.id, conv]))
+    // The database reads the newest rows; the words are compared here, folded as SQLite's tucano_fold folds them.
+    const { rows } = await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = ANY($1) AND at > $2 ORDER BY at DESC, seq DESC LIMIT $3`, [
+      convs.map((conv) => conv.id),
+      now - SEARCH_WINDOW_DAYS * 86_400_000,
+      SEARCH_SCAN_ROWS
+    ])
+    const words = foldText(query)
+    const found = rows.filter((m) => foldText(m.text).includes(words)).slice(0, SEARCH_SCAN).map(toMessage)
+    // Each conversation goes through the history's rule; the "earlier history" line it adds isn't a hit.
+    const groups = new Map<string, Message[]>()
+    for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
+    const visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((a, b) => b.at - a.at)
+    const hits = visible.slice(0, SEARCH_SHOW)
+    const names = await namesOf(c, hits)
+    return hits.map((m): MessageHit => {
+      const conv = byId.get(m.conversationId)!
+      const author = m.author.kind === 'person' ? (names.people.get(m.author.id) ?? '') : m.author.kind === 'routine' ? names.routines.get(m.author.id) || L('core.messageSearch.routine') : m.author.kind === 'system' ? 'Tucano' : ''
+      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author, where: whereOf(r, conv, names.anyone), snippet: snippetOf(m.text, query) }
+    })
+  })
+}
+
+function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  return transaction(pool, fn, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+}
+
+// The person, while they have access, the owner and the history limit.
+async function reader(c: PoolClient, personId: string): Promise<Reader> {
+  const { rows } = await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
+    `SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL AND (id = $1 OR role = 'owner')`,
+    [personId]
+  )
+  const row = rows.find((q) => q.id === personId)
+  if (!row) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
+  const person: Person = { id: row.id, name: row.name, role: row.role, about: row.about, ...(row.access ? { access: row.access } : {}) }
+  return { person, ownerId: rows.find((q) => q.role === 'owner')?.id ?? '', limit: await historyLimit(c) }
+}
+
+// The conversation, when the person reads it; otherwise why not, as People.conversationError says it.
+function reach(r: Reader, conv: Conversation | undefined): Conversation {
+  if (!conv) throw new Error(L('core.people.thatConversationNoLonger'))
+  if (!sees(r.person, conv, r.ownerId)) throw new Error(L('core.people.thatConversationBelongsTo'))
+  return conv
+}
+
+// As People.pageFor: before the history limit a channel's messages are the owner's, with one line in their place.
+function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] {
+  const visible = (m: Message): boolean => r.person.role === 'owner' || !r.limit || m.at >= r.limit || conv.kind !== 'channel'
+  const shown = messages.filter(visible)
+  if (shown.length === messages.length) return shown
+  return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
+}
+
+const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at,
+         coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
+           FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
+    FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id`
+
+async function conversationAt(c: PoolClient, id: string): Promise<Conversation | undefined> {
+  const row = (await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = $1 GROUP BY c.id`, [id])).rows[0]
+  return row && toConversation(row)
+}
+
+// Every conversation, or the one named.
+async function conversations(c: PoolClient, id?: string): Promise<Conversation[]> {
+  const { rows } = id === undefined ? await c.query<ConversationRow>(`${CONVERSATION} GROUP BY c.id ORDER BY c.created_at, c.id`) : await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = $1 GROUP BY c.id`, [id])
+  return rows.map(toConversation)
+}
+
+async function messageAt(c: PoolClient, id: string): Promise<Message | undefined> {
+  const row = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE id = $1`, [id])).rows[0]
+  return row && toMessage(row)
+}
+
+// Who wrote these hits, and everyone's names for a conversation between two people, in one query each.
+async function namesOf(c: PoolClient, hits: Message[]): Promise<{ people: Map<string, string>; anyone: Map<string, string>; routines: Map<string, string> }> {
+  const routineIds = hits.filter((m) => m.author.kind === 'routine').map((m) => (m.author as { id: string }).id)
+  const everyone = (await c.query<{ id: string; name: string; removed: boolean }>('SELECT id, name, removed_at IS NOT NULL AS removed FROM people')).rows
+  const routines = routineIds.length ? (await c.query<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ANY($1)', [routineIds])).rows : []
+  return {
+    // As Db.person: an author who left goes unnamed.
+    people: new Map(everyone.filter((q) => !q.removed).map((q) => [q.id, q.name])),
+    anyone: new Map(everyone.map((q) => [q.id, q.name])),
+    routines: new Map(routines.map((q) => [q.id, q.name]))
+  }
+}
+
+// Where a hit is, as this person sees it: a conversation between two people by the other one's name, a
+// channel by its name, a DM by its agent's (none here yet).
+function whereOf(r: Reader, conv: Conversation, anyone: Map<string, string>): string {
+  if (conv.pair) {
+    const other = conv.people?.find((q) => q.id !== r.person.id)?.id
+    return (other && anyone.get(other)) || ''
+  }
+  return conv.kind === 'channel' ? `#${conv.name}` : ''
+}

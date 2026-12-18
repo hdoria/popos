@@ -21,15 +21,22 @@
 // were queued, without waiting for the listener: a slow listener delays only the later events of the same
 // conversation. `idle` waits for everything queued.
 //
+// Someone taken out of a closed channel loses it with the change's commit: what is written there afterwards,
+// and its counts, are never addressed to them, and the conversation their page had open there is dropped, so
+// coming back later doesn't count them as watching it. Their pages, threads and search (src/core/postgres/
+// history.ts) refuse it from that commit on. What was queued for them before the commit still arrives first,
+// followed by the removal.
+//
 // Not here yet, and refused or left out rather than guessed: agents, mentions, pictures and files, routines,
-// archived channels, pairs, the inbox, and dropping what a removed person's open pages show.
+// archived channels, pairs and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
-import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
+import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
+import { olderMessages, searchMessages, threadMessages } from './history'
 import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import { transaction } from './transaction'
 
@@ -43,8 +50,10 @@ export interface PostgresChatOptions {
   // A committed change's events, once, after its commit; never for a change that did not commit. No connection
   // or transaction is held while it runs. The next batch of the same conversation waits for it to return (or
   // its promise to settle), so it must not wait for `idle`. A listener that fails undoes nothing. It may call
-  // this chat again: what it changes is delivered after the batch it is handling.
-  deliver?: (out: ChatDelivery[]) => void | Promise<void>
+  // this chat again: what it changes is delivered after the batch it is handling. `batch` numbers the batches
+  // in the order their changes were queued, across conversations: one numbered at most `posted` was queued
+  // before `posted` was read.
+  deliver?: (out: ChatDelivery[], batch: number) => void | Promise<void>
 }
 
 // The people with access now, the caller among them (unless they were removed), and the conversation.
@@ -70,6 +79,9 @@ export class PostgresChat {
   // once nothing waits on it.
   private readonly turns = new Map<string, Promise<void>>()
   private readonly outbox = new Map<string, Promise<void>>()
+  private batches = 0
+  // Told at the commit of a change that took someone out of a conversation (onLeave).
+  private readonly leaving = new Set<(personId: string, conversationId: string) => void>()
 
   constructor(
     private readonly pool: Pool,
@@ -79,6 +91,20 @@ export class PostgresChat {
   // What this person's chat opens with (openingFor, src/core/postgres/opening.ts).
   snapshot(who: Pick<Person, 'id'>): Promise<Opening> {
     return openingFor(this.pool, who)
+  }
+
+  // A page further back, a thread whole and the message search, in what the person reads now
+  // (src/core/postgres/history.ts). They change nothing, so they don't wait for the conversation's turn.
+  olderMessages(who: Pick<Person, 'id'>, p: { conversationId: string; before: number; through?: string }): Promise<{ messages: Message[]; since: number }> {
+    return olderMessages(this.pool, who, p)
+  }
+
+  threadMessages(who: Pick<Person, 'id'>, p: { rootId: string }): Promise<Message[]> {
+    return threadMessages(this.pool, who, p)
+  }
+
+  searchMessages(who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
+    return searchMessages(this.pool, who, p, now)
   }
 
   // Who reads a channel: exactly these people (whoever looks after it always stays), which closes it; null
@@ -118,6 +144,19 @@ export class PostgresChat {
         const left = before.filter((id) => !next.includes(id)).map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
         return [...left, ...(await conversationEvents(c, after, readers(at, after)))]
       })
+      // Whoever was taken out no longer has it open, from the commit on, however late its events reach them: let
+      // back in later, what is written there is news to them.
+      for (const d of out) {
+        if (d.event.type !== 'conversation_removed') continue
+        if (this.viewing.get(d.to) === p.id) this.viewing.delete(d.to)
+        for (const told of this.leaving) {
+          try {
+            told(d.to, p.id)
+          } catch {
+            // Committed: the change stands whatever a listener does.
+          }
+        }
+      }
       this.post(p.id, out)
     })
   }
@@ -168,43 +207,74 @@ export class PostgresChat {
 
   // The conversation a person's page has open, or null for none: what arrives there from now on is read
   // already, and what was there is read now. One they don't read counts as none, without a word, as on SQLite.
-  // The page counts as watching it only once marking it read committed, before any later change there. The
+  // A new selection counts as watched once marking it read commits, before any later change there. The
   // latest word that took effect wins, in the order the page said them: an opening that answers after a later
   // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
-  // the page keeps what it last opened. Closing takes effect at once.
-  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now()): Promise<void> {
+  // the page keeps what it last opened. Closing takes effect at once. Resolves to whether the person reads the
+  // conversation named, so a page refused one has nothing open. Check that the selection is still active
+  // before opening, after getting access and before counting the person as watching the conversation.
+  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), selection?: { kind: 'open' | 'restore'; live: () => boolean }): Promise<boolean> {
     const mine = ++this.said
+    const live = () => selection?.live() ?? true
     const page = this.pages.get(who.id)
     if (conversationId === null) {
       if (page) page.latest = mine
       this.viewing.delete(who.id)
-      return Promise.resolve()
+      return Promise.resolve(false)
     }
     if (page) page.pending++
     else this.pages.set(who.id, { pending: 1, latest: 0 })
     return this.inTurn(conversationId, async () => {
+      const current = this.pages.get(who.id)!
+      const watch = (open: string | undefined): void => {
+        if (mine <= current.latest || !live()) return
+        current.latest = mine
+        if (open) this.viewing.set(who.id, open)
+        else this.viewing.delete(who.id)
+      }
       try {
+        if (!live()) return false
         const out = await transaction(this.pool, async (c) => {
           const at = await place(c, who.id, conversationId, 'FOR SHARE')
           const conv = at.conversation
-          if (!at.person) return undefined
+          // Gone while it waited for the conversation: it reads nothing there.
+          if (!at.person || !live()) return undefined
           if (!conv || !sees(at.person, conv, at.ownerId)) return { open: undefined, events: [] }
           return { open: conv.id, events: await markRead(c, at.person.id, conv, readers(at, conv), now) }
         })
-        if (!out) return
-        // A word said later already took effect: this one is out of date. One that failed takes none.
-        const page = this.pages.get(who.id)!
-        if (mine > page.latest) {
-          page.latest = mine
-          if (out.open) this.viewing.set(who.id, out.open)
-          else this.viewing.delete(who.id)
-        }
+        if (!out) return false
+        watch(out.open)
         this.post(conversationId, out.events)
+        return out.open !== undefined
+      } catch (error) {
+        // The remaining page already opened this conversation. A failed read rolls back its old counts,
+        // but new messages must still see that page before the next send gets its turn.
+        if (selection?.kind === 'restore') watch(conversationId)
+        throw error
       } finally {
-        const left = this.pages.get(who.id)!
-        if (--left.pending === 0) this.pages.delete(who.id)
+        if (--current.pending === 0) this.pages.delete(who.id)
       }
     })
+  }
+
+  // A page that had this conversation open closed: from now on, what arrives there is news to the person,
+  // unless they look at it from another word. Not a word itself: one said before it still takes effect when it
+  // answers.
+  unview(who: Pick<Person, 'id'>, conversationId: string): void {
+    if (this.viewing.get(who.id) === conversationId) this.viewing.delete(who.id)
+  }
+
+  // `fn` hears, at the commit of each change that takes someone out of a conversation and before any later
+  // change there, who and from where. Returns how to stop.
+  onLeave(fn: (personId: string, conversationId: string) => void): () => void {
+    this.leaving.add(fn)
+    return () => void this.leaving.delete(fn)
+  }
+
+  // How many batches of events were queued so far: a page connected now hears only later ones, since what
+  // was queued before it is already in what it opens with.
+  get posted(): number {
+    return this.batches
   }
 
   // Resolves once every change started so far settled and every event queued so far was delivered.
@@ -224,9 +294,10 @@ export class PostgresChat {
   // queue's order is the commit order.
   private post(conversationId: string, out: ChatDelivery[]): void {
     if (!out.length) return
+    const batch = ++this.batches
     const sent = (this.outbox.get(conversationId) ?? Promise.resolve()).then(async () => {
       try {
-        await this.options.deliver?.(out)
+        await this.options.deliver?.(out, batch)
       } catch {
         // Committed: the change stands whatever a listener does.
       }
