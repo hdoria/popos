@@ -28,7 +28,8 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100")
-          failed=$(jq '[.jobs[] | select(.conclusion == "failure")] | length' <<<"$jobs")
+          # Core CI also fails when a matrix job never got a runner.
+          failed=$(jq '[.jobs[] | select(.conclusion == "failure" and .name != "Core CI")] | length' <<<"$jobs")
           # A job that never got a runner is cancelled without having run a single step.
           stranded=$(jq -r '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name] | join(", ")' <<<"$jobs")
           if [ "$failed" = 0 ] && [ -n "$stranded" ]; then

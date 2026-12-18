@@ -17,8 +17,8 @@
 name: CI
 
 on:
+  # The required check must run on every PR, including documentation changes.
   pull_request:
-    paths-ignore: ['site/**', 'docs/**', 'mobile/**', '**/*.md']
   push:
     branches: [main]
     paths-ignore: ['site/**', 'docs/**', 'mobile/**', '**/*.md']
@@ -53,6 +53,7 @@ jobs:
       # Defender scans every file the tests write (databases, temp folders), which is
       # most of Windows' extra time. The runner is thrown away after the job.
       - if: runner.os == 'Windows'
+        shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, "$env:USERPROFILE\AppData\Local\npm-cache"
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -89,3 +90,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     env: *env
     steps: *steps
+
+  # Keep the required check stable when the number of shards changes.
+  required:
+    name: Core CI
+    needs: [test, test-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the results of every test matrix
+        env:
+          CORE_RESULT: ${{ needs.test.result }}
+          MACOS_RESULT: ${{ needs.test-macos.result }}
+        run: |
+          test "$CORE_RESULT" = success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$MACOS_RESULT" = skipped
+          else
+            test "$MACOS_RESULT" = success
+          fi
