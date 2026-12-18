@@ -714,5 +714,118 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       expect(lastCounts(heard.done, room)[guest.id]).toBe(2)
       await close(pool)
     }, 60_000)
+
+    // A row lock on a conversation, held from the migration credentials until `free` (once; again does nothing):
+    // a call that needs it waits.
+    const holdRoom = async (room: string): Promise<{ free: () => Promise<void> }> => {
+      const hold = await admin.connect()
+      await hold.query('BEGIN')
+      await hold.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [room])
+      let freed = false
+      return {
+        free: async () => {
+          if (freed) return
+          freed = true
+          await hold.query('COMMIT').catch(() => hold.query('ROLLBACK'))
+          hold.release()
+        }
+      }
+    }
+    // Another closed channel the owner keeps, with these people in it.
+    const anotherRoom = async (chat: PostgresChat, id: string, people: string[]): Promise<string> => {
+      await admin.query(`INSERT INTO conversations (id, kind, name, closed, created_by, created_at) VALUES ($1, 'channel', $1, true, $2, $3)`, [id, FIXTURE.owner, Date.now()])
+      await admin.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, $3)', [id, FIXTURE.owner, Date.now()])
+      if (people.length) await chat.setChannelPeople({ id: FIXTURE.owner }, { id, people })
+      return id
+    }
+
+    it("keeps a page's successful opening when a later one fails, whether it fails before or after the first one is done", async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const chat = new PostgresChat(pool)
+      const { room, guest } = await fixture(people, 'Olga Ok')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      const broken = await anotherRoom(chat, 'conversation-olga-broken', [guest.id])
+      // Opening the other channel fails in the database, every time.
+      await admin.query(`
+        CREATE FUNCTION public.proof_fail_open() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated failure while opening'; END $$;
+        CREATE TRIGGER proof_fail_open BEFORE INSERT OR UPDATE ON read_state FOR EACH ROW WHEN (NEW.conversation_id = '${broken}') EXECUTE FUNCTION public.proof_fail_open();
+      `)
+      try {
+        // The later opening fails while the first one waits, then the first one opens the channel.
+        const held = await holdRoom(room)
+        const first = chat.view({ id: guest.id }, room)
+        try {
+          await untilWaiting(1)
+          await expect(chat.view({ id: guest.id }, broken)).rejects.toThrow(/simulated failure/)
+        } finally {
+          await held.free()
+        }
+        await first
+        await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'seen: the later opening failed first' })
+        expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+
+        // The first opening is done while the later one still waits, and something is said meanwhile; then the
+        // later one fails.
+        await chat.view({ id: guest.id }, null)
+        const heldFirst = await holdRoom(room)
+        const heldLater = await holdRoom(broken)
+        let failed: Promise<string> | undefined
+        try {
+          const opened = chat.view({ id: guest.id }, room)
+          await untilWaiting(1)
+          // Its outcome is taken from the start, so no rejection is ever left unhandled, even if the test fails.
+          failed = chat.view({ id: guest.id }, broken).then(
+            () => 'opened',
+            (e: Error) => e.message
+          )
+          await untilWaiting(2)
+          await heldFirst.free()
+          await opened
+          await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'seen: the later opening still waits' })
+          expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+        } finally {
+          await heldFirst.free()
+          await heldLater.free()
+        }
+        expect(await failed).toMatch(/simulated failure/)
+        await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'seen: the later opening failed after' })
+        expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
+      } finally {
+        await admin.query('DROP TRIGGER proof_fail_open ON read_state; DROP FUNCTION public.proof_fail_open()')
+      }
+      await chat.idle()
+      await close(pool)
+    }, 60_000)
+
+    it('keeps the latest successful opening over an earlier one that answers late, and clears it on a refused one', async () => {
+      const pool = await open()
+      const people = new PostgresPeople(pool)
+      const chat = new PostgresChat(pool)
+      const { room, guest } = await fixture(people, 'Ugo Ultimo')
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
+      const other = await anotherRoom(chat, 'conversation-ugo-other', [guest.id])
+      const secret = await anotherRoom(chat, 'conversation-ugo-secret', [])
+      // The first opening waits while the later one opens the other channel; then the first one answers.
+      const held = await holdRoom(room)
+      const first = chat.view({ id: guest.id }, room)
+      try {
+        await untilWaiting(1)
+        await chat.view({ id: guest.id }, other)
+      } finally {
+        await held.free()
+      }
+      await first
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'not looked at' })
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: other, text: 'looked at' })
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 1 })
+      expect(await storedCounts(other, [guest.id])).toEqual({ [guest.id]: 0 })
+      // A channel the guest isn't in answers like closing the page: nothing is open any more.
+      await chat.view({ id: guest.id }, secret)
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: other, text: 'after the refused opening' })
+      expect(await storedCounts(other, [guest.id])).toEqual({ [guest.id]: 1 })
+      await chat.idle()
+      await close(pool)
+    }, 60_000)
   })
 })

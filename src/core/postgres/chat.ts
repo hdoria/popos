@@ -61,9 +61,11 @@ export class PostgresChat {
   // The conversation each person has open on a page, as the SQLite core keeps it: what arrives there is read
   // already. The process's own, as on SQLite: one server runs each installation.
   private readonly viewing = new Map<string, string>()
-  // Each person's page opening a conversation, while that opening is in progress: only the latest one, unless
-  // the page was closed since, says what it has open, whichever commits last.
-  private readonly opening = new Map<string, symbol>()
+  // What a page says it has open takes effect in the order it was said, not in the order it commits. Each call
+  // gets the next number; a person's entry lives only while an opening of theirs is in progress, and holds how
+  // many are, and the number of the latest word that took effect (an opening done, a refusal or a close).
+  private said = 0
+  private readonly pages = new Map<string, { pending: number; latest: number }>()
   // Per conversation: the change in progress there, and the events waiting for the listener. Each entry goes
   // once nothing waits on it.
   private readonly turns = new Map<string, Promise<void>>()
@@ -166,16 +168,20 @@ export class PostgresChat {
 
   // The conversation a person's page has open, or null for none: what arrives there from now on is read
   // already, and what was there is read now. One they don't read counts as none, without a word, as on SQLite.
-  // The page counts as watching it only once marking it read committed, before any later change there, and
-  // only if the page said nothing else since: closing it while it opens leaves it closed.
+  // The page counts as watching it only once marking it read committed, before any later change there. The
+  // latest word that took effect wins, in the order the page said them: an opening that answers after a later
+  // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
+  // the page keeps what it last opened. Closing takes effect at once.
   view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now()): Promise<void> {
+    const mine = ++this.said
+    const page = this.pages.get(who.id)
     if (conversationId === null) {
-      this.opening.delete(who.id)
+      if (page) page.latest = mine
       this.viewing.delete(who.id)
       return Promise.resolve()
     }
-    const mine = Symbol('opening')
-    this.opening.set(who.id, mine)
+    if (page) page.pending++
+    else this.pages.set(who.id, { pending: 1, latest: 0 })
     return this.inTurn(conversationId, async () => {
       try {
         const out = await transaction(this.pool, async (c) => {
@@ -186,13 +192,17 @@ export class PostgresChat {
           return { open: conv.id, events: await markRead(c, at.person.id, conv, readers(at, conv), now) }
         })
         if (!out) return
-        if (this.opening.get(who.id) === mine) {
+        // A word said later already took effect: this one is out of date. One that failed takes none.
+        const page = this.pages.get(who.id)!
+        if (mine > page.latest) {
+          page.latest = mine
           if (out.open) this.viewing.set(who.id, out.open)
           else this.viewing.delete(who.id)
         }
         this.post(conversationId, out.events)
       } finally {
-        if (this.opening.get(who.id) === mine) this.opening.delete(who.id)
+        const left = this.pages.get(who.id)!
+        if (--left.pending === 0) this.pages.delete(who.id)
       }
     })
   }
