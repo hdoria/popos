@@ -93,7 +93,9 @@ A control test runs the opening followed by one unread count per conversation. T
 
 ## Results
 
-Measured with `node scripts/postgres-opening.mjs`: 20 samples after 5 warm-up openings per person and store. Each round alternates who opens first and which store goes first. Preparing the data happens before measuring, at each size: growing SQLite took 23 ms and 220 ms, and copying it to PostgreSQL took 35 ms and 203 ms.
+We ran `node scripts/postgres-opening.mjs` four times. Each run used 5 warm-up openings and 20 measured openings per person and store. Each round alternated who opened first and which store went first.
+
+The table and preparation times below come from the fourth run. We prepared the data before timing each size. At 100 conversations, growing the SQLite fixture took 23.7 ms and copying it to PostgreSQL took 62.1 ms. At 1,000 conversations those steps took 202.5 ms and 221 ms.
 
 The timing covers the work up to a complete opening in the test's process. On SQLite, it starts at the connection and ends when the snapshot arrives, as the baseline measures it. On PostgreSQL, it starts when the opening asks the pool for a connection and ends after the commit, through the wrapper that counts the statements. The pool is warm and the server runs in Docker on the same machine. Neither covers HTTP, events or rendering.
 
@@ -103,20 +105,22 @@ Version 0.7.1 with this change, Node.js 24.22.3, SQLite 3.54.1, PostgreSQL 18.7 
 
 | Conversations | Messages | Person | Store | Conversations seen | Messages in the opening | Opening bytes | Queries | Median ms | P95 ms |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 507 | owner | SQLite | 73 | 393 | 90,675 | 254 | 3.47 | 3.81 |
-| 100 | 507 | owner | PostgreSQL | 73 | 393 | 90,675 | 8 | 6.21 | 6.98 |
-| 100 | 507 | admin | SQLite | 72 | 391 | 90,582 | 644 | 4.14 | 4.48 |
-| 100 | 507 | admin | PostgreSQL | 72 | 391 | 90,605 | 8 | 6.20 | 7.25 |
-| 100 | 507 | member | SQLite | 75 | 399 | 92,637 | 666 | 4.29 | 4.48 |
-| 100 | 507 | member | PostgreSQL | 75 | 399 | 92,660 | 8 | 6.12 | 7.59 |
-| 1,000 | 4,107 | owner | SQLite | 748 | 3,093 | 793,725 | 2,054 | 56.35 | 59.71 |
-| 1,000 | 4,107 | owner | PostgreSQL | 748 | 3,093 | 793,725 | 8 | 35.50 | 46.12 |
-| 1,000 | 4,107 | admin | SQLite | 747 | 3,091 | 797,232 | 5,144 | 62.46 | 65.21 |
-| 1,000 | 4,107 | admin | PostgreSQL | 747 | 3,091 | 797,255 | 8 | 29.87 | 44.49 |
-| 1,000 | 4,107 | member | SQLite | 750 | 3,099 | 795,687 | 5,166 | 61.72 | 68.85 |
-| 1,000 | 4,107 | member | PostgreSQL | 750 | 3,099 | 795,710 | 8 | 26.27 | 42.41 |
+| 100 | 507 | owner | SQLite | 73 | 393 | 90,675 | 254 | 3.37 | 4.15 |
+| 100 | 507 | owner | PostgreSQL | 73 | 393 | 90,675 | 8 | 6.04 | 7.97 |
+| 100 | 507 | admin | SQLite | 72 | 391 | 90,582 | 644 | 3.99 | 4.35 |
+| 100 | 507 | admin | PostgreSQL | 72 | 391 | 90,605 | 8 | 6.08 | 7.46 |
+| 100 | 507 | member | SQLite | 75 | 399 | 92,637 | 666 | 4.07 | 4.63 |
+| 100 | 507 | member | PostgreSQL | 75 | 399 | 92,660 | 8 | 6.31 | 7.57 |
+| 1,000 | 4,107 | owner | SQLite | 748 | 3,093 | 793,725 | 2,054 | 58.13 | 73.14 |
+| 1,000 | 4,107 | owner | PostgreSQL | 748 | 3,093 | 793,725 | 8 | 39.25 | 50.65 |
+| 1,000 | 4,107 | admin | SQLite | 747 | 3,091 | 797,232 | 5,144 | 61.21 | 70.16 |
+| 1,000 | 4,107 | admin | PostgreSQL | 747 | 3,091 | 797,255 | 8 | 33.26 | 44.10 |
+| 1,000 | 4,107 | member | SQLite | 750 | 3,099 | 795,687 | 5,166 | 64.15 | 72.40 |
+| 1,000 | 4,107 | member | PostgreSQL | 750 | 3,099 | 795,710 | 8 | 30.38 | 45.13 |
 
-The table shows the first of three runs. Query counts and opening sizes matched across all three. At 1,000 conversations, the PostgreSQL median ranged from 25.58 to 35.50 ms for the owner, 24.98 to 29.87 ms for the admin and 25.92 to 28.44 ms for the member. The SQLite median stayed between 56.21 and 62.46 ms. At 100 conversations, PostgreSQL took 5.85 to 6.78 ms against 3.47 to 4.38 ms on SQLite: the round trips to the server cost more than the work saved. The SQLite query counts match the baseline.
+Statement counts and opening sizes matched in all four runs. At 100 conversations, median latency across the three roles ranged from 3.37 to 4.38 ms on SQLite and from 5.85 to 6.78 ms on PostgreSQL.
+
+At 1,000 conversations, PostgreSQL medians ranged from 25.58 to 39.25 ms for the owner, 24.98 to 33.26 ms for the admin and 25.92 to 30.38 ms for the member. SQLite medians across the three roles ranged from 56.21 to 64.15 ms. The SQLite statement counts match the baseline.
 
 Compare latency only between runs on the same machine under the same load.
 
@@ -125,6 +129,6 @@ Compare latency only between runs on the same machine under the same load.
 - The opening holds the parts of the snapshot that the PostgreSQL schema has: people, conversations, unread counts, messages and pages. It has no agents, conversation agents, topics or summaries, routines list, settings, artifacts, approvals or memories. A message carries no reply steps, routine schedule, title or attachments.
 - Paging back (`olderMessages`), threads (`threadMessages`) and search are outside this page.
 - Restricted access (`PersonAccess`) follows the existing rules in `sees`, without agents to choose from. The scenario has no person with restricted access and no removed person.
-- SQLite picks the newest replies through its index on conversation, time from the newest and thread. Replies in the same millisecond at the edge of 100 are taken in thread order on both stores. The scenario has no such tie.
+- PostgreSQL breaks ties at the 100th most recent reply by thread id. SQLite orders replies by time alone, so the two stores may select different threads at that boundary. The fixture covers ties on the main timeline only.
 - A reply whose thread starts in another conversation comes alone, without its root, even when the person reads both conversations. SQLite brings the root as well. The schema allows such rows, but the chat doesn't write them.
 - The measurement runs in the test's process against a server on the same machine. It doesn't cover the network of a real deployment, concurrent openings or a cold pool.

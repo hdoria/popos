@@ -157,8 +157,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        SELECT m.id, m.conversation_id FROM pages p
          JOIN messages m ON m.conversation_id = p.id AND m.thread_id IS NULL AND (p.edge IS NULL OR m.at >= p.edge)
      ),
-     -- The threads of each conversation's newest replies. Ties go as SQLite's index on
-     -- (conversation, time from the newest, thread) walks them.
+     -- Use the thread id to break ties among the newest replies. SQLite orders by time alone.
      threads AS (
        SELECT r.thread_id AS id, p.id AS conversation_id FROM pages p CROSS JOIN LATERAL (
          SELECT m.thread_id FROM messages m WHERE m.conversation_id = p.id AND m.thread_id IS NOT NULL
