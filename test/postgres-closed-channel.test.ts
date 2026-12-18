@@ -822,7 +822,9 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       expect(await storedCounts(other, [guest.id])).toEqual({ [guest.id]: 0 })
       // A channel the guest isn't in answers like closing the page: nothing is open any more.
       await chat.view({ id: guest.id }, secret)
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'back in the first channel' })
       await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: other, text: 'after the refused opening' })
+      expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 2 })
       expect(await storedCounts(other, [guest.id])).toEqual({ [guest.id]: 1 })
       await chat.idle()
       await close(pool)
