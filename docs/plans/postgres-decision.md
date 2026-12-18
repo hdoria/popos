@@ -6,9 +6,9 @@ A [prova de persistência](enterprise-pilot.md#1-prova-de-persistência-em-5-dia
 
 ## O que libera a integração web
 
-A correção e a validação ainda estão pendentes. Na etapa 2, começar pelo módulo 6a em instalações descartáveis, sem HTTP ou SSE. Incluir o [cenário que reproduziu a falha](#ensaio-adicional-de-restauração) na suíte automatizada.
+A correção e a validação ainda estão pendentes. Na etapa 2, começar pelo módulo 6a em instalações descartáveis, sem HTTP ou SSE. Transformar o [ensaio que reproduziu a falha](#ensaio-adicional-de-restauração) em teste de regressão. O novo teste deve falhar na versão atual e só passar quando a chave antiga for recusada e as duas remoções continuarem valendo.
 
-- [ ] Antes de reabrir a instalação, invalidar as sessões e chaves recuperadas e reaplicar as revogações posteriores à cópia a partir de um registro mantido fora da VPS. Manter a instalação fechada se não for possível conferir esse registro.
+- [ ] Na prova, manter o registro de revogações fora do diretório da instalação de teste, separado do backup. Antes de reabrir a instalação, invalidar as sessões e chaves recuperadas e reaplicar as revogações posteriores à cópia. Se não for possível conferir o registro, a instalação deve permanecer fechada.
 - [ ] Remover uma pessoa do canal antes do backup e outra depois. Restaurar a cópia e verificar que as credenciais antigas falham. Após nova autenticação, confirmar que as duas pessoas removidas do canal continuam sem acesso ao histórico, ao envio, à leitura e aos eventos desse canal.
 - [ ] Confirmar que quem continua no canal consegue entrar com uma nova chave, ler e enviar mensagens. Repetir após reiniciar a instalação e conferir que a outra instalação permanece intacta.
 
@@ -22,7 +22,7 @@ Na etapa 2, implementar também os convites com acesso restrito e os de retorno 
 | --- | --- | --- |
 | Fluxo completo no PostgreSQL | Atendido no processo de teste | Rodar pelo servidor web após validar a recuperação (6a) |
 | Sem consulta por conversa na abertura | Atendido, com 8 comandos em 100 e 1.000 conversas | Medir aberturas simultâneas e pool frio |
-| Recuperação comprovada | Atendido no ponto da cópia | Validar revogações e credenciais antes da web (6a). Depois, incluir arquivos e cópia cifrada fora da VPS (6b). |
+| Recuperação de acessos | Parcial. A restauração preservou o estado da cópia e perdeu uma revogação posterior. | Validar revogações e credenciais antes da web (6a). Depois, incluir arquivos e cópia cifrada fora da VPS (6b). |
 | Paridade de acesso | Parcial. A prova recusa [convites com acesso restrito e de retorno de pessoas removidas](../../test/postgres-invites.test.ts#L217-L219). A comparação da abertura não incluiu pessoas com acesso restrito. | Implementar os dois tipos de convite no módulo 3 e comparar a abertura nos dois bancos. |
 | Isolamento entre instalações e canais | Atendido nos testes | Repetir pelo servidor web após validar a recuperação (6a) |
 
