@@ -34,7 +34,7 @@ import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { openEventStream } from './event-stream'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
-import { Grants, invitePage, joinFields, NO_ACCESS_PAGE, notifyNote, personNotice, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from './people'
+import { Grants, invitePage, joinFields, joinRequest, NO_ACCESS_PAGE, notifyNote, personNotice, signinOf, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from './people'
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, type Lang } from '../shared/lang'
 
@@ -142,7 +142,7 @@ function fromCore(msg: CoreRequest): void {
     setTimeout(() => process.exit(75), 300)
     return
   }
-  if (msg.type === 'auth-result') return waits.get(id ?? '')?.(msg.person ?? (msg.removed ? { removed: true } : undefined))
+  if (msg.type === 'auth-result') return waits.get(id ?? '')?.(signinOf(msg))
   if (msg.type === 'join-result' || msg.type === 'invite-info-result' || msg.type === 'device-key-result' || msg.type === 'mcp-result' || msg.type === 'hook-result' || msg.type === 'whatsapp-webhook-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
   if (msg.type === 'doc-file-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
   if (msg.type === 'access-result') return waits.get(id ?? '')?.((msg as unknown as { ok: boolean }).ok)
@@ -437,7 +437,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
     return app ? json(res, 400, { error }) : again(error)
   }
-  const out = await ask<{ key?: string; error?: string }>({ type: 'join', code: fields.code, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}), lang: pick })
+  const out = await ask<{ key?: string; error?: string }>(joinRequest(fields, pick))
   if (!out?.key) {
     doors.fail('join', ip)
     const error = out?.error ?? inLang(pick, () => L('server.index.tucanoDidntAnswerTryAgain'))

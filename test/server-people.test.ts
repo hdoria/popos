@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AUTH_CACHE_MS, Grants, invitePage, joinFields, notifyNote, personNotice, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from '../src/server/people'
+import { AUTH_CACHE_MS, Grants, invitePage, joinFields, joinRequest, notifyNote, personNotice, signinOf, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from '../src/server/people'
 import { inLang, type Lang } from '../src/shared/lang'
 import type { InviteInfo, Person } from '../src/shared/types'
 
@@ -238,6 +238,17 @@ describe('the invite page', () => {
     expect(joinFields('{"code":"c1","name":"Bia"}', 'application/json')).toEqual({ code: 'c1', name: 'Bia' })
     expect(joinFields('{"code":"c1","name":"Bia","about":"x","lang":"pt"}', 'application/json')).toEqual({ code: 'c1', name: 'Bia', about: 'x', lang: 'pt' })
     expect(joinFields('not json', 'application/json')).toEqual({ code: '', name: '' })
+  })
+
+  it("asks the core to join in the page's language, leaving out what they do when it wasn't sent", () => {
+    expect(joinRequest(joinFields('code=a&name=Bia&about=vendas&lang=en', 'application/x-www-form-urlencoded'), 'pt')).toEqual({ type: 'join', code: 'a', name: 'Bia', about: 'vendas', lang: 'pt' })
+    expect(joinRequest(joinFields('{"code":"c1","name":"Bia"}', 'application/json'), 'en')).toEqual({ type: 'join', code: 'c1', name: 'Bia', lang: 'en' })
+  })
+
+  it("reads the core's sign-in answer as a person, a removed key or no one", () => {
+    expect(signinOf({ person: bia })).toBe(bia)
+    expect(signinOf({ removed: true })).toEqual({ removed: true })
+    expect(signinOf({})).toBeUndefined()
   })
 
   it('a browser that is not signed in is told about invites', () => {
