@@ -158,16 +158,13 @@ Each change runs as one transaction:
 
 The events follow `People.eventFor`. Each person who reads the conversation gets the message once. When someone's count went up, each of them gets the conversation with their own unread count. Marking read and changing the people send the conversation the same way. A person taken out of the channel gets its removal. Nobody else hears anything. A failure before the commit leaves no message, unread row or event. A page that fails to open a conversation doesn't count as having it open.
 
-The open conversations are kept in the process, as on SQLite, because one server runs each installation.
+One server runs each installation. Its `PostgresChat` instance keeps track of open conversations and orders concurrent changes, even when they use different database connections. These guarantees are local to that instance.
 
-One `PostgresChat` serves an installation and takes calls at once on several connections. It adds these guarantees in the process:
+- **Changes run in order per conversation.** After a read commits, the server records the open page before the next send checks who should get an unread message. A failed change releases the connection and lets the next change proceed.
+- **Closing a page cancels a pending opening.** If the person closes the page or switches conversations while a read is in progress, its delayed response cannot reopen the old conversation.
+- **Events follow commit order.** A call returns after commit once it has queued its events. The server releases the database connection before calling `deliver`. A slow listener delays later batches in that conversation only. Writes and deliveries in other conversations can proceed.
 
-- **Changes to one conversation take turns.** Each send, mark read, change of people or page opening waits until the one before it committed or failed and queued its events. Then no unread count is read while another change to it is uncommitted, and a page is counted as open before the next message there is written. Other conversations go on meanwhile. A failed change releases its turn and its connection.
-- **A page's latest word counts.** Opening a conversation counts only once its read committed, and only if the page neither closed nor opened something else since. A page that closes while it opens stays closed.
-- **Events keep the commit order.** Each conversation's batches reach `deliver` one at a time, in the order its changes committed, so a page ends up with the stored count. No connection or transaction is held while the listener runs.
-- **Calls don't wait for the listener.** A call returns once its change committed and its events were queued. A slow listener delays only the later events of the same conversation. A listener that fails loses only its own batch. A listener may call the chat again, and its change is delivered after the batch it handles. It must not wait for `idle`, which resolves once everything queued was delivered.
-
-These guarantees hold within one process. Two servers on the same installation would still keep the locks in PostgreSQL, but neither their open pages nor their event order would be shared.
+A listener may call the chat again. The server queues the resulting events behind the current batch. If the listener fails, the server continues with the next batch without retrying the failed one. Tests can await `idle()` to let all pending changes and deliveries finish. A listener must never await `idle()` because it would wait for itself.
 
 `test/postgres-closed-channel.test.ts` runs the same scenario on the SQLite core and on PostgreSQL. It connects with the application's credentials and uses the migration credentials only for fixtures and checks. Both stores must give the same:
 
@@ -176,18 +173,16 @@ These guarantees hold within one process. Two servers on the same installation w
 - unread counts. They cover messages in both directions, marking read twice and a page that keeps the channel open.
 - history and counts after reconnecting. On PostgreSQL the server restarts first. The check includes five messages sent in the same millisecond, kept in the order they were sent.
 
-On PostgreSQL alone, it checks that:
+The PostgreSQL tests also check the following behavior.
 
-- a message is written once and its events come after the commit;
-- a forced failure before the commit, in a send, a mark read or a page opening the channel, leaves nothing behind and tells no one;
-- two sends at once from independent connections both count, and each is told once;
-- a page closed while its opening waits stays closed, and a send right after an opening committed sees the page open even when the process hears of the commit late;
-- a batch held back by a slow listener doesn't change the order of the conversation's later sends, reads and changes of people, while another channel's events still arrive;
-- two people marking the conversation read at once leave each page with the stored count;
-- a listener may change the conversation it is told about, and one that fails doesn't stop the conversation's later events.
+- A message is written once and its events follow the commit. Two simultaneous sends on independent connections each count once.
+- A failed send, read or page opening rolls back without emitting events.
+- A removed person, a malformed call or an unsupported method cannot write data.
+- When an opening commits, a subsequent send sees the page open even if the database response was delayed. Closing the page while it opens leaves it closed.
+- If two people mark the conversation read at once, both pages end up with the counts stored in the database.
+- A slow listener preserves the order of sends, reads and membership changes while another channel continues to receive events. A listener can also update its own conversation or reject a batch without blocking later deliveries.
 
-The tests hold changes at fixed points without timers: a row lock held from the migration credentials, a listener that waits for the test, or a pool wrapper in the test that delays the answer to a COMMIT that already happened.
-- a removed person, a malformed call and methods outside this proof are refused without writing.
+To reproduce the races, the tests hold a row lock, pause an event listener or delay the response to a successful `COMMIT` in a test wrapper around the connection pool.
 
 Not supported yet, and refused or left out rather than guessed:
 

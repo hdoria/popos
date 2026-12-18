@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -469,7 +470,10 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const deliver = async (out: ChatDelivery[]): Promise<void> => {
         await hold?.(out)
         done.push(out)
-        for (const w of waiting.filter((x) => x.ready())) waiting.splice(waiting.indexOf(w), 1), w.go()
+        for (const w of waiting.filter((x) => x.ready())) {
+          waiting.splice(waiting.indexOf(w), 1)
+          w.go()
+        }
       }
       const until = (ready: () => boolean): Promise<void> => (ready() ? Promise.resolve() : new Promise<void>((go) => void waiting.push({ ready, go })))
       return { done, deliver, until }
@@ -580,23 +584,18 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       await close(pool)
     }, 60_000)
 
-    // The pool as the chat sees it, with the connections it takes from `arm` on numbered: the first one's COMMIT
-    // really commits, and its answer reaches the process only on `release`. `committed(n)` resolves once the
-    // n-th one's commit was answered by the server. Nothing in the chat knows of it.
+    // Delay the first COMMIT response after PostgreSQL has already released the row lock.
     const slowFirstCommit = (pool: Pool) => {
       let armed = false
       let taken = 0
-      const told = new Map<number, { done: Promise<void>; tell: () => void }>()
-      const signal = (n: number): { done: Promise<void>; tell: () => void } => {
-        if (!told.has(n)) {
-          let tell: () => void = () => undefined
-          const done = new Promise<void>((r) => (tell = r))
-          told.set(n, { done, tell })
-        }
-        return told.get(n)!
+      const signal = () => {
+        let notify!: () => void
+        const wait = new Promise<void>((resolve) => { notify = resolve })
+        return { wait, notify }
       }
-      let release: () => void = () => undefined
-      const released = new Promise<void>((r) => (release = r))
+      const first = signal()
+      const second = signal()
+      const release = signal()
       const slowed = (client: PoolClient, n: number): PoolClient =>
         new Proxy(client, {
           get: (c, key) => {
@@ -604,10 +603,11 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
             if (key !== 'query') return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(c) : value
             return async (...args: unknown[]) => {
               const out = await (c.query as (...a: unknown[]) => Promise<unknown>)(...args)
-              if (args[0] === 'COMMIT') {
-                signal(n).tell()
-                if (n === 1) await released
+              if (args[0] === 'COMMIT' && n === 1) {
+                first.notify()
+                await release.wait
               }
+              if (args[0] === 'COMMIT' && n === 2) second.notify()
               return out
             }
           }
@@ -622,7 +622,14 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
           }
         }
       })
-      return { pool: proxied, arm: () => void (armed = true), taken: () => taken, committed: (n: number) => signal(n).done, release }
+      // Let queued promise callbacks run. If the second operation got a connection, let it
+      // commit first. A correctly serialized operation is still waiting for the first response.
+      const releaseFirst = async () => {
+        await nextTurn()
+        if (taken > 1) await second.wait
+        release.notify()
+      }
+      return { pool: proxied, arm: () => void (armed = true), committed: first.wait, releaseFirst }
     }
 
     it('sees a page as open from the moment its opening committed, even before the process hears of the commit', async () => {
@@ -634,12 +641,10 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       slow.arm()
       const opening = chat.view({ id: guest.id }, room)
-      await slow.committed(1)
+      await slow.committed
       // The opening is committed in the database; the process doesn't know yet. A send now must not count for her.
       const sent = chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'just as it opened' })
-      // A send that went ahead has taken a second connection already: let it commit before the opening is heard.
-      if (slow.taken() > 1) await slow.committed(2)
-      slow.release()
+      await slow.releaseFirst()
       await Promise.all([opening, sent])
       expect(await storedCounts(room, [guest.id])).toEqual({ [guest.id]: 0 })
       await close(pool)
@@ -659,10 +664,9 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       slow.arm()
       // The guest's read commits with tito's two unread in its events, and the process hears of it late.
       const first = chat.markRead({ id: guest.id }, { conversationId: room })
-      await slow.committed(1)
+      await slow.committed
       const second = chat.markRead({ id: tito.id }, { conversationId: room })
-      if (slow.taken() > 1) await slow.committed(2)
-      slow.release()
+      await slow.releaseFirst()
       await Promise.all([first, second])
       await heard.until(() => heard.done.length === 5)
       expect(lastCounts(heard.done, room)).toEqual(await storedCounts(room, [FIXTURE.owner, guest.id, tito.id]))
