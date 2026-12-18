@@ -55,17 +55,23 @@ On PostgreSQL alone:
 - Two installations use the same ids for the member, the channels and a message. Each key signs in only on its own installation. Taking the member out of the closed channel in one installation leaves them in the channel with the same id in the other installation. The open channel stays available in both. Events and pages of one installation never reach the other. A page handle of one installation does nothing in the other.
 - The number of queries for each call stays the same with 200 more conversations.
 
-## Measurements
+## Query counts
 
-One run of the measurement test, on a laptop with PostgreSQL 18.7 in Docker (Colima), with 203 conversations in the installation. "Reader" is a person in the channel. "Taken out" is a person taken out of it. Times are the median of 9 calls, in milliseconds, including the round trips to the database.
+The test measures each call before and after adding 200 closed channels. The starting count depends on which other tests have already created channels in the same installation. The query counts below stayed the same in both cases, excluding transaction control statements.
 
-| Call | Reader: queries | Reader: ms | Taken out: queries | Taken out: ms |
-| --- | --- | --- | --- | --- |
-| `olderMessages` | 7 | 2.9 | 3 | 1.5 |
-| `threadMessages` | 5 | 2.2 | 4 | 2.0 |
-| `searchMessages` | 5 | 4.7 | 5 | 3.9 |
+| Call | Queries for a channel member | Queries for a former member |
+| --- | ---: | ---: |
+| `olderMessages` | 7 | 3 |
+| `threadMessages` | 5 | 4 |
+| `searchMessages` | 5 | 5 |
 
-The query counts do not include `BEGIN` and `COMMIT`. They were the same with 3 conversations and with 203. A refused page request stops before reading messages. A thread request looks up its root to find the conversation, then checks access before reading replies. Neither request returns channel content to someone outside the channel. The times depend on the machine, so use them only to compare calls with each other.
+A refused page request stops before reading messages. A thread request looks up its root to find the conversation, then checks access before reading replies. Neither request returns channel content to someone outside the channel.
+
+To see the local query counts and median times for nine calls per case, run the measurement alone with Node.js 24 and Docker after `npm ci`.
+
+```sh
+POSTGRES_PROOF=1 npx vitest run test/postgres-channel-revocation.test.ts -t 'reads back in a fixed number of queries' --reporter=verbose
+```
 
 ## Limits
 
