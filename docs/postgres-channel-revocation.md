@@ -1,0 +1,77 @@
+# Taking someone out of a closed channel on PostgreSQL
+
+This page is part of the [PostgreSQL proof](postgres-proof.md). It describes what changes for a person who is taken out of a closed channel while the installation's data lives in PostgreSQL. From the commit of that change, the person gets nothing more from the channel on any page: not the pages they already have open, and not the pages they open later. The other people in the channel are not affected, and the rest of the chat stays available to the person. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+
+## What the person taken out gets
+
+`setChannelPeople` in `src/core/postgres/chat.ts` takes the person out in one transaction (see [Talking in a closed channel](postgres-proof.md#talking-in-a-closed-channel)). From its commit:
+
+- Messages written in the channel, and their unread counts, are not addressed to the person. No unread row is written for them.
+- The person gets one `conversation_removed` event for the channel. Events queued before the commit, for changes made while the person was still in the channel, arrive first.
+- `olderMessages`, `threadMessages`, `sendMessage` (also as a reply in a thread), `markRead` and `setChannelPeople` on the channel are refused with the SQLite error. `searchMessages` finds nothing from the channel, also when it names the channel, as on SQLite.
+- The opening (`snapshot`) does not include the channel: not its id, name, people, messages or unread count.
+- Other conversations are not affected. A channel open to everyone stays available, and so do its pages and search.
+
+The SQLite core gives the same answers and events for the same calls. `test/postgres-channel-revocation.test.ts` runs one scenario on both stores and compares the results.
+
+## Reading back
+
+`src/core/postgres/history.ts` answers `olderMessages`, `threadMessages` and `searchMessages` with the rules of the SQLite core: those methods in `src/core/index.ts`, `Db.messagesBefore` and `Db.recentMessages` in `src/core/db.ts`, `People.pageFor` in `src/core/people.ts` and `src/core/message-search.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` checks their params as `src/shared/rpc.ts` does and returns the same reply shapes.
+
+Each call reads one read-only `REPEATABLE READ` transaction. It takes only the caller's id. The caller's role and access, and the people in the conversation, come from the database. The history limit applies as in an opening: a member reads a channel's messages from the limit on, with one line in place of what came before.
+
+Behavior that differs from SQLite:
+
+- **Ties at the edge of a page.** `olderMessages` never splits the messages of one millisecond. When the 100th message of a page has the same time as older messages, the page includes them too. The next page starts before that millisecond. On SQLite, the page ends at the 100th message, and the next page skips the other messages of that millisecond.
+- **Search folding.** PostgreSQL reads the newest 20,000 messages of the person's conversations in the last 180 days, as SQLite does. The words are then compared in Node with `foldText`, because the proof adds no extension to the database.
+- **No `busy` pause.** The search has no pause between searches. On PostgreSQL, a search does not block other requests.
+
+## Pages connected to the chat
+
+`ChatSessions` in `src/core/postgres/sessions.ts` keeps the pages that each signed-in person has open, as the web server's event streams and `Viewers` do in `src/server/people.ts`. A page is connected with the person that the server's sign-in found. The tests sign people in with their keys through `Signins` and the installation's answer to `auth`.
+
+- **Events.** The chat numbers each batch of events in the order it was queued (`PostgresChat.posted`). A batch reaches every page of its person that was connected before the batch was queued. A page connected later opens with what was committed by then. Therefore a page that signs in again after the person was taken out never gets a batch queued for them before, however slow the listener.
+- **Open conversation.** When the person is taken out, the chat tells `ChatSessions` at the commit (`PostgresChat.onLeave`). Each of the person's pages that had the channel open then has no conversation open. This does not wait for the event to reach the page. A late `conversation_removed` event does not close a conversation that the person opened after they were let back in.
+- **Refusals and failures.** A page that names a conversation the person does not read has no conversation open. A page whose opening fails in the database keeps what it had. When a page closes, the person looks at the conversation open on the page they used last.
+- **Let back in.** The chat also drops the person's open conversation at the commit. When the person is let back in, new messages in the channel count as unread until they open it again.
+- **Handles.** A page is known by the handle that `connect` returned. A handle from another installation, or from another `ChatSessions`, does not open, change or close anything.
+
+## What the tests check
+
+`test/postgres-channel-revocation.test.ts` uses a proof of its own with two installations. People join with invites, sign in with their keys, and change data through the chat's calls.
+
+Compared with the SQLite core, with two pages for the member and one for another person in the channel:
+
+- with access, the member and the other person page back, page back to a thread, read the thread, search and mark the channel read;
+- after the member is taken out, the member gets the same refusals and search results as on SQLite, the same events on both pages and an opening without the channel, while the other person goes on;
+- after reconnecting (on PostgreSQL, after the database server restarts), the refusals and openings are the same again.
+
+On PostgreSQL alone:
+
+- With the listener held, a message is written, the member is taken out, the member signs in again on a third page, and two more messages are written. Nothing is delivered and nothing is unread for the member until the listener is released. Then the two pages that were already open get the message from before and the removal. The third page gets nothing. The other person gets every message in order. Every call about the channel is refused on all three pages, and the other person's calls work.
+- When taking someone out fails in the middle of the transaction, nothing changes and no event is sent.
+- When the member is let back in, the channel is not open on any page, also when the removal is delivered late. A conversation opened after coming back stays open when the late removal arrives. A refused opening, or one that failed in the database, never becomes the open conversation when another page closes.
+- Paging back over ten messages written in the same millisecond does not split, skip or repeat any of them.
+- Two installations use the same ids for the member, the channels and a message. Each key signs in only on its own installation. Taking the member out of the closed channel in one installation leaves them in the channel with the same id in the other installation. The open channel stays available in both. Events and pages of one installation never reach the other. A page handle of one installation does nothing in the other.
+- The number of queries for each call stays the same with 200 more conversations.
+
+## Measurements
+
+One run of the measurement test, on a laptop with PostgreSQL 18.7 in Docker (Colima), with 203 conversations in the installation. "Reader" is a person in the channel. "Taken out" is a person taken out of it. Times are the median of 9 calls, in milliseconds, including the round trips to the database.
+
+| Call | Reader: queries | Reader: ms | Taken out: queries | Taken out: ms |
+| --- | --- | --- | --- | --- |
+| `olderMessages` | 7 | 2.9 | 3 | 1.5 |
+| `threadMessages` | 5 | 2.2 | 4 | 2.0 |
+| `searchMessages` | 5 | 4.7 | 5 | 3.9 |
+
+The query counts do not include `BEGIN` and `COMMIT`. They were the same with 3 conversations and with 203. A refused call ends before it reads any message. The times depend on the machine, so use them only to compare calls with each other.
+
+## Limits
+
+- `ChatSessions` is not connected to the web server yet. The tests stand in for the server's event streams.
+- The chat and the pages keep their state in the server's process, as on SQLite. One server runs each installation.
+- A page connected while a batch waits does not get that batch. The page reads the same changes in its opening.
+- Unread rows from before the person was taken out stay in the database, as on SQLite. They are not shown while the person is out. When the person is let back in, they count again, with the rest of the channel's history.
+- A search reads up to 20,000 rows into Node to compare the words. That is more work on a large installation than the SQLite search, which compares in the database.
+- Agents, labels, routines, set-aside channels and conversations between two people are not supported, as in the rest of the proof.
