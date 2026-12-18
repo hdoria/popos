@@ -11,7 +11,9 @@ on:
       - 'db/migrations/**'
       - 'src/core/postgres/**'
       - 'scripts/postgres-proof.ts'
+      - 'scripts/postgres-restore.ts'
       - 'test/helpers/postgres-proof.ts'
+      - 'test/helpers/postgres-backup.ts'
       - 'test/postgres-*.test.ts'
       # Accepting an invite is compared with the SQLite core and goes through the server's join and sign-in.
       - 'src/core/people.ts'
@@ -66,7 +68,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite and closed channel tests
-        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts test/postgres-closed-channel.test.ts
+        run: npx vitest run test/postgres-*.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof
