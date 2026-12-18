@@ -11,7 +11,9 @@ on:
       - 'db/migrations/**'
       - 'src/core/postgres/**'
       - 'scripts/postgres-proof.ts'
+      - 'scripts/postgres-restore.ts'
       - 'test/helpers/postgres-proof.ts'
+      - 'test/helpers/postgres-backup.ts'
       - 'test/postgres-*.test.ts'
       # Accepting an invite is compared with the SQLite core and goes through the server's join and sign-in.
       - 'src/core/people.ts'
