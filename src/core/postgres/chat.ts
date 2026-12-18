@@ -211,8 +211,10 @@ export class PostgresChat {
   // latest word that took effect wins, in the order the page said them: an opening that answers after a later
   // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
   // the page keeps what it last opened. Closing takes effect at once. Resolves to whether the person reads the
-  // conversation named, so a page refused one has nothing open.
-  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now()): Promise<boolean> {
+  // conversation named, so a page refused one has nothing open. `live`: whether the page that said it is still
+  // there, asked in the conversation's turn before opening and again before the person counts as watching it;
+  // once it isn't, the word changes nothing.
+  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), live: () => boolean = () => true): Promise<boolean> {
     const mine = ++this.said
     const page = this.pages.get(who.id)
     if (conversationId === null) {
@@ -224,6 +226,7 @@ export class PostgresChat {
     else this.pages.set(who.id, { pending: 1, latest: 0 })
     return this.inTurn(conversationId, async () => {
       try {
+        if (!live()) return false
         const out = await transaction(this.pool, async (c) => {
           const at = await place(c, who.id, conversationId, 'FOR SHARE')
           const conv = at.conversation
@@ -234,7 +237,7 @@ export class PostgresChat {
         if (!out) return false
         // A word said later already took effect: this one is out of date. One that failed takes none.
         const page = this.pages.get(who.id)!
-        if (mine > page.latest) {
+        if (mine > page.latest && live()) {
           page.latest = mine
           if (out.open) this.viewing.set(who.id, out.open)
           else this.viewing.delete(who.id)

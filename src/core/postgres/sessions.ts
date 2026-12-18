@@ -18,7 +18,8 @@
 // refusal) or is still waiting for its answer. A word that failed doesn't count. When a page closes, what it had
 // open stops counting as read at once. If the latest page left still waits for answers, the person looks at
 // what that page ends with once they come, and not at what it had before: the conversation it leaves is never
-// marked read on the way, and a word said meanwhile, on any page, keeps its place.
+// marked read on the way, and a word said meanwhile, on any page, keeps its place. A word of the closed page
+// still waiting for its answer no longer takes effect in the chat.
 import type { CoreEvent } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import type { ChatDelivery, PostgresChat } from './chat'
@@ -80,7 +81,8 @@ export class ChatSessions {
     const page = this.pages.get(session)
     if (!page) return Promise.reject(new Error('That page is no longer connected'))
     const mine = ++this.tick
-    const done = this.chat.view({ id: page.person }, conversationId).then((reads) => {
+    // Once the page closed, its word no longer counts in the chat either.
+    const done = this.chat.view({ id: page.person }, conversationId, undefined, () => this.pages.has(session)).then((reads) => {
       if (mine < page.applied) return
       page.applied = mine
       page.open = reads ? conversationId : null

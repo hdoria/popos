@@ -874,6 +874,27 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         expect(await t.unread()).toEqual([0, 0, 0])
       }, 30_000)
 
+      it('never lets an opening the closed page asked for take effect while the close waits for the other page', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, FIXTURE.general)
+        let opened: Promise<void> | undefined
+        await locked(
+          room,
+          () => {
+            const switched = t.view(a, room)
+            opened = t.view(b, OPEN)
+            return Promise.all([switched, t.close(b)])
+          },
+          async () => {
+            await opened
+            await t.owner.say('sendMessage', { conversationId: OPEN, text: 'after the page closed' })
+          }
+        )
+        expect(await t.unread()).toEqual([0, 0, 1])
+      }, 30_000)
+
       it("keeps the remaining page's newer word when a page closes with an older one pending", async () => {
         const t = await start(2)
         const [a, b] = t.pages as [ChatSession, ChatSession]
