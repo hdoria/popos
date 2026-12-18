@@ -2,6 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Account, INSTALL_KEY } from '../src/core/account'
 import { plainCipher } from '../src/core/secrets'
 
+// A runner's hostname can fill the entire 60-character display name.
+const hostname = vi.hoisted(() => vi.fn(() => 'Estudio.local'))
+vi.mock('node:os', async (load) => ({
+  ...await load<typeof import('node:os')>(),
+  hostname
+}))
+
 const account = { name: 'Ana', email: 'ana@example.org', admin: false }
 const reply = (value: unknown, status = 200): Response => Response.json(value, { status })
 const mac = { id: 't-mac', name: 'Estudio · Pessoal', platform: 'mac', version: '0.5.1', linked_at: '2026-12-15T10:00:00Z', last_seen_at: '2026-12-15T10:00:00Z' }
@@ -27,12 +34,20 @@ describe('the Tucano account', () => {
     expect(Object.keys(tucano).sort()).toEqual(['install', 'name', 'platform', 'version'])
     expect(tucano.install).toBe(notes.get(INSTALL_KEY))
     expect(tucano.install).toMatch(/^[A-Za-z0-9_-]{24}$/)
-    expect(tucano.name).toMatch(/ · Pessoal$/)
+    expect(tucano.name).toBe('Estudio · Pessoal')
     expect(tucano.version).toBe('0.5.1')
     // The same Tucano keeps the same id.
     fetch.mockResolvedValueOnce(reply({ token: 'other', account }))
     await open().enter('ana', account.email, '001234', 'pt')
     expect(sent(1).tucano.install).toBe(tucano.install)
+  })
+
+  it('limits the linked name to 60 characters even on a host with a longer name', async () => {
+    hostname.mockReturnValueOnce('a'.repeat(63))
+    const { fetch, open, sent } = setup('Pessoal')
+    fetch.mockResolvedValueOnce(reply({ token: 'session-token', account }))
+    await open().enter('ana', account.email, '001234', 'pt')
+    expect(sent(0).tucano.name).toBe('a'.repeat(60))
   })
 
   it('signs someone who isn’t the owner in for themselves: the Tucano stays out of their account', async () => {
