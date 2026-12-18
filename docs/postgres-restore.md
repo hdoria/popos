@@ -16,7 +16,7 @@ The proof keeps no files on disk besides its identity and secrets. Settings, doc
 
 ## One recovery point
 
-The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. A write that commits while the copy runs is never in it. The digests are an MD5 of each table's rows in text order. They let the restoration detect any changed row. They are not a security control. The copy is refused if the database holds another identity or server key than the installation's files.
+The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares MD5 digests of each table's rows in text order to check for accidental changes. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
 
 ## Protecting the copy
 
@@ -43,26 +43,34 @@ Restoring reads only the copy. It never opens the original's directory or connec
 
 If any step fails, the restoration removes the container, the volume, the secrets and the new root, and reports what failed. No usable installation is left.
 
-The restored installation has the original's id and server key. People's keys still open their sessions. Before reopening a real installation, the [pilot plan](plans/enterprise-pilot.md) asks to invalidate recovered sessions and keys and to reconcile access with a record of revocations kept elsewhere. The proof doesn't do that yet.
+The restored installation has the original's id and server key. People's keys still open their sessions. A person whose access was revoked after the snapshot could regain access. The proof neither invalidates recovered sessions and keys nor checks for later revocations against an independent record. Use only disposable installations and trusted copies.
 
 ## Commands
 
-The proof's requirements apply: Node.js 24, `npm ci` and a running Docker engine. The commands take the proof from `.postgres-proof/` at the repository root, or from `POSTGRES_PROOF_ROOT`.
+Run this example from the repository root with Node.js 24 and Docker after `npm ci`. It creates two disposable installations in a fresh temporary directory, copies one, removes both originals and restores from the copy alone. The subshell keeps the temporary paths separate from any existing `POSTGRES_PROOF_ROOT`.
 
 ```sh
-npx -y tsx@4.23.16 scripts/postgres-proof.ts prepare
-npx -y tsx@4.23.16 scripts/postgres-restore.ts backup alpha <copy dir>       # copy one installation
-npx -y tsx@4.23.16 scripts/postgres-restore.ts restore <copy dir> <new root> # restore it on a server of its own
-npx -y tsx@4.23.16 scripts/postgres-restore.ts check <new root>              # start it and count its rows
-POSTGRES_PROOF_ROOT=<new root> npx -y tsx@4.23.16 scripts/postgres-proof.ts clean
-npx -y tsx@4.23.16 scripts/postgres-restore.ts discard <copy dir>
+(
+  set -eu
+  work=$(mktemp -d)
+  echo "Temporary directory: $work"
+  export POSTGRES_PROOF_ROOT="$work/source"
+  npx -y tsx@4.23.16 scripts/postgres-proof.ts prepare
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts backup alpha "$work/copy"
+  npx -y tsx@4.23.16 scripts/postgres-proof.ts clean
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts restore "$work/copy" "$work/restored"
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts check "$work/restored"
+  POSTGRES_PROOF_ROOT="$work/restored" npx -y tsx@4.23.16 scripts/postgres-proof.ts clean
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts discard "$work/copy"
+  rmdir "$work"
+)
 ```
 
-Put the copy and the new root outside the repository, or in a directory Git ignores.
+If a command fails, use the printed directory to locate the test files. Run `clean` with `POSTGRES_PROOF_ROOT` set to each remaining proof root and `discard` on the copy. Keep copies and restored installations outside Git.
 
 ## What was measured
 
-The measurements come from one run of the commands above on December 18, 2026. The proof ran on an Apple silicon Mac with Docker in a Colima VM, with the image already pulled. The source server was stopped and its directory was made unreadable before the restore.
+The measurements come from a separate run of the backup and restore commands on December 18, 2026. The proof ran on an Apple silicon Mac with Docker in a Colima VM, with the image already pulled. The source server was stopped and its directory was made unreadable before the restore.
 
 | Step | Time |
 | --- | --- |
@@ -76,7 +84,7 @@ The measurements come from one run of the commands above on December 18, 2026. T
 
 The server reported PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5). The image, pinned by digest, is the one in the [proof's Version section](postgres-proof.md#version).
 
-These times cover the proof's few rows only. With real data, `pg_dump` and `pg_restore` grow with the data, and pulling the image on a clean machine adds its download. The plan's targets are a recovery point no older than 24 hours and a recovery within 2 hours. Measure both again with production-sized data before choosing a schedule.
+These times cover only the small test installation. A larger database can take longer to dump and restore. A clean machine may also need to download the image. Measure recovery with a representative data set before choosing a backup schedule.
 
 ## What the tests check
 
