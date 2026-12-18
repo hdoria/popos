@@ -16,6 +16,7 @@ import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
+import { transaction } from './transaction'
 
 export interface Opening {
   you: string
@@ -47,20 +48,8 @@ interface MessageRow {
 }
 
 // The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
-export async function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
-  const client = await pool.connect()
-  let broken: Error | undefined
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-    const opening = await read(client, who.id)
-    await client.query('COMMIT')
-    return opening
-  } catch (error) {
-    await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
-    throw error
-  } finally {
-    client.release(broken)
-  }
+export function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
+  return transaction(pool, (c) => read(c, who.id), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
 async function read(db: PoolClient, personId: string): Promise<Opening> {

@@ -1,0 +1,21 @@
+// One transaction on one connection of an installation's pool, for the PostgreSQL stores.
+import type { Pool, PoolClient } from 'pg'
+
+// `fn` in one transaction: committed when it returns something other than a refusal (a string), rolled back
+// when it refuses or throws. `begin` opens it (a read-only snapshot, say). A connection that failed is not
+// given back for reuse.
+export async function transaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>, begin = 'BEGIN'): Promise<T> {
+  const client = await pool.connect()
+  let broken: Error | undefined
+  try {
+    await client.query(begin)
+    const out = await fn(client)
+    await client.query(typeof out === 'string' ? 'ROLLBACK' : 'COMMIT')
+    return out
+  } catch (error) {
+    await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
+    throw error
+  } finally {
+    client.release(broken)
+  }
+}
