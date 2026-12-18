@@ -37,7 +37,7 @@ Running `prepare` again resumes the proof. It starts stopped servers and applies
 The integration tests start their own proof in a temporary directory:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts
 ```
 
 Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The core test suite runs them that way.
@@ -98,6 +98,33 @@ Across both installations, `verify` checks that ids, server keys, passwords, vol
 - an installation refuses another installation's database;
 - data survives running `prepare` again and restarting both servers;
 - a stopped server prevents startup, while the other installation keeps working.
+
+## Accepting an invite
+
+`PostgresPeople` in `src/core/postgres/people.ts` makes, takes back and accepts invites with the rules and answers of `People` in `src/core/people.ts`, made asynchronous. `answerServer` in `src/core/postgres/server-messages.ts` answers the web server's `auth`, `invite-info` and `join` requests with the replies the server already reads from the SQLite core. The requests and replies are unchanged. Two small functions were moved out of the server's code into `src/server/people.ts`, so the tests use the same code as the server: `joinRequest` builds the request `/join` sends, and `signinOf` reads a sign-in's answer for `Signins`. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+
+Accepting an invite is one transaction:
+
+1. Lock the invite's row, if it is unused, not taken back and within its week.
+2. Check the name under a transaction lock that every join takes, so two invites never give the same name.
+3. Write the person with their preferences, mark the invite used, write the person's key (its hash only) and the `person.joined` activity entry.
+4. Commit. Only then is the `notify` listener told who joined. It never hears a key, a code or a hash.
+
+A second join of the same code waits on the row lock, then finds the invite spent. A failure at any step rolls everything back: the invite stays good for another try. An invite from another installation is not found: each installation has its own database.
+
+The history limit is the creation time of the installation's first invite. Taking an invite back marks it instead of deleting it, so the first invite stays the first. `PostgresPeople.snapshot`, built by `openingFor` in `src/core/postgres/opening.ts`, returns who the person is, the people, and the conversations and messages they may read. It applies the SQLite rules: a closed channel is only for its people, whatever their role, a DM is only for its person, and channel messages from before the limit are only for the owner. It does not page and has no unread counts yet.
+
+Not supported yet: an invite that brings a removed person back, or one that limits what the person sees. `createInvite` refuses both instead of making an invite that sees everything.
+
+`test/postgres-invites.test.ts` checks, through the server's requests:
+
+- the invite, the person, the preferences, the key and the activity entry are written together, and the listener hears of the join after the commit;
+- of two joins of one invite at once, from independent connections, only one succeeds;
+- of two joins with different invites and the same name at once, only one gets the name, and the other invite stays good;
+- revoked and expired invites and another installation's invite are refused, and nothing is written;
+- a simulated failure in the middle of a join leaves the invite good, with no person, key, activity entry or event, and a new try works;
+- after the PostgreSQL server restarts, the key signs the person in again on new connections, through a new `Signins`, as a web server started again would. No HTTP server runs in the tests;
+- the new person's role, conversations and messages match what the SQLite core shows for the same scenario, and the closed channel stays out of reach until they are added to it.
 
 ## Cleaning up
 
