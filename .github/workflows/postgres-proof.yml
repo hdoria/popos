@@ -28,6 +28,9 @@ on:
       - 'src/core/jobs.ts'
       - 'src/shared/rpc.ts'
       - 'src/shared/rpc-shapes.ts'
+      # Reading back and searching are compared with the SQLite core's history and search.
+      - 'src/core/message-search.ts'
+      - 'src/shared/fold-text.ts'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/postgres-proof.yml'
@@ -66,7 +69,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite and closed channel tests
-        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts test/postgres-closed-channel.test.ts
+        run: npx vitest run test/postgres-*.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof
