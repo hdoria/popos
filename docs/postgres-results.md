@@ -1,9 +1,9 @@
-# PostgreSQL proof: results
+# PostgreSQL proof results
 
 This page collects the results of the [PostgreSQL proof](postgres-proof.md) and checks them against four conditions for moving the server's storage to PostgreSQL.
 
 1. The chat flow works on PostgreSQL.
-2. The chat opening sends the same number of queries whatever the number of conversations.
+2. Opening the chat avoids a separate query for each conversation.
 3. A restore keeps the installation's data and access.
 4. No data crosses the limits of an installation or a channel.
 
@@ -25,17 +25,17 @@ The integration tests run with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.
 
 | Area | Result | Evidence |
 | --- | --- | --- |
-| Concurrent invite | Of two joins of one invite at once, on independent connections, only one writes the person. Of two joins with different invites and the same name, only one gets the name. A failure in the middle of a join leaves no person, key, activity entry or event, and the invite stays good. | [Accepting an invite](postgres-proof.md#accepting-an-invite), [`postgres-invites.test.ts`](../test/postgres-invites.test.ts) |
+| Concurrent invite | When two connections use the same invite at once, only one creates a person. When two people use different invites and claim the same name, only one gets it. A failed join leaves no person, key, activity entry or event. The invite remains valid. | [Accepting an invite](postgres-proof.md#accepting-an-invite), [`postgres-invites.test.ts`](../test/postgres-invites.test.ts) |
 | Messages | In a closed channel, the same answers, events and unread counts as the SQLite core for the same calls. A message is written once, and its events follow the commit. Five messages written in one millisecond keep their order after a restart. | [Talking in a closed channel](postgres-proof.md#talking-in-a-closed-channel), [`postgres-closed-channel.test.ts`](../test/postgres-closed-channel.test.ts) |
 | Reads | Marking read twice gives the same result. Two people marking read at once both end with the stored counts. Paging back, threads and search follow the SQLite rules, with the differences listed below. | [Reading back](postgres-channel-revocation.md#reading-back), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
 | Revocation | Messages written after the commit that takes a person out of a closed channel never reach them, on pages already open or opened later, also after the database restarts. From that commit, their pages, threads, searches and openings leave the channel out. A batch queued before the commit can still arrive late on pages that were already open. Answers and events match the SQLite core. | [Taking someone out of a closed channel](postgres-channel-revocation.md), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
-| Isolation between installations | One installation's credentials fail on the other's server, and an installation refuses another's database. Invites, keys, events and page handles of one installation do nothing in the other, also when both use the same ids. A stopped server stops only its installation. | [What `verify` checks](postgres-proof.md#what-verify-checks), [`postgres-proof.test.ts`](../test/postgres-proof.test.ts), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
-| Isolation between channels | A closed channel reaches only its people, whatever their role. A reply whose thread id names a message in a closed channel brings nothing from that channel. Only the owner reads channel messages from before the history limit. | [How it was compared with SQLite](postgres-opening.md#how-it-was-compared-with-sqlite), [`postgres-opening.test.ts`](../test/postgres-opening.test.ts) |
-| Restore | A copy taken from one snapshot is restored on a new server while the original is stopped and unreadable. People, channel members, keys, messages in order, unread counts and each person's opening match. The other installation is unchanged. An incomplete or altered copy is refused, and a failed restore leaves no installation. | [Restoring an installation](postgres-restore.md), [`postgres-restore.test.ts`](../test/postgres-restore.test.ts) |
+| Isolation between installations | One installation's credentials fail on the other's server, and an installation refuses another's database. Invites, keys, events and page handles of one installation do nothing in the other, also when both use the same ids. Stopping one database leaves the other installation running. | [What `verify` checks](postgres-proof.md#what-verify-checks), [`postgres-proof.test.ts`](../test/postgres-proof.test.ts), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
+| Isolation between channels | Only channel members see a closed channel. A reply in a different conversation cannot pull in the original message from that channel. Only the owner reads channel messages from before the history limit. | [How it was compared with SQLite](postgres-opening.md#how-it-was-compared-with-sqlite), [`postgres-opening.test.ts`](../test/postgres-opening.test.ts) |
+| Restore | A copy taken from one snapshot is restored on a new server while the original is stopped and unreadable. People, channel members, keys, messages in order, unread counts and each person's opening match. The other installation is unchanged. The restore rejects incomplete copies and checksum mismatches. These checks do not authenticate the copy. A failed restore leaves no installation. | [Restoring an installation](postgres-restore.md), [`postgres-restore.test.ts`](../test/postgres-restore.test.ts) |
 
-## Chat opening: queries and latency
+## Queries and latency when opening the chat
 
-These rows come from the fourth run of `node scripts/postgres-opening.mjs`, with 5 warm-up and 20 measured openings per person and store, under the conditions above. [Results](postgres-opening.md#results) has the full table, with the admin.
+These rows come from the fourth run of `node scripts/postgres-opening.mjs`, with 5 warm-up and 20 measured openings per person and store, under the conditions above. [Results](postgres-opening.md#results) has the full table, including the admin.
 
 | Conversations | Person | Store | Conversations seen | Messages in the opening | Queries | Median ms | P95 ms |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -56,19 +56,19 @@ Reading back also stays flat. `olderMessages`, `threadMessages` and `searchMessa
 
 ## Differences from SQLite
 
-- **Earlier page marker.** When an opening shows one line in place of history from before the limit, PostgreSQL keeps `since` for that conversation. SQLite drops it, a [known gap](chat-baseline.md#known-gaps) of the baseline.
+- **Earlier page marker.** When an opening shows one line in place of history from before the limit, PostgreSQL keeps `since` while the person still has older messages they can read. SQLite drops it, a [known gap](chat-baseline.md#known-gaps) of the baseline.
 - **Ties at the edge of a page.** `olderMessages` on PostgreSQL never splits the messages of one millisecond. SQLite ends the page at the 100th message and skips the rest of that millisecond.
 - **Ties among the newest replies.** At the 100th newest reply, PostgreSQL breaks ties by thread id and SQLite by time alone, so the two may pick different threads. The fixture doesn't cover this case.
 - **Thread root in another conversation.** Such a reply comes alone on PostgreSQL. SQLite also brings its root when the person reads both conversations. The chat doesn't write such rows.
 - **When `sendMessage` answers.** PostgreSQL answers after the commit and rejects the call on failure. SQLite answers before writing and only logs a later failure.
 - **Search.** PostgreSQL reads up to 20,000 rows into Node to compare words with `foldText`, and has no `busy` pause between searches.
 
-## Not covered
+## Limits of the proof
 
 - **Web server.** Nothing connects the PostgreSQL store to the HTTP server or its event streams. `ChatSessions` stands in for them in the tests. `answerRpc` answers 7 of the 319 page methods and refuses the others. `answerServer` answers `auth`, `invite-info` and `join`.
 - **Data.** The schema has 10 public tables, plus `meta.installation` and `meta.schema_migrations`. Agents, mentions, pictures and files, set-aside channels, the inbox, writing in conversations between two people and creating routines aren't supported. Documents, the wiki and WhatsApp keep their own stores.
 - **Access.** An invite that brings back a removed person or limits what they see is refused. The opening comparison with SQLite has no person with restricted access and no removed person. A separate test checks that a removed person gets an error and no opening ([`postgres-invites.test.ts`](../test/postgres-invites.test.ts)). The owner's settings store is missing.
-- **Revocation after the copy.** A restored installation keeps the original's id, server key and people's keys, with the access recorded at the copy's recovery point. A person whose access was revoked after that point gets it back. No test covers this case, and the proof neither invalidates recovered sessions and keys nor checks revocations against a record kept elsewhere.
+- **Revocation after the copy.** A restored installation keeps the original's id, server key and people's keys, with the access recorded at the copy's recovery point. In a separate check outside the 90 tests, a member removed after the copy signed in with the old key and could read the channel again. A member removed before the copy stayed out. Before reopening a restored installation, invalidate recovered sessions and keys and check later revocations against an independent record. The proof does neither.
 - **Copies.** A copy holds only the database and the secrets, without files. It isn't encrypted and stays on the machine that made it. Times were measured on an installation with 13 rows.
 - **One server per installation.** The chat and the open pages keep their state in the server's process.
 
@@ -78,5 +78,5 @@ Reading back also stays flat. `olderMessages`, `threadMessages` and `searchMessa
 | --- | --- | --- |
 | The chat flow works | Met in the test process | Invite, closed channel, messages, unread counts, reading back and revocation pass and match SQLite. The web server doesn't run them. |
 | No query per conversation | Met | 8 statements at 100 and 1,000 conversations. Reading back stays flat with 200 more conversations. |
-| Restore keeps data and access | Met at the recovery point | Data, openings and access as of the copy match after restore. People still in the channel, never in it, taken out of it and removed from the installation all get what they had. A revocation made after the copy comes undone, and no test covers it. |
-| No data crosses limits | Met in the tested scenarios | No test found a leak between installations or channels. The opening comparison has no restricted access. |
+| Restore keeps data and access | Met at the recovery point | Data, openings and access as of the copy match after restore. People still in the channel, never in it, taken out of it and removed from the installation all get what they had. The separate recovery check showed that a later revocation was lost. |
+| Isolation between installations and channels | Met in the tested scenarios | No test found a leak between installations or channels. The opening comparison has no restricted access. |
