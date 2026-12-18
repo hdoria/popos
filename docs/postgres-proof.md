@@ -161,7 +161,7 @@ The events follow `People.eventFor`. Each person who reads the conversation gets
 One server runs each installation. Its `PostgresChat` instance keeps track of open conversations and orders concurrent changes, even when they use different database connections. These guarantees are local to that instance.
 
 - **Changes run in order per conversation.** After a read commits, the server records the open page before the next send checks who should get an unread message. A failed change releases the connection and lets the next change proceed.
-- **Closing a page cancels a pending opening.** If the person closes the page or switches conversations while a read is in progress, its delayed response cannot reopen the old conversation.
+- **A page's latest successful request wins.** The server numbers each page request when it arrives, and applies a result only if it is newer than the last one applied. A successful opening, a refused opening (a conversation the person can't read) and closing the page all count as results. A refused opening and closing both clear what is open, and closing takes effect at once. An opening that fails in the database leaves the page as it was. A delayed response therefore can't replace a newer result, and a later failure can't undo an earlier success, whichever finishes first. The server keeps this state only while a person has an opening in progress.
 - **Events follow commit order.** A call returns after commit once it has queued its events. The server releases the database connection before calling `deliver`. A slow listener delays later batches in that conversation only. Writes and deliveries in other conversations can proceed.
 
 A listener may call the chat again. The server queues the resulting events behind the current batch. If the listener fails, the server continues with the next batch without retrying the failed one. Tests can await `idle()` to let all pending changes and deliveries finish. A listener must never await `idle()` because it would wait for itself.
@@ -179,6 +179,7 @@ The PostgreSQL tests also check the following behavior.
 - A failed send, read or page opening rolls back without emitting events.
 - A removed person, a malformed call or an unsupported method cannot write data.
 - When an opening commits, a subsequent send sees the page open even if the database response was delayed. Closing the page while it opens leaves it closed.
+- A successful opening stays in place when a later one fails, whether the later one fails before the first finishes or after it. An earlier opening that answers after a later successful one doesn't replace it, and a refused opening clears the page.
 - If two people mark the conversation read at once, both pages end up with the counts stored in the database.
 - A slow listener preserves the order of sends, reads and membership changes while another channel continues to receive events. A listener can also update its own conversation or reject a batch without blocking later deliveries.
 
