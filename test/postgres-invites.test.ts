@@ -466,7 +466,7 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
         const person = (await core.ask<{ data: Joined }>({ ...fromApp(code, name), id: 'x' }, 'join-result')).data.person!
         const db = new Db(join(core.dataDir, 'tucano.db'))
         try {
-          return inviterView(info, db.prefs(person.id) as never, { [sqliteOwnerName]: 'owner', 'Ana Admin': 'admin' })
+          return inviterView(info, db.prefs(person.id), { [sqliteOwnerName]: 'owner', 'Ana Admin': 'admin' })
         } finally {
           db.close()
         }
