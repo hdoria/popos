@@ -1,0 +1,397 @@
+// Restoring an installation of the PostgreSQL proof from a copy (docs/postgres-restore.md): the copy is taken at
+// one recovery point, restored in a new, empty root on a server of its own without the original's directory or
+// server, and the chat comes back with the same people, channel members, messages, unread counts and access
+// for people signing in again. A copy that is missing something is never made usable. The tests that start
+// PostgreSQL servers in Docker run only with POSTGRES_PROOF=1, as the PostgreSQL proof workflow does; the
+// checks of a copy that need no server run everywhere.
+import { createHash } from 'node:crypto'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import type { Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
+import type { Opening } from '../src/core/postgres/opening'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
+import type { CoreEvent } from '../src/shared/rpc'
+import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
+import { cleanProof, connection, docker, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer, verifyProof } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const ROOM = FIXTURE.closed // alpha-board: a closed channel the owner looks after
+const ROOM_NAME = 'alpha-board'
+
+type Who = 'owner' | 'ana' | 'tito' | 'bia' | 'duda'
+// Ana stays in the closed channel, Tito was never in it, Bia was taken out of it and Duda was removed.
+const SIGNING_IN: Who[] = ['owner', 'ana', 'tito', 'bia']
+
+const sha256 = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex')
+const scratch = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix))
+
+// Writes backup.json again for files changed on purpose: a copy that was damaged before its checksums were taken.
+function resign(dir: string): void {
+  const manifest = JSON.parse(readFileSync(join(dir, 'backup.json'), 'utf8')) as BackupManifest
+  for (const file of Object.keys(manifest.files)) manifest.files[file] = { bytes: statSync(join(dir, file)).size, sha256: sha256(join(dir, file)) }
+  writeFileSync(join(dir, 'backup.json'), JSON.stringify(manifest))
+}
+
+// A copy's files written by hand, for the checks that need no server.
+function handMadeCopy(): string {
+  const dir = join(scratch('pg-copy-'), 'copy')
+  mkdirSync(dir)
+  const key = Buffer.alloc(32, 7)
+  writeFileSync(join(dir, 'database.dump'), 'not really a dump')
+  writeFileSync(join(dir, 'secrets.json'), JSON.stringify({ adminPassword: 'a', appPassword: 'b', serverKey: key.toString('base64') }))
+  const manifest = {
+    format: 1,
+    installation: { id: 'installation-id', name: 'alpha', keyFingerprint: createHash('sha256').update(key).digest('hex') },
+    migrations: [],
+    tables: {},
+    files: { 'database.dump': { bytes: 0, sha256: '' }, 'secrets.json': { bytes: 0, sha256: '' } }
+  }
+  writeFileSync(join(dir, 'backup.json'), JSON.stringify(manifest))
+  resign(dir)
+  return dir
+}
+
+describe('a copy of an installation, before any server', () => {
+  it('is complete only with backup.json and every file it lists, as it lists them', () => {
+    const whole = handMadeCopy()
+    expect(checkBackup(whole).manifest.installation.id).toBe('installation-id')
+
+    const noManifest = handMadeCopy()
+    rmSync(join(noManifest, 'backup.json'))
+    expect(() => checkBackup(noManifest)).toThrow(/no complete copy: backup.json is missing/)
+
+    const noSecrets = handMadeCopy()
+    rmSync(join(noSecrets, 'secrets.json'))
+    expect(() => checkBackup(noSecrets)).toThrow(/no complete copy: secrets.json is missing/)
+
+    const cut = handMadeCopy()
+    truncateSync(join(cut, 'database.dump'), 4)
+    expect(() => checkBackup(cut)).toThrow(/database.dump .* does not match backup.json/)
+
+    // Another installation's key, even with checksums that match.
+    const otherKey = handMadeCopy()
+    writeFileSync(join(otherKey, 'secrets.json'), JSON.stringify({ adminPassword: 'a', appPassword: 'b', serverKey: Buffer.alloc(32, 8).toString('base64') }))
+    resign(otherKey)
+    expect(() => checkBackup(otherKey)).toThrow(/server key .* is not the installation's/)
+  })
+
+  it('refuses to restore an incomplete copy before making anything', async () => {
+    const copy = handMadeCopy()
+    rmSync(join(copy, 'backup.json'))
+    const target = join(scratch('pg-restore-'), 'restored')
+    await expect(restoreBackup(copy, target)).rejects.toThrow(/backup.json is missing/)
+    expect(existsSync(target)).toBe(false)
+  })
+
+  it('writes a copy only to a new directory, and leaves one that exists as it was', async () => {
+    const dir = scratch('pg-copy-')
+    writeFileSync(join(dir, 'sentinel.txt'), 'mine')
+    await expect(backupInstallation(scratch('no-proof-'), 'alpha', dir)).rejects.toThrow(/already exists/)
+    expect(readdirSync(dir)).toEqual(['sentinel.txt'])
+    await expect(backupInstallation(scratch('no-proof-'), 'alpha', join(dir, 'missing', 'copy'))).rejects.toThrow(/parent directory does not exist/)
+    await expect(backupInstallation(scratch('no-proof-'), 'gamma', join(dir, 'copy'))).rejects.toThrow(/not an installation of the proof/)
+    expect(readdirSync(dir)).toEqual(['sentinel.txt'])
+  })
+
+  it('takes only the installations of the proof from a copy', () => {
+    const renamed = handMadeCopy()
+    const manifest = JSON.parse(readFileSync(join(renamed, 'backup.json'), 'utf8')) as BackupManifest
+    writeFileSync(join(renamed, 'backup.json'), JSON.stringify({ ...manifest, installation: { ...manifest.installation, name: '../gamma' } }))
+    expect(() => checkBackup(renamed)).toThrow(/not an installation of the proof/)
+  })
+
+  it('discards only a directory marked as a copy', () => {
+    const dir = scratch('pg-copy-')
+    for (const file of ['backup.json', 'database.dump', 'secrets.json', '.gitignore', 'sentinel.txt']) writeFileSync(join(dir, file), 'mine')
+    expect(() => discardBackup(dir)).toThrow(/not a copy of the PostgreSQL proof/)
+    expect(readdirSync(dir).sort()).toEqual(['.gitignore', 'backup.json', 'database.dump', 'secrets.json', 'sentinel.txt'])
+    writeFileSync(join(dir, 'copy.json'), JSON.stringify({ copy: '../../*' }))
+    expect(() => discardBackup(dir)).toThrow(/not a copy of the PostgreSQL proof/)
+    expect(readdirSync(dir)).toHaveLength(6)
+  })
+})
+
+// People, channel members, keys, messages, unread counts and reads, as the migration credentials see them.
+async function summary(db: Pool): Promise<Record<string, unknown[]>> {
+  const rows = async (sql: string): Promise<unknown[]> => (await db.query(sql)).rows
+  return {
+    people: await rows('SELECT id, name, role, removed_at IS NOT NULL AS removed FROM people ORDER BY id'),
+    members: await rows('SELECT conversation_id, person_id, joined_at FROM conversation_people ORDER BY 1, 2'),
+    keys: await rows('SELECT hash, person_id FROM person_keys ORDER BY 1'),
+    messages: await rows('SELECT id, conversation_id, author_id, text, at, thread_id, seq FROM messages ORDER BY seq'),
+    unread: await rows('SELECT u.person_id, m.conversation_id, count(*)::int AS n FROM unread u JOIN messages m ON m.id = u.message_id GROUP BY 1, 2 ORDER BY 1, 2'),
+    reads: await rows('SELECT person_id, conversation_id, read_at FROM read_state ORDER BY 1, 2')
+  }
+}
+
+const outcome = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p
+    return 'ok'
+  } catch (error) {
+    return `refused: ${(error as Error).message}`
+  }
+}
+
+describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
+  let root = ''
+  let alpha: ProofInstallation
+  let beta: ProofInstallation
+  let copy = ''
+  let restored: RestoreReport | undefined
+  const pools: Pool[] = []
+  const admin = (installation: ProofInstallation): Pool => {
+    const pool = new pg.Pool(connection(installation, 'admin'))
+    pool.on('error', () => undefined)
+    pools.push(pool)
+    return pool
+  }
+  const ends = async (pool: Pool): Promise<void> => {
+    pools.splice(pools.indexOf(pool), 1)
+    await pool.end()
+  }
+  // A server of the installation, on the application's credentials: its people, its chat and what each person heard.
+  const server = async (installation: ProofInstallation) => {
+    const pool = await startInstallation(installation)
+    pools.push(pool)
+    const heard = new Map<string, CoreEvent[]>()
+    const chat = new PostgresChat(pool, {
+      deliver: (out: ChatDelivery[]) => {
+        for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
+      }
+    })
+    const people = new PostgresPeople(pool)
+    const call = async (id: string, method: string, params: unknown): Promise<unknown> => {
+      try {
+        return await answerRpc(chat, { id }, method, params)
+      } finally {
+        await chat.idle()
+      }
+    }
+    return { pool, people, chat, heard, call, opening: (id: string) => call(id, 'snapshot', {}) as Promise<Opening> }
+  }
+
+  const ids = {} as Record<Who, string>
+  const keys = {} as Record<Who, string>
+  const before = { summary: {} as Record<string, unknown[]>, openings: {} as Partial<Record<Who, Opening>>, beta: {} as unknown }
+
+  beforeAll(async () => {
+    process.env['TUCANO_LOCALE'] = 'en'
+    root = join(scratch('pg-restore-'), 'proof')
+    mkdirSync(root)
+    await prepareProof(root)
+    ;[alpha, beta] = loadProof(root) as [ProofInstallation, ProofInstallation]
+  }, 300_000)
+
+  afterAll(async () => {
+    for (const pool of pools.splice(0)) await pool.end().catch(() => undefined)
+    if (root) chmodSync(root, 0o755)
+    if (restored && existsSync(join(restored.root, 'proof.json'))) await cleanProof(restored.root)
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (copy) discardBackup(copy)
+  }, 120_000)
+
+  it('brings the chat back from a copy, in an empty place, without the original, and the copy is one point in time', async () => {
+    // The pilot's chat on alpha, through its own operations: people join by invite, the owner lets Ana and Bia into
+    // the closed channel, they talk, Bia is taken out, Ana replies in a thread, Tito writes in the open channel and
+    // Duda is removed from the installation.
+    const source = await server(alpha)
+    ids.owner = FIXTURE.owner
+    const owner = (await source.people.person(FIXTURE.owner))!
+    for (const [who, name] of [['ana', 'Ana Alves'], ['tito', 'Tito Torres'], ['bia', 'Bia Borges'], ['duda', 'Duda Dias']] as const) {
+      const { code } = await source.people.createInvite(owner, { role: 'member' })
+      const out = await source.people.join(code, name, Date.now(), { lang: 'en' })
+      if (!('person' in out)) throw new Error(out.error)
+      ids[who] = out.person.id
+      keys[who] = out.key
+    }
+    await source.call(ids.owner, 'setChannelPeople', { id: ROOM, people: [ids.ana, ids.bia] })
+    await source.call(ids.owner, 'sendMessage', { conversationId: ROOM, text: 'board plans' })
+    await source.call(ids.ana, 'sendMessage', { conversationId: ROOM, text: 'ana agrees' })
+    await source.call(ids.bia, 'sendMessage', { conversationId: ROOM, text: 'bia was here' })
+    await source.call(ids.owner, 'setChannelPeople', { id: ROOM, people: [ids.ana] })
+    await source.call(ids.owner, 'sendMessage', { conversationId: ROOM, text: 'after bia left' })
+    const plans = (await source.opening(ids.ana)).messages.find((m) => m.text === 'board plans')!
+    await source.call(ids.ana, 'sendMessage', { conversationId: ROOM, text: 'a reply in the thread', threadId: plans.id })
+    await source.call(ids.tito, 'sendMessage', { conversationId: FIXTURE.general, text: 'tito in general' })
+    await source.call(ids.ana, 'markRead', { conversationId: FIXTURE.general })
+    const alphaAdmin = admin(alpha)
+    await alphaAdmin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [ids.duda, Date.now()])
+
+    before.summary = await summary(alphaAdmin)
+    for (const who of SIGNING_IN) before.openings[who] = await source.opening(ids[who])
+    const betaAdmin = admin(beta)
+    before.beta = await databaseState(betaAdmin)
+    expect(before.openings.ana!.conversations.find((c) => c.id === ROOM)?.unread).toBe(3)
+    expect(before.openings.owner!.conversations.find((c) => c.id === ROOM)?.unread).toBe(3)
+
+    // The copy. Ana writes once its recovery point is fixed: that message is not in it.
+    copy = join(scratch('pg-copy-'), 'alpha-copy')
+    const manifest = await backupInstallation(root, 'alpha', copy, {
+      onSnapshot: () => source.call(ids.ana, 'sendMessage', { conversationId: ROOM, text: 'said during the copy' }).then(() => undefined)
+    })
+    expect(manifest.installation).toEqual(alpha.identity)
+    expect(manifest.tables['public.messages']?.rows).toBe(before.summary['messages']!.length)
+    expect(manifest.migrations.map((m) => m.version)).toEqual((await alphaAdmin.query('SELECT version FROM meta.schema_migrations ORDER BY version')).rows.map((r) => r.version))
+    // The copy holds keys and passwords: its directory and files are the owner's alone, and kept out of Git.
+    expect(statSync(copy).mode & 0o777).toBe(0o700)
+    for (const file of ['backup.json', 'database.dump', 'secrets.json']) expect(statSync(join(copy, file)).mode & 0o777).toBe(0o600)
+    expect(readFileSync(join(copy, '.gitignore'), 'utf8')).toBe('*\n')
+    expect((await alphaAdmin.query('SELECT 1 FROM messages WHERE text = $1', ['said during the copy'])).rowCount).toBe(1)
+
+    // The original goes away: its server stops and its directory can't be read.
+    await ends(source.pool)
+    await ends(alphaAdmin)
+    await stopServer(alpha)
+    const rootMode = statSync(root).mode & 0o777
+    chmodSync(root, 0o000)
+    try {
+      await expect(startInstallation(alpha)).rejects.toMatchObject({ reason: 'connection' })
+      expect(() => loadProof(root)).toThrow()
+      restored = await restoreBackup(copy, join(scratch('pg-restore-'), 'restored'))
+    } finally {
+      chmodSync(root, rootMode)
+    }
+    const timings = restored.timings
+    console.info(`Restored ${restored.installation.name} on PostgreSQL ${restored.serverVersion} in ${timings.total} ms (check ${timings.check}, server ${timings.server}, pg_restore ${timings.restore}, verify ${timings.verify})`)
+    expect(restored.applied).toEqual([])
+    const back = loadProof(restored.root, ['alpha'])[0]!
+    expect(back.identity).toEqual(alpha.identity)
+    expect(back.container).not.toBe(alpha.container)
+    expect(back.volume).not.toBe(alpha.volume)
+    expect(back.port).not.toBe(alpha.port)
+
+    // Everything as it was at the recovery point, and nothing after it.
+    const backAdmin = admin(back)
+    expect(await summary(backAdmin)).toEqual(before.summary)
+
+    // People sign in again with the keys they had, on new connections to the new server.
+    const again = await server(back)
+    for (const who of ['ana', 'tito', 'bia'] as const) {
+      const reply = await answerServer(again.people, { type: 'auth', id: who, key: keys[who] })
+      expect(reply).toMatchObject({ type: 'auth-result', person: { id: ids[who] } })
+    }
+    expect(await answerServer(again.people, { type: 'auth', id: 'duda', key: keys.duda })).toEqual({ type: 'auth-result', id: 'duda', removed: true })
+    for (const who of SIGNING_IN) expect(await again.opening(ids[who])).toEqual(before.openings[who])
+
+    // Ana reads the closed channel; Tito, never in it, and Bia, taken out of it, get nothing of it and can't write there.
+    const ana = await again.opening(ids.ana)
+    const said = ana.messages.filter((m) => m.conversationId === ROOM && m.author.kind === 'person').map((m) => m.text)
+    expect(said).toEqual(['board plans', 'ana agrees', 'bia was here', 'after bia left', 'a reply in the thread'])
+    // What the channel held before the first invite stays the owner's.
+    expect(said).not.toContain('Alpha board notes')
+    expect((await again.opening(ids.owner)).messages.map((m) => m.text)).toContain('Alpha board notes')
+    for (const who of ['tito', 'bia'] as const) {
+      const wire = JSON.stringify(await again.opening(ids[who]))
+      expect(wire.includes(ROOM) || wire.includes(ROOM_NAME)).toBe(false)
+      expect(await outcome(again.call(ids[who], 'sendMessage', { conversationId: ROOM, text: `${who} tries` }))).toMatch(/^refused: /)
+      expect(await outcome(again.call(ids[who], 'markRead', { conversationId: ROOM }))).toMatch(/^refused: /)
+    }
+    expect(await outcome(again.opening(ids.duda))).toMatch(/^refused: /)
+
+    // The chat goes on: a new message counts as unread for the owner, and reading clears it.
+    await again.call(ids.ana, 'sendMessage', { conversationId: ROOM, text: 'after the restore' })
+    const seqs = (await backAdmin.query<{ text: string; seq: string }>('SELECT text, seq FROM messages ORDER BY seq')).rows
+    expect(seqs.at(-1)?.text).toBe('after the restore')
+    expect(Number(seqs.at(-1)!.seq)).toBeGreaterThan(Math.max(...before.summary['messages']!.map((m) => Number((m as { seq: string }).seq))))
+    expect((await again.opening(ids.owner)).conversations.find((c) => c.id === ROOM)?.unread).toBe(4)
+    await again.call(ids.owner, 'markRead', { conversationId: ROOM })
+    expect((await again.opening(ids.owner)).conversations.find((c) => c.id === ROOM)?.unread).toBe(0)
+    expect((await again.opening(ids.ana)).messages.map((m) => m.text)).toContain('after the restore')
+    const heardOfRoom = (who: Who): CoreEvent[] => (again.heard.get(ids[who]) ?? []).filter((e) => JSON.stringify(e).includes(ROOM))
+    expect(heardOfRoom('owner').length).toBeGreaterThan(0)
+    expect(heardOfRoom('tito')).toEqual([])
+    expect(heardOfRoom('bia')).toEqual([])
+
+    // The original, started again, has what was said during the copy and nothing said after the restore; the
+    // other installation never changed.
+    await startServer(alpha)
+    const sourceAgain = admin(alpha)
+    const texts = (await sourceAgain.query<{ text: string }>('SELECT text FROM messages ORDER BY seq')).rows.map((r) => r.text)
+    expect(texts).toContain('said during the copy')
+    expect(texts).not.toContain('after the restore')
+    expect((await summary(backAdmin))['messages']!.map((m) => (m as { text: string }).text)).not.toContain('said during the copy')
+    expect(await databaseState(betaAdmin)).toEqual(before.beta)
+    await verifyProof(root)
+  }, 300_000)
+
+  it('never makes an incomplete copy usable, and undoes what it started', async () => {
+    expect(copy).not.toBe('')
+    const variant = (change: (dir: string) => void): string => {
+      const dir = join(scratch('pg-copy-'), 'variant')
+      cpSync(copy, dir, { recursive: true })
+      change(dir)
+      return dir
+    }
+    const refused = async (dir: string, why: RegExp): Promise<void> => {
+      const target = join(scratch('pg-restore-'), 'restored')
+      await expect(restoreBackup(dir, target)).rejects.toThrow(why)
+      expect(existsSync(target)).toBe(false)
+      discardBackup(dir)
+    }
+    // Caught before anything is made.
+    await refused(variant((dir) => rmSync(join(dir, 'backup.json'))), /backup.json is missing/)
+    await refused(variant((dir) => rmSync(join(dir, 'secrets.json'))), /secrets.json is missing/)
+    await refused(variant((dir) => truncateSync(join(dir, 'database.dump'), statSync(join(dir, 'database.dump')).size >> 1)), /does not match backup.json/)
+
+    // Caught once the server runs: a dump cut short before its checksum was taken, which pg_restore refuses, and a
+    // dump that restores but whose table doesn't hold what backup.json says. The server, its volume, the keys and
+    // the new root go away, and no installation is left to open.
+    const undone = async (dir: string, why: RegExp): Promise<void> => {
+      const target = join(scratch('pg-restore-'), 'restored')
+      const error = await restoreBackup(dir, target).then(
+        () => undefined,
+        (e: Error) => e
+      )
+      expect(error?.message).toMatch(/failed, and what it made was removed \(container postgres-proof-[0-9a-f]{16}-alpha, volume postgres-proof-[0-9a-f]{16}-alpha-data\)/)
+      expect(error?.message).toMatch(why)
+      const [, container, volume] = /container (\S+), volume (\S+)\)/.exec(error!.message)!
+      await expect(docker(['container', 'inspect', container!])).rejects.toThrow(/no such/i)
+      await expect(docker(['volume', 'inspect', volume!])).rejects.toThrow(/no such/i)
+      expect(existsSync(target)).toBe(false)
+      expect(() => loadProof(target, ['alpha'])).toThrow()
+      // No secret in what the failure says.
+      for (const secret of Object.values(alpha.secrets)) expect(error!.message).not.toContain(secret)
+      discardBackup(dir)
+    }
+    await undone(
+      variant((dir) => {
+        truncateSync(join(dir, 'database.dump'), statSync(join(dir, 'database.dump')).size >> 1)
+        resign(dir)
+      }),
+      /pg_restore failed/
+    )
+    await undone(
+      variant((dir) => {
+        const manifest = JSON.parse(readFileSync(join(dir, 'backup.json'), 'utf8')) as BackupManifest
+        manifest.tables['public.people'] = { rows: manifest.tables['public.people']!.rows, digest: '0'.repeat(32) }
+        writeFileSync(join(dir, 'backup.json'), JSON.stringify(manifest))
+      }),
+      /The restored database is not the copy: public.people holds other rows than the copy/
+    )
+
+    // Nor over anything that exists: a directory with files, or the original's root.
+    const occupied = scratch('pg-restore-')
+    writeFileSync(join(occupied, 'sentinel.txt'), 'mine')
+    await expect(restoreBackup(copy, occupied)).rejects.toThrow(/already exists/)
+    expect(readdirSync(occupied)).toEqual(['sentinel.txt'])
+    await expect(restoreBackup(copy, root)).rejects.toThrow(/already exists/)
+  }, 300_000)
+
+  it('cleans only what the restoration made', async () => {
+    expect(restored).toBeDefined()
+    for (const pool of pools.splice(0)) await pool.end()
+    expect(await cleanProof(restored!.root)).toEqual({ containers: 1, volumes: 1, kept: [] })
+    expect(existsSync(restored!.root)).toBe(false)
+    // The original and the other installation are still there, and still work.
+    await verifyProof(root)
+    discardBackup(copy)
+    expect(existsSync(copy)).toBe(false)
+    expect(lstatSync(root).isDirectory()).toBe(true)
+  }, 120_000)
+})

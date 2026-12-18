@@ -1,0 +1,358 @@
+// A copy of one installation of the PostgreSQL proof (docs/postgres-restore.md), and its restoration in a
+// new, empty proof root on a server of its own.
+//
+// A copy is a directory with the database (pg_dump's custom format), the installation's secrets (its server
+// key and its passwords) and, written last, backup.json: the installation's identity, the migrations, the
+// number of rows and a digest of each table, and the size and checksum of each file. The identity, the rows
+// and the dump come from one exported snapshot, so they are the same recovery point even while the
+// installation keeps writing. The directory and its files are the owner's alone, and its .gitignore keeps
+// them out of Git.
+//
+// Restoring reads only the copy: never the original's directory or server. It refuses a copy that is
+// missing a file or whose files don't match backup.json before it touches anything. It then marks a new
+// root, starts a new server with its own container, volume and port, restores the dump, sets up the
+// application's role, checks that every table holds what the copy says, applies this code's missing
+// migrations and starts the installation as its server would, with the application's credentials. Only then
+// does it write installation.json, which is what makes the installation usable. Any failure on the way
+// removes the container, the volume and the files it made.
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import pg from 'pg'
+import type { Pool, PoolClient } from 'pg'
+import { keyFingerprint } from '../../src/core/postgres/installation'
+import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
+import {
+  cleanProof,
+  connection,
+  ensureRoot,
+  ensureServer,
+  freePort,
+  homeOf,
+  INSTALLATION_FILE,
+  INSTALLATIONS,
+  loadProof,
+  ownedContainer,
+  POSTGRES_IMAGE,
+  proofInstallation,
+  type ProofInstallation,
+  type ProofSecrets,
+  SECRETS_FILE,
+  setUpRoles,
+  startInstallation,
+  type StoredInstallation
+} from './postgres-proof'
+
+const MARKER = 'copy.json'
+const MANIFEST = 'backup.json'
+const DUMP = 'database.dump'
+const IGNORE = '.gitignore'
+const FORMAT = 1
+// The schemas a copy holds: the installation's tables, and its identity and record of migrations.
+const SCHEMAS = ['public', 'meta']
+
+// What a table holds: its number of rows and a digest of their content.
+export interface TableState {
+  rows: number
+  digest: string
+}
+
+// What a database holds at one point: who it belongs to, the migrations applied and each table.
+export interface DatabaseState {
+  installation: { id: string; name: string; keyFingerprint: string } | null
+  migrations: { version: number; name: string; checksum: string }[]
+  tables: Record<string, TableState>
+}
+
+export interface BackupManifest {
+  format: number
+  takenAt: number
+  image: string
+  serverVersion: string
+  installation: { id: string; name: string; keyFingerprint: string }
+  migrations: DatabaseState['migrations']
+  tables: Record<string, TableState>
+  files: Record<string, { bytes: number; sha256: string }>
+}
+
+export interface BackupOptions {
+  // Called once the recovery point is fixed and before the dump is written: what changes from here on is not
+  // in the copy.
+  onSnapshot?: () => void | Promise<void>
+}
+
+export interface RestoreReport {
+  root: string
+  installation: ProofInstallation
+  manifest: BackupManifest
+  applied: number[]
+  serverVersion: string
+  // How long each step took, in milliseconds, and the whole restoration.
+  timings: { check: number; server: number; restore: number; verify: number; total: number }
+}
+
+function lstat(path: string): Stats | undefined {
+  try {
+    return lstatSync(path)
+  } catch {
+    return undefined
+  }
+}
+
+function sha256(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+// Only the proof's own installations: the names its containers, volumes and cleaning know.
+function proofName(name: unknown): string {
+  if (typeof name !== 'string' || !(INSTALLATIONS as readonly string[]).includes(name)) throw new Error(`${String(name)} is not an installation of the proof (${INSTALLATIONS.join(', ')})`)
+  return name
+}
+
+// A directory the copy or the restoration will create: it must not exist yet, so nothing is ever written over,
+// and its parent must.
+function newDirectory(dir: string, what: string): string {
+  const path = resolve(dir)
+  if (lstat(path)) throw new Error(`Refusing ${path} for ${what}: it already exists; give a new directory`)
+  if (!lstat(dirname(path))?.isDirectory()) throw new Error(`Refusing ${path} for ${what}: its parent directory does not exist`)
+  return path
+}
+
+// What the database holds, read by a superuser in the caller's transaction: the identity, the migrations, and
+// for each table in SCHEMAS its rows and a digest of them, in an order that doesn't depend on how they are
+// stored. No table or migration is named here, so the state covers whatever the migrations created.
+export async function databaseState(db: Pool | PoolClient): Promise<DatabaseState> {
+  const installation = (await db.query<{ id: string; name: string; key_fingerprint: string }>('SELECT id, name, key_fingerprint FROM meta.installation')).rows[0]
+  const migrations = (await db.query<{ version: number; name: string; checksum: string }>('SELECT version, name, checksum FROM meta.schema_migrations ORDER BY version')).rows
+  const { rows: names } = await db.query<{ schema: string; name: string }>(
+    `SELECT n.nspname AS schema, c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1) ORDER BY 1, 2`,
+    [SCHEMAS]
+  )
+  const tables: Record<string, TableState> = {}
+  for (const { schema, name } of names) {
+    const table = `${pg.escapeIdentifier(schema)}.${pg.escapeIdentifier(name)}`
+    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(t::text, E'\\n' ORDER BY t::text)) AS digest FROM ${table} t`)
+    tables[`${schema}.${name}`] = { rows: Number(rows[0]!.rows), digest: rows[0]!.digest ?? '' }
+  }
+  return {
+    installation: installation ? { id: installation.id, name: installation.name, keyFingerprint: installation.key_fingerprint } : null,
+    migrations: migrations.map((m) => ({ version: Number(m.version), name: m.name, checksum: m.checksum })),
+    tables
+  }
+}
+
+// Runs a program in the installation's container, the admin password passed through the environment, with
+// its standard input or output tied to a file.
+async function inContainer(installation: ProofInstallation, args: string[], io: { from: string } | { to: string }): Promise<void> {
+  await ownedContainer(installation)
+  const env = { ...process.env, PGPASSWORD: installation.secrets.adminPassword }
+  const child = spawn('docker', ['exec', '--interactive', '--env', 'PGPASSWORD', installation.container, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => void (stderr += chunk))
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', resolve)
+  })
+  let moved: Promise<void>
+  if ('from' in io) {
+    moved = pipeline(createReadStream(io.from), child.stdin)
+    child.stdout.resume()
+  } else {
+    child.stdin.end()
+    moved = pipeline(child.stdout, createWriteStream(io.to, { mode: 0o600, flags: 'wx' }))
+  }
+  // A program that stops early breaks the pipe: its own error says more than the pipe's.
+  const [code, failed] = await Promise.all([exited, moved.then(() => undefined, (error: Error) => error)])
+  if (code !== 0) throw new Error(`${args[0]} failed in ${installation.container}: ${stderr.trim() || `exit code ${code}`}`)
+  if (failed) throw failed
+}
+
+// The connection options of a program run inside the container, from what the installation connects with.
+function clientArgs(installation: ProofInstallation): string[] {
+  const admin = connection(installation, 'admin')
+  return ['--host=localhost', `--username=${admin.user}`, `--dbname=${admin.database}`]
+}
+
+// Copies the installation `name` of the proof in `root` to `dir`, a directory this creates. Its identity
+// files must be the ones its database holds; the copy is refused otherwise.
+export async function backupInstallation(root: string, name: string, dir: string, options: BackupOptions = {}): Promise<BackupManifest> {
+  proofName(name)
+  const path = newDirectory(dir, 'a copy')
+  const installation = loadProof(root, [name])[0]!
+  mkdirSync(path, { mode: 0o700 })
+  try {
+    // Before anything else: the copy holds keys and passwords, and only a directory marked as a copy is ever
+    // emptied by discardBackup.
+    writeFileSync(join(path, MARKER), JSON.stringify({ copy: randomBytes(8).toString('hex') }) + '\n', { mode: 0o600, flag: 'wx' })
+    writeFileSync(join(path, IGNORE), '*\n', { flag: 'wx' })
+    const admin = new pg.Pool(connection(installation, 'admin'))
+    admin.on('error', () => undefined)
+    let state: DatabaseState
+    let serverVersion: string
+    let takenAt: number
+    try {
+      const client = await admin.connect()
+      try {
+        // The recovery point: the identity, the rows and the dump are all read from this one snapshot.
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        const snapshot = (await client.query<{ id: string }>('SELECT pg_export_snapshot() AS id')).rows[0]!.id
+        takenAt = Date.now()
+        serverVersion = (await client.query<{ server_version: string }>('SHOW server_version')).rows[0]!.server_version
+        state = await databaseState(client)
+        const own = state.installation
+        if (own?.id !== installation.identity.id || own.keyFingerprint !== installation.identity.keyFingerprint) {
+          throw new Error(`The database of ${name} does not hold the identity and key of its files; refusing to copy them together`)
+        }
+        await options.onSnapshot?.()
+        await inContainer(installation, ['pg_dump', ...clientArgs(installation), '--format=custom', `--snapshot=${snapshot}`], { to: join(path, DUMP) })
+        await client.query('COMMIT')
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => undefined)
+        throw error
+      } finally {
+        client.release()
+      }
+    } finally {
+      await admin.end()
+    }
+    writeFileSync(join(path, SECRETS_FILE), JSON.stringify(installation.secrets, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    const files = Object.fromEntries([DUMP, SECRETS_FILE].map((file) => [file, { bytes: lstatSync(join(path, file)).size, sha256: sha256(join(path, file)) }]))
+    const manifest: BackupManifest = {
+      format: FORMAT,
+      takenAt,
+      image: POSTGRES_IMAGE,
+      serverVersion,
+      installation: state.installation!,
+      migrations: state.migrations,
+      tables: state.tables,
+      files
+    }
+    // Last: a copy without it is incomplete, and restoring refuses it.
+    writeFileSync(join(path, MANIFEST), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    return manifest
+  } catch (error) {
+    if (lstat(join(path, MARKER))) discardBackup(path)
+    else rmdirSync(path)
+    throw error
+  }
+}
+
+// The copy's manifest and secrets, once every file it lists is there and matches it. Touches nothing.
+export function checkBackup(dir: string): { path: string; manifest: BackupManifest; secrets: ProofSecrets } {
+  const path = resolve(dir)
+  const stat = lstat(path)
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) throw new Error(`${path} is not a directory`)
+  const manifestStat = lstat(join(path, MANIFEST))
+  if (!manifestStat?.isFile()) throw new Error(`${path} holds no complete copy: ${MANIFEST} is missing`)
+  let manifest: BackupManifest
+  try {
+    manifest = JSON.parse(readFileSync(join(path, MANIFEST), 'utf8')) as BackupManifest
+  } catch (error) {
+    throw new Error(`${MANIFEST} in ${path} cannot be read: ${(error as Error).message}`, { cause: error })
+  }
+  if (manifest.format !== FORMAT) throw new Error(`${path} holds a copy in format ${String(manifest.format)}, not ${FORMAT}`)
+  if (typeof manifest.installation?.id !== 'string') throw new Error(`${MANIFEST} in ${path} names no installation`)
+  proofName(manifest.installation.name)
+  for (const file of [DUMP, SECRETS_FILE]) {
+    const expected = manifest.files?.[file]
+    const got = lstat(join(path, file))
+    if (!expected || !got?.isFile()) throw new Error(`${path} holds no complete copy: ${file} is missing`)
+    if (got.size !== expected.bytes || sha256(join(path, file)) !== expected.sha256) throw new Error(`${file} in ${path} does not match ${MANIFEST}: the copy is incomplete or damaged`)
+  }
+  const secrets = JSON.parse(readFileSync(join(path, SECRETS_FILE), 'utf8')) as ProofSecrets
+  if (![secrets.adminPassword, secrets.appPassword, secrets.serverKey].every((s) => typeof s === 'string' && s.length > 0)) throw new Error(`${SECRETS_FILE} in ${path} is not complete`)
+  if (keyFingerprint(Buffer.from(secrets.serverKey, 'base64')) !== manifest.installation.keyFingerprint) throw new Error(`The server key in ${path} is not the installation's`)
+  return { path, manifest, secrets }
+}
+
+function sameState(restored: DatabaseState, manifest: BackupManifest): string | undefined {
+  if (JSON.stringify(restored.installation) !== JSON.stringify(manifest.installation)) return 'the installation identity differs'
+  if (JSON.stringify(restored.migrations) !== JSON.stringify(manifest.migrations)) return 'the migrations differ'
+  const names = new Set([...Object.keys(restored.tables), ...Object.keys(manifest.tables)])
+  for (const name of [...names].sort()) {
+    const a = restored.tables[name]
+    const b = manifest.tables[name]
+    if (!a || !b) return `${name} is ${a ? 'not in the copy' : 'missing'}`
+    if (a.rows !== b.rows) return `${name} holds ${a.rows} rows, not the copy's ${b.rows}`
+    if (a.digest !== b.digest) return `${name} holds other rows than the copy`
+  }
+  return undefined
+}
+
+// Restores the copy in `dir` as a new proof root at `root`, a directory this creates, with a server of its
+// own. Needs nothing of the original. The installation is usable once this returns, and only then.
+export async function restoreBackup(dir: string, root: string): Promise<RestoreReport> {
+  const started = performance.now()
+  const lap = (() => {
+    let last = started
+    return () => {
+      const now = performance.now()
+      const ms = Math.round(now - last)
+      last = now
+      return ms
+    }
+  })()
+  const { path: from, manifest, secrets } = checkBackup(dir)
+  const target = newDirectory(root, 'a restored installation')
+  const stored: StoredInstallation = { id: manifest.installation.id, port: await freePort() }
+  const check = lap()
+  const { path, id } = ensureRoot(target)
+  const name = manifest.installation.name
+  const installation = proofInstallation(path, id, name, stored, secrets)
+  try {
+    mkdirSync(homeOf(path, name))
+    writeFileSync(join(installation.home, SECRETS_FILE), JSON.stringify(secrets, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    await ensureServer(installation)
+    const server = lap()
+    await inContainer(installation, ['pg_restore', ...clientArgs(installation), '--no-privileges', '--exit-on-error', '--single-transaction'], { from: join(from, DUMP) })
+    const restore = lap()
+    const admin = new pg.Pool(connection(installation, 'admin'))
+    admin.on('error', () => undefined)
+    let applied: number[]
+    let serverVersion: string
+    try {
+      await setUpRoles(admin, installation)
+      const differs = sameState(await databaseState(admin), manifest)
+      if (differs) throw new Error(`The restored database is not the copy: ${differs}`)
+      serverVersion = (await admin.query<{ server_version: string }>('SHOW server_version')).rows[0]!.server_version
+      applied = await migrate(admin, loadMigrations())
+    } finally {
+      await admin.end()
+    }
+    // As its server would start it: the application's credentials, failing closed.
+    await (await startInstallation(installation)).end()
+    // Last: from here on the installation can be loaded and opened.
+    writeFileSync(join(installation.home, INSTALLATION_FILE), JSON.stringify(stored, null, 2) + '\n', { flag: 'wx' })
+    const verify = lap()
+    return { root: path, installation, manifest, applied, serverVersion, timings: { check, server, restore, verify, total: Math.round(performance.now() - started) } }
+  } catch (error) {
+    const undone = await cleanProof(path).then(
+      () => 'what it made was removed',
+      (e: Error) => `removing what it made failed too (${e.message})`
+    )
+    throw new Error(`Restoring ${from} failed, and ${undone} (container ${installation.container}, volume ${installation.volume}): ${(error as Error).message}`, { cause: error })
+  }
+}
+
+// Removes a copy: the files a copy holds, then the directory if nothing else is left there. A directory that
+// isn't marked as a copy is refused and left as it is.
+export function discardBackup(dir: string): void {
+  const path = resolve(dir)
+  const stat = lstat(path)
+  if (!stat) return
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`Refusing ${path}: it is a link or not a directory`)
+  let marked = false
+  try {
+    const marker = join(path, MARKER)
+    marked = !!lstat(marker)?.isFile() && /^[0-9a-f]{16}$/.test(String((JSON.parse(readFileSync(marker, 'utf8')) as { copy?: unknown }).copy))
+  } catch {
+    // Unreadable: not a copy.
+  }
+  if (!marked) throw new Error(`${path} is not a copy of the PostgreSQL proof (no valid ${MARKER}); refusing to touch it`)
+  for (const file of [MANIFEST, DUMP, SECRETS_FILE, IGNORE]) rmSync(join(path, file), { force: true })
+  rmSync(join(path, MARKER)) // last: until here, discarding again finds the copy
+  if (!readdirSync(path).length) rmdirSync(path)
+}
