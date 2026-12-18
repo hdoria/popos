@@ -21,6 +21,13 @@ on:
       - 'src/server/people.ts'
       - 'test/helpers/core.ts'
       - 'test/helpers/chat-baseline.ts'
+      # Talking in a closed channel is compared with what the SQLite core answers and sends for the same calls.
+      - 'src/core/index.ts'
+      - 'src/core/db.ts'
+      - 'src/core/runs.ts'
+      - 'src/core/jobs.ts'
+      - 'src/shared/rpc.ts'
+      - 'src/shared/rpc-shapes.ts'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/postgres-proof.yml'
@@ -58,8 +65,8 @@ jobs:
         run: $PROOF prepare && $PROOF verify
       - name: Restart both servers and check again
         run: $PROOF restart
-      - name: Isolation, restart, fail-closed and invite tests
-        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts
+      - name: Isolation, restart, fail-closed, invite and closed channel tests
+        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts test/postgres-closed-channel.test.ts
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof

@@ -3,8 +3,9 @@
 // People.visibleAt in src/core/people.ts). A closed channel is its people's alone, whatever their role; a DM
 // is its person's; what a channel held before the history limit stays the owner's, with one line in its
 // place for everyone else. The conversations are filtered before their messages are read, in a fixed
-// number of queries however many conversations there are. Not here yet: paging, unread counts, agents and
-// routines.
+// number of queries however many conversations there are. Each conversation carries the person's unread
+// count, and messages written in the same millisecond keep the order they were written in, as on SQLite.
+// Not here yet: paging, agents and routines.
 //
 // Everything is read in one read-only REPEATABLE READ transaction, so the whole opening sees the database as
 // it was at its first query: who the person is now (their role and access come from there, never from the
@@ -16,6 +17,7 @@ import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
+import { transaction } from './transaction'
 
 export interface Opening {
   you: string
@@ -24,7 +26,7 @@ export interface Opening {
   messages: Message[]
 }
 
-interface ConversationRow {
+export interface ConversationRow {
   id: string
   kind: 'channel' | 'dm'
   name: string
@@ -36,7 +38,7 @@ interface ConversationRow {
   people: ChannelPerson[]
 }
 
-interface MessageRow {
+export interface MessageRow {
   id: string
   conversation_id: string
   author_kind: Message['author']['kind']
@@ -47,20 +49,8 @@ interface MessageRow {
 }
 
 // The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
-export async function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
-  const client = await pool.connect()
-  let broken: Error | undefined
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-    const opening = await read(client, who.id)
-    await client.query('COMMIT')
-    return opening
-  } catch (error) {
-    await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
-    throw error
-  } finally {
-    client.release(broken)
-  }
+export function openingFor(pool: Pool, who: Pick<Person, 'id'>): Promise<Opening> {
+  return transaction(pool, (c) => read(c, who.id), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
 async function read(db: PoolClient, personId: string): Promise<Opening> {
@@ -88,13 +78,15 @@ async function read(db: PoolClient, personId: string): Promise<Opening> {
     await db.query<MessageRow>(
       `SELECT id, conversation_id, author_kind, author_id, text, at, thread_id FROM messages
         WHERE conversation_id = ANY($1) AND (at >= $3 OR NOT conversation_id = ANY($2))
-        ORDER BY at, id`,
+        ORDER BY at, seq`,
       [ids, limited, limit]
     )
   ).rows.map(toMessage)
   const cut = limited.length
     ? (await db.query<{ conversation_id: string }>('SELECT DISTINCT conversation_id FROM messages WHERE conversation_id = ANY($1) AND at < $2', [limited, limit])).rows.map((r) => r.conversation_id)
     : []
+  const unread = await unreadCounts(db, ids, [person.id])
+  for (const c of conversations) c.unread = unread.get(`${person.id} ${c.id}`) ?? 0
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
   return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages] }
 }
@@ -106,8 +98,19 @@ export async function historyLimit(db: Pool | PoolClient): Promise<number> {
   return Number(rows[0]?.at ?? 0)
 }
 
+// How many messages each of these people has not read in each of these conversations, in one query: keyed
+// by `${personId} ${conversationId}`, with no entry where there are none.
+export async function unreadCounts(db: Pool | PoolClient, conversationIds: string[], personIds: string[]): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ person_id: string; conversation_id: string; n: number }>(
+    `SELECT u.person_id, m.conversation_id, count(*)::int AS n FROM unread u JOIN messages m ON m.id = u.message_id
+      WHERE u.person_id = ANY($1) AND m.conversation_id = ANY($2) GROUP BY u.person_id, m.conversation_id`,
+    [personIds, conversationIds]
+  )
+  return new Map(rows.map((r) => [`${r.person_id} ${r.conversation_id}`, r.n]))
+}
+
 // As People.canSeeConversation and withinAccess (src/core/access-policy.ts) decide it.
-function sees(person: Person, c: Conversation, ownerId: string): boolean {
+export function sees(person: Person, c: Conversation, ownerId: string): boolean {
   const dm = dmOwner(c, ownerId)
   if (dm !== undefined && dm !== person.id) return false
   if (c.kind !== 'dm' && c.people) return c.people.some((p) => p.id === person.id)
@@ -116,7 +119,7 @@ function sees(person: Person, c: Conversation, ownerId: string): boolean {
   return c.kind === 'dm' ? seesAgent(person, [], c.name) : seesChannel(person, c.id)
 }
 
-function toConversation(r: ConversationRow): Conversation {
+export function toConversation(r: ConversationRow): Conversation {
   return {
     id: r.id,
     kind: r.kind,
@@ -130,7 +133,7 @@ function toConversation(r: ConversationRow): Conversation {
   }
 }
 
-function toMessage(r: MessageRow): Message {
+export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
   return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}) }
 }

@@ -3,7 +3,13 @@
 // invite's page shows, and a join. The requests and replies are the server's as they are; nothing here is
 // wired into the web server, which runs on SQLite. A question this module doesn't answer gets no reply. A
 // failure of the database rejects: a server hearing nothing says so on the page.
+//
+// answerRpc answers a page's calls (src/shared/rpc.ts) about talking in a conversation the same way, with the
+// same params, checks at the door and replies. It answers only the methods PostgreSQL has so far.
+import { limitError, paramsError } from '../../shared/rpc-shapes'
+import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
+import type { PostgresChat } from './chat'
 import type { PostgresPeople } from './people'
 
 export type CoreReply =
@@ -26,5 +32,33 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
     }
     default:
       return undefined
+  }
+}
+
+// The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
+// guard yet.
+const CHAT_METHODS = ['snapshot', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
+type ChatMethod = (typeof CHAT_METHODS)[number]
+const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
+
+// A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
+// or nothing once the change committed. A refusal, or a failure of the database, rejects with why.
+export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
+  if (!isChatMethod(method)) throw new Error(`${method} is not available on PostgreSQL yet`)
+  const wrong = paramsError(method, params) ?? limitError(method, params)
+  if (wrong) throw new Error(wrong)
+  switch (method) {
+    case 'snapshot':
+      return chat.snapshot(person)
+    case 'setChannelPeople':
+      return void (await chat.setChannelPeople(person, params as Params<'setChannelPeople'>, now))
+    case 'markRead':
+      return void (await chat.markRead(person, params as Params<'markRead'>, now))
+    case 'sendMessage': {
+      // A steer with no reply running goes on as a message, as on SQLite; there are no replies here yet.
+      const { conversationId, text, threadId, images, files } = params as Params<'sendMessage'>
+      if (images?.length || files?.length) throw new Error('Pictures and files in messages are not supported on PostgreSQL yet')
+      return void (await chat.sendMessage(person, { conversationId, text, ...(threadId ? { threadId } : {}) }, now))
+    }
   }
 }

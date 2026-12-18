@@ -14,6 +14,7 @@ import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '.
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from '../people'
 import { must } from '../policy-people'
 import { historyLimit, openingFor, type Opening } from './opening'
+import { transaction } from './transaction'
 
 // How many people an invite's page lists, as on SQLite.
 const INVITE_PAGE_LIST = 6
@@ -123,7 +124,7 @@ export class PostgresPeople {
     const code = newInviteCode()
     const hash = hashSecret(code)
     const expiresAt = now + INVITE_DAYS * 86_400_000
-    await this.transaction(async (c) => {
+    await transaction(this.pool, async (c) => {
       await c.query('INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [hash, p.role, name || null, (p.about ?? '').trim().slice(0, 500), by.id, now, expiresAt])
       await addActivity(c, { personId: by.id, kind: 'invite.created', target: hash, detail: { role: p.role }, at: now })
     })
@@ -134,7 +135,7 @@ export class PostgresPeople {
   // already used or taken back stays as it is.
   async revokeInvite(by: Person, id: string, now = Date.now()): Promise<void> {
     must(by, { kind: 'admin' })
-    await this.transaction(async (c) => {
+    await transaction(this.pool, async (c) => {
       const { rows } = await c.query<{ role: Role }>('SELECT role FROM invites WHERE hash = $1 FOR UPDATE', [id])
       if (rows[0]?.role === 'admin') must(by, { kind: 'owner' })
       const done = await c.query('UPDATE invites SET revoked_at = $2 WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL', [id, now])
@@ -181,7 +182,7 @@ export class PostgresPeople {
     if (typeof code !== 'string' || !code) return refuse('invalid')
     const clean = typeof name === 'string' ? cleanName(name) : ''
     const key = newKey()
-    const out = await this.transaction<{ person: Person; invite: Invite } | Refusal>(async (c) => {
+    const out = await transaction<{ person: Person; invite: Invite } | Refusal>(this.pool, async (c) => {
       // Locked until this transaction ends: a second join of the same code waits here, then finds it spent.
       const { rows } = await c.query<InviteRow>(
         `SELECT hash, role, name, about, access, created_by, created_at, expires_at FROM invites
@@ -268,24 +269,6 @@ export class PostgresPeople {
       [hashSecret(code), now]
     )
     return rows[0]
-  }
-
-  // `fn` in one transaction on one connection: committed when it returns something other than a refusal
-  // (a string), rolled back when it refuses or throws. A connection that failed is not given back for reuse.
-  private async transaction<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect()
-    let broken: Error | undefined
-    try {
-      await client.query('BEGIN')
-      const out = await fn(client)
-      await client.query(typeof out === 'string' ? 'ROLLBACK' : 'COMMIT')
-      return out
-    } catch (error) {
-      await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
-      throw error
-    } finally {
-      client.release(broken)
-    }
   }
 }
 
