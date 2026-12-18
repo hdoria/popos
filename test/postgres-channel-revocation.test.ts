@@ -874,7 +874,44 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         expect(await t.unread()).toEqual([0, 0, 0])
       }, 30_000)
 
-      it('lets a page that closes while its opening waits for the conversation read nothing there', async () => {
+      it('keeps a message unread when both pages close behind the send', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, room)
+        await t.view(b, OPEN)
+        // Closing B queues a return to A behind the send. A also closes before the send can finish.
+        await locked(room, () => Promise.all([t.owner.say('sendMessage', { conversationId: room, text: 'as both pages close' }), t.close(b), t.close(a)]))
+        expect(await t.unread()).toEqual([0, 1, 0])
+      }, 30_000)
+
+      it('remembers an earlier page that finishes opening after a newer page', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await locked(room, () => t.view(a, room), () => t.view(b, OPEN))
+        await t.close(b)
+        expect(await t.sendAll()).toEqual([1, 0, 1])
+      }, 30_000)
+
+      it('keeps unread messages when the same page clears its selection before access', async () => {
+        const t = await start(1)
+        const [a] = t.pages as [ChatSession]
+        await t.owner.call('sendMessage', { conversationId: room, text: 'before the selection' })
+        await locked(room, () => t.view(a, room), () => t.view(a, null))
+        expect(await t.unread()).toEqual([0, 1, 0])
+      }, 30_000)
+
+      it('cancels a pending restore when a third page takes over', async () => {
+        const t = await start(3)
+        const [a, b, c] = t.pages as [ChatSession, ChatSession, ChatSession]
+        await t.view(a, room)
+        await t.view(b, OPEN)
+        await t.owner.call('sendMessage', { conversationId: room, text: 'before the restore' })
+        await locked(room, () => t.close(b), () => t.view(c, FIXTURE.general))
+        expect(await t.unread()).toEqual([0, 1, 0])
+        expect(await t.sendAll()).toEqual([0, 2, 1])
+      }, 30_000)
+
+      it.each(['open', 'restore'])('does not clear unread messages when the page closes while waiting to %s the channel', async (action) => {
         // The pool tells once an opening of the open channel asked for its row: from then on it waits for the lock.
         let asked: (() => void) | undefined
         const watched = new Proxy(pool, {
@@ -902,12 +939,12 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         })
         const t = await start(2, watched)
         const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(b, action === 'restore' ? OPEN : FIXTURE.general)
         await t.view(a, FIXTURE.general)
-        await t.view(b, FIXTURE.general)
         await t.owner.call('sendMessage', { conversationId: OPEN, text: 'unread before the page opens it' })
         expect(await t.unread()).toEqual([0, 0, 1])
         const waiting = new Promise<void>((r) => (asked = r))
-        await locked(OPEN, () => t.view(b, OPEN), async () => {
+        await locked(OPEN, () => action === 'restore' ? t.close(a) : t.view(b, OPEN), async () => {
           await waiting
           await t.close(b)
         })

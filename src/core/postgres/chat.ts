@@ -211,9 +211,8 @@ export class PostgresChat {
   // latest word that took effect wins, in the order the page said them: an opening that answers after a later
   // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
   // the page keeps what it last opened. Closing takes effect at once. Resolves to whether the person reads the
-  // conversation named, so a page refused one has nothing open. `live`: whether the page that said it is still
-  // there, asked in the conversation's turn before opening, once the conversation is reached and before
-  // marking it read, and before the person counts as watching it; once it isn't, the word changes nothing more.
+  // conversation named, so a page refused one has nothing open. Check that the selection is still active
+  // before opening, after getting access and before counting the person as watching the conversation.
   view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), live: () => boolean = () => true): Promise<boolean> {
     const mine = ++this.said
     const page = this.pages.get(who.id)
