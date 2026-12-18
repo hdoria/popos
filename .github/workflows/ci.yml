@@ -17,6 +17,8 @@
 name: CI
 
 on:
+  # A new fork can enable Actions after the push it needs to validate.
+  workflow_dispatch:
   # The required check must run on every PR, including documentation changes.
   pull_request:
   push:
