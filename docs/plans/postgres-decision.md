@@ -11,9 +11,9 @@ Os [resultados da prova](../postgres-results.md) incluem as condições, as vers
 Testar a integração do servidor web com o PostgreSQL em instalações descartáveis. Manter o piloto com usuários reais bloqueado. Antes de começar as etapas 3 e 4, cumprir duas condições.
 
 1. **Fluxo pelo servidor web.** Rodar convite, canal fechado, mensagens, leituras e revogação pelo servidor HTTP com eventos SSE e PostgreSQL, sem abrir o SQLite no modo servidor. Repetir ali os testes de isolamento entre instalações e canais.
-2. **Recuperação de acesso.** Antes de reabrir uma instalação restaurada, reconciliar as revogações com um registro mantido fora da VPS e invalidar as sessões e chaves recuperadas, como a etapa 2 já prevê.
+2. **Recuperação de acesso.** Antes de reabrir uma instalação restaurada, reconciliar as revogações com um registro mantido fora da VPS e invalidar as sessões e chaves recuperadas.
 
-A etapa 2 já prevê integrar o servidor web e proteger os acessos depois de uma restauração. Se a primeira condição exigir reescrever as sessões e os eventos do servidor além do que `ChatSessions` já faz, reavaliar antes de investir nos aplicativos.
+Na etapa 2, implementar também os convites com acesso restrito e os de retorno de pessoas removidas. Comparar as permissões com as do SQLite antes de liberar o piloto. Se a integração web exigir reescrever as sessões e os eventos além do que `ChatSessions` já faz, reavaliar o Tucano antes de investir nos aplicativos.
 
 ## Critérios da decisão
 
@@ -22,12 +22,12 @@ A etapa 2 já prevê integrar o servidor web e proteger os acessos depois de uma
 | Fluxo completo no PostgreSQL | Atendido no processo de teste | Rodar pelo servidor web (condição 1) |
 | Sem consulta por conversa na abertura | Atendido, com 8 comandos em 100 e 1.000 conversas | Medir aberturas simultâneas e pool frio |
 | Recuperação comprovada | Atendido no ponto da cópia | Reaplicar as revogações posteriores à cópia e invalidar sessões e chaves recuperadas (condição 2). Incluir arquivos e cópia cifrada fora da VPS. |
-| Paridade de acesso | Atendido nos cenários comparados, com as diferenças abaixo | Testar acesso restrito na abertura |
+| Paridade de acesso | Parcial. A prova recusa [convites com acesso restrito e de retorno de pessoas removidas](../../test/postgres-invites.test.ts#L217-L219). A comparação da abertura não incluiu pessoas com acesso restrito. | Implementar os dois tipos de convite no módulo 3 e comparar a abertura nos dois bancos. |
 | Isolamento entre instalações e canais | Atendido nos testes | Repetir pelo servidor web (condição 1) |
 
-## Ensaio manual adicional
+## Ensaio adicional de restauração
 
-Além dos testes automáticos, um ensaio manual sobre a base `e8958a5` conferiu o limite da restauração. Ele não entra na contagem de testes da prova.
+Um teste automatizado com Vitest, executado à parte na base `e8958a57`, verificou o que acontece ao revogar acesso depois da cópia. Esse ensaio ficou fora dos 90 testes da prova.
 
 1. Preparar uma instalação com pessoas e um canal fechado, como em `test/postgres-restore.test.ts`, com uma pessoa já tirada do canal antes da cópia.
 2. Copiar a instalação.
@@ -41,7 +41,7 @@ Além dos testes automáticos, um ensaio manual sobre a base `e8958a5` conferiu 
 - **Medição.** Tudo rodou no processo de teste, com o PostgreSQL em Docker na mesma máquina e pool aquecido. A tabela da quarta execução vale para essa máquina e não indica o desempenho em produção. `opening.ts` e a migração `0003` não mudaram depois dessa execução.
 - **Fora do servidor web.** `answerRpc` responde 7 dos 319 métodos e recusa os demais. `ChatSessions` faz o papel das conexões SSE nos testes.
 - **Diferenças do SQLite.** O PostgreSQL mantém na mesma página as mensagens do mesmo milissegundo. Quando ainda há histórico visível, preserva o marcador `since` que o SQLite perde. Nos empates da 100ª resposta mais recente, os dois bancos podem escolher threads diferentes. Uma resposta cuja thread começa em outra conversa vem sem a mensagem original. O `sendMessage` responde depois do commit. A busca compara palavras no Node. Falta decidir quais dessas diferenças ficam.
-- **Revogação posterior à cópia.** A instalação restaurada aceita as chaves e os vínculos do ponto da cópia, e o ensaio manual confirmou que uma remoção posterior se perde. Até a condição 2, restaurar só cópias de teste.
+- **Revogação posterior à cópia.** A instalação restaurada aceita as chaves e os vínculos do ponto da cópia, e o ensaio adicional confirmou que uma remoção posterior se perde. Até a condição 2, restaurar só cópias de teste.
 - **Regras em duas versões.** `PostgresPeople`, `opening.ts` e `chat.ts` reescrevem partes das regras de `People` em código assíncrono. Os testes comparativos com o SQLite precisam continuar até o modo servidor deixar de usar o SQLite.
 - **Mudanças simultâneas.** Um único servidor por instalação mantém o estado das páginas abertas em memória. Os casos tratados incluem uma página que fecha enquanto outra troca de conversa, uma abertura antiga que responde depois de uma nova e um aviso de remoção atrasado que chega depois de a pessoa voltar ao canal. Ligar isso ao SSE real traz os mesmos riscos.
 
@@ -63,12 +63,12 @@ O trabalho fica na persistência e em quem a chama. Na base `e8958a5`, uma conta
 
 | Módulo | Escopo | Evidência | Semanas | Depende de |
 | --- | --- | --- | ---: | --- |
-| 1. Servidor web | Ligar `answerServer`, `answerRpc` e `ChatSessions` ao HTTP e ao SSE. Trocar a abertura automática do SQLite e recusar métodos não migrados. | `src/server/` não usa `src/core/postgres/`. 7 de 319 métodos. | 1 a 2 | |
+| 1. Servidor web | Ligar `answerServer`, `answerRpc` e `ChatSessions` ao HTTP e ao SSE. Trocar a abertura automática do SQLite e recusar métodos não migrados. | A estimativa pressupõe que `ChatSessions` cubra a abertura e o fechamento de [`/events`](../../src/server/index.ts#L502-L532) e o acompanhamento de páginas por [`Streams` e `Viewers`](../../src/server/people.ts#L94-L153). | 1 a 2 | |
 | 2. Conversas | Conversas entre 2 pessoas, DMs, ciclo de vida dos canais, menções, imagens, arquivos e caixa de entrada | Parte das 539 chamadas de `index.ts` | 2 a 4 | 1 |
 | 3. Pessoas e acesso | Remoção, papel, acesso restrito, dispositivos, chaves e os convites hoje recusados | 157 chamadas em `people.ts` | 1,5 a 3 | 1 |
 | 4. Agentes, execuções e rotinas | Respostas dos agentes, aprovações, tarefas, memória, rotinas e habilidades | 393 chamadas em `runs.ts`, com 5.670 linhas | 5 a 9 | 2 |
 | 5. Configurações e conectores | Configurações, conectores, cofre, segredos, contas, loja e miniapps | `connectors.ts`, `vault.ts`, `mini-apps.ts`, `store.ts` e outros | 2 a 4 | 1 |
-| 6. Backup e recuperação | `pg_dump` automático, arquivos e `server.key` no mesmo ponto, cópia cifrada fora da VPS, reconciliação de revogações, invalidação de sessões e chaves, `backupNow` e as 4 operações de restauração | A prova cobre só banco e segredos, e o ensaio manual mostrou o limite | 2 a 3 | 1 |
+| 6. Backup e recuperação | `pg_dump` automático, arquivos e `server.key` no mesmo ponto, cópia cifrada fora da VPS, reconciliação de revogações, invalidação de sessões e chaves, `backupNow` e as 4 operações de restauração | A prova cobre banco e segredos. O ensaio adicional mostrou que a restauração perde revogações posteriores à cópia. | 2 a 3 | 1 |
 | **Subtotal** | | | **13,5 a 25** | |
 
 **Demais etapas.** Esses módulos ficaram fora da prova. As faixas vêm só do escopo do plano e têm baixa confiança.
@@ -104,5 +104,5 @@ Com as duas pessoas no mesmo ponto das faixas, a recuperação de acessos (6) te
 
 ## ADRs do piloto
 
-- [0001, PostgreSQL por instalação](../adr/0001-postgresql-por-instalacao.md). A prova fez as verificações pedidas. Testou isolamento de 2 instalações, convite concorrente, leitura de canais com as mesmas permissões, restauração em ambiente limpo e abertura com 100 e 1.000 conversas. A instalação falha se o PostgreSQL estiver fora do ar e nunca grava no SQLite.
+- [0001, PostgreSQL por instalação](../adr/0001-postgresql-por-instalacao.md). A prova fez as verificações pedidas. Testou isolamento de 2 instalações, convite concorrente, leitura de canais com as mesmas permissões, restauração em ambiente limpo e abertura com 100 e 1.000 conversas. Na prova, [`openInstallation`](../../src/core/postgres/installation.ts) falha se o PostgreSQL estiver fora do ar, sem gravar no SQLite. O [servidor web atual](../../src/core/index.ts#L147) ainda abre o SQLite.
 - [0002, contrato do chat](../adr/0002-preservar-contrato-do-chat.md). Os métodos migrados mantêm parâmetros, respostas e eventos, e os eventos só saem após o commit.
