@@ -323,6 +323,30 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     await close(pool)
   }, 60_000)
 
+  it("lets the owner's setting, where there is one, decide the owner's view over their preferences", async () => {
+    const pool = await open(alpha)
+    await admin.query(`UPDATE people SET prefs = prefs || '{"viewMode":"leve"}' WHERE id = $1`, [FIXTURE.owner])
+    try {
+      const byPrefs = new PostgresPeople(pool)
+      const bySetting = new PostgresPeople(pool, { ownerViewMode: async () => 'completo' as const })
+      const unset = new PostgresPeople(pool, { ownerViewMode: async () => undefined })
+      const by = (await byPrefs.person(FIXTURE.owner))!
+      const leve = async (people: PostgresPeople, name: string): Promise<[boolean, unknown]> => {
+        const { code } = await people.createInvite(by, { role: 'member' })
+        const info = await people.inviteInfo(code)
+        const out = await people.join(code, name, Date.now(), { lang: 'en' })
+        if (!('person' in out)) throw new Error(out.error)
+        return [!!info.leve, (await admin.query('SELECT prefs FROM people WHERE id = $1', [out.person.id])).rows[0].prefs.viewMode]
+      }
+      expect(await leve(byPrefs, 'Olga Prefs')).toEqual([true, 'leve'])
+      expect(await leve(unset, 'Olga Unset')).toEqual([true, 'leve'])
+      expect(await leve(bySetting, 'Olga Setting')).toEqual([false, undefined])
+    } finally {
+      await admin.query(`UPDATE people SET prefs = prefs - 'viewMode' WHERE id = $1`, [FIXTURE.owner])
+      await close(pool)
+    }
+  }, 60_000)
+
   describe('compared with the SQLite core', () => {
     let core: TestCore
     // The same installation on SQLite: alpha's seeded people, channels and messages, plus the owner's DM.
@@ -422,6 +446,68 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       expect(JSON.stringify(addedView)).not.toMatch(/Alpha board notes|owner dm/)
       expect(await postgresView()).toEqual(addedView)
       await close(again.pool)
+    }, 120_000)
+
+    // What the invite's page and the new person's preferences say of whoever invited them, with names left out.
+    type Inviter = { info: { role?: string; by?: string; leve: boolean }; prefs: { viewMode?: unknown; by?: string; byId: boolean } }
+    const inviterView = (info: { role?: string; by?: string; leve?: boolean }, prefs: { viewMode?: unknown; onboarding?: { guest?: { by?: string; byId?: string } } }, names: Record<string, string>): Inviter => ({
+      info: { role: info.role, ...(info.by ? { by: names[info.by] ?? 'someone' } : {}), leve: !!info.leve },
+      prefs: { viewMode: prefs.viewMode, ...(prefs.onboarding?.guest?.by ? { by: names[prefs.onboarding.guest.by] ?? 'someone' } : {}), byId: !!prefs.onboarding?.guest?.byId }
+    })
+
+    it('gives the new person the Leve view of whoever invited them, naming only an inviter still here, as SQLite does', async () => {
+      // SQLite: the owner in Leve invites someone; then an admin in Leve invites someone and is removed first.
+      const sqliteOwner = core.connect()
+      const sqliteOwnerName = (await sqliteOwner.call<Opening>('snapshot')).people.find((p) => p.role === 'owner')!.name
+      const sqliteSide = async (by: { call: (m: string, p?: unknown) => Promise<unknown> }, name: string, before?: () => Promise<unknown>): Promise<Inviter> => {
+        const { code } = (await by.call('createInvite', { role: 'member' })) as { code: string }
+        await before?.()
+        const info = (await core.ask<{ data: { role?: string; by?: string; leve?: boolean } }>({ type: 'invite-info', code }, 'invite-info-result')).data
+        const person = (await core.ask<{ data: Joined }>({ ...fromApp(code, name), id: 'x' }, 'join-result')).data.person!
+        const db = new Db(join(core.dataDir, 'tucano.db'))
+        try {
+          return inviterView(info, db.prefs(person.id) as never, { [sqliteOwnerName]: 'owner', 'Ana Admin': 'admin' })
+        } finally {
+          db.close()
+        }
+      }
+      await sqliteOwner.call('updateSettings', { patch: { viewMode: 'leve' } })
+      const sqliteByOwner = await sqliteSide(sqliteOwner, 'Leo Leve')
+      await sqliteOwner.call('updateSettings', { patch: { viewMode: 'completo' } })
+      const adminInvite = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'admin' })
+      const sqliteAdmin = (await core.ask<{ data: Joined }>({ ...fromApp(adminInvite.code, 'Ana Admin'), id: 'y' }, 'join-result')).data.person!
+      const sqliteAdminClient = core.connect(sqliteAdmin.id)
+      await sqliteAdminClient.call('updateSettings', { patch: { viewMode: 'leve' } })
+      const sqliteByRemoved = await sqliteSide(sqliteAdminClient, 'Rui Removido', () => sqliteOwner.call('removePerson', { id: sqliteAdmin.id }))
+
+      // PostgreSQL: the owner's mode is kept in the owner's preferences in this proof; the admin's in theirs.
+      const { pool, people } = await server(alpha)
+      const pgOwner = await owner(people)
+      const postgresSide = async (by: Person, name: string, before?: () => Promise<unknown>): Promise<Inviter> => {
+        const { code } = await people.createInvite(by, { role: 'member' })
+        await before?.()
+        const info = await people.inviteInfo(code)
+        const out = await people.join(code, name, Date.now(), { lang: 'en' })
+        if (!('person' in out)) throw new Error(out.error)
+        const prefs = (await admin.query('SELECT prefs FROM people WHERE id = $1', [out.person.id])).rows[0].prefs
+        return inviterView(info, prefs, { 'Owner of Alpha': 'owner', 'Ana Admin': 'admin' })
+      }
+      await admin.query(`UPDATE people SET prefs = prefs || '{"viewMode":"leve"}' WHERE id = $1`, [FIXTURE.owner])
+      let postgresByOwner: Inviter
+      try {
+        postgresByOwner = await postgresSide(pgOwner, 'Leo Leve')
+      } finally {
+        await admin.query(`UPDATE people SET prefs = prefs - 'viewMode' WHERE id = $1`, [FIXTURE.owner])
+      }
+      const adminCode = (await people.createInvite(pgOwner, { role: 'admin' })).code
+      const pgAdmin = joined(await ask(people, fromApp(adminCode, 'Ana Admin'))).person!
+      await admin.query(`UPDATE people SET prefs = prefs || '{"viewMode":"leve"}' WHERE id = $1`, [pgAdmin.id])
+      const postgresByRemoved = await postgresSide(pgAdmin, 'Rui Removido', () => admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [pgAdmin.id, Date.now()]))
+      await close(pool)
+
+      expect(sqliteByOwner).toEqual({ info: { role: 'member', by: 'owner', leve: true }, prefs: { viewMode: 'leve', by: 'owner', byId: true } })
+      expect(sqliteByRemoved).toEqual({ info: { role: 'member', leve: true }, prefs: { viewMode: 'leve', byId: false } })
+      expect([postgresByOwner, postgresByRemoved]).toEqual([sqliteByOwner, sqliteByRemoved])
     }, 120_000)
   })
 })

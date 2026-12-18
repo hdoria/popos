@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
-import type { Invite, InviteInfo, Person, PersonAccess, Role } from '../../shared/types'
+import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from '../people'
 import { must } from '../policy-people'
 import { historyLimit, openingFor, type Opening } from './opening'
@@ -33,6 +33,11 @@ export interface PostgresPeopleOptions {
   // Called after the join's commit, never for a join that did not commit. A listener that fails does not
   // undo the join: the person is in and still gets their key.
   notify?: (event: PersonJoined) => void | Promise<void>
+  // The owner's view mode as the installation's settings hold it, where there is a store for them. On SQLite
+  // the owner's mode is a setting and wins over the owner's preferences (Db.viewModeOf). This proof has no
+  // settings store: unset, or answering nothing, the owner's mode is read from the owner's preferences, as
+  // anyone else's is.
+  ownerViewMode?: () => Settings['viewMode'] | Promise<Settings['viewMode']>
 }
 
 interface PersonRow {
@@ -151,7 +156,9 @@ export class PostgresPeople {
       'SELECT name, role, id = $1 AS by FROM people WHERE removed_at IS NULL ORDER BY created_at, name',
       [invite.created_by]
     )
+    // Named only while still here; how they see the chat counts even after they were removed, as on SQLite.
     const by = rows.find((r) => r.by)?.name
+    const leve = (await this.viewModeOf(this.pool, invite.created_by)) === 'leve'
     return {
       ...(by ? { by } : {}),
       ...(invite.name ? { name: invite.name } : {}),
@@ -159,7 +166,8 @@ export class PostgresPeople {
       role: invite.role,
       access: 'all',
       people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
-      agents: []
+      agents: [],
+      ...(leve ? { leve: true } : {})
     }
   }
 
@@ -187,12 +195,14 @@ export class PostgresPeople {
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (await nameTaken(c, clean)) return 'nameTaken'
       const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
-      const by = (await c.query<{ name: string; prefs: { viewMode?: unknown } }>('SELECT name, prefs FROM people WHERE id = $1 AND removed_at IS NULL', [invite.created_by])).rows[0]
+      const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND removed_at IS NULL', [invite.created_by])).rows[0]
+      const view = await this.viewModeOf(c, invite.created_by)
       // They start on the welcome, once, see the chat as whoever invited them does (Leve or Completo), in the
-      // language they read the invite in, as on SQLite.
+      // language they read the invite in, as on SQLite. The welcome names whoever invited them only while that
+      // person is still here; their view mode counts even after they were removed.
       const prefs = {
         onboarding: { done: true, tour: { done: ['first'] }, guest: { ...(by ? { by: by.name, byId: invite.created_by } : {}), ...(about ? { about } : {}), at: now } },
-        ...(by?.prefs.viewMode === 'leve' ? { viewMode: 'leve' } : {}),
+        ...(view === 'leve' ? { viewMode: view } : {}),
         ...(lang ? { language: lang } : {})
       }
       const id = randomUUID()
@@ -237,6 +247,17 @@ export class PostgresPeople {
   // access are read again, and someone removed gets an error.
   snapshot(person: Pick<Person, 'id'>): Promise<Opening> {
     return openingFor(this.pool, person)
+  }
+
+  // How a person sees the chat, Leve or Completo, as Db.viewModeOf reads it: for the owner, the installation's
+  // setting when there is one (ownerViewMode), else their preferences; for anyone else, their preferences,
+  // even once they were removed.
+  private async viewModeOf(db: Pool | PoolClient, id: string): Promise<Settings['viewMode']> {
+    const row = (await db.query<{ role: Role; prefs: { viewMode?: unknown } }>('SELECT role, prefs FROM people WHERE id = $1', [id])).rows[0]
+    if (!row) return undefined
+    const setting = row.role === 'owner' ? await this.options.ownerViewMode?.() : undefined
+    const mode = setting ?? row.prefs.viewMode
+    return mode === 'leve' || mode === 'completo' ? mode : undefined
   }
 
   private async openInvite(code: unknown, now: number): Promise<InviteRow | undefined> {

@@ -116,6 +116,8 @@ The history limit is the creation time of the installation's first invite. Takin
 
 An opening reads everything in one read-only `REPEATABLE READ` transaction on one connection, so all of its queries see the database as it was at the first one. It takes only the person's id from the caller. Their role and access come from that same snapshot, and a person who was removed, or was never there, gets an error and no data. If someone is taken out of a closed channel while an opening runs, that opening shows the channel as it was before. It brings nothing said there afterwards, and the next opening leaves the channel out.
 
+The new person sees the chat the way whoever invited them does, Leve or Completo, as on SQLite. The inviter's mode still counts after they were removed. Their name and id go into the welcome and the invite's page only while they are still here. On SQLite the owner's mode is an installation setting that wins over the owner's preferences. This proof has no settings store, so the owner's mode is kept in the owner's preferences, like anyone else's. An installation that has the setting passes it as `ownerViewMode` to `PostgresPeople`, and it then wins over the owner's preferences, as on SQLite.
+
 Not supported yet: an invite that brings a removed person back, or one that limits what the person sees. `createInvite` refuses both instead of making an invite that sees everything.
 
 `test/postgres-invites.test.ts` checks, through the server's requests:
@@ -128,7 +130,8 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 - after the PostgreSQL server restarts, the key signs the person in again on new connections, through a new `Signins`, as a web server started again would. No HTTP server runs in the tests;
 - the new person's role, conversations and messages match what the SQLite core shows for the same scenario, and the closed channel stays out of reach until they are added to it;
 - an opening that waits on the messages table while the person is taken out of a closed channel, and something is said there, brings none of it, and the next opening leaves the channel out;
-- an opening takes the role from the database, not from the caller, and a removed person gets no data.
+- an opening takes the role from the database, not from the caller, and a removed person gets no data;
+- the invite's page and the new person's preferences carry the Leve view of an owner and of an admin removed before the join, and name only an inviter still here, as the SQLite core does. The owner's setting, when passed, wins over the owner's preferences.
 
 ## Cleaning up
 
