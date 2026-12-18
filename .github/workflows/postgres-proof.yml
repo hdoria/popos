@@ -13,6 +13,14 @@ on:
       - 'scripts/postgres-proof.ts'
       - 'test/helpers/postgres-proof.ts'
       - 'test/postgres-*.test.ts'
+      # Accepting an invite is compared with the SQLite core and goes through the server's join and sign-in.
+      - 'src/core/people.ts'
+      - 'src/core/policy-people.ts'
+      - 'src/core/access-policy.ts'
+      - 'src/shared/access.ts'
+      - 'src/server/people.ts'
+      - 'test/helpers/core.ts'
+      - 'test/helpers/chat-baseline.ts'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/postgres-proof.yml'
@@ -50,8 +58,8 @@ jobs:
         run: $PROOF prepare && $PROOF verify
       - name: Restart both servers and check again
         run: $PROOF restart
-      - name: Isolation, restart and fail-closed tests
-        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts
+      - name: Isolation, restart, fail-closed and invite tests
+        run: npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof
