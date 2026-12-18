@@ -37,7 +37,7 @@ Running `prepare` again resumes the proof. It starts stopped servers and applies
 The integration tests start their own proof in a temporary directory:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-migrations.test.ts test/postgres-installation.test.ts test/postgres-proof.test.ts test/postgres-invites.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts
 ```
 
 Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The core test suite runs them that way.
@@ -68,6 +68,11 @@ Migrations are SQL files in `db/migrations/`, named `0001_name.sql`, `0002_name.
 - the activity log;
 - conversations and their people, messages and read state;
 - routines.
+
+`0002_message_order_and_unread.sql` adds what talking in a conversation needs:
+
+- `messages.seq`, an identity column. Messages written in the same millisecond keep the order they were written in, as SQLite's `rowid` keeps it. Rows already there are numbered in the order the table holds them.
+- the `unread` table: a row for each message a person has not read, as in SQLite.
 
 Ids are the same text ids as in the SQLite store. Times are milliseconds since the epoch, as in SQLite.
 
@@ -112,7 +117,7 @@ Accepting an invite is one transaction:
 
 A second join of the same code waits on the row lock, then finds the invite spent. A failure at any step rolls everything back: the invite stays good for another try. An invite from another installation is not found: each installation has its own database.
 
-The history limit is the creation time of the installation's first invite. Taking an invite back marks it instead of deleting it, so the first invite stays the first. `PostgresPeople.snapshot`, built by `openingFor` in `src/core/postgres/opening.ts`, returns who the person is, the people, and the conversations and messages they may read. It applies the SQLite rules: a closed channel is only for its people, whatever their role, a DM is only for its person, and channel messages from before the limit are only for the owner. It does not page and has no unread counts yet.
+The history limit is the creation time of the installation's first invite. Taking an invite back marks it instead of deleting it, so the first invite stays the first. `PostgresPeople.snapshot`, built by `openingFor` in `src/core/postgres/opening.ts`, returns who the person is, the people, and the conversations and messages they may read. It applies the SQLite rules: a closed channel is only for its people, whatever their role, a DM is only for its person, and channel messages from before the limit are only for the owner. It does not page. Each conversation carries the person's unread count, read in one query for all of them.
 
 An opening reads everything in one read-only `REPEATABLE READ` transaction on one connection, so all of its queries see the database as it was at the first one. It takes only the person's id from the caller. Their role and access come from that same snapshot, and a person who was removed, or was never there, gets an error and no data. If someone is taken out of a closed channel while an opening runs, that opening shows the channel as it was before. It brings nothing said there afterwards, and the next opening leaves the channel out.
 
@@ -133,6 +138,51 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 - an opening takes the role from the database, not from the caller, and a removed person gets no data;
 - the invite's page and the new person's preferences carry the Leve view of an owner and of an admin removed before the join, and name only an inviter still here, as the SQLite core does. The owner's setting, when passed, wins over the owner's preferences.
 
+## Talking in a closed channel
+
+`PostgresChat` in `src/core/postgres/chat.ts` changes who is in a channel, writes messages, marks a conversation read and keeps the conversation each person's page has open. It follows the rules, answers and events of the SQLite core: `setChannelPeople`, `sendMessage`, `markRead` and the page's `viewing` in `src/core/index.ts`, `Runner.send` in `src/core/runs.ts` and `Db.recordActivity` in `src/core/db.ts`. `answerRpc` in `src/core/postgres/server-messages.ts` answers a page's `snapshot`, `setChannelPeople`, `sendMessage` and `markRead` calls with the params, checks and replies of `src/shared/rpc.ts`. It refuses every other method. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+
+The rules:
+
+- Only the person who looks after a channel changes a closed one, and only while still in it. That is its maker, or the person it was passed to. An admin outside the channel can't.
+- Only the people of a closed channel open it, write there or mark it read, whatever their role. Anyone else gets the SQLite error and no data.
+- A blank message writes nothing.
+- A reply joins a thread only if its first message is in the same conversation and the writer may read it.
+
+Each change runs as one transaction:
+
+1. Lock the conversation's row. A send therefore waits for a change of people in progress, and sends to one conversation take turns.
+2. Read who the caller is and who is in the conversation. Take only the caller's id from outside.
+3. Write the message, with an unread row for each other person who reads the conversation and doesn't have it open on a page. The author never gets one. To mark a conversation read, delete the person's unread rows there and note when they read it. Doing it twice gives the same result.
+4. Commit. Only then are the events handed to `deliver`, each addressed to one person.
+
+The events follow `People.eventFor`. Each person who reads the conversation gets the message once. When someone's count went up, each of them gets the conversation with their own unread count. Marking read and changing the people send the conversation the same way. A person taken out of the channel gets its removal. Nobody else hears anything. A failure before the commit leaves no message, unread row or event. A page that fails to open a conversation doesn't count as having it open.
+
+The open conversations are kept in the process, as on SQLite, because one server runs each installation.
+
+`test/postgres-closed-channel.test.ts` runs the same scenario on the SQLite core and on PostgreSQL. It connects with the application's credentials and uses the migration credentials only for fixtures and checks. Both stores must give the same:
+
+- answer to each call. Before being added, a member can't write there, mark it read or join it. A third person who was never added can't either, and the member can't add them. The channel's id, name and messages stay out of their openings.
+- events for each person. The third person gets nothing about the channel.
+- unread counts. They cover messages in both directions, marking read twice and a page that keeps the channel open.
+- history and counts after reconnecting. On PostgreSQL the server restarts first. The check includes five messages sent in the same millisecond, kept in the order they were sent.
+
+On PostgreSQL alone, it checks that:
+
+- a message is written once and its events come after the commit;
+- a forced failure before the commit, in a send, a mark read or a page opening the channel, leaves nothing behind and tells no one;
+- two sends at once from independent connections both count, and each is told once;
+- a removed person, a malformed call and methods outside this proof are refused without writing.
+
+Not supported yet, and refused or left out rather than guessed:
+
+- agents, mentions, pictures and files;
+- routines, set-aside channels and conversations between two people;
+- the inbox;
+- dropping a channel from the open pages of someone taken out of it.
+
+On SQLite, `sendMessage` answers before the message is written, and a later failure is only logged. On PostgreSQL it answers after the commit, and a failure rejects the call.
+
 ## Cleaning up
 
 `clean` removes only:
@@ -150,4 +200,4 @@ If the directory has other files, `clean` keeps them and keeps the directory. Be
 
 ## Continuous integration
 
-The **PostgreSQL proof** workflow runs this proof on `ubuntu-latest` when the proof, its schema or the dependencies change. It also runs on demand. The workflow prepares the proof, verifies it, prepares and verifies it again, and restarts it. It then runs the integration tests and cleans the proof, even after a failure.
+The **PostgreSQL proof** workflow runs this proof on `ubuntu-latest` when the proof, its schema or the dependencies change. It also runs on demand. The workflow prepares the proof, verifies it, prepares and verifies it again, and restarts it. It then runs the integration tests, including the closed channel compared with the SQLite core, and cleans the proof, even after a failure.
