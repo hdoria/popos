@@ -207,14 +207,15 @@ export class PostgresChat {
 
   // The conversation a person's page has open, or null for none: what arrives there from now on is read
   // already, and what was there is read now. One they don't read counts as none, without a word, as on SQLite.
-  // The page counts as watching it only once marking it read committed, before any later change there. The
+  // A new selection counts as watched once marking it read commits, before any later change there. The
   // latest word that took effect wins, in the order the page said them: an opening that answers after a later
   // opening, refusal or close changes nothing, and one that fails in the database changes nothing either, so
   // the page keeps what it last opened. Closing takes effect at once. Resolves to whether the person reads the
   // conversation named, so a page refused one has nothing open. Check that the selection is still active
   // before opening, after getting access and before counting the person as watching the conversation.
-  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), live: () => boolean = () => true): Promise<boolean> {
+  view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now(), selection?: { kind: 'open' | 'restore'; live: () => boolean }): Promise<boolean> {
     const mine = ++this.said
+    const live = () => selection?.live() ?? true
     const page = this.pages.get(who.id)
     if (conversationId === null) {
       if (page) page.latest = mine
@@ -224,6 +225,13 @@ export class PostgresChat {
     if (page) page.pending++
     else this.pages.set(who.id, { pending: 1, latest: 0 })
     return this.inTurn(conversationId, async () => {
+      const current = this.pages.get(who.id)!
+      const watch = (open: string | undefined): void => {
+        if (mine <= current.latest || !live()) return
+        current.latest = mine
+        if (open) this.viewing.set(who.id, open)
+        else this.viewing.delete(who.id)
+      }
       try {
         if (!live()) return false
         const out = await transaction(this.pool, async (c) => {
@@ -235,18 +243,16 @@ export class PostgresChat {
           return { open: conv.id, events: await markRead(c, at.person.id, conv, readers(at, conv), now) }
         })
         if (!out) return false
-        // A word said later already took effect: this one is out of date. One that failed takes none.
-        const page = this.pages.get(who.id)!
-        if (mine > page.latest && live()) {
-          page.latest = mine
-          if (out.open) this.viewing.set(who.id, out.open)
-          else this.viewing.delete(who.id)
-        }
+        watch(out.open)
         this.post(conversationId, out.events)
         return out.open !== undefined
+      } catch (error) {
+        // The remaining page already opened this conversation. A failed read rolls back its old counts,
+        // but new messages must still see that page before the next send gets its turn.
+        if (selection?.kind === 'restore') watch(conversationId)
+        throw error
       } finally {
-        const left = this.pages.get(who.id)!
-        if (--left.pending === 0) this.pages.delete(who.id)
+        if (--current.pending === 0) this.pages.delete(who.id)
       }
     })
   }

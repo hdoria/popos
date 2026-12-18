@@ -83,7 +83,7 @@ export class ChatSessions {
     const mine = ++this.tick
     // A later selection on this page supersedes the request. Another page keeps its own selection.
     const live = () => this.pages.has(session) && mine > page.applied
-    const done = this.chat.view({ id: page.person }, conversationId, undefined, live).then((reads) => {
+    const done = this.chat.view({ id: page.person }, conversationId, undefined, { kind: 'open', live }).then((reads) => {
       if (mine < page.applied) return
       page.applied = mine
       page.open = reads ? conversationId : null
@@ -129,7 +129,7 @@ export class ChatSessions {
       // when it can mark messages read. A later request that fails does not replace that selection.
       const open = latest?.open ?? null
       const live = () => latest?.open === open && this.latestPage(page.person, (p) => p.applied) === latest
-      await this.chat.view({ id: page.person }, open, undefined, live)
+      await this.chat.view({ id: page.person }, open, undefined, { kind: 'restore', live })
       return
     }
   }

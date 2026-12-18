@@ -838,6 +838,30 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         expect(await two.sendAll()).toEqual([1, 1, 0])
       }, 30_000)
 
+      it.each([OPEN, FIXTURE.general])('keeps watching the remaining page after a failed restore from %s', async (other) => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, OPEN)
+        await t.view(b, other)
+        await t.owner.call('sendMessage', { conversationId: OPEN, text: 'before the close' })
+        const before = other === OPEN ? 0 : 1
+        expect(await t.unread()).toEqual([0, 0, before])
+
+        // Fail the read after it deleted the old unread rows. The next send is already in the queue.
+        const admin = adminOf(alpha)
+        await admin.query(`CREATE TRIGGER proof_fail_restore BEFORE INSERT OR UPDATE ON read_state FOR EACH ROW WHEN (NEW.conversation_id = '${OPEN}') EXECUTE FUNCTION public.proof_fail_switch()`)
+        try {
+          await Promise.all([t.fails(t.close(b)), t.owner.say('sendMessage', { conversationId: OPEN, text: 'after the close' })])
+        } finally {
+          await admin.query('DROP TRIGGER proof_fail_restore ON read_state')
+        }
+        expect(await t.unread()).toEqual([0, 0, before])
+        await t.close(b)
+        expect(await t.sendAll()).toEqual([1, 1, before])
+        await t.close(a)
+        expect(await t.sendAll()).toEqual([2, 2, before + 1])
+      }, 30_000)
+
       // `fn` starts while the conversation's row is locked, so any opening of it waits in the database until
       // `meanwhile` is done.
       const locked = async <T,>(id: string, fn: () => Promise<T>, meanwhile: () => Promise<unknown> = async () => undefined): Promise<T> => {
