@@ -13,6 +13,12 @@
 // had. So if the person is let back in, closing another page doesn't bring the conversation back as the one
 // they look at, and what they open after coming back stays open. A page is known by the handle `connect` gave,
 // never by an id another server could give as well.
+//
+// The person looks at what their latest page has open: the one whose latest word took effect (an opening or a
+// refusal) or is still waiting for its answer. A word that failed doesn't count. When a page closes, what it had
+// open stops counting as read at once. If the latest page left still waits for answers, the person looks at
+// what that page ends with once they come, and not at what it had before: the conversation it leaves is never
+// marked read on the way, and a word said meanwhile, on any page, keeps its place.
 import type { CoreEvent } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import type { ChatDelivery, PostgresChat } from './chat'
@@ -27,18 +33,21 @@ interface Page {
   send: (event: CoreEvent) => void
   // The batches queued before it connected (it hears only later ones).
   from: number
-  // The conversation open there, as the chat last took it, and the number of that word; the number of the
-  // latest word said there (0: none), for which page its person looked at last.
+  // The conversation open there, as the chat last took it, and the number of that word (0: none yet); the
+  // words still waiting for their answer, by number, each settling once its answer is applied.
   open: string | null
   applied: number
-  said: number
+  waiting: Map<number, Promise<void>>
 }
+
+// How recent a page's word is: its latest that took effect or still waits (0: none).
+const latestWord = (page: Page): number => Math.max(page.applied, ...page.waiting.keys())
 
 export class ChatSessions {
   private readonly pages = new Map<ChatSession, Page>()
   private tick = 0
 
-  constructor(private readonly chat: Pick<PostgresChat, 'view' | 'posted' | 'onLeave'>) {
+  constructor(private readonly chat: Pick<PostgresChat, 'view' | 'unview' | 'posted' | 'onLeave'>) {
     chat.onLeave((person, conversationId) => {
       for (const page of this.pages.values()) if (page.person === person && page.open === conversationId) page.open = null
     })
@@ -47,7 +56,7 @@ export class ChatSessions {
   // A page of this person (whom the server's sign-in found): from now on it gets the events for them.
   connect(person: Pick<Person, 'id'>, send: (event: CoreEvent) => void): ChatSession {
     const session: ChatSession = Object.freeze({ person: person.id })
-    this.pages.set(session, { person: person.id, send, from: this.chat.posted, open: null, applied: 0, said: 0 })
+    this.pages.set(session, { person: person.id, send, from: this.chat.posted, open: null, applied: 0, waiting: new Map() })
     return session
   }
 
@@ -67,24 +76,36 @@ export class ChatSessions {
 
   // The conversation a page has open now, or null for none: its person looks at it, if they read it. As in the
   // chat, the latest word that took effect wins, and one that fails changes nothing.
-  async viewing(session: ChatSession, conversationId: string | null): Promise<void> {
+  viewing(session: ChatSession, conversationId: string | null): Promise<void> {
     const page = this.pages.get(session)
-    if (!page) throw new Error('That page is no longer connected')
+    if (!page) return Promise.reject(new Error('That page is no longer connected'))
     const mine = ++this.tick
-    page.said = mine
-    const reads = await this.chat.view({ id: page.person }, conversationId)
-    if (mine < page.applied) return
-    page.applied = mine
-    page.open = reads ? conversationId : null
+    const done = this.chat.view({ id: page.person }, conversationId).then((reads) => {
+      if (mine < page.applied) return
+      page.applied = mine
+      page.open = reads ? conversationId : null
+    })
+    page.waiting.set(
+      mine,
+      done.then(
+        () => void page.waiting.delete(mine),
+        () => void page.waiting.delete(mine)
+      )
+    )
+    return done
   }
 
-  // A page closed: its person looks at what the page they said something on last still has open, or at nothing.
+  // A page closed: its person looks at what their latest page left has open, or at nothing.
   async close(session: ChatSession): Promise<void> {
     const page = this.pages.get(session)
     if (!page) return
     this.pages.delete(session)
-    if (!page.said) return
-    const latest = [...this.pages.values()].filter((p) => p.person === page.person && p.said).sort((a, b) => b.said - a.said)[0]
-    await this.chat.view({ id: page.person }, latest?.open ?? null)
+    if (!latestWord(page)) return
+    if (page.open !== null) this.chat.unview({ id: page.person }, page.open)
+    for (;;) {
+      const latest = [...this.pages.values()].filter((p) => p.person === page.person && latestWord(p)).sort((a, b) => latestWord(b) - latestWord(a))[0]
+      if (!latest?.waiting.size) return void (await this.chat.view({ id: page.person }, latest?.open ?? null))
+      await Promise.all(latest.waiting.values())
+    }
   }
 }

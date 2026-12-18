@@ -695,6 +695,221 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
       expect(about(ma.events, FIXTURE.general)).toContain('message alpha still reaches its page')
     }, 90_000)
 
+    describe("when a page closes while another of the person's pages switches conversation", () => {
+      // One pool for these cases and a server of its own for each: Mara's pages, the closed channel she is in,
+      // an open channel and one whose opening fails in the database.
+      const OPEN = 'conversation-switch-open'
+      const FAILS = 'conversation-switch-fails'
+      let pool: Pool
+      let room = ''
+      let mara: { id: string; key: string }
+      beforeAll(async () => {
+        pool = await startInstallation(alpha)
+        pools.push(pool)
+        ;({ room, member: mara } = await fixture(await server(alpha, pool), 'switch'))
+        const admin = adminOf(alpha)
+        for (const id of [OPEN, FAILS]) await admin.query(`INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', $1, $2, $3)`, [id, FIXTURE.owner, Date.now()])
+        await admin.query(`
+          CREATE FUNCTION public.proof_fail_switch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated failure while switching'; END $$;
+          CREATE TRIGGER proof_fail_switch BEFORE INSERT OR UPDATE ON read_state FOR EACH ROW WHEN (NEW.conversation_id = '${FAILS}') EXECUTE FUNCTION public.proof_fail_switch();
+        `)
+      }, 60_000)
+      afterAll(async () => {
+        await adminOf(alpha).query('DROP TRIGGER IF EXISTS proof_fail_switch ON read_state; DROP FUNCTION IF EXISTS public.proof_fail_switch()')
+      })
+
+      // A new server with `n` pages of Mara's and everything read. `sendAll` writes once in the open channel,
+      // the closed one and the other open one, and answers Mara's unread counts there: 0 where she is looking.
+      const start = async (n: number) => {
+        const s = await server(alpha, pool)
+        const pages: ChatSession[] = []
+        for (let i = 0; i < n; i++) pages.push((await s.page(mara.key)).session)
+        const where = [FIXTURE.general, room, OPEN]
+        for (const conversationId of where) await s.chat.markRead({ id: mara.id }, { conversationId })
+        await s.chat.idle()
+        const owner = s.ownerPage()
+        const unread = async (): Promise<(number | undefined)[]> => {
+          await s.chat.idle()
+          const opening = await s.chat.snapshot({ id: mara.id })
+          return where.map((id) => unreadIn(opening, id))
+        }
+        return {
+          pages,
+          owner,
+          view: (page: ChatSession, id: string | null): Promise<void> => s.sessions.viewing(page, id),
+          close: (page: ChatSession): Promise<void> => s.sessions.close(page),
+          fails: (p: Promise<void>): Promise<void> => expect(p).rejects.toThrow(/simulated failure while switching/),
+          unread,
+          sendAll: async (): Promise<(number | undefined)[]> => {
+            for (const conversationId of where) await owner.call('sendMessage', { conversationId, text: 'one more' })
+            return unread()
+          }
+        }
+      }
+
+      it('leaves the new conversation open when the other page closes during the switch', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await Promise.all([t.view(a, room), t.close(b)])
+        expect(await t.sendAll()).toEqual([1, 0, 1])
+      }, 30_000)
+
+      it('never opens the conversation the switching page leaves, so what is unread there stays unread', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await t.owner.call('sendMessage', { conversationId: FIXTURE.general, text: 'before the switch' })
+        expect(await t.unread()).toEqual([1, 0, 0])
+        await Promise.all([t.view(a, room), t.close(b)])
+        expect(await t.unread()).toEqual([1, 0, 0])
+      }, 30_000)
+
+      it('leaves nothing open when the switch is refused', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await t.owner.call('setChannelPeople', { id: room, people: [] })
+        try {
+          await Promise.all([t.view(a, room), t.close(b)])
+        } finally {
+          await t.owner.call('setChannelPeople', { id: room, people: [mara.id] })
+        }
+        expect(await t.sendAll()).toEqual([1, 1, 1])
+      }, 30_000)
+
+      it('leaves nothing open when she is taken out during the switch', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        try {
+          await Promise.all([t.view(a, room), t.owner.say('setChannelPeople', { id: room, people: [] }), t.close(b)])
+        } finally {
+          await t.owner.call('setChannelPeople', { id: room, people: [mara.id] })
+        }
+        expect(await t.sendAll()).toEqual([1, 1, 1])
+      }, 30_000)
+
+      it('keeps the other page when the switching page itself closes, and nothing when both close', async () => {
+        const one = await start(2)
+        const [a, b] = one.pages as [ChatSession, ChatSession]
+        await one.view(a, FIXTURE.general)
+        await one.view(b, OPEN)
+        await Promise.all([one.view(a, room), one.close(a)])
+        expect(await one.sendAll()).toEqual([1, 1, 0])
+
+        const two = await start(2)
+        const [c, d] = two.pages as [ChatSession, ChatSession]
+        await two.view(c, FIXTURE.general)
+        await two.view(d, OPEN)
+        await Promise.all([two.view(c, room), two.close(d), two.close(c)])
+        expect(await two.sendAll()).toEqual([1, 1, 1])
+      }, 30_000)
+
+      it("lets a page's later word win over a close and a switch said before it", async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await Promise.all([t.view(a, room), t.close(b), t.view(a, OPEN)])
+        expect(await t.sendAll()).toEqual([1, 1, 0])
+      }, 30_000)
+
+      it('keeps what the page had when the switch fails, and a failure never makes a page the latest', async () => {
+        const one = await start(2)
+        const [a, b] = one.pages as [ChatSession, ChatSession]
+        await one.view(a, FIXTURE.general)
+        await one.view(b, OPEN)
+        await Promise.all([one.fails(one.view(a, FAILS)), one.close(b)])
+        expect(await one.sendAll()).toEqual([0, 1, 1])
+
+        // A third page closes after the first one's switch failed: the second page spoke last.
+        const two = await start(3)
+        const [c, d, e] = two.pages as [ChatSession, ChatSession, ChatSession]
+        await two.view(e, room)
+        await two.view(c, FIXTURE.general)
+        await two.view(d, OPEN)
+        await two.fails(two.view(c, FAILS))
+        await two.close(e)
+        expect(await two.sendAll()).toEqual([1, 1, 0])
+      }, 30_000)
+
+      // `fn` starts while the conversation's row is locked, so any opening of it waits in the database until
+      // `meanwhile` is done.
+      const locked = async <T,>(id: string, fn: () => Promise<T>, meanwhile: () => Promise<unknown> = async () => undefined): Promise<T> => {
+        const lock = await adminOf(alpha).connect()
+        let started: Promise<T> | undefined
+        try {
+          await lock.query('BEGIN')
+          await lock.query('SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE', [id])
+          started = fn()
+          started.catch(() => undefined)
+          await meanwhile()
+        } finally {
+          await lock.query('COMMIT')
+          lock.release()
+        }
+        return started
+      }
+
+      it("stops counting the closed page's conversation as read at once, while the other page still waits to switch", async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await locked(room, () => Promise.all([t.view(a, room), t.close(b)]), () => t.owner.say('sendMessage', { conversationId: OPEN, text: 'while the page closes' }))
+        expect(await t.unread()).toEqual([0, 0, 1])
+      }, 30_000)
+
+      it('reads what is written behind the switch in the conversation switched to', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await locked(room, () => Promise.all([t.view(a, room), t.close(b), t.owner.say('sendMessage', { conversationId: room, text: 'behind the switch' })]))
+        expect(await t.unread()).toEqual([0, 0, 0])
+      }, 30_000)
+
+      it("keeps the remaining page's newer word when a page closes with an older one pending", async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await locked(room, () => Promise.all([t.view(a, room), t.view(b, FIXTURE.general), t.close(a)]))
+        expect(await t.sendAll()).toEqual([0, 1, 1])
+      }, 30_000)
+
+      it('keeps a page cleared while a close waits for its switch, and lets a second close of the same page do nothing', async () => {
+        const one = await start(2)
+        const [a, b] = one.pages as [ChatSession, ChatSession]
+        await one.view(a, FIXTURE.general)
+        await one.view(b, OPEN)
+        await locked(room, () => Promise.all([one.view(a, room), one.close(b), one.view(a, null)]))
+        expect(await one.sendAll()).toEqual([1, 1, 1])
+
+        const two = await start(3)
+        const [c, d, e] = two.pages as [ChatSession, ChatSession, ChatSession]
+        await two.view(c, FIXTURE.general)
+        await two.view(d, OPEN)
+        await two.view(e, FIXTURE.general)
+        await locked(room, () => Promise.all([two.view(c, room), two.close(d), two.close(e), two.close(d)]))
+        expect(await two.sendAll()).toEqual([1, 0, 1])
+      }, 30_000)
+
+      it('keeps a successful switch when a later one on the same page fails', async () => {
+        const t = await start(2)
+        const [a, b] = t.pages as [ChatSession, ChatSession]
+        await t.view(a, FIXTURE.general)
+        await t.view(b, OPEN)
+        await Promise.all([t.view(a, room), t.fails(t.view(a, FAILS)), t.close(b)])
+        expect(await t.sendAll()).toEqual([1, 0, 1])
+      }, 30_000)
+    })
+
     it('reads back in a fixed number of queries however many conversations there are', async () => {
       // A pool whose connections count the statements run on them, besides opening and closing transactions.
       const pool = await startInstallation(alpha)

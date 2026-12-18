@@ -248,6 +248,13 @@ export class PostgresChat {
     })
   }
 
+  // A page that had this conversation open closed: from now on, what arrives there is news to the person,
+  // unless they look at it from another word. Not a word itself: one said before it still takes effect when it
+  // answers.
+  unview(who: Pick<Person, 'id'>, conversationId: string): void {
+    if (this.viewing.get(who.id) === conversationId) this.viewing.delete(who.id)
+  }
+
   // `fn` hears, at the commit of each change that takes someone out of a conversation and before any later
   // change there, who and from where. Returns how to stop.
   onLeave(fn: (personId: string, conversationId: string) => void): () => void {
