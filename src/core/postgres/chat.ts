@@ -1,0 +1,222 @@
+// Talking in a conversation of an installation whose data lives in PostgreSQL (docs/postgres-proof.md): who
+// reads a closed channel, writing there, marking it read and the conversation a person's page has open, with
+// the rules, answers and events of the SQLite core (setChannelPeople, sendMessage, markRead and the page's
+// `viewing` in src/core/index.ts, Runner.send in src/core/runs.ts, Db.recordActivity in src/core/db.ts), made
+// asynchronous.
+//
+// Each change is one transaction that first locks the conversation's row, so the change and the membership it
+// was allowed by are the same: a send waits for a change of people in progress, and the next send sees it.
+// Sends to one conversation take turns, so each one's unread counts include the one before. Who the caller is
+// comes from the database, never from the caller: only their id is taken. Events are handed to `deliver` only
+// once the transaction committed, each addressed to the one person it is for, as the SQLite core's Hub
+// (People.eventFor) would pass it: a message to whoever reads the conversation, a conversation with that
+// person's own unread count, and a removal to whoever was taken out. No one else hears of it.
+//
+// Not here yet, and refused or left out rather than guessed: agents, mentions, pictures and files, routines,
+// archived channels, pairs, the inbox, and dropping what a removed person's open pages show.
+import { randomUUID } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import { L } from '../../shared/lang'
+import type { CoreEvent } from '../../shared/rpc'
+import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
+import { withoutGoal } from '../jobs'
+import { channelEditError, mayEditChannel } from '../people'
+import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import { transaction } from './transaction'
+
+// One event for one person.
+export interface ChatDelivery {
+  to: string
+  event: CoreEvent
+}
+
+export interface PostgresChatOptions {
+  // A committed change's events, once, after its commit; never for a change that did not commit. A listener
+  // that fails undoes nothing.
+  deliver?: (out: ChatDelivery[]) => void | Promise<void>
+}
+
+// The people with access now, the caller among them (unless they were removed), and the conversation.
+interface Place {
+  person?: Person
+  everyone: Person[]
+  ownerId: string
+  conversation?: Conversation
+}
+
+type Lock = 'FOR NO KEY UPDATE' | 'FOR SHARE'
+
+export class PostgresChat {
+  // The conversation each person has open on a page, as the SQLite core keeps it: what arrives there is read
+  // already. The process's own, as on SQLite: one server runs each installation.
+  private readonly viewing = new Map<string, string>()
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly options: PostgresChatOptions = {}
+  ) {}
+
+  // What this person's chat opens with (openingFor, src/core/postgres/opening.ts).
+  snapshot(who: Pick<Person, 'id'>): Promise<Opening> {
+    return openingFor(this.pool, who)
+  }
+
+  // Who reads a channel: exactly these people (whoever looks after it always stays), which closes it; null
+  // opens it to everyone again, while no one else was ever in it. Only whoever looks after a channel changes
+  // a closed one, and only while they still read it. A DM, a pair or a channel that isn't there: nothing.
+  async setChannelPeople(who: Pick<Person, 'id'>, p: { id: string; people: string[] | null }, now = Date.now()): Promise<void> {
+    const out = await transaction(this.pool, async (c) => {
+      const at = await place(c, who.id, p.id, 'FOR NO KEY UPDATE')
+      const conv = at.conversation
+      if (conv?.kind !== 'channel' || conv.pair) return []
+      const person = present(at)
+      if (!mayEditChannel(person, conv, at.ownerId)) throw new Error(channelEditError())
+      if (!sees(person, conv, at.ownerId)) throw new Error(L('core.accessPolicy.thatChannelIsntAvailable'))
+      // Whoever looks after it: its maker while they are here; one whose maker left is taken by whoever closes it now.
+      const known = new Set(at.everyone.map((q) => q.id))
+      const made = conv.createdBy ?? at.ownerId
+      const keeper = known.has(made) ? made : person.id
+      if (p.people === null) {
+        if (!conv.people) return []
+        // What was said there was said to its people: it doesn't become everyone's afterwards.
+        if (conv.people.length > 1 || (await othersWrote(c, conv.id, keeper))) throw new Error(L('core.index.closedGroupThatHadOtherPeople'))
+        await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
+        await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
+        const opened = (await conversationAt(c, conv.id))!
+        return conversationEvents(c, opened, readers(at, opened))
+      }
+      const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
+      const before = conv.people ? conv.people.map((q) => q.id) : [...known]
+      await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
+      // Whoever was there keeps their date.
+      await c.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT $1, unnest($2::text[]), $3 ON CONFLICT DO NOTHING', [conv.id, next, now])
+      await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
+      if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
+      const after = (await conversationAt(c, conv.id))!
+      // Whoever read it and is left out drops it, as one that was deleted.
+      const left = before.filter((id) => !next.includes(id)).map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
+      return [...left, ...(await conversationEvents(c, after, readers(at, after)))]
+    })
+    await this.deliver(out)
+  }
+
+  // A person's message in a conversation they read. Blank text writes nothing. `threadId`: a reply in the
+  // thread that message started, when it is a message of this conversation the person reads. Returns the
+  // message written.
+  async sendMessage(who: Pick<Person, 'id'>, p: { conversationId: string; text: string; threadId?: string }, now = Date.now()): Promise<Message | undefined> {
+    const typed = withoutGoal(p.text.trim())
+    const out = await transaction(this.pool, async (c) => {
+      const at = await place(c, who.id, p.conversationId, 'FOR NO KEY UPDATE')
+      const [person, conv] = reach(at)
+      if (!typed) return undefined
+      const limit = await historyLimit(c)
+      // As People.visibleAt: before the history limit, a channel's messages are the owner's.
+      const reads = (q: Person, when: number): boolean => q.role === 'owner' || !limit || when >= limit || conv.kind !== 'channel'
+      const root = p.threadId ? (await c.query<{ conversation_id: string; thread_id: string | null; at: string }>('SELECT conversation_id, thread_id, at FROM messages WHERE id = $1', [p.threadId])).rows[0] : undefined
+      const thread = root && root.conversation_id === conv.id && reads(person, Number(root.at)) ? (root.thread_id ?? p.threadId) : undefined
+      const message: Message = { id: randomUUID(), conversationId: conv.id, author: { kind: 'person', id: person.id }, text: typed, at: now, ...(thread ? { threadId: thread } : {}) }
+      await c.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, 'person', $3, $4, $5, $6)`, [message.id, conv.id, person.id, typed, now, thread ?? null])
+      // News to the others who read it there, but not to whoever has it open on a page: read already.
+      const all = readers(at, conv)
+      const told = all.filter((q) => q.id !== person.id && this.viewing.get(q.id) !== conv.id).map((q) => q.id)
+      if (told.length) await c.query('INSERT INTO unread (person_id, message_id) SELECT unnest($1::text[]), $2', [told, message.id])
+      const events = all.filter((q) => reads(q, now)).map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
+      // Someone's count went up: everyone who reads it gets the conversation with their own count.
+      if (told.length) events.push(...(await conversationEvents(c, conv, all)))
+      return { message, events }
+    })
+    if (!out) return undefined
+    await this.deliver(out.events)
+    return out.message
+  }
+
+  // Everything in a conversation the person reads is read now. Twice is the same as once.
+  async markRead(who: Pick<Person, 'id'>, p: { conversationId: string }, now = Date.now()): Promise<void> {
+    const out = await transaction(this.pool, async (c) => {
+      const at = await place(c, who.id, p.conversationId, 'FOR SHARE')
+      const [person, conv] = reach(at)
+      return markRead(c, person.id, conv, readers(at, conv), now)
+    })
+    await this.deliver(out)
+  }
+
+  // The conversation a person's page has open, or null for none: what arrives there from now on is read
+  // already, and what was there is read now. One they don't read counts as none, without a word, as on SQLite.
+  // The page counts as watching it only once marking it read committed.
+  async view(who: Pick<Person, 'id'>, conversationId: string | null, now = Date.now()): Promise<void> {
+    if (conversationId === null) return void this.viewing.delete(who.id)
+    const out = await transaction(this.pool, async (c) => {
+      const at = await place(c, who.id, conversationId, 'FOR SHARE')
+      const conv = at.conversation
+      if (!at.person) return undefined
+      if (!conv || !sees(at.person, conv, at.ownerId)) return { open: undefined, events: [] }
+      return { open: conv.id, events: await markRead(c, at.person.id, conv, readers(at, conv), now) }
+    })
+    if (!out) return
+    if (out.open) this.viewing.set(who.id, out.open)
+    else this.viewing.delete(who.id)
+    await this.deliver(out.events)
+  }
+
+  private async deliver(out: ChatDelivery[]): Promise<void> {
+    if (!out.length) return
+    try {
+      await this.options.deliver?.(out)
+    } catch {
+      // Committed: the change stands whatever a listener does.
+    }
+  }
+}
+
+// The people with access now and the conversation, its row locked first so what follows reads it as it is
+// once no other change to it is in progress.
+async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
+  const conversation = await conversationAt(c, conversationId, lock)
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL')).rows.map(
+    (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
+  )
+  const person = everyone.find((q) => q.id === personId)
+  return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
+}
+
+async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  if (!row) return undefined
+  const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
+  return toConversation({ ...row, people })
+}
+
+// The caller, while they have access.
+function present(at: Place): Person {
+  if (!at.person) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
+  return at.person
+}
+
+// The caller and the conversation, when they read it; otherwise why not, as People.conversationError says it.
+function reach(at: Place): [Person, Conversation] {
+  const person = present(at)
+  if (!at.conversation) throw new Error(L('core.people.thatConversationNoLonger'))
+  if (!sees(person, at.conversation, at.ownerId)) throw new Error(L('core.people.thatConversationBelongsTo'))
+  return [person, at.conversation]
+}
+
+// Who reads a conversation now.
+const readers = (at: Place, conv: Conversation): Person[] => at.everyone.filter((q) => sees(q, conv, at.ownerId))
+
+async function markRead(c: PoolClient, personId: string, conv: Conversation, all: Person[], now: number): Promise<ChatDelivery[]> {
+  await c.query('DELETE FROM unread u USING messages m WHERE u.person_id = $1 AND m.id = u.message_id AND m.conversation_id = $2', [personId, conv.id])
+  await c.query('INSERT INTO read_state (person_id, conversation_id, read_at) VALUES ($1, $2, $3) ON CONFLICT (person_id, conversation_id) DO UPDATE SET read_at = excluded.read_at', [personId, conv.id, now])
+  return conversationEvents(c, conv, all)
+}
+
+// The conversation for each of these people, with their own unread count.
+async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
+  const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
+  return all.map((q) => ({ to: q.id, event: { type: 'conversation', conversation: { ...conv, unread: counts.get(`${q.id} ${conv.id}`) ?? 0 } } }))
+}
+
+// Whether anyone but this person ever wrote in a conversation.
+async function othersWrote(c: PoolClient, conversationId: string, personId: string): Promise<boolean> {
+  const { rows } = await c.query(`SELECT 1 FROM messages WHERE conversation_id = $1 AND author_kind = 'person' AND author_id IS NOT NULL AND author_id <> $2 LIMIT 1`, [conversationId, personId])
+  return rows.length > 0
+}
