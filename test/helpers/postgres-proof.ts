@@ -27,8 +27,8 @@ export const INSTALLATIONS = ['alpha', 'beta'] as const
 
 const MARKER = 'proof.json'
 const IGNORE = '.gitignore'
-const INSTALLATION_FILE = 'installation.json'
-const SECRETS_FILE = 'secrets.json'
+export const INSTALLATION_FILE = 'installation.json'
+export const SECRETS_FILE = 'secrets.json'
 const LABEL = 'postgres-proof.root'
 const INSTALLATION_LABEL = 'postgres-proof.installation'
 const DATABASE = 'chat'
@@ -64,7 +64,7 @@ export interface ProofInstallation {
   secrets: ProofSecrets
 }
 
-interface StoredInstallation {
+export interface StoredInstallation {
   id: string
   port: number
 }
@@ -84,7 +84,7 @@ export interface IsolationReport {
 
 const run = promisify(execFile)
 
-async function docker(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function docker(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   try {
     const { stdout } = await run('docker', args, { env: env ?? process.env, maxBuffer: 1 << 20 })
     return stdout.trim()
@@ -135,7 +135,7 @@ function rootId(path: string): string {
 
 // Marks a new or empty directory as a proof root. A directory that holds anything else is
 // refused, so preparing never writes over files the proof did not make.
-function ensureRoot(root: string): { path: string; id: string } {
+export function ensureRoot(root: string): { path: string; id: string } {
   const path = checkRootPath(root)
   if (!lstat(path)) mkdirSync(path, { recursive: true })
   else if (!lstat(join(path, MARKER)) && readdirSync(path).length) {
@@ -155,7 +155,7 @@ function openRoot(root: string): { path: string; id: string } {
   return { path, id: rootId(path) }
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createServer()
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -164,7 +164,7 @@ async function freePort(): Promise<number> {
   return address.port
 }
 
-function homeOf(path: string, name: string): string {
+export function homeOf(path: string, name: string): string {
   const home = join(path, name)
   const stat = lstat(home)
   if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(`Refusing ${home}: it is a link or not a directory`)
@@ -179,10 +179,14 @@ function readInstallation(path: string, id: string, name: string): ProofInstalla
   if (typeof stored.id !== 'string' || !Number.isInteger(stored.port) || stored.port < 1024 || stored.port > 65535) {
     throw new Error(`${join(home, INSTALLATION_FILE)} is not a valid installation file`)
   }
-  const secrets = readJson<ProofSecrets>(join(home, SECRETS_FILE))
+  return proofInstallation(path, id, name, stored, readJson<ProofSecrets>(join(home, SECRETS_FILE)))
+}
+
+// The installation `name` of the proof root `id`, from what its files hold.
+export function proofInstallation(path: string, id: string, name: string, stored: StoredInstallation, secrets: ProofSecrets): ProofInstallation {
   const identity = { id: stored.id, name, keyFingerprint: keyFingerprint(Buffer.from(secrets.serverKey, 'base64')) }
   const container = `postgres-proof-${id}-${name}`
-  return { name, proofId: id, home, container, volume: `${container}-data`, port: stored.port, identity, secrets }
+  return { name, proofId: id, home: homeOf(path, name), container, volume: `${container}-data`, port: stored.port, identity, secrets }
 }
 
 async function ensureHome(path: string, id: string, name: string): Promise<ProofInstallation> {
@@ -205,9 +209,10 @@ async function ensureHome(path: string, id: string, name: string): Promise<Proof
   return readInstallation(path, id, name)
 }
 
-export function loadProof(root: string): ProofInstallation[] {
+// The installations of the proof in `root`: both, or those named (a restored root holds only its own).
+export function loadProof(root: string, names: readonly string[] = INSTALLATIONS): ProofInstallation[] {
   const { path, id } = openRoot(root)
-  return INSTALLATIONS.map((name) => readInstallation(path, id, name))
+  return names.map((name) => readInstallation(path, id, name))
 }
 
 export function connection(installation: ProofInstallation, role: 'admin' | 'app'): PoolConfig {
@@ -238,11 +243,11 @@ async function containerState(installation: ProofInstallation): Promise<'running
   return running === 'true' ? 'running' : 'stopped'
 }
 
-async function ownedContainer(installation: ProofInstallation): Promise<void> {
+export async function ownedContainer(installation: ProofInstallation): Promise<void> {
   if ((await containerState(installation)) === 'missing') throw new Error(`Container ${installation.container} does not exist; run prepare`)
 }
 
-async function ensureServer(installation: ProofInstallation): Promise<void> {
+export async function ensureServer(installation: ProofInstallation): Promise<void> {
   const state = await containerState(installation)
   if (state === 'running') return
   if (state === 'stopped') return startServer(installation)
@@ -298,7 +303,7 @@ export async function stopServer(installation: ProofInstallation): Promise<void>
 
 // The application role reads and writes rows; it can't change the schema, the identity or the
 // record of migrations. Kept in step with the secrets on every run.
-async function setUpRoles(admin: Pool, installation: ProofInstallation): Promise<void> {
+export async function setUpRoles(admin: Pool, installation: ProofInstallation): Promise<void> {
   const { rows } = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [APP_ROLE])
   const password = installation.secrets.appPassword.replace(/'/g, "''")
   await admin.query(`${rows.length ? 'ALTER' : 'CREATE'} ROLE ${APP_ROLE} LOGIN PASSWORD '${password}'`)
