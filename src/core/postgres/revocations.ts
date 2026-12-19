@@ -20,7 +20,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { InstallationIdentity } from './installation'
 
 const FORMAT = 1
-const ID = /^[A-Za-z0-9-]{1,64}$/
+export const INSTALLATION_ID = /^[A-Za-z0-9-]{1,64}$/
 const REGISTRY = /^[0-9a-f]{16}$/
 
 // One change that took people out of a channel: who left, who reads it from then on, and when. The id is also
@@ -109,7 +109,7 @@ export class RevocationLog {
 
   // Where an installation's registry lives in `dir`.
   static fileIn(dir: string, installationId: string): string {
-    if (!ID.test(installationId)) throw new Error(`${installationId} is not an installation id a registry can be named after`)
+    if (!INSTALLATION_ID.test(installationId)) throw new Error(`${installationId} is not an installation id a registry can be named after`)
     return join(resolve(dir), `${installationId}.revocations.jsonl`)
   }
 

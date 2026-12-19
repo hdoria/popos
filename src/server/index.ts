@@ -27,7 +27,9 @@ import { HOOK_PATH, hookRequest } from './hook-http'
 import { WHATSAPP_PATH, whatsappRequest } from './whatsapp-http'
 import { Preview } from './preview'
 import { vault } from './vault'
+import { serverDatabase, startPostgres } from './postgres-mode'
 import { applyRestore } from '../core/restore'
+import { loadMigrations } from '../core/postgres/migrations'
 import { openSigned, signedFor, verifyLocal } from '../core/local-paths'
 import { pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
@@ -38,7 +40,19 @@ import { Grants, invitePage, joinFields, joinRequest, NO_ACCESS_PAGE, notifyNote
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, type Lang } from '../shared/lang'
 
+function refuseToStart(error: unknown): never {
+  console.error(`Tucano server cannot start: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(1)
+}
+
 const dataDir = process.env['TUCANO_DATA'] || join(homedir(), '.tucano-server')
+const database = (() => {
+  try {
+    return serverDatabase(process.env)
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
 const port = Number(process.env['TUCANO_PORT'] || 7337)
 const page = join(import.meta.dirname, '..', 'renderer')
@@ -326,8 +340,11 @@ const pairDoor: PairDoor = {
   nameOf: (person) => names.get(person ?? ownerId ?? '')
 }
 
+const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
+  void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: sign-in and the chat still run only on SQLite.')
+
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
-const server = createServer((req, res) => {
+const server = createServer(database.kind === 'postgres' ? notOnPostgresYet : (req, res) => {
   try {
     handle(req, res)
   } catch (e) {
@@ -921,22 +938,30 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
 })()
 `
 
-// A backup the owner confirmed: its files take the place of these before the core opens them.
-if (applyRestore(dataDir)) console.log('Restored a backup; what was here is in restore/before-…')
+if (database.kind === 'postgres') {
+  try {
+    await startPostgres(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')) })
+  } catch (error) {
+    refuseToStart(error)
+  }
+} else {
+  // A backup the owner confirmed: its files take the place of these before the core opens them.
+  if (applyRestore(dataDir)) console.log('Restored a backup; what was here is in restore/before-…')
 
-process.env['TUCANO_DATA'] = dataDir
-process.env['TUCANO_LOCAL_KEY'] = localKey
-process.env['TUCANO_PACKAGED'] = '1'
-process.env['TUCANO_SERVER'] = '1'
-process.env['TUCANO_VERSION'] ??= version
-;(process as unknown as { parentPort: Port }).parentPort = parent
-await import(pathToFileURL(join(import.meta.dirname, 'core.js')).href)
-toCore(null, [watcher])
-watcher.emit('message', { data: { id: 1, method: 'snapshot' } })
+  process.env['TUCANO_DATA'] = dataDir
+  process.env['TUCANO_LOCAL_KEY'] = localKey
+  process.env['TUCANO_PACKAGED'] = '1'
+  process.env['TUCANO_SERVER'] = '1'
+  process.env['TUCANO_VERSION'] ??= version
+  ;(process as unknown as { parentPort: Port }).parentPort = parent
+  await import(pathToFileURL(join(import.meta.dirname, 'core.js')).href)
+  toCore(null, [watcher])
+  watcher.emit('message', { data: { id: 1, method: 'snapshot' } })
+}
 
 // WebSockets: only an agent's page at its preview address has any (a dev server reloading itself).
 server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
-  const p = preview?.portOf(req.headers.host)
+  const p = database.kind === 'sqlite' ? preview?.portOf(req.headers.host) : undefined
   if (p) preview!.upgrade(req, socket, head, p)
   else socket.destroy()
 })
@@ -945,5 +970,6 @@ server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
   console.log('To sign a browser in, open the link that `node out/main/server.js link` prints.')
   console.log(`Data: ${dataDir}`)
+  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. Every request answers 503 until sign-in and the chat run on PostgreSQL.`)
   if (host === '127.0.0.1') console.log('Listening on this machine only: reach it through an SSH tunnel, Tailscale or a reverse proxy with HTTPS (docs/server.md).')
 })

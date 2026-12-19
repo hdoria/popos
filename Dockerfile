@@ -70,6 +70,7 @@ COPY --from=build /src/package.json ./
 COPY --from=build /src/node_modules ./node_modules
 COPY --from=build /src/vendor ./vendor
 COPY --from=build /src/out ./out
+COPY --from=build /src/db ./db
 COPY --from=build /whisper /opt/whisper
 COPY --from=whatsapp /whatsapp /opt/whatsapp
 COPY --chmod=755 docker/chrome /usr/bin/google-chrome-stable
@@ -85,7 +86,7 @@ ENV NODE_ENV=production \
 USER tucano
 VOLUME /home/tucano
 EXPOSE 7337
-# Up when the server answers (without the token, it says so with a 401).
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:7337/').then(r=>process.exit(r.status===401?0:1),()=>process.exit(1))"
+# Up when the server answers: without the token, a 401; on PostgreSQL, until sign-in runs there, a 503.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:7337/').then(r=>process.exit(r.status===401||r.status===503?0:1),()=>process.exit(1))"
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "out/main/server.js"]

@@ -1,0 +1,92 @@
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { PostgresStartupError } from '../src/core/postgres/installation'
+import { loadMigrations } from '../src/core/postgres/migrations'
+import { serverDatabase, startPostgres, type PostgresDatabase } from '../src/server/postgres-mode'
+
+const DB_URL = 'postgres://chat_app:s3cret@db.internal:6543/chat'
+
+async function closedPort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  if (!address || typeof address === 'string') throw new Error('no port')
+  return address.port
+}
+
+describe('the database a server starts on', () => {
+  it('stays on SQLite when no PostgreSQL setting is there', () => {
+    expect(serverDatabase({ TUCANO_DATA: '/srv/tucano' })).toEqual({ kind: 'sqlite' })
+    expect(serverDatabase({ TUCANO_DATABASE_URL: '' })).toEqual({ kind: 'sqlite' })
+  })
+
+  it('starts on PostgreSQL with a URL and an installation id, migrating with the same role unless told otherwise', () => {
+    const database = serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1' })
+    expect(database).toMatchObject({ kind: 'postgres', installation: { id: 'acme-1', name: 'acme-1' } })
+    if (database.kind !== 'postgres') return
+    expect(database.connection).toMatchObject({ connectionString: DB_URL, host: 'db.internal', port: 6543 })
+    expect(database.migrationConnection).toEqual(database.connection)
+  })
+
+  it('migrates with the role named for it, and keeps the name given', () => {
+    const admin = 'postgresql://postgres:other@db.internal/chat'
+    const database = serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_DATABASE_MIGRATION_URL: admin, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_INSTALLATION_NAME: ' Acme ' })
+    expect(database).toMatchObject({ kind: 'postgres', installation: { id: 'acme-1', name: 'Acme' }, migrationConnection: { connectionString: admin, host: 'db.internal' } })
+  })
+
+  it('refuses a PostgreSQL setting without the URL, rather than starting a second history on SQLite', () => {
+    for (const env of [{ TUCANO_INSTALLATION_ID: 'acme-1' }, { TUCANO_DATABASE_MIGRATION_URL: DB_URL }, { TUCANO_INSTALLATION_NAME: 'Acme' }]) {
+      expect(() => serverDatabase(env)).toThrow(/without TUCANO_DATABASE_URL/)
+    }
+  })
+
+  it('refuses an installation id a revocation registry cannot be named after', () => {
+    for (const id of [undefined, '', 'acme/1', '../acme', 'a'.repeat(65)]) {
+      expect(() => serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: id })).toThrow(/TUCANO_INSTALLATION_ID/)
+    }
+  })
+
+  it('refuses a URL that is not PostgreSQL, without repeating the password', () => {
+    for (const [setting, value] of [
+      ['TUCANO_DATABASE_URL', 'mysql://chat_app:s3cret@db.internal/chat'],
+      ['TUCANO_DATABASE_URL', 'chat_app:s3cret@db.internal'],
+      ['TUCANO_DATABASE_MIGRATION_URL', 'https://postgres:s3cret@db.internal/chat']
+    ] as const) {
+      const env = { TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1', [setting]: value }
+      expect(() => serverDatabase(env)).toThrow(setting)
+      expect(() => serverDatabase(env)).not.toThrow(/s3cret/)
+    }
+  })
+})
+
+describe('starting on PostgreSQL', () => {
+  const database = (port: number): PostgresDatabase => {
+    const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${port}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
+    if (parsed.kind !== 'postgres') throw new Error('expected PostgreSQL')
+    return parsed
+  }
+
+  it('fails with a connection error when PostgreSQL cannot be reached', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'pg-server-'))
+    const starting = startPostgres(database(await closedPort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
+    await expect(starting).rejects.toBeInstanceOf(PostgresStartupError)
+    await expect(starting).rejects.toMatchObject({ reason: 'connection' })
+    expect(readdirSync(dataDir)).toEqual([])
+  })
+
+  it('refuses a confirmed SQLite restore before connecting, and leaves it where it is', async () => {
+    for (const marker of ['ready.json', 'finish.json']) {
+      const dataDir = mkdtempSync(join(tmpdir(), 'pg-server-'))
+      mkdirSync(join(dataDir, 'restore'))
+      writeFileSync(join(dataDir, 'restore', marker), '{}')
+      const starting = startPostgres(database(await closedPort()), { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations() })
+      await expect(starting).rejects.toThrow(/confirmed restore is waiting/)
+      await expect(starting).rejects.not.toBeInstanceOf(PostgresStartupError)
+      expect(readdirSync(join(dataDir, 'restore'))).toEqual([marker])
+    }
+  })
+})

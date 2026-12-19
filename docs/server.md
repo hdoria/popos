@@ -153,6 +153,21 @@ As the server owner, upload the ZIP in **Settings → General**, check the summa
 
 The server restarts on confirmation. If you started it without a service supervisor, start it again yourself. If the process stops during the swap, the next start resumes it. Leave the contents of `restore/` in the data directory in place. After a successful restore, the previous workspace is in `restore/before-…/`. A later successful restore can remove that copy. Keep an independent backup if you need it longer.
 
+## On PostgreSQL (enterprise pilot)
+
+For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. The server starts on PostgreSQL, but sign-in, invitations and the chat still run only on SQLite. Until they move, the server answers every request with `503`.
+
+Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each start, the server does the following before it listens:
+
+1. It connects with `TUCANO_DATABASE_MIGRATION_URL`, or with `TUCANO_DATABASE_URL` when that is not set.
+2. It applies the migrations in `db/migrations/` that the database does not have yet.
+3. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
+4. It opens the database with `TUCANO_DATABASE_URL`.
+
+The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when a confirmed SQLite restore is waiting in `restore/`. It never falls back to SQLite, and it never creates `tucano.db`. The SQLite backups and restores are not available in this mode. Backups of PostgreSQL are not available yet.
+
+Keep `server.key` with the data directory: the database accepts only the key it was set up with. The PostgreSQL roles and their permissions are yours to create; [docs/postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
+
 ## Settings
 
 | Variable | Default | |
@@ -167,6 +182,10 @@ The server restarts on confirmation. If you started it without a service supervi
 | `TUCANO_TELEMETRY` | the owner's setting | `off` keeps the anonymous usage data off whatever the setting says (so does `DO_NOT_TRACK=1`). See [telemetry.md](telemetry.md) |
 | `TUCANO_TELEMETRY_DEFAULT` | off | `on`: the usage data is on until the owner turns it off in Settings (Tucano Pro) |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | none | An outbound proxy for connectors and the server's other requests (`http://user:password@proxy:3128`); `localhost` never goes through it |
+| `TUCANO_DATABASE_URL` | none (SQLite) | `postgres://user:password@host:5432/database`: keep the data in this PostgreSQL database (**On PostgreSQL**, above) |
+| `TUCANO_DATABASE_MIGRATION_URL` | `TUCANO_DATABASE_URL` | A role that may change the schema, to apply migrations and record the installation |
+| `TUCANO_INSTALLATION_ID` | none | Required on PostgreSQL: 1 to 64 letters, digits or hyphens, the same at every start |
+| `TUCANO_INSTALLATION_NAME` | the id | A name for people |
 | `TUCANO_SYSTEM_CA` | on | Tucano trusts the system's root certificates (`/etc/ssl`) as well as Node's, for a network that inspects HTTPS; `0` turns that off |
 
 Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame. Twenty wrong tokens from one address in ten minutes lock that address out for ten minutes.

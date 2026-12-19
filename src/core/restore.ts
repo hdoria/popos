@@ -289,6 +289,8 @@ function checkedPreview(dir: string, id: string): string {
   return join(dir, 'preview.json')
 }
 
+export const restorePending = (dataDir: string): boolean => locked(restoreDir(dataDir))
+
 export function markRestoreReady(dataDir: string, id: string): void {
   const dir = restoreDir(dataDir)
   renameSync(checkedPreview(dir, id), join(dir, 'ready.json'))
