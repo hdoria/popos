@@ -4,24 +4,27 @@
 // the person, their preferences, their key and the activity entry are written together, or none of them is.
 // Whoever listens hears of a join only after it committed.
 //
+// The owner of an installation on PostgreSQL is a person of it, as anyone else: activateOwner makes the first
+// one, once, in an installation that has no one yet, and deviceKey gives a person (the owner when none is named)
+// a key for one more device, as a pairing code is spent.
+//
 // Not here yet, and refused rather than widened: invites that bring a removed person back or pick what the
-// person sees (the schema has no agents to pick from). Nor renewing an invite, or the agents and settings an
-// invite's page shows.
+// person sees (the schema has no agents to pick from). Nor the agents and settings an invite's page shows. Who may
+// make, take back and renew invites is PostgresAdministration's (src/core/postgres/administration.ts).
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
-import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from '../people'
-import { must } from '../policy-people'
+import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people'
+import { PostgresAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
+import { NAME_LOCK, nameTaken } from './person-names'
 import { transaction } from './transaction'
 
 // How many people an invite's page lists, as on SQLite.
 const INVITE_PAGE_LIST = 6
 const KEY = /^p_[\w-]{43}$/
-// Any fixed number, not the migrations' (src/core/postgres/migrations.ts): joins take turns on it to check that
-// a name is free and then take it, so two people never get the same name under two invites.
-export const NAME_LOCK = 7_318_043_211
+export { NAME_LOCK }
 
 // What listeners hear once a join committed: who came in and who invited them. Never a key or a code.
 export interface PersonJoined {
@@ -78,6 +81,12 @@ export class PostgresPeople {
     private readonly options: PostgresPeopleOptions = {}
   ) {}
 
+  // Everyone with access now (no one removed), oldest first.
+  async people(): Promise<Person[]> {
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+    return rows.map(toPerson)
+  }
+
   // Someone with access now (not a removed person).
   async person(id: string): Promise<Person | undefined> {
     const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL', [id])
@@ -103,44 +112,69 @@ export class PostgresPeople {
     return rows.length > 0
   }
 
+  // A key for one more device of this person (null or unset: the owner), as a pairing code is spent: someone
+  // removed, or no one, gets none. The person is held until the key is written, so a removal waits for it and
+  // then takes the key with everything else.
+  async deviceKey(personId: unknown, label: unknown, now = Date.now()): Promise<{ person: Person; key: string } | undefined> {
+    if (personId !== undefined && personId !== null && typeof personId !== 'string') return undefined
+    const key = newKey()
+    return transaction(this.pool, async (c) => {
+      const { rows } =
+        typeof personId === 'string'
+          ? await c.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
+          : await c.query<PersonRow>("SELECT id, name, role, about, access FROM people WHERE role = 'owner' AND removed_at IS NULL FOR SHARE")
+      const person = rows[0]
+      if (!person) return undefined
+      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person.id, typeof label === 'string' && label ? label.slice(0, 120) : 'aparelho', now])
+      return { person: toPerson(person), key }
+    })
+  }
+
+  // The first owner of an installation that has no one yet: a person with the owner's role and one key, made in
+  // one transaction. `deliver` gets the key inside it, before the commit, and nothing commits if it throws: the
+  // key is never kept anywhere else. An installation with anyone in it, removed people included (an owner, or
+  // people restored from a copy), gets no owner this way, so one is never replaced and no restored key comes
+  // back. Joins take turns on the same lock, and the one-owner index stands behind it.
+  async activateOwner(name: unknown, deliver: (key: string) => void | Promise<void>, now = Date.now()): Promise<{ person: Person } | { error: string }> {
+    const clean = typeof name === 'string' ? cleanName(name) : ''
+    if (!clean) return { error: 'Give the owner a name' }
+    if (clean.length > MAX_NAME) return { error: `Give the owner a name of up to ${MAX_NAME} characters` }
+    const key = newKey()
+    const out = await transaction<Person | string>(this.pool, async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      const { rows } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM people')
+      if (rows[0]!.n > 0) return 'This installation already has people (an owner, someone removed, or people restored from a copy): its owner is activated only once, in an empty installation'
+      const id = randomUUID()
+      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, access", [id, clean, now])).rows[0]!
+      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
+      await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
+      await deliver(key)
+      return toPerson(person)
+    })
+    return typeof out === 'string' ? { error: out } : { person: out }
+  }
+
   // The history limit: when the installation's first invite was made (src/core/postgres/opening.ts).
   historyLimit(): Promise<number> {
     return historyLimit(this.pool)
   }
 
-  // A new invite for an admin or a member, made by an admin (an admin's only by the owner). Shown once: only
-  // its hash is kept.
-  async createInvite(by: Person, p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; restore?: string; access?: PersonAccess }, now = Date.now()): Promise<{ code: string; expiresAt: number }> {
-    must(by, { kind: 'admin' })
-    if (p.role !== 'admin' && p.role !== 'member') throw new Error(L('core.people.pickAdminOrMember'))
+  // A new invite for an admin or a member, by someone who may invite (an admin's only by the owner), as
+  // PostgresAdministration.createInvite decides from what the database holds of `by` now, not from `by`'s role. Shown
+  // once: only its hash is kept.
+  async createInvite(by: Pick<Person, 'id'>, p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; restore?: string; access?: PersonAccess }, now = Date.now()): Promise<{ code: string; expiresAt: number }> {
     // An invite that would see less, or bring someone back, is not one that sees everything: refused until
     // this store can keep it as it was asked.
     if (p.restore !== undefined) throw new Error('Invites that bring a removed person back are not supported on PostgreSQL yet')
     if (p.access !== undefined && p.access?.mode !== 'all') throw new Error('Invites that pick what the person sees are not supported on PostgreSQL yet')
-    if (p.role === 'admin') must(by, { kind: 'owner' })
-    const name = cleanName(typeof p.name === 'string' ? p.name : '')
-    if (name.length > MAX_NAME) throw new Error(nameLongError())
-    if (name && (await nameTaken(this.pool, name))) throw new Error(nameTakenError())
-    const code = newInviteCode()
-    const hash = hashSecret(code)
-    const expiresAt = now + INVITE_DAYS * 86_400_000
-    await transaction(this.pool, async (c) => {
-      await c.query('INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [hash, p.role, name || null, (p.about ?? '').trim().slice(0, 500), by.id, now, expiresAt])
-      await addActivity(c, { personId: by.id, kind: 'invite.created', target: hash, detail: { role: p.role }, at: now })
-    })
+    const { code, expiresAt } = await new PostgresAdministration(this.pool).createInvite(by.id, { role: p.role, ...(p.name !== undefined ? { name: p.name } : {}), ...(p.about !== undefined ? { about: p.about } : {}) }, now)
     return { code, expiresAt }
   }
 
-  // Taking an invite back (by its id, the code's hash): an admin's invite is the owner's to take back. One
-  // already used or taken back stays as it is.
-  async revokeInvite(by: Person, id: string, now = Date.now()): Promise<void> {
-    must(by, { kind: 'admin' })
-    await transaction(this.pool, async (c) => {
-      const { rows } = await c.query<{ role: Role }>('SELECT role FROM invites WHERE hash = $1 FOR UPDATE', [id])
-      if (rows[0]?.role === 'admin') must(by, { kind: 'owner' })
-      const done = await c.query('UPDATE invites SET revoked_at = $2 WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL', [id, now])
-      if (done.rowCount) await addActivity(c, { personId: by.id, kind: 'invite.revoked', target: id, at: now })
-    })
+  // Taking an invite back (by its id, the code's hash), as PostgresAdministration.revokeInvite decides: an admin's
+  // invite is the owner's to take back. One already used or taken back stays as it is.
+  async revokeInvite(by: Pick<Person, 'id'>, id: string, now = Date.now()): Promise<void> {
+    await new PostgresAdministration(this.pool).revokeInvite(by.id, id, now)
   }
 
   // Whether an invite's code still lets someone in: it exists, unused, not taken back, within its week.
@@ -270,15 +304,6 @@ export class PostgresPeople {
     )
     return rows[0]
   }
-}
-
-// Whether this name would read as someone else's here: a person, or one removed who may come back.
-async function nameTaken(db: Pool | PoolClient, name: string): Promise<boolean> {
-  const k = nameKey(name)
-  if (!k) return false
-  const h = personHandles({ name }).full
-  const { rows } = await db.query<{ name: string }>('SELECT name FROM people')
-  return rows.some((p) => nameKey(p.name) === k || (!!h && personHandles(p).full === h))
 }
 
 async function addActivity(c: PoolClient, e: { personId: string; kind: string; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {

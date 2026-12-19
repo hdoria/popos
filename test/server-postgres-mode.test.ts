@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PostgresStartupError } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
-import { serverDatabase, startPostgres, type PostgresDatabase } from '../src/server/postgres-mode'
+import { activateOwner, OWNER_KEY_FILE, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
 
 const DB_URL = 'postgres://chat_app:s3cret@db.internal:6543/chat'
 
@@ -42,6 +42,12 @@ describe('the database a server starts on', () => {
     for (const env of [{ TUCANO_INSTALLATION_ID: 'acme-1' }, { TUCANO_DATABASE_MIGRATION_URL: DB_URL }, { TUCANO_INSTALLATION_NAME: 'Acme' }]) {
       expect(() => serverDatabase(env)).toThrow(/without TUCANO_DATABASE_URL/)
     }
+  })
+
+  it('refuses a server token on PostgreSQL, where the owner signs in with a key of their own', () => {
+    expect(() => serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_TOKEN: 'chosen' })).toThrow(/TUCANO_TOKEN set with TUCANO_DATABASE_URL/)
+    expect(() => serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_TOKEN: 'chosen' })).not.toThrow(/chosen/)
+    expect(serverDatabase({ TUCANO_TOKEN: 'chosen' })).toEqual({ kind: 'sqlite' })
   })
 
   it('refuses an installation id a revocation registry cannot be named after', () => {
@@ -88,5 +94,26 @@ describe('starting on PostgreSQL', () => {
       await expect(starting).rejects.not.toBeInstanceOf(PostgresStartupError)
       expect(readdirSync(join(dataDir, 'restore'))).toEqual([marker])
     }
+  })
+})
+
+describe("the owner's key file", () => {
+  it('creates a new file, sets mode 0600 on POSIX and never overwrites it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
+    const file = join(dir, OWNER_KEY_FILE)
+    writeKeyFile(file, 'p_first')
+    expect(readFileSync(file, 'utf8')).toBe('p_first\n')
+    // On Windows, Node's mode bits do not distinguish owner, group and others.
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(() => writeKeyFile(file, 'p_second')).toThrow(/already exists/)
+    expect(readFileSync(file, 'utf8')).toBe('p_first\n')
+  })
+
+  it('is not written when PostgreSQL cannot be reached', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
+    const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${await closedPort()}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
+    if (parsed.kind !== 'postgres') throw new Error('expected PostgreSQL')
+    await expect(activateOwner(parsed, { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations(), name: 'Ana Ficticia' })).rejects.toMatchObject({ reason: 'connection' })
+    expect(readdirSync(dataDir)).toEqual([])
   })
 })

@@ -4,10 +4,13 @@
 // the secrets with a key of its own, and serves the page plus a bridge to the
 // core (events down an event stream, requests up by POST). Every request needs
 // the server's token (the owner) or a person's key (someone invited, src/server/people.ts).
+// On PostgreSQL (postgres-mode.ts) there is no core and no token: a person's key is the only way in,
+// the owner's included, and the server asks the database who a key opens (answerServer).
 //
 //   node out/main/server.js        (TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_TOKEN, TUCANO_URL, TUCANO_TRUST_PROXY)
-//   node out/main/server.js link   prints the link that signs a browser in
+//   node out/main/server.js link   prints the link that signs a browser in (SQLite only)
 //   node out/main/server.js pair [minutes]   a one-time link for the owner's phone (or a browser)
+//   node out/main/server.js owner <name>     PostgreSQL only: the first owner of an empty installation
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { chmodSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -27,9 +30,12 @@ import { HOOK_PATH, hookRequest } from './hook-http'
 import { WHATSAPP_PATH, whatsappRequest } from './whatsapp-http'
 import { Preview } from './preview'
 import { vault } from './vault'
-import { serverDatabase, startPostgres } from './postgres-mode'
+import { activateOwner, serverDatabase, startPostgres } from './postgres-mode'
 import { applyRestore } from '../core/restore'
 import { loadMigrations } from '../core/postgres/migrations'
+import { PostgresPeople } from '../core/postgres/people'
+import { answerServer } from '../core/postgres/server-messages'
+import type { Pool } from 'pg'
 import { openSigned, signedFor, verifyLocal } from '../core/local-paths'
 import { pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
@@ -54,6 +60,8 @@ const database = (() => {
     return refuseToStart(error)
   }
 })()
+// Before anything is written: on SQLite there is no owner to activate.
+if (process.argv[2] === 'owner' && database.kind !== 'postgres') refuseToStart(new Error('`owner` is for an installation on PostgreSQL. On SQLite the server token is the owner: use `server.js link`'))
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
 const port = Number(process.env['TUCANO_PORT'] || 7337)
 const page = join(import.meta.dirname, '..', 'renderer')
@@ -87,7 +95,8 @@ function kept(name: string, make: () => string): string {
   chmodSync(file, 0o600)
   return readFileSync(file, 'utf8').trim()
 }
-const token = process.env['TUCANO_TOKEN'] || kept('server-token', () => randomBytes(24).toString('base64url'))
+// On PostgreSQL no token signs anyone in (the owner is a person with a key): none is made, and none matches.
+const token = database.kind === 'postgres' ? '' : process.env['TUCANO_TOKEN'] || kept('server-token', () => randomBytes(24).toString('base64url'))
 // The address people open: TUCANO_URL behind a proxy (https://ana.example.com), else where it listens.
 const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}`).replace(/\/+$/, '')
 
@@ -95,6 +104,7 @@ const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || 
 // get kept, shipped and pasted into issues.
 // The second line pairs the desktop app or the phone (Settings › Servers, or a QR code of it).
 if (process.argv[2] === 'link') {
+  if (database.kind === 'postgres') refuseToStart(new Error('`link` signs a browser in with the server token, which opens nothing on PostgreSQL. Activate the owner with `server.js owner <name>` once, then sign a browser in with `server.js pair`'))
   console.log(`${publicUrl}/?token=${token}`)
   console.log(pairingLink({ origin: publicUrl, token }))
   process.exit(0)
@@ -114,6 +124,19 @@ if (process.argv[2] === 'pair') {
 // The secrets (Telegram, GitHub, connector keys) are sealed with this key; on a
 // desktop it's the system's keychain, which a server doesn't have.
 const key = Buffer.from(kept('server.key', () => randomBytes(32).toString('base64')), 'base64')
+
+// `server.js owner <name>`: on PostgreSQL, the first owner of an installation with no one in it yet, with a key
+// written to owner.key in the data directory (never printed). Refused anywhere else (activateOwner).
+if (process.argv[2] === 'owner' && database.kind === 'postgres') {
+  try {
+    const { person, file } = await activateOwner(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')), name: process.argv.slice(3).join(' ') })
+    console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
+    console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
+    process.exit(0)
+  } catch (error) {
+    refuseToStart(error)
+  }
+}
 
 const { seal, open } = vault(key)
 // The core signs the files it has checked a message may show (local-paths.ts); /local/ serves only those.
@@ -141,7 +164,16 @@ const toCore = (data: unknown, ports: Port[] = []): boolean => parent.emit('mess
 const oauthWaits = new Map<string, (r: { ok: boolean; why?: string }) => void>()
 // Questions to the core that wait for its answer (a key's person, a join): by id, a few seconds at most.
 const waits = new Map<string, (data: unknown) => void>()
+// The installation's pool, opened once at start: the chat (#21) builds its PostgresChat on this same pool.
+let postgresPool: Pool | undefined
+let postgresPeople: PostgresPeople | undefined
+// On PostgreSQL the same questions go to the database (answerServer), with the same answers; one it doesn't
+// answer gets none, and a failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>, timeoutMs = 10_000): Promise<T | undefined> {
+  if (database.kind === 'postgres') {
+    if (!postgresPeople) return Promise.reject(new Error('PostgreSQL is not open yet'))
+    return answerServer(postgresPeople, { ...msg, id: randomUUID() }).then((reply) => (!reply ? undefined : reply.type === 'auth-result' ? signinOf(reply) : reply.data) as T | undefined)
+  }
   const id = randomUUID()
   return new Promise((resolve) => {
     const timer = setTimeout(() => waits.delete(id) && resolve(undefined), timeoutMs)
@@ -270,7 +302,8 @@ function sawComputers(list: Computer[]): void {
 // Behind https (TUCANO_URL), each page an agent serves gets an address of its own, <port>-<this
 // address> (preview.ts): only the ports the agents' computers say they serve, never this server's.
 const publicHost = publicUrl.startsWith('https://') ? new URL(publicUrl).host : ''
-const preview = publicHost
+// Agents' pages are the core's: none on PostgreSQL yet.
+const preview = publicHost && database.kind === 'sqlite'
   ? new Preview(
       Buffer.from(kept('preview.key', () => randomBytes(32).toString('base64')), 'base64'),
       publicHost,
@@ -355,10 +388,18 @@ const pairDoor: PairDoor = {
 }
 
 const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
-  void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: sign-in and the chat still run only on SQLite.')
+  void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: the chat still runs only on SQLite.')
+// The database failed while answering: said, never taken for a wrong key or a dead invite.
+const unavailable = (req: IncomingMessage, res: ServerResponse) => (e: unknown): void => {
+  console.error('[server]', req.method, e instanceof Error ? e.message : e)
+  if (!res.headersSent) res.writeHead(503, { ...BASE_HEADERS, 'retry-after': '5' }).end()
+}
+// What answers before sign-in on PostgreSQL: an invite's page and form, a pairing code, and signing in. The
+// rest needs the core (a connector's authorization, MCP, a routine's or WhatsApp's address).
+const POSTGRES_OPEN = new Set(['/', '/index.html', '/join', '/pair'])
 
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
-const server = createServer(database.kind === 'postgres' ? notOnPostgresYet : (req, res) => {
+const server = createServer((req, res) => {
   try {
     handle(req, res)
   } catch (e) {
@@ -375,6 +416,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   const ip = clientIp(req, trustProxy)
   // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
   if (serveBrand(brand, req, res, url)) return
+  if (database.kind === 'postgres' && !POSTGRES_OPEN.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // Back from a connector's authorization page. No token here: it may open in a browser that never
   // signed in (the desktop app sends it to the system's). What makes it count is the state, made
   // by the core for that one request and good once.
@@ -390,28 +432,35 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
   // No sign-in: the code is what counts, and a wrong one counts as a guess.
-  if (url.pathname === '/pair' && req.method === 'POST') return void pairPost(pairDoor, req, res, ip)
+  if (url.pathname === '/pair' && req.method === 'POST') return void pairPost(pairDoor, req, res, ip).catch(unavailable(req, res))
   const offeredCode = url.searchParams.get('code')
-  if (offeredCode !== null && req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return pairLinkPage(pairDoor, req, res, ip, offeredCode)
+  if (offeredCode !== null && req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    if (database.kind === 'sqlite') return pairLinkPage(pairDoor, req, res, ip, offeredCode)
+    return void seePeople().then(() => pairLinkPage(pairDoor, req, res, ip, offeredCode), unavailable(req, res))
+  }
   const offered = url.searchParams.get('token') ?? undefined
   // An invite's page and its form come before signing in: they're how someone new gets a key. A
   // guesser of codes waits at that door; the other door stays open (see Doors).
   if (doorOf(url.pathname, req.method, url.searchParams.has('invite')) === 'join' && !sameToken(offered)) {
     if (doors.blocked('join', ip)) return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
-    if (req.method === 'GET') return void invitePageFor(req, res, url, ip)
-    return void joinPage(req, res, ip)
+    if (req.method === 'GET') return void invitePageFor(req, res, url, ip).catch(unavailable(req, res))
+    return void joinPage(req, res, ip).catch(unavailable(req, res))
   }
   // The link with ?token= signs this browser in, then drops it from the address bar. Lax, not
   // Strict: the link is often clicked from elsewhere (a chat), and a Strict cookie wouldn't ride
   // the redirect that follows. Lax still keeps it off other sites' POSTs to /rpc. A cookie is the
   // owner's token or a person's key (the core says whose; the answer is kept a few seconds).
-  void signIn({ cookie: cookieToken(req), offered, ip, doors, isOwnerToken: sameToken, strongOwnerToken: !process.env['TUCANO_TOKEN'], lookup: (key) => signins.lookup(key) })
+  // On PostgreSQL a key is asked about on every request, not remembered: a removal there reaches no server
+  // memory to forget, so a removed person's key must stop opening at once.
+  const lookup = database.kind === 'postgres' ? (key: string) => ask<Person | { removed: true }>({ type: 'auth', key }).then((found) => (found && 'removed' in found ? { removed: true } : found ? { person: found } : undefined)) : (key: string) => signins.lookup(key)
+  void signIn({ cookie: cookieToken(req), offered, ip, doors, isOwnerToken: sameToken, strongOwnerToken: !process.env['TUCANO_TOKEN'], lookup })
     .then((r) => {
       if (r.status === 'link') {
         const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''
         return void res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: '/' }).end()
       }
       if (r.status === 'owner') return authed(req, res, url, { owner: true, role: 'owner' })
+      if (r.status === 'person' && database.kind === 'postgres') return postgresSignedIn(req, res, url, r.person)
       if (r.status === 'person') return authed(req, res, url, { person: r.person.id, role: r.person.role })
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
@@ -429,6 +478,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 // An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows.
 async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
+  await seePeople()
   const info = await inviteInfo(code)
   if (!info.role) doors.fail('join', ip)
   if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
@@ -463,6 +513,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   }
   const pick = pageLang(req, fields.lang)
   const again = async (error: string): Promise<void> => {
+    await seePeople()
     const info = await inviteInfo(fields.code)
     htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
@@ -479,6 +530,30 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   if (app) return json(res, 200, { key: out.key })
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''
   res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
+}
+
+// On PostgreSQL, the people the pages name (whose Tucano it is, whom a pairing link signs in as) are read from
+// the database when a page shows them; on SQLite the core's snapshot keeps them up to date.
+async function seePeople(): Promise<void> {
+  if (!postgresPeople) return
+  const everyone = await postgresPeople.people()
+  ownerId = undefined
+  ownerName = ''
+  sawPeople(everyone)
+}
+
+// What a signed-in person reaches on PostgreSQL: who they are (/session) and a pairing code for one more of
+// their devices (/pair/new, as on SQLite). The rest is the chat's, still on SQLite, and answers 503. The chat
+// (#21) goes here: /events opening ChatSessions.connect for this person and /rpc answering with answerRpc
+// (src/core/postgres/server-messages.ts), each checking the stream is this person's as signedIn does.
+const signedInPath = (path: string): boolean => path === '/session' || path === '/pair/new' || path === '/events' || path === '/rpc' || path === '/viewing'
+function postgresSignedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
+  if (url.pathname === '/pair/new' && req.method === 'POST') return authed(req, res, url, { person: person.id, role: person.role })
+  if (url.pathname === '/session' && req.method === 'GET') {
+    if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
+    return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
+  }
+  notOnPostgresYet(req, res)
 }
 
 // Signed in: the owner, or a person. A failure here answers this request, never the whole server.
@@ -960,7 +1035,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
 
 if (database.kind === 'postgres') {
   try {
-    await startPostgres(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')) })
+    postgresPool = await startPostgres(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')) })
+    postgresPeople = new PostgresPeople(postgresPool)
   } catch (error) {
     refuseToStart(error)
   }
@@ -990,8 +1066,8 @@ server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
 
 server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
-  console.log('To sign a browser in, open the link that `node out/main/server.js link` prints.')
+  if (database.kind === 'sqlite') console.log('To sign a browser in, open the link that `node out/main/server.js link` prints.')
   console.log(`Data: ${dataDir}`)
-  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. Every request answers 503 until sign-in and the chat run on PostgreSQL.`)
+  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat answers 503 until it runs on PostgreSQL. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
   if (host === '127.0.0.1') console.log('Listening on this machine only: reach it through an SSH tunnel, Tailscale or a reverse proxy with HTTPS (docs/server.md).')
 })
