@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { RELEASES, notes, status, useUpdate, useWorking, workingNote } from '../Update'
 import { Icon } from '../ui'
+import { productName } from '../../brand'
 
 const restart = (): void => window.tucano.installUpdate()
 
@@ -49,7 +50,7 @@ export function VersionRow(): ReactNode {
         <Icon name="spark" size={16} />
       </span>
       <span className="lv-set__text">
-        <span>Tucano {update.version}</span>
+        <span>{productName()} {update.version}</span>
         <span className="lv-muted lv-small">
           {status(update)}
           {ready && working > 0 && ` ${workingNote(working)}`}

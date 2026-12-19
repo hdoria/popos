@@ -1,6 +1,7 @@
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import { PRODUCT } from './src/shared/product'
 
 // Each bundle carries the catalog messages of its own code (locales/, ids grouped by where they
 // are used): the window doesn't carry the agents' prompts, the core doesn't carry the window's
@@ -13,6 +14,13 @@ const catalogPart = (groups: string[]): Plugin => ({
     const all = JSON.parse(code) as Record<string, string>
     return { code: JSON.stringify(Object.fromEntries(Object.entries(all).filter(([k]) => groups.includes(k.slice(0, k.indexOf('.')))))), map: null }
   }
+})
+
+// The page's first title, before the app runs: the product's name (config/product.json). A server
+// puts its own brand's over it (src/server/brand.ts brandIndex).
+const productTitle = (): Plugin => ({
+  name: 'tucano-product-title',
+  transformIndexHtml: (html) => html.replace('%PRODUCT_NAME%', PRODUCT.displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`))
 })
 
 export default defineConfig({
@@ -37,7 +45,7 @@ export default defineConfig({
     }
   },
   renderer: {
-    plugins: [catalogPart(['ui', 'shared']), react()],
+    plugins: [catalogPart(['ui', 'shared']), react(), productTitle()],
     build: { minify: true }
   }
 })

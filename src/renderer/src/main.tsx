@@ -5,6 +5,7 @@ import { App } from './App'
 import { ServerBar } from './components/Servers'
 import { start, useStore } from './store'
 import { paintOmarchyEarly } from './omarchy'
+import { paintBrandEarly } from './brand'
 import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/nunito/wght.css' // the first run's headings
 import '@fontsource-variable/bricolage-grotesque/opsz.css' // the Loja's cover titles
@@ -19,6 +20,7 @@ import './leve-team-people.css'
 import './leve-team-shared.css'
 import './store.css'
 
+paintBrandEarly()
 paintOmarchyEarly()
 void start()
 

@@ -129,6 +129,7 @@ import { AgentAvatar, AVATARS, Icon, type IconName, NumberInput, SleepingToucan,
 import { Select } from './Select'
 import { AccessPill, type PillOption, type PillTone } from './AccessPill'
 import { UpdateSettings } from './Update'
+import { About } from './About'
 import { openFeedback } from './Feedback'
 import { STORE_SERVICES, type StoreService } from '../../../shared/store'
 import type { NotifyState } from '../rpc'
@@ -4740,6 +4741,13 @@ export function SettingsPage(): ReactNode {
           <SectionAnchor id="app-updates" sections={structure}>
             <Card title={L('ui.pages.updates')} section="app-updates">
               <UpdateSettings />
+            </Card>
+          </SectionAnchor>
+        )}
+        {on('workspace') && (
+          <SectionAnchor id="app-about" sections={structure}>
+            <Card title={L('ui.settingsStructure.about')} section="app-about">
+              <About />
             </Card>
           </SectionAnchor>
         )}

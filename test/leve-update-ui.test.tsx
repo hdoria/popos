@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Conversation, Message, Person, Settings, UpdateState } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 import { setLang } from '../src/shared/lang'
+import { PRODUCT } from '../src/shared/product'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -50,7 +51,7 @@ const render = async (node: ReactNode): Promise<void> => {
 const update = async (s: UpdateState): Promise<void> => act(async () => pushUpdate(s))
 const card = (): Element | null => document.querySelector('.lv-side .lv-update')
 const button = (label: string, within: Element | Document = document): HTMLButtonElement | undefined => [...within.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
-const versionRow = (): Element | undefined => [...document.querySelectorAll('.lv-set__row')].find((r) => r.textContent?.includes('Tucano 0.3.2'))
+const versionRow = (): Element | undefined => [...document.querySelectorAll('.lv-set__row')].find((r) => r.textContent?.includes(`${PRODUCT.displayName} 0.3.2`))
 
 beforeEach(() => {
   setLang('pt')
