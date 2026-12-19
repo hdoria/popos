@@ -46,7 +46,7 @@ import { openEventStream } from './event-stream'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { Grants, invitePage, joinFields, joinRequest, NO_ACCESS_PAGE, notifyNote, personNotice, signinOf, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from './people'
 import type { InviteInfo, Person } from '../shared/types'
-import { inLang, isLang, L, lang, langOf, type Lang } from '../shared/lang'
+import { inLang, isLang, L, lang, langOf, setLang, type Lang } from '../shared/lang'
 
 function refuseToStart(error: unknown): never {
   console.error(`Tucano server cannot start: ${error instanceof Error ? error.message : String(error)}`)
@@ -61,6 +61,8 @@ const database = (() => {
     return refuseToStart(error)
   }
 })()
+// The PostgreSQL server names the first channel itself, both on activation and on upgrade.
+if (database.kind === 'postgres') setLang(langOf(process.env['TUCANO_LOCALE']))
 // Before anything is written: on SQLite there is no owner to activate.
 if (process.argv[2] === 'owner' && database.kind !== 'postgres') refuseToStart(new Error('`owner` is for an installation on PostgreSQL. On SQLite the server token is the owner: use `server.js link`'))
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'

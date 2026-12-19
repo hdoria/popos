@@ -270,7 +270,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(sqliteFiles(dir)).toEqual([])
   }, 240_000)
   it('activates the first owner of an empty installation once, with the key only in a file of its own', async () => {
-    const settings = emptySettings()
+    const settings = { ...emptySettings(), TUCANO_LOCALE: 'en' }
     const admin = new pg.Pool(connection(empty, 'admin'))
     const keys = async (): Promise<{ hash: string; person_id: string }[]> => (await admin.query<{ hash: string; person_id: string }>('SELECT hash, person_id FROM person_keys')).rows
     try {
@@ -303,7 +303,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
 
       // Reproduce the previous sign-in release: an activated owner with a valid key and no conversations.
       const channels = async () => (await admin.query('SELECT id, kind, name, closed, created_by FROM conversations')).rows
-      expect(await channels()).toEqual([expect.objectContaining({ kind: 'channel', created_by: ownerId })])
+      expect(await channels()).toEqual([expect.objectContaining({ kind: 'channel', name: 'general', created_by: ownerId })])
       await admin.query('DELETE FROM conversations WHERE created_by = $1', [ownerId])
       expect(await channels()).toEqual([])
       let general: string | undefined
@@ -311,7 +311,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
         const server = await listening(dir, settings)
         expect(await session(server, key), round).toEqual({ status: 200, person: { id: ownerId, name: names[won], role: 'owner' } })
         const rooms = await channels()
-        expect(rooms, round).toEqual([{ id: general ?? expect.any(String), kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), closed: false, created_by: ownerId }])
+        expect(rooms, round).toEqual([{ id: general ?? expect.any(String), kind: 'channel', name: 'general', closed: false, created_by: ownerId }])
         general = rooms[0]!.id
         await server.stop()
       }
