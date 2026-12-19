@@ -198,6 +198,9 @@ describe('brand.json', () => {
       const vars = brandVars(theme, side)
       for (const bg of SURFACES[side].app) expect(contrast(vars['--toast-ink']!, bg), `toast on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       for (const bg of SURFACES[side].app) expect(contrast(vars['--link-ink']!, bg), `app link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      // The message bubble and the same bubble under a hovered wiki link's translucent fill.
+      const bubble = side === 'light' ? ['#f1ece4', '#f3e9c9'] : ['#2a2724', '#27282e']
+      for (const bg of bubble) expect(contrast(vars['--link-ink']!, bg), `link in message on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       for (const bg of SURFACES[side].leve) expect(contrast(vars['--lv-link']!, bg), `link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       // The fill keeps the company's color: only the text made from it moves.
       expect(vars['--accent']).toBe(theme[side]!.accent)

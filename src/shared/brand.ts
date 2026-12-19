@@ -212,7 +212,7 @@ type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
 // server's pages, light and dark): the toast and the panels, Leve's page and cards, the invite's page.
 export const SURFACES = {
-  light: { app: ['#fffefb', '#f3f0ea'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
+  light: { app: ['#fffefb', '#f3f0ea', '#f1ece4'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
   dark: { app: ['#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
 } as const
 // The invite's dark panel and its text, over the brand's glow.
@@ -243,12 +243,15 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
   if (!side) return {}
   const out: BrandVars = {}
   if (side.accent && HEX.test(side.accent) && side.accentText && HEX.test(side.accentText)) {
+    const alpha = sideName === 'light' ? 0.12 : 0.14
     out['--accent'] = side.accent
-    out['--accent-soft'] = rgba(side.accent, sideName === 'light' ? 0.12 : 0.14)
+    out['--accent-soft'] = rgba(side.accent, alpha)
     out['--accent-text'] = side.accentText
-    const ink = readableOn(side.accent, SURFACES[sideName].app, towardFor(sideName))
-    out['--toast-ink'] = ink
-    out['--link-ink'] = ink
+    const backgrounds = SURFACES[sideName].app
+    out['--toast-ink'] = readableOn(side.accent, backgrounds, towardFor(sideName))
+    // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
+    const hovered = backgrounds.map((bg) => mix(bg, side.accent!, alpha))
+    out['--link-ink'] = readableOn(side.accent, [...backgrounds, ...hovered], towardFor(sideName))
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))
