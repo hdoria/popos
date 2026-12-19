@@ -26,8 +26,6 @@ export class BrandError extends Error {
 const MAX_BRAND_JSON = 16 * 1024
 const MAX_ICON = 256 * 1024
 const MAX_LEGAL = 64 * 1024
-// Up to this size the icon also goes inline in the pages made before sign-in (they load nothing else).
-const MAX_INLINE_ICON = 48 * 1024
 
 interface Icon {
   body: Buffer
@@ -64,7 +62,7 @@ const MARK_STYLE =
   '.brand-mark{display:block;box-sizing:border-box;width:56px;height:56px;margin:0 0 16px;padding:6px;border-radius:14px;background:#fff;object-fit:contain;box-shadow:0 0 0 1px rgba(0,0,0,.12)}' +
   '.mark.brand{box-sizing:border-box;padding:6px;background:#fff;object-fit:contain}'
 
-// The icon at the top of a page's body (pairing, no access), when the brand has one small enough to go inline.
+// The icon at the top of a page's body (pairing, no access).
 export const pageMark = (b: PageBrand): string => (b.icon ? `<img class="brand-mark" src="${b.icon}" alt="" width="56" height="56">` : '')
 
 // The manifest this build ships with: config/product.json beside it when there (a renamed build
@@ -177,7 +175,7 @@ function pngSideOrNone(body: Buffer): number | undefined {
 
 function assemble(pub: PublicBrand, icon: Icon | undefined, legal: Map<LegalDoc, Buffer>): ServerBrand {
   const withIcon: PublicBrand = { ...pub, icon: icon ? `/brand/icon.png?v=${icon.etag}` : null }
-  const inlineIcon = icon && icon.body.length <= MAX_INLINE_ICON ? `data:image/png;base64,${icon.body.toString('base64')}` : undefined
+  const inlineIcon = icon && icon.body.length <= MAX_ICON ? `data:image/png;base64,${icon.body.toString('base64')}` : undefined
   return {
     public: withIcon,
     appCss: brandCss(pub.theme),

@@ -12,7 +12,7 @@ import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-path
 import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
-import { L, inLang, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
+import { L, inLang, isLang, lang, langOf, locale, setLang, setProductName, type Lang } from '../shared/lang'
 import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, UserError } from '../shared/errors'
@@ -139,6 +139,7 @@ const dataDir = process.env['TUCANO_DATA'] ?? join(process.cwd(), '.tucano')
 const fake = process.env['TUCANO_FAKE_ENGINES'] === '1'
 // Run by the server (src/server): no window, and the screens are in a browser elsewhere.
 const serverMode = process.env['TUCANO_SERVER'] === '1'
+if (serverMode && process.env['TUCANO_SERVER_PRODUCT']) setProductName(process.env['TUCANO_SERVER_PRODUCT'])
 const publicUrl = process.env['TUCANO_URL']?.replace(/\/+$/, '')
 const runtimePorts = workspacePorts()
 const defaultWorkspace = process.env['TUCANO_DEFAULT_WORKSPACE'] !== '0'

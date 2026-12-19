@@ -147,7 +147,7 @@ In React, `src/renderer/src/brand.ts` is the one place to read the brand:
 - `brandStyle('light' | 'dark')` gives the brand's CSS variables for one side, for a surface drawn apart from the page's root.
 - `applyBrand(brand | null)` replaces the brand on the page whole. With `null` it goes back to the product.
 
-On the server, `src/server/brand.ts` loads the brand once. `brand.page` (a `PageBrand`) carries the name, the inline icon and the page CSS for pages the server writes itself: `pageHead(brand.page)` puts them in a `<head>` and `pageMark(brand.page)` draws the icon in the body. `invitePage`, `pairPage`, `usedPage` and `noAccessPage` take it. The page an open session turns into when its access ends (`src/server/web-shim.ts`) reads the name from the page's own copy of the brand, checks it again and writes it as text.
+On the server, `src/server/brand.ts` loads the brand once. `brand.page` (a `PageBrand`) carries the name, the inline icon and the page CSS for pages the server writes itself: `pageHead(brand.page)` puts them in a `<head>` and `pageMark(brand.page)` draws the icon in the body. `invitePage`, `pairPage`, `usedPage` and `noAccessPage` take it. The page an open session turns into when its access ends (`src/server/web-shim.ts`) uses the page's colors, checks the local icon path and writes the name as text. The server passes the verified name to the separately built core for messages such as access and import errors.
 
 `src/shared/brand.ts` holds the checks and the CSS, shared by both sides. A new brand field starts there, with a test in `test/brand.test.ts`.
 
@@ -157,7 +157,7 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 
 - the messages kept on purpose, above
 - the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
-- what the agents read (the `core.*` messages: prompts, tool descriptions, summaries), so an agent may still call the product Tucano in a reply
+- some prompts and tool descriptions that agents read, so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
 - the mobile apps (`mobile/`)
 

@@ -1,3 +1,4 @@
+import { PRODUCT } from '../src/shared/product'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -126,7 +127,7 @@ describe('importing agents from OpenBot', () => {
     expect(r.summary).toContain('Do OpenBot, importei 2 agentes sem nenhum conector e com a busca na web desligada, 1 skill, 1 rotina (desligadas), 2 memórias pra você confirmar.')
     expect(r.summary).toContain('Conectores pra adicionar à mão, se quiser: GitHub.')
     expect(r.summary).toContain('a rotina "A cada hora"')
-    expect(r.summary).toContain('grok não roda no Tucano')
+    expect(r.summary).toContain(`grok não roda no ${PRODUCT.displayName}`)
     expect(r.summary).toContain('1 arquivo da skill fontes além do SKILL.md')
     expect(r.summary).toContain('@gil: as instruções')
 
@@ -185,7 +186,7 @@ describe('importing agents from OpenBot', () => {
     const db = fresh()
     const r = applyForeignTeam(db, readForeignZip(zipFromBuffer(zip({ 'openbot-transfer.json': transfer([gem, cur]) }))), { ...opts, defaultModel: 'antigravity:gemini-3-pro', works: (id) => id.startsWith('antigravity:') })
     expect(db.agents().map((a) => [a.name, a.modelId])).toEqual([['Gem', 'antigravity:gemini-3-pro'], ['Cur', 'antigravity:gemini-3-pro']])
-    expect(r.summary).not.toContain('não roda no Tucano')
+    expect(r.summary).not.toContain(`não roda no ${PRODUCT.displayName}`)
     expect(r.summary).toContain('@cur: o modelo cursor:composer-2 (o CLI dele não está pronto aqui: ficou antigravity:gemini-3-pro)')
   })
 
@@ -409,7 +410,7 @@ describe('importing agents from Grok Bot, through our skill', () => {
 
   it('refuses another format or a newer version', () => {
     expect(() => readForeignZip(zipFromBuffer(zip({ 'tucano-import.json': manifest({ version: 2 }) })))).toThrow('versão mais nova')
-    expect(() => readForeignZip(zipFromBuffer(zip({ 'tucano-import.json': manifest({ format: 'x' }) })))).toThrow('não é uma exportação pro Tucano')
+    expect(() => readForeignZip(zipFromBuffer(zip({ 'tucano-import.json': manifest({ format: 'x' }) })))).toThrow(`não é uma exportação pro ${PRODUCT.displayName}`)
     expect(() => readForeignZip(zipFromBuffer(zip({ 'tucano-import.json': '[' })))).toThrow('corrompido')
   })
 

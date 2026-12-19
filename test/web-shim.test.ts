@@ -115,6 +115,18 @@ describe('the page when its access ends', () => {
     }
   })
 
+  it('keeps the brand on an open page after a refusal and never loads an outside icon', () => {
+    for (const icon of ['/brand/icon.png?v=abc_123', 'https://example.com/x.png', '/brand/icon.png?v=a/../x']) {
+      const current = page('en', async () => ({ status: 401 }), JSON.stringify({ name: 'Acme', icon }))
+      current.access.answer(401)
+      const main = current.body[0]!
+      const mark = main.children.find((child) => child.tag === 'img')
+      if (icon === '/brand/icon.png?v=abc_123') expect(mark).toMatchObject({ src: icon, alt: '' })
+      else expect(mark).toBeUndefined()
+      expect(main.style.cssText).toContain('var(--accent')
+    }
+  })
+
   it('a dropped line asks the server whether it still gets in; a network error is not a refusal', async () => {
     const out = page('pt', async () => ({ status: 401 }))
     expect(await out.access.check()).toBe(true)

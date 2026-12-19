@@ -972,6 +972,8 @@ if (database.kind === 'postgres') {
   process.env['TUCANO_LOCAL_KEY'] = localKey
   process.env['TUCANO_PACKAGED'] = '1'
   process.env['TUCANO_SERVER'] = '1'
+  // core.js is a separate bundle with its own message catalog.
+  process.env['TUCANO_SERVER_PRODUCT'] = product
   process.env['TUCANO_VERSION'] ??= version
   ;(process as unknown as { parentPort: Port }).parentPort = parent
   await import(pathToFileURL(join(import.meta.dirname, 'core.js')).href)

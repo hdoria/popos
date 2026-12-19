@@ -60,6 +60,7 @@ describe("the screens' messages", () => {
   it('say the brand in Portuguese and English: People, the opening, errors and the invite text', () => {
     setProductName('Acme Works')
     const ids = ['ui.people.peopleInThisTucano', 'ui.people.whoHasAccessToThisTucano', 'ui.intro.howDoYouWantToUseTucano', 'ui.rpc.tucanoStoppedWorkingReopen', 'shared.errors.somethingWentWrongTryAgain', 'ui.inviteShare.subject']
+    ids.push('core.people.tucanosOwnerCantBeRemoved', 'core.people.pickSomeoneElseInThisTucano', 'core.agentImport.thatZipIsntAnExportForTucano', 'core.computer.thatFolderHoldsTucanosOwn')
     for (const id of ids) {
       expect(argumentsOf(parseMessage(en![id]!)).has('product'), id).toBe(true)
       for (const lang of ['pt', 'en']) {

@@ -16,7 +16,7 @@ import { pairPage, usedPage } from '../src/server/pair-http'
 import { inLang, L } from '../src/shared/lang'
 
 // A real PNG of `side` px, one color.
-function png(side: number): Buffer {
+function png(side: number, level?: number): Buffer {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
@@ -41,7 +41,7 @@ function png(side: number): Buffer {
   ihdr[8] = 8
   ihdr[9] = 2
   const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(side * 3, 0x33)])
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: side }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: side }, () => row)), { level })), chunk('IEND', Buffer.alloc(0))])
 }
 
 const ACME = {
@@ -331,6 +331,18 @@ describe('the pages, under two brands one after the other', () => {
     // Without an icon of its own (Globex) the pages draw the product's, never Acme's.
     expect(acme.page.icon).toBeDefined()
     expect(pairPage({ owner: 'Ana', code: 'x', brand: globex.page })).not.toContain(acme.page.icon!)
+  })
+
+  it('keeps a valid icon larger than 48 KiB on the invitation, pairing and no-access pages', () => {
+    const dir = acmeDir()
+    const icon = png(256, 0)
+    expect(icon.length).toBeGreaterThan(48 * 1024)
+    writeFileSync(join(dir, 'art/icon.png'), icon)
+    const { page } = loadServerBrand({ brandDir: dir, pageDir: pageDir() })
+    const src = `src="data:image/png;base64,${icon.toString('base64')}"`
+    expect(invitePage({ code: 'c', lang: 'en', info, owner: 'Ana', brand: page }).includes(src)).toBe(true)
+    expect(pairPage({ owner: 'Ana', code: 'x', brand: page }).includes(src)).toBe(true)
+    expect(noAccessPage(page).includes(src)).toBe(true)
   })
 
   it('without a brand, say the product name and never the old one', () => {

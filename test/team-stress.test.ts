@@ -1,6 +1,7 @@
 // Tucano Team v1, what three stress batteries found: privacy between people (DMs, notes made in a
 // DM, the wiki, the team's log, export, purge), who changes a channel, unread for one person exactly
 // as before, routed replies in a busy channel, and the small things a person reads.
+import { PRODUCT } from '../src/shared/product'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -407,7 +408,7 @@ describe('who manages invites and people (13)', () => {
     const adminInvite = people.createInvite(ana, { role: 'admin' })
     const memberInvite = people.createInvite(dani, { role: 'member' })
     const hash = (code: string): string => hashSecret(code)
-    expect(() => people.revokeInvite(dani, hash(adminInvite.code))).toThrow('Só o dono do Tucano pode fazer isso.')
+    expect(() => people.revokeInvite(dani, hash(adminInvite.code))).toThrow(`Só o dono do ${PRODUCT.displayName} pode fazer isso.`)
     expect(() => people.revokeInvite(bia, hash(memberInvite.code))).toThrow('Só um admin pode fazer isso.')
     people.revokeInvite(dani, hash(memberInvite.code))
     people.revokeInvite(ana, hash(adminInvite.code))
@@ -422,10 +423,10 @@ describe('who manages invites and people (13)', () => {
     const { people, ana, dani } = team()
     const other = people.join(people.createInvite(ana, { role: 'admin' }).code, 'Edu')
     if (!('person' in other)) throw new Error(other.error)
-    expect(() => people.setRole(dani, other.person.id, 'member')).toThrow('Só o dono do Tucano pode fazer isso.')
-    expect(() => must(dani, { kind: 'person', target: ana })).toThrow("O acesso do dono do Tucano não muda.")
-    expect(() => people.setRole(dani, dani.id, 'member')).toThrow('Seu próprio acesso quem muda é o dono do Tucano.')
-    expect(() => people.createInvite(dani, { role: 'admin' })).toThrow('Só o dono do Tucano pode fazer isso.')
+    expect(() => people.setRole(dani, other.person.id, 'member')).toThrow(`Só o dono do ${PRODUCT.displayName} pode fazer isso.`)
+    expect(() => must(dani, { kind: 'person', target: ana })).toThrow(`O acesso do dono do ${PRODUCT.displayName} não muda.`)
+    expect(() => people.setRole(dani, dani.id, 'member')).toThrow(`Seu próprio acesso quem muda é o dono do ${PRODUCT.displayName}.`)
+    expect(() => people.createInvite(dani, { role: 'admin' })).toThrow(`Só o dono do ${PRODUCT.displayName} pode fazer isso.`)
     expect(() => people.remove(dani, other.person.id)).toThrow('Só o dono remove um admin.')
   })
 })

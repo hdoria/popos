@@ -41,26 +41,35 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
   let gone = false
-  const productName = () => {
+  const pageBrand = () => {
     let name = ''
+    let icon = ''
     try {
       const data = document.getElementById ? document.getElementById('brand-data') : null
       const parsed = data ? JSON.parse(data.textContent) : null
       name = parsed && typeof parsed.name === 'string' ? parsed.name : ''
+      if (parsed && typeof parsed.icon === 'string' && /^[/]brand[/]icon[.]png[?]v=[A-Za-z0-9_-]{1,64}$/.test(parsed.icon)) icon = parsed.icon
     } catch (e) {
       name = ''
     }
-    return name.length <= 40 && /${DISPLAY_NAME.source}/u.test(name) ? name : ${JSON.stringify(PRODUCT.displayName)}
+    return { name: name.length <= 40 && /${DISPLAY_NAME.source}/u.test(name) ? name : ${JSON.stringify(PRODUCT.displayName)}, icon }
   }
   const show = () => {
     if (gone) return
     gone = true
     const pt = document.documentElement.lang !== 'en'
     const main = document.createElement('main')
-    main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5'
+    main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5;border-top:3px solid var(--accent,currentColor)'
+    const { name, icon } = pageBrand()
+    if (icon) {
+      const mark = document.createElement('img')
+      mark.src = icon
+      mark.alt = ''
+      mark.style.cssText = 'display:block;box-sizing:border-box;width:56px;height:56px;margin:0 0 16px;padding:6px;border-radius:14px;background:#fff'
+      main.append(mark)
+    }
     const title = document.createElement('h1')
     title.style.cssText = 'font-size:20px;margin:0 0 8px'
-    const name = productName()
     title.textContent = pt ? 'Você não tem mais acesso a este ' + name + '.' : 'You no longer have access to this ' + name + '.'
     const why = document.createElement('p')
     why.style.cssText = 'opacity:.8;margin:0'
