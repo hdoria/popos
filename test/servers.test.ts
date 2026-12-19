@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { CALM_MS, isPreviewOf, onServer, pairingLink, parsePairing, retryIn, serverMayHave, serverName, serverNote, unreachablePage } from '../src/shared/servers'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 const token = 'Zx9-abc_DEF0123456789xyzQ'
 

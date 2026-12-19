@@ -2,6 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import type { ActivityEntry } from '../src/shared/types'
 import { activityText, removalText } from '../src/renderer/src/components/People'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 describe('L. the people screen', () => {
   it("the removal says a DM's routines stay with the person for the 30 days, and only the others go to the owner", () => {

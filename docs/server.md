@@ -196,6 +196,7 @@ Open the link that `pair` prints in the owner's browser. It works once, for 10 m
 
 | Before sign-in | |
 |---|---|
+| `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form, with the answers they have on SQLite. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code, as on SQLite. A code made by `server.js pair` is the owner's. |
 | `GET /` without a key | `401`, which the image's health check counts as healthy. |
@@ -243,8 +244,29 @@ The opening is the app's whole `Snapshot`: the person, the people, the conversat
 | `TUCANO_INSTALLATION_NAME` | the id | A name for people, shown at the top of the sidebar. Keep it once the revocation registry started: the registry is named after it |
 | `TUCANO_REVOCATIONS` | the data directory's path followed by `-revocations` | PostgreSQL only: where the installation's revocation registry lives, apart from the data directory (**The revocation registry**, above) |
 | `TUCANO_SYSTEM_CA` | on | Tucano trusts the system's root certificates (`/etc/ssl`) as well as Node's, for a network that inspects HTTPS; `0` turns that off |
+| `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
 
 Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame. Twenty wrong tokens from one address in ten minutes lock that address out for ten minutes.
+
+## A company's brand
+
+`BRAND_DIR` points at a folder with `brand.json`, `art/` and `legal/` ([branding.md](branding.md) has the fields and a full example). The server reads it once at start and refuses to start if anything in it is wrong.
+
+**Everything in `BRAND_DIR` is public.** The name, colors, icon, support contact and legal documents are served to anyone who reaches the server, before sign-in (`/brand.json`, `/brand/icon.png`, `/brand/legal/…`, `/manifest.webmanifest`), so that an invite and a pairing page can show them. Put nothing private there: no keys, no internal contacts, no draft contracts.
+
+With Docker, keep the folder outside the `tucano` volume and mount it read-only, so neither the server nor an agent can change it:
+
+```yaml
+services:
+  tucano:
+    volumes:
+      - tucano:/home/tucano
+      - ./brand:/etc/tucano-brand:ro
+    environment:
+      BRAND_DIR: /etc/tucano-brand
+```
+
+The files need to be readable by the container's user (uid 10001). Change them on the host and restart the container (`docker compose restart tucano`) to show the new brand. Sessions and paired devices stay.
 
 ## WhatsApp's official API
 

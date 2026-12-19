@@ -2,6 +2,7 @@
 // or a person's key (the core says whose), each event stream is someone's, and a notification
 // reaches only the streams of the people it's for. Someone new comes in through an invite's page.
 import { L, LANGS, langName, tagOf, type Lang } from '../shared/lang'
+import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 
 // A key's answer from the core is trusted this long: a removal drops it at once anyway.
@@ -227,17 +228,20 @@ const RULE_ICONS = [
 // inLang). A code that lets no one in (`info` empty: wrong, used, past its week, taken back) gets the
 // dead-invite page, with nothing about the team. `name`/`about`: what was typed, when the page comes back
 // with an error. The code goes back in a hidden field: opening the page never spends it.
-export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string }): string {
+// `brand`: this server's (src/server/brand.ts), the product's when unset.
+export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string; brand?: PageBrand }): string {
   const i = o.info
+  const b = o.brand ?? DEFAULT_PAGE_BRAND
+  const product = b.name
   const leve = !!i.leve
   const by = i.by?.trim() ?? ''
   const team = i.team?.trim() ?? ''
   const live = !!i.role
-  const title = live ? L('server.people.pageTitle', { by, hasBy: !!by, team, hasTeam: !!team }) : 'Tucano'
+  const title = live ? L('server.people.pageTitle', { by, hasBy: !!by, team, hasTeam: !!team, product }) : product
   const link = (code: string): string => (code ? `?invite=${encodeURIComponent(code)}&` : '?')
   const langs = LANGS.map((l) => (l === o.lang ? `<strong>${esc(langName(l))}</strong>` : `<a href="${esc(`${link(o.code)}lang=${l}`)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`)).join('<span>·</span>')
-  const mark = picture(i.picture, 'mark') ?? `<span class="mark" aria-hidden="true">${esc(markOf(team || 'Tucano'))}</span>`
-  const people = (i.people ?? []).map((p) => `<div class="who"><span class="face" aria-hidden="true">${esc(markOf(p.name).charAt(0))}</span><div><b>${esc(p.name)}</b><span>${esc(L('server.people.role', { role: p.role, leve }))}</span></div></div>`).join('')
+  const mark = picture(i.picture, 'mark') ?? picture(b.icon, 'mark brand', product) ?? `<span class="mark" aria-hidden="true">${esc(markOf(team || product))}</span>`
+  const people = (i.people ?? []).map((p) => `<div class="who"><span class="face" aria-hidden="true">${esc(markOf(p.name).charAt(0))}</span><div><b>${esc(p.name)}</b><span>${esc(L('server.people.role', { role: p.role, leve, product }))}</span></div></div>`).join('')
   const agents = (i.agents ?? [])
     .map((a, n) => {
       const face = picture(a.picture, 'bot') ?? `<span class="bot ${a.tuca ? 'tuca' : `c${n % 6}`}" aria-hidden="true"><i></i><i></i></span>`
@@ -246,15 +250,15 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     .join('')
   const left =
     `<section class="team"><div class="top">${mark}<div class="by">` +
-    (live && by ? `<span class="face" aria-hidden="true">${esc(markOf(by).charAt(0))}</span>${esc(L('server.people.byInvitedYou', { by }))}` : esc(L('server.people.youWereInvited'))) +
-    `</div></div><h1>${esc(team || 'Tucano')}</h1>` +
+    (live && by ? `<span class="face" aria-hidden="true">${esc(markOf(by).charAt(0))}</span>${esc(L('server.people.byInvitedYou', { by }))}` : esc(L('server.people.youWereInvited', { product }))) +
+    `</div></div><h1>${esc(team || product)}</h1>` +
     (live && people ? `<div class="list"><span class="kick">${esc(L('server.people.alreadyHere'))}</span>${people}</div>` : '') +
     (live && agents ? `<div class="list"><span class="kick">${esc(L('server.people.theAgents', { leve }))}</span>${agents}</div>` : '') +
     '</section>'
   const err = o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''
   let right: string
   if (!live) {
-    right = `<div class="body dead"><h2>${esc(L('server.people.deadTitle'))}</h2>${err}<p>${esc(L('server.people.deadText'))}</p><p><a href="/">${esc(L('server.people.deadOpen'))}</a></p></div>`
+    right = `<div class="body dead"><h2>${esc(L('server.people.deadTitle'))}</h2>${err}<p>${esc(L('server.people.deadText'))}</p><p><a href="/">${esc(L('server.people.deadOpen', { product }))}</a></p></div>`
   } else {
     const name = o.name ?? i.name ?? ''
     const about = o.about ?? i.about ?? ''
@@ -262,7 +266,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     const rules = [L('server.people.rulePrivate', { leve, owner, hasOwner: !!owner }), L('server.people.ruleGroups', { leve }), L('server.people.ruleOk', { leve })]
       .map((r, n) => `<div class="rule"><span class="dot d${n + 1}">${RULE_ICONS[n]}</span><span>${esc(r)}</span></div>`)
       .join('')
-    const roleLine = i.role === 'admin' ? L('server.people.roleLineAdmin', { leve }) : i.access === 'picked' ? L('server.people.roleLinePicked', { leve, by, hasBy: !!by }) : L('server.people.roleLineAll', { leve })
+    const roleLine = i.role === 'admin' ? L('server.people.roleLineAdmin', { leve, product }) : i.access === 'picked' ? L('server.people.roleLinePicked', { leve, by, hasBy: !!by }) : L('server.people.roleLineAll', { leve })
     const hint = i.about && by ? L('server.people.aboutHintBy', { by }) : L('server.people.aboutHintOptional')
     const hi = i.name ? L('server.people.hiName', { name: i.name }) : L('server.people.hi')
     right =
@@ -275,7 +279,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
   }
   return (
     `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta property="og:title" content="${esc(title)}">` +
-    `<title>${esc(title)}</title><style>${INVITE_STYLE}</style><div class="wrap">${left}<main><nav class="langs" aria-label="${esc(L('server.people.language'))}">${langs}</nav>${right}</main></div></html>`
+    `<title>${esc(title)}</title><style>${INVITE_STYLE}</style>${pageHead(b)}<div class="wrap">${left}<main><nav class="langs" aria-label="${esc(L('server.people.language'))}">${langs}</nav>${right}</main></div></html>`
   )
 }
 
@@ -308,9 +312,14 @@ export function signinOf(answer: { person?: Person; removed?: boolean }): Person
   return answer.person ?? (answer.removed ? { removed: true } : undefined)
 }
 
-// What a removed person's browser reads, instead of everything: nothing about the Tucano itself.
-export const NO_ACCESS_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tucano</title><style>${PAGE_STYLE}</style><main><h2>Você não tem mais acesso a este Tucano. · You no longer have access to this Tucano.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
+// What a removed person's browser reads, instead of everything: nothing about the server itself but its brand.
+export const noAccessPage = (b: PageBrand): string =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${pageMark(b)}<h2>Você não tem mais acesso a este ${esc(b.name)}. · You no longer have access to this ${esc(b.name)}.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
+export const NO_ACCESS_PAGE = noAccessPage(DEFAULT_PAGE_BRAND)
 
 // What a browser that isn't signed in reads.
-export const UNAUTHORIZED_TEXT =
-  'Tucano: open the link from `node out/main/server.js link`, or the invite link someone sent you.\nTucano: abra o link que o `node out/main/server.js link` mostra, ou o link de convite que te mandaram.'
+export function unauthorizedText(name: string, database: 'sqlite' | 'postgres' = 'sqlite'): string {
+  const command = database === 'postgres' ? 'pair' : 'link'
+  return `${name}: open the link from \`node out/main/server.js ${command}\`, or the invite link someone sent you.\n${name}: abra o link que o \`node out/main/server.js ${command}\` mostra, ou o link de convite que te mandaram.`
+}
+export const UNAUTHORIZED_TEXT = unauthorizedText(DEFAULT_PAGE_BRAND.name)

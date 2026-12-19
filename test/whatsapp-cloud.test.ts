@@ -2,6 +2,7 @@
 // here): adding it checks the keys and seals them, Meta is told the webhook (the relay's address on a desktop,
 // the server's route on a server), the handshake and the signature guard what comes in, and what agents send
 // follows Meta's rules (24 h window, templates, no edits or polls) on top of the number's own.
+import { PRODUCT } from '../src/shared/product'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -636,7 +637,7 @@ describe("where Meta delivers", () => {
     const b = await wa.add({ name: 'Loja', description: '', kind: 'cloud', cloud: KEYS })
     graph.refuse = { status: 403, body: { error: { code: 200, message: 'Permissions error' } }, on: (c) => c.path.endsWith('/subscribed_apps') }
     const out = await wa.remove(b.id)
-    expect(out.warning).toMatch(/couldn't take Tucano's address off/)
+    expect(out.warning).toContain(`couldn't take ${PRODUCT.displayName}'s address off`)
     expect((await wa.state()).numbers).toHaveLength(0)
   })
 })

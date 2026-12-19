@@ -32,6 +32,7 @@ import { Icon } from './components/ui'
 import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
 import { paintOmarchy, useOmarchy } from './omarchy'
+import { productName } from './brand'
 import { serves } from './served'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -255,5 +256,5 @@ function BootWait(): ReactNode {
     return () => clearTimeout(t)
   }, [slow])
   if (!shown) return null
-  return <div dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano'), slow: L('ui.app.takingLongerThanUsual'), isSlow: slow, fade: !web }) }} />
+  return <div dangerouslySetInnerHTML={{ __html: bootScreen({ title: L('ui.app.loadingYourTucano', { product: productName() }), slow: L('ui.app.takingLongerThanUsual'), isSlow: slow, fade: !web }) }} />
 }

@@ -44,9 +44,10 @@ import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { openEventStream } from './event-stream'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
-import { Grants, invitePage, joinFields, joinRequest, NO_ACCESS_PAGE, notifyNote, personNotice, signinOf, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from './people'
+import { Grants, invitePage, joinFields, joinRequest, noAccessPage, notifyNote, personNotice, signinOf, Signins, Streams, unauthorizedText, Viewers, type Stream, type Who } from './people'
+import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
-import { inLang, isLang, L, lang, langOf, setLang, type Lang } from '../shared/lang'
+import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
 function refuseToStart(error: unknown): never {
   console.error(`Tucano server cannot start: ${error instanceof Error ? error.message : String(error)}`)
@@ -68,6 +69,18 @@ if (process.argv[2] === 'owner' && database.kind !== 'postgres') refuseToStart(n
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
 const port = Number(process.env['TUCANO_PORT'] || 7337)
 const page = join(import.meta.dirname, '..', 'renderer')
+// The brand this server shows (src/server/brand.ts, docs/branding.md): the product's, or BRAND_DIR's over it.
+// A brand with problems stops the server, which says what they are.
+const brand = (() => {
+  try {
+    return loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page })
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
+const product = brand.public.name
+// The messages this process says name the brand (L()'s `product`).
+setProductName(product)
 // This build's version: what a browser's Settings shows, and what the core takes as its own
 // (the desktop says its over the environment; a server reads the package.json next to the build).
 const version = (() => {
@@ -336,12 +349,12 @@ function sawPeople(list: Person[]): void {
 // The desktop page, told it's in a browser: the bridge script first, and its
 // policy letting it frame the agents' pages from this server.
 function index(): string {
-  return readFileSync(join(page, 'index.html'), 'utf8')
+  return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', `frame-src 'self' tucano:${privateHost ? ` http://${host}:*` : ''}${publicHost ? ` https://*.${publicHost.split('.').slice(1).join('.')}` : ''}`)
     .replace('<title>', '<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js"></script>\n    <title>')
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
-    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano'), slow: L('server.index.takingLongerThanUsual') })}</div>`)
+    .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
 }
 
 
@@ -365,12 +378,12 @@ function oauthCallback(url: URL, res: ServerResponse): void {
   const id = randomUUID()
   const answer = (r: { ok: boolean; why?: string }): void => {
     const esc = (t: string): string => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-    const [title, line] = r.ok ? ['Pronto · Done', 'O conector está autorizado. Pode fechar esta aba e voltar ao Tucano. · The connector is authorized. You can close this tab and go back to Tucano.'] : ['Não deu · It didn’t work', r.why ?? '']
+    const [title, line] = r.ok ? ['Pronto · Done', `O conector está autorizado. Pode fechar esta aba e voltar ao ${product}. · The connector is authorized. You can close this tab and go back to ${product}.`] : ['Não deu · It didn’t work', r.why ?? '']
     res
       .writeHead(r.ok ? 200 : 400, { ...BASE_HEADERS, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
-      .end(`<!doctype html><meta charset="utf-8"><title>Tucano</title><style>body{font:15px system-ui;display:grid;place-items:center;height:100vh;margin:0;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:460px;padding:24px}p{opacity:.8;line-height:1.5}</style><main><h2>${esc(title)}</h2><p>${esc(line)}</p></main>`)
+      .end(`<!doctype html><meta charset="utf-8"><title>${esc(product)}</title><style>body{font:15px system-ui;display:grid;place-items:center;height:100vh;margin:0;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:460px;padding:24px}p{opacity:.8;line-height:1.5}</style><main><h2>${esc(title)}</h2><p>${esc(line)}</p></main>`)
   }
-  const timer = setTimeout(() => oauthWaits.get(id) && (oauthWaits.delete(id), answer({ ok: false, why: 'O Tucano não respondeu. Tente de novo pelo app. · Tucano didn’t answer. Try again from the app.' })), 30_000)
+  const timer = setTimeout(() => oauthWaits.get(id) && (oauthWaits.delete(id), answer({ ok: false, why: `${product} não respondeu. Tente de novo pelo app. · ${product} didn’t answer. Try again from the app.` })), 30_000)
   oauthWaits.set(id, (r) => (clearTimeout(timer), answer(r)))
   toCore({ type: 'oauth-callback', id, data: { state: url.searchParams.get('state') ?? '', code: url.searchParams.get('code') ?? '', error: url.searchParams.get('error') ?? '' } })
 }
@@ -384,7 +397,8 @@ const pairDoor: PairDoor = {
   doors,
   mint: async (person, label) => (await ask<{ key?: string }>({ type: 'device-key', person, label }))?.key,
   owner: () => ownerName,
-  nameOf: (person) => names.get(person ?? ownerId ?? '')
+  nameOf: (person) => names.get(person ?? ownerId ?? ''),
+  brand: brand.page
 }
 
 const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
@@ -421,6 +435,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   if (previewPort) return preview!.handle(req, res, previewPort)
   const url = new URL(req.url ?? '/', 'http://x')
   const ip = clientIp(req, trustProxy)
+  // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
+  if (serveBrand(brand, req, res, url)) return
   if (database.kind === 'postgres' && !POSTGRES_OPEN.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // Back from a connector's authorization page. No token here: it may open in a browser that never
   // signed in (the desktop app sends it to the system's). What makes it count is the state, made
@@ -469,8 +485,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       if (r.status === 'person') return authed(req, res, url, { person: r.person.id, role: r.person.role })
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
-      if (r.status === 'removed') return htmlPage(res, NO_ACCESS_PAGE, 401)
-      res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(UNAUTHORIZED_TEXT)
+      if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
+      res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product, database.kind))
     })
     .catch((e: unknown) => {
       console.error('[server]', req.method, e instanceof Error ? e.message : e)
@@ -488,7 +504,7 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
   if (!info.role) doors.fail('join', ip)
   if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
   const pick = pageLang(req, url.searchParams.get('lang'))
-  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName })), info.role ? 200 : 410)
+  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page })), info.role ? 200 : 410)
 }
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code }, 5_000)) ?? {}) : {})
@@ -520,7 +536,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   const again = async (error: string): Promise<void> => {
     await seePeople()
     const info = await inviteInfo(fields.code)
-    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
+    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
   if (!fields.name.trim()) {
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
@@ -529,7 +545,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   const out = await ask<{ key?: string; error?: string }>(joinRequest(fields, pick))
   if (!out?.key) {
     doors.fail('join', ip)
-    const error = out?.error ?? inLang(pick, () => L('server.index.tucanoDidntAnswerTryAgain'))
+    const error = out?.error ?? inLang(pick, () => L('server.index.tucanoDidntAnswerTryAgain', { product }))
     return app ? json(res, 400, { error }) : again(error)
   }
   if (app) return json(res, 200, { key: out.key })
@@ -929,7 +945,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     if (!desktop && notifyState() === 'ask') await Notification.requestPermission().catch(() => {})
     const state = notifyState()
     if (state !== 'on') return state
-    const title = 'Tucano'
+    // The brand's name, as the page has it (src/server/brand.ts brandIndex), else the tab's.
+    let title = document.title
+    try {
+      title = JSON.parse(document.getElementById('brand-data').textContent).name || title
+    } catch {}
     const body = document.documentElement.lang !== 'en' ? 'As notificações estão chegando.' : 'Notifications are coming through.'
     if (desktop) desktop.notify({ title, body })
     else new Notification(title, { body })
@@ -1061,6 +1081,8 @@ if (database.kind === 'postgres') {
   process.env['TUCANO_LOCAL_KEY'] = localKey
   process.env['TUCANO_PACKAGED'] = '1'
   process.env['TUCANO_SERVER'] = '1'
+  // core.js is a separate bundle with its own message catalog.
+  process.env['TUCANO_SERVER_PRODUCT'] = product
   process.env['TUCANO_VERSION'] ??= version
   ;(process as unknown as { parentPort: Port }).parentPort = parent
   await import(pathToFileURL(join(import.meta.dirname, 'core.js')).href)

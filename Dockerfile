@@ -71,6 +71,8 @@ COPY --from=build /src/node_modules ./node_modules
 COPY --from=build /src/vendor ./vendor
 COPY --from=build /src/out ./out
 COPY --from=build /src/db ./db
+# The product's manifest (name and icons, docs/branding.md): the server reads the one beside its build.
+COPY --from=build /src/config ./config
 COPY --from=build /whisper /opt/whisper
 COPY --from=whatsapp /whatsapp /opt/whatsapp
 COPY --chmod=755 docker/chrome /usr/bin/google-chrome-stable

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PRODUCT } from '../src/shared/product'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from '../src/server/web-shim'
 
 // Runs the page's shim against a stand-in browser that is not a secure context: no
@@ -65,17 +66,24 @@ describe('the page shim for a browser outside a secure context', () => {
 // A page whose person was removed (or whose key stopped opening anything): the server answers 401.
 // The page says so plainly and stops, instead of keeping what it showed and dropping what's sent.
 type Node = { tag: string; textContent: string; style: { cssText: string }; children: Node[]; append: (...n: Node[]) => void }
-function page(lang: string, answer: () => Promise<{ status: number }>): { access: { gone: boolean; answer: (s: number) => boolean; check: () => Promise<boolean> }; body: Node[]; asked: string[] } {
+// `brandData`: the text of the page's #brand-data, as the server writes it (src/server/brand.ts brandIndex).
+function page(lang: string, answer: () => Promise<{ status: number }>, brandData?: string): { access: { gone: boolean; answer: (s: number) => boolean; check: () => Promise<boolean> }; body: Node[]; asked: string[]; title: () => string } {
   const body: Node[] = []
   const asked: string[] = []
   const el = (tag: string): Node => {
     const n: Node = { tag, textContent: '', style: { cssText: '' }, children: [], append: (...c) => void n.children.push(...c) }
     return n
   }
-  const document = { documentElement: { lang }, title: 'Tucano', createElement: el, body: { replaceChildren: (...n: Node[]) => void body.splice(0, body.length, ...n) } }
+  const document = {
+    documentElement: { lang },
+    title: 'Before',
+    createElement: el,
+    getElementById: (id: string) => (id === 'brand-data' && brandData !== undefined ? { textContent: brandData } : null),
+    body: { replaceChildren: (...n: Node[]) => void body.splice(0, body.length, ...n) }
+  }
   const fetch = (url: string) => (asked.push(url), answer())
   const access = new Function('document', 'fetch', `${ACCESS_SHIM}; return access`)(document, fetch)
-  return { access, body, asked }
+  return { access, body, asked, title: () => document.title }
 }
 const text = (n: Node): string => [n.textContent, ...n.children.map(text)].join(' ')
 
@@ -86,10 +94,37 @@ describe('the page when its access ends', () => {
     expect(pt.body).toEqual([])
     expect(pt.access.answer(401)).toBe(true)
     expect(pt.access.gone).toBe(true)
-    expect(text(pt.body[0]!)).toContain('Você não tem mais acesso a este Tucano')
+    expect(text(pt.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+    expect(pt.title()).toBe(PRODUCT.displayName)
     const en = page('en', async () => ({ status: 200 }))
     en.access.answer(401)
-    expect(text(en.body[0]!)).toContain('You no longer have access to this Tucano')
+    expect(text(en.body[0]!)).toContain(`You no longer have access to this ${PRODUCT.displayName}.`)
+  })
+
+  it("names the server's brand from the page, as text, and only a name that passes the server's check", () => {
+    const acme = page('en', async () => ({ status: 200 }), JSON.stringify({ name: 'Acme Works', shortName: 'Acme' }))
+    acme.access.answer(401)
+    expect(text(acme.body[0]!)).toContain('You no longer have access to this Acme Works.')
+    expect(acme.title()).toBe('Acme Works')
+    for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
+      const p = page('pt', async () => ({ status: 200 }), bad)
+      p.access.answer(401)
+      expect(text(p.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+      expect(text(p.body[0]!)).not.toContain('<img')
+      expect(p.title()).toBe(PRODUCT.displayName)
+    }
+  })
+
+  it('keeps the brand on an open page after a refusal and never loads an outside icon', () => {
+    for (const icon of ['/brand/icon.png?v=abc_123', 'https://example.com/x.png', '/brand/icon.png?v=a/../x']) {
+      const current = page('en', async () => ({ status: 401 }), JSON.stringify({ name: 'Acme', icon }))
+      current.access.answer(401)
+      const main = current.body[0]!
+      const mark = main.children.find((child) => child.tag === 'img')
+      if (icon === '/brand/icon.png?v=abc_123') expect(mark).toMatchObject({ src: icon, alt: '' })
+      else expect(mark).toBeUndefined()
+      expect(main.style.cssText).toContain('var(--accent')
+    }
   })
 
   it('a dropped line asks the server whether it still gets in; a network error is not a refusal', async () => {

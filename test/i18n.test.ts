@@ -7,7 +7,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { argumentsOf, formatParts, parseMessage } from '../src/shared/icu'
-import { L, LANGS, PSEUDO, SOURCE_LANG, catalogs, inLang, isLang, lang, langName, langOf, setLang } from '../src/shared/lang'
+import { PRODUCT } from '../src/shared/product'
+import { AMBIENT_VALUES, L, LANGS, PSEUDO, SOURCE_LANG, catalogs, inLang, isLang, lang, langName, langOf, setLang, setProductName } from '../src/shared/lang'
 
 const ROOT = join(__dirname, '..')
 const LOCALES = join(ROOT, 'locales')
@@ -129,7 +130,8 @@ describe('the code', () => {
       }
       if (!c.keys) continue
       const want = [...(declared.get(c.id) ?? [])]
-      const missing = want.filter((n) => !c.keys!.includes(n))
+      // A value L() fills in itself (the product's name) may be left out; passing it is fine too.
+      const missing = want.filter((n) => !c.keys!.includes(n) && !(AMBIENT_VALUES as readonly string[]).includes(n))
       const unused = c.keys.filter((n) => !want.includes(n))
       if (missing.length) problems.push(`${c.file}:${c.line} ${c.id} needs {${missing.join('}, {')}}`)
       if (unused.length) problems.push(`${c.file}:${c.line} ${c.id} has no {${unused.join('}, {')}}`)
@@ -157,6 +159,19 @@ describe('the code', () => {
 })
 
 describe('L()', () => {
+  it("says the product's name it was given, unless the caller passes its own", () => {
+    const id = Object.keys(source).find((k) => argumentsOf(parseMessage(source[k]!)).has('product') && argumentsOf(parseMessage(source[k]!)).size === 1)!
+    try {
+      setProductName('Acme Works')
+      expect(inLang('en', () => L(id))).toContain('Acme Works')
+      expect(inLang('pt', () => L(id))).toContain('Acme Works')
+      expect(inLang('en', () => L(id, { product: 'Globex Lab' }))).not.toContain('Acme')
+    } finally {
+      setProductName(PRODUCT.displayName)
+    }
+    expect(inLang('en', () => L(id))).toContain(PRODUCT.displayName)
+  })
+
   it('fills in values, plurals and selects in each language', () => {
     try {
       setLang('pt')

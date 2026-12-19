@@ -3,6 +3,7 @@
 // Tucano gets here (the core checks again).
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../../shared/lang'
+import { productName } from '../../../brand'
 import type { ActivityEntry } from '../../../../../shared/types'
 import { loadActivity, removedPeople, toast, useStore } from '../../../store'
 import { message as errorText } from '../../Invite'
@@ -43,7 +44,7 @@ export function ActivityLog(): ReactNode {
   useEffect(() => load(), [])
   useEffect(() => void removedPeople().then((r) => setRemoved(new Map(r.map((p) => [p.id, p.name]))), () => {}), [])
   const person = (id: string): string | undefined => people.find((p) => p.id === id)?.name ?? removed.get(id)
-  const name = (id?: string): string => (id ? (person(id) ?? L('ui.leve.team.activityLog.someone')) : 'Tucano')
+  const name = (id?: string): string => (id ? (person(id) ?? L('ui.leve.team.activityLog.someone')) : productName())
   const words = (e: ActivityEntry): string =>
     activityWords(e, { person, agent: (id) => agents.find((a) => a.id === id)?.name, date: (at) => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' }) }) ?? activityText(e, { people, agents }, removed)
   return (

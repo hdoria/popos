@@ -1,6 +1,7 @@
 // The wiki's git sync through the real core's API (fake engines, a local bare repository): only the
 // owner and admins set it up; connecting with "merge" brings the repository and the pages the wiki
 // had together, held pages staying held and out of the repository.
+import { PRODUCT } from '../src/shared/product'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -93,7 +94,9 @@ describe('connecting with merge', () => {
     expect(files).toContain('Fornecedores.md')
     expect(files).toContain('Marcos Lima (versão do Tucano).md')
     expect(files).not.toContain('Plano da Ana')
-    expect(git(bare, 'log', '-1', '--format=%s')).toMatch(/^Tucano: juntou \d+ arquivos da wiki anterior \(Ana\)/)
+    const summary = git(bare, 'log', '-1', '--format=%s')
+    expect(summary.startsWith(PRODUCT.displayName)).toBe(true)
+    expect(summary.slice(PRODUCT.displayName.length)).toMatch(/^: juntou \d+ arquivos da wiki anterior \(Ana\)/)
     // Bia doesn't see the held page; it's still held
     expect((await bia.call<{ pages: { title: string }[] }>('wiki')).pages.map((p) => p.title)).not.toContain('Plano da Ana')
     // a member writing a page: committed with her name

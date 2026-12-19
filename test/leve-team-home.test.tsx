@@ -6,6 +6,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { Agent, Approval, Conversation, Inbox, Invite, Message, Person, Run } from '../src/shared/types'
 import type { InboxDoc } from '../src/shared/docs'
 import type { State } from '../src/renderer/src/store'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 let fake: State
 let inviting = false // on a server, where inviting is

@@ -1,3 +1,5 @@
+import { DISPLAY_NAME, PRODUCT } from '../shared/product'
+
 // What a browser keeps from a page that isn't a secure context. Over plain HTTP on a private
 // address (Tailscale, a home network) it has no crypto.randomUUID and no navigator.clipboard, which
 // only HTTPS and localhost get; the app calls the first as it starts, so without this the page
@@ -35,23 +37,46 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
 // for good (asks the server once; a network error is not a refusal).
+// The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
+// brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
   let gone = false
+  const pageBrand = () => {
+    let name = ''
+    let icon = ''
+    try {
+      const data = document.getElementById ? document.getElementById('brand-data') : null
+      const parsed = data ? JSON.parse(data.textContent) : null
+      name = parsed && typeof parsed.name === 'string' ? parsed.name : ''
+      if (parsed && typeof parsed.icon === 'string' && /^[/]brand[/]icon[.]png[?]v=[A-Za-z0-9_-]{1,64}$/.test(parsed.icon)) icon = parsed.icon
+    } catch (e) {
+      name = ''
+    }
+    return { name: name.length <= 40 && /${DISPLAY_NAME.source}/u.test(name) ? name : ${JSON.stringify(PRODUCT.displayName)}, icon }
+  }
   const show = () => {
     if (gone) return
     gone = true
     const pt = document.documentElement.lang !== 'en'
     const main = document.createElement('main')
-    main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5'
+    main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5;border-top:3px solid var(--accent,currentColor)'
+    const { name, icon } = pageBrand()
+    if (icon) {
+      const mark = document.createElement('img')
+      mark.src = icon
+      mark.alt = ''
+      mark.style.cssText = 'display:block;box-sizing:border-box;width:56px;height:56px;margin:0 0 16px;padding:6px;border-radius:14px;background:#fff'
+      main.append(mark)
+    }
     const title = document.createElement('h1')
     title.style.cssText = 'font-size:20px;margin:0 0 8px'
-    title.textContent = pt ? 'Você não tem mais acesso a este Tucano.' : 'You no longer have access to this Tucano.'
+    title.textContent = pt ? 'Você não tem mais acesso a este ' + name + '.' : 'You no longer have access to this ' + name + '.'
     const why = document.createElement('p')
     why.style.cssText = 'opacity:.8;margin:0'
     why.textContent = pt ? 'Se foi engano, peça um novo convite a quem cuida dele.' : 'If that’s a mistake, ask whoever runs it for a new invite.'
     main.append(title, why)
     document.body.replaceChildren(main)
-    document.title = 'Tucano'
+    document.title = name
   }
   const answer = (status) => {
     if (status === 401) show()

@@ -7,6 +7,7 @@
 import en from '../../locales/en.json' with { type: 'json' }
 import pt from '../../locales/pt.json' with { type: 'json' }
 import { formatParts, parseMessage, type Part, type Values } from './icu'
+import { PRODUCT } from './product'
 
 // A new language is its catalog and one line here; nothing that calls L() changes.
 const CATALOGS: Record<string, Readonly<Record<string, string>>> = { pt, en }
@@ -99,12 +100,22 @@ const parsed = (code: Lang, id: string): Part[] | undefined => {
   return parts
 }
 
+// Values every message may name without its caller passing them: `product`, the name this server or
+// app goes by (config/product.json, or a company's brand: src/renderer/src/brand.ts and
+// src/server/index.ts set it). A caller's own value wins. The catalog checks know these.
+export const AMBIENT_VALUES = ['product'] as const
+let ambient: Values = { product: PRODUCT.displayName }
+export const setProductName = (name: string): void => {
+  ambient = { product: name }
+}
+export const productNameInMessages = (): string => String(ambient['product'])
+
 // The message `id` in the current language, with its values filled in. A message the
 // language doesn't have yet comes in English; an id no catalog has (a bug the checks
 // catch) comes back as the id.
 export const L = (id: string, values: Values = {}): string => {
   const parts = parsed(current, id) ?? parsed(SOURCE_LANG, id)
-  return parts ? formatParts(parts, values, current === PSEUDO ? 'en' : locale()) : id
+  return parts ? formatParts(parts, { ...ambient, ...values }, current === PSEUDO ? 'en' : locale()) : id
 }
 
 // For the catalog checks.

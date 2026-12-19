@@ -148,7 +148,8 @@ describe('the words and the layout a person reads (round 2, 13)', () => {
 
   it("a removed person's browser reads that they no longer have access, and nothing about the Tucano", async () => {
     const { NO_ACCESS_PAGE } = await import('../src/server/people')
-    expect(NO_ACCESS_PAGE).toContain('Você não tem mais acesso a este Tucano.')
+    const { PRODUCT } = await import('../src/shared/product')
+    expect(NO_ACCESS_PAGE).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
     expect(NO_ACCESS_PAGE).not.toMatch(/server\.js|link/)
   })
 })

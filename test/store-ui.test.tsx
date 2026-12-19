@@ -6,11 +6,14 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATALOG } from '../src/shared/connector-catalog'
-import { setLang } from '../src/shared/lang'
+import { setLang, setProductName } from '../src/shared/lang'
 import { storeItem, storeItems } from '../src/shared/store'
 import { storeNeeds, type StoreAdded, type StoreReview } from '../src/shared/store-plan'
 import type { Agent, Connector, Person, Settings } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 const kept = new Map<string, string>()

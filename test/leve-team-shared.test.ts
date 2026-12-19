@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest'
 import { noAccess, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import type { ActivityEntry, Agent, Message, Person, Routine, Run } from '../src/shared/types'
 import { accessRows, activityWords, areasOf, askedLine, askersIn, askersOf, filterDone, folderWho, pickAccess, routineLists, sameAccess, watching } from '../src/renderer/src/components/leve/team/shared-data'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 const run = (extra: Partial<Run> = {}): Run => ({ status: 'done', steps: [], ...extra }) as Run
 const said = (id: string, person: string, at: number, extra: Partial<Message> = {}): Message => ({ id, conversationId: 'c1', author: { kind: 'person', id: person }, text: 'Faz isso?', at, ...extra })

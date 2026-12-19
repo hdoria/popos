@@ -276,3 +276,7 @@ describe("connectors and Telegram, in what to do", () => {
     );
   });
 });
+
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
