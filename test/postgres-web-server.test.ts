@@ -420,7 +420,11 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     // says so, and another site's page gets nothing.
     const app = await fetch(at(server, '/'), { headers: withKey(browser) })
     expect(app.status).toBe(200)
-    expect(await app.text()).toContain('tucano-web.js')
+    const page = await app.text()
+    expect(page).toContain('tucano-web.js')
+    expect(page).toContain('<title>Acme Works</title>')
+    expect(page).toContain('id="brand-data"')
+    expect(page).toContain('"name":"Acme Works"')
     expect((await fetch(at(server, '/rpc?c=x'), { method: 'POST', headers: withKey(browser), body: '{}' })).status).toBe(410)
     const line = new AbortController()
     const events = await fetch(at(server, '/events'), { headers: withKey(browser), signal: line.signal })
