@@ -39,7 +39,7 @@ import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { Grants, invitePage, joinFields, joinRequest, noAccessPage, notifyNote, personNotice, signinOf, Signins, Streams, unauthorizedText, Viewers, type Stream, type Who } from './people'
 import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
-import { inLang, isLang, L, lang, langOf, type Lang } from '../shared/lang'
+import { inLang, isLang, L, lang, langOf, setProductName, type Lang } from '../shared/lang'
 
 function refuseToStart(error: unknown): never {
   console.error(`Tucano server cannot start: ${error instanceof Error ? error.message : String(error)}`)
@@ -67,6 +67,8 @@ const brand = (() => {
   }
 })()
 const product = brand.public.name
+// The messages this process says name the brand (L()'s `product`).
+setProductName(product)
 // This build's version: what a browser's Settings shows, and what the core takes as its own
 // (the desktop says its over the environment; a server reads the package.json next to the build).
 const version = (() => {

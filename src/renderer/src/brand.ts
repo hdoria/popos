@@ -10,6 +10,7 @@
 //   applyBrand(b)      puts a brand on the page, taking off whatever the one before set
 import { useSyncExternalStore } from 'react'
 import { brandCss, brandVars, defaultBrand, readPublicBrand, type PublicBrand } from '../../shared/brand'
+import { setProductName } from '../../shared/lang'
 
 // The server's copy of its brand in this page, read with the same checks the server used.
 export function brandFromPage(doc: Document | undefined = typeof document === 'undefined' ? undefined : document): PublicBrand {
@@ -44,6 +45,8 @@ export function brandStyle(side: 'light' | 'dark', b: PublicBrand = current): Re
 // that turns them on goes with them, and the tab's name and icon follow.
 export function applyBrand(next: PublicBrand | null, doc: Document = document): void {
   current = next ?? defaultBrand()
+  // Every message that names the product says this brand's name from now on.
+  setProductName(current.name)
   const root = doc.documentElement
   let style = doc.getElementById('brand-theme')
   if (!style) {

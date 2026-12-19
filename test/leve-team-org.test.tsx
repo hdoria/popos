@@ -4,6 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 let fake: State
 vi.mock('../src/renderer/src/store', async (original) => {

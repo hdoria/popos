@@ -3,6 +3,10 @@
 // took 47 s for 8 s of speech and the Light one 9 s. On a server the screen says where it runs, and which is faster.
 import { parseHTML } from 'linkedom'
 import { afterEach, describe, expect, it } from 'vitest'
+import { setProductName } from '../src/shared/lang'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 const { window } = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, { window })

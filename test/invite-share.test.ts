@@ -1,7 +1,10 @@
 // An invite goes out as a message with its link, to send on WhatsApp, by e-mail or to copy.
 import { afterEach, describe, expect, it } from 'vitest'
-import { setLang } from '../src/shared/lang'
+import { setLang, setProductName } from '../src/shared/lang'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../src/renderer/src/invite-share'
+// The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
+setProductName('Tucano')
+
 
 const link = 'https://x.tucano.sh/?invite=abc%2B1'
 afterEach(() => setLang('pt'))

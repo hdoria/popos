@@ -4,6 +4,7 @@
 // name. One GSAP timeline, SVG drawn here, one sound file mixed to the same times.
 // A click or any key skips it; with "Reduzir movimento" on, it doesn't play.
 import { L } from '../../../shared/lang'
+import { productName } from '../brand'
 import { gsap } from 'gsap'
 import { useEffect, useRef, type ReactNode } from 'react'
 import sound from '../assets/splash.mp3'
@@ -309,7 +310,7 @@ export function Splash({ onDone }: { onDone: () => void }): ReactNode {
       <div className="sp-black">
         <div className="sp-mark">
           <span className="sp-logo" dangerouslySetInnerHTML={{ __html: ICON }} />
-          <h1 className="sp-name">Tucano</h1>
+          <h1 className="sp-name">{productName()}</h1>
           <p className="sp-line">{L('ui.splash.yourTeamOfAiAgents')}</p>
         </div>
       </div>
