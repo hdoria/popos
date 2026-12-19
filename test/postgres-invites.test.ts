@@ -18,7 +18,7 @@ import { L } from '../src/shared/lang'
 import type { Agent, Conversation, Message, Person } from '../src/shared/types'
 import { write } from './helpers/chat-baseline'
 import { bootCore, type TestCore } from './helpers/core'
-import { cleanProof, connection, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const DAY = 86_400_000
@@ -81,6 +81,8 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     for (const pool of pools.splice(0)) await pool.end().catch(() => undefined)
     await admin?.end().catch(() => undefined)
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    // The registries outlive the proof (a copy may need them); this test's copies are gone, so they go too.
+    if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
   it('spends the invite and writes the person, their preferences, key and activity together, and tells listeners after the commit', async () => {

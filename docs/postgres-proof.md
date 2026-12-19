@@ -32,7 +32,9 @@ npx -y tsx@4.23.16 scripts/postgres-proof.ts clean     # remove only what the pr
 
 The proof lives in `.postgres-proof/` at the repository root. Set `POSTGRES_PROOF_ROOT` to use another directory. That directory must be new or empty. Its `.gitignore` keeps the keys and passwords out of Git.
 
-Running `prepare` again resumes the proof. It starts stopped servers and applies missing migrations. It keeps each installation's identity, keys, credentials and data.
+Each installation's revocation registry lives outside the root, in `<root>-revocations/`. Set `POSTGRES_PROOF_REVOCATIONS` to use another directory. It must not be the root, inside it or hold it. [Restoring an installation](postgres-restore.md#the-revocation-registry) describes the registry.
+
+Running `prepare` again resumes the proof. It starts stopped servers and applies missing migrations. It keeps each installation's identity, keys, credentials, revocation registry and data. If the database already names a registry and its file is missing, `prepare` fails and doesn't start a new one.
 
 The integration tests start their own proof in a temporary directory:
 
@@ -52,6 +54,7 @@ Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The core tes
 | Migration credentials | The image's `postgres` superuser, with its own password |
 | Application credentials | Role `chat_app`, with its own password. It can read and write rows. It cannot change the schema, the installation identity or the migration record. |
 | Identity and server key | `<root>/<name>/installation.json`, with the installation id and port, and `<root>/<name>/secrets.json`, readable by the owner only |
+| Revocation registry | `<registries>/<installation id>.revocations.jsonl`, outside the root and readable by the owner only. The database keeps the registry's id in `meta.revocation_registry`. |
 
 The proof id comes from `<root>/proof.json`. Container and volume names come from that id, not from other files.
 
@@ -73,6 +76,13 @@ Migrations are SQL files in `db/migrations/`, named `0001_name.sql`, `0002_name.
 
 - `messages.seq`, an identity column. Messages written in the same millisecond keep the order they were written in, as SQLite's `rowid` keeps it. Rows already there are numbered in the order the table holds them.
 - the `unread` table: a row for each message a person has not read, as in SQLite.
+
+`0003_opening_pages.sql` adds the indexes that [the chat opening](postgres-opening.md) uses to page each conversation.
+
+`0004_channel_revocations.sql` adds what [restoring a copy](postgres-restore.md) needs to take away access removed after the copy:
+
+- `meta.revocation_registry`: one row with the id of the installation's revocation registry. `prepare` writes it once with the migration credentials. The application role can only read it.
+- `channel_revocations`: the id of each change that took people out of a channel. The change writes this row in its own transaction.
 
 Ids are the same text ids as in the SQLite store. Times are milliseconds since the epoch, as in SQLite.
 
@@ -154,7 +164,8 @@ Each change runs as one transaction:
 1. Lock the conversation's row. A send therefore waits for a change of people in progress, and sends to one conversation take turns.
 2. Read who the caller is and who is in the conversation. Take only the caller's id from outside.
 3. Write the message, with an unread row for each other person who reads the conversation and doesn't have it open on a page. The author never gets one. To mark a conversation read, delete the person's unread rows there and note when they read it. Doing it twice gives the same result.
-4. Commit. Only then are the events handed to `deliver`, each addressed to one person.
+4. If the change takes people out of a channel, write its id to `channel_revocations` and then record it in the installation's revocation registry, on disk, as the last step before the commit. `PostgresChat` can't be built without a registry. If the registry isn't the one the database names, or can't be written, the change is refused and rolled back.
+5. Commit. Only then are the events handed to `deliver`, each addressed to one person.
 
 The events follow `People.eventFor`. Each person who reads the conversation gets the message once. When someone's count went up, each of them gets the conversation with their own unread count. Marking read and changing the people send the conversation the same way. A person taken out of the channel gets its removal. Nobody else hears anything. A failure before the commit leaves no message, unread row or event. A page that fails to open a conversation doesn't count as having it open.
 
@@ -200,7 +211,7 @@ On SQLite, `sendMessage` answers before the message is written, and a later fail
 - containers and volumes that carry the proof's label and name prefix;
 - files the proof wrote.
 
-If the directory has other files, `clean` keeps them and keeps the directory. Before changing a container, the proof checks its labels. `prepare` and `clean` refuse:
+If the directory has other files, `clean` keeps them and keeps the directory. `clean` also keeps the revocation registries, since a copy may still need them. Remove them only after you discard every copy of the installation. Before changing a container, the proof checks its labels. `prepare` and `clean` refuse:
 
 - a directory that has files but no valid marker;
 - a symbolic link;

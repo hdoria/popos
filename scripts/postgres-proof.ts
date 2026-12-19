@@ -4,12 +4,15 @@
 //   npx -y tsx@4.23.16 scripts/postgres-proof.ts verify    start each one (fail closed) and check isolation
 //   npx -y tsx@4.23.16 scripts/postgres-proof.ts restart   restart both servers, then verify
 //   npx -y tsx@4.23.16 scripts/postgres-proof.ts clean     remove only this proof's containers, volumes and files
-// The proof lives in .postgres-proof/ at the repository root, or in POSTGRES_PROOF_ROOT.
+// The proof lives in .postgres-proof/ at the repository root, or in POSTGRES_PROOF_ROOT. Its revocation
+// registries live next to it, in <root>-revocations/, or in POSTGRES_PROOF_REVOCATIONS: never in the root.
+// Cleaning leaves them, since a copy may still need them.
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cleanProof, type IsolationReport, POSTGRES_IMAGE, prepareProof, restartProof, verifyProof } from '../test/helpers/postgres-proof'
+import { cleanProof, defaultRevocations, type IsolationReport, POSTGRES_IMAGE, prepareProof, restartProof, verifyProof } from '../test/helpers/postgres-proof'
 
 const root = resolve(process.env['POSTGRES_PROOF_ROOT'] || join(fileURLToPath(new URL('..', import.meta.url)), '.postgres-proof'))
+const revocations = resolve(process.env['POSTGRES_PROOF_REVOCATIONS'] || defaultRevocations(root))
 
 function print(report: IsolationReport): void {
   console.log(`PostgreSQL ${report.serverVersion}: each installation started and read only its own data`)
@@ -22,8 +25,8 @@ function print(report: IsolationReport): void {
 const command = process.argv[2]
 try {
   if (command === 'prepare') {
-    console.log(`Preparing the proof in ${root} with ${POSTGRES_IMAGE}`)
-    for (const { name, applied } of await prepareProof(root)) {
+    console.log(`Preparing the proof in ${root} with ${POSTGRES_IMAGE}, revocation registries in ${revocations}`)
+    for (const { name, applied } of await prepareProof(root, revocations)) {
       console.log(`  ${name}: ready, ${applied.length ? `applied migrations ${applied.join(', ')}` : 'schema already up to date'}`)
     }
   } else if (command === 'verify') {

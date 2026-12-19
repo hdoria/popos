@@ -1,6 +1,6 @@
 # PostgreSQL proof: restoring an installation
 
-This page describes how to copy one installation of the [PostgreSQL proof](postgres-proof.md) and restore it in a new, empty place. The restored installation has the same people, channel members, messages and unread counts as the original at the copy's recovery point. People who sign in again get the same access. The copy and the restoration work only on the proof's disposable installations. Nothing in the app uses them yet.
+This page describes how to copy one installation of the [PostgreSQL proof](postgres-proof.md) and restore it in a new, empty place. The restored installation has the same people, messages and unread counts as the original at the copy's recovery point. Channel members are those of the copy, minus anyone taken out of a channel after it. Keys and open invites from the copy stop working. People still here sign in again with new keys. The copy and the restoration work only on the proof's disposable installations. Nothing in the app uses them yet.
 
 ## Scope
 
@@ -8,11 +8,23 @@ A copy holds what an installation of the proof needs:
 
 - its database, from `pg_dump --format=custom`: the schema, the rows, the identity in `meta.installation` and the record of migrations in `meta.schema_migrations`;
 - its secrets: the server key and the passwords of the migration and application roles;
-- `backup.json`, written last. It records the identity, the migrations, the number of rows and a digest of each table, the server's version and the size and SHA-256 of each file.
+- `backup.json`, written last. It records the identity, the id of the installation's revocation registry, the migrations, the number of rows and a digest of each table, the server's version and the size and SHA-256 of each file.
 
 The code lists the tables and migrations from the database. It doesn't name any. A copy taken after a new migration includes its tables and its entry in the record of migrations.
 
-The proof keeps no files on disk besides its identity and secrets. Settings, documents, the wiki, WhatsApp, pictures and attachments are not part of it, so a copy doesn't include them.
+The proof keeps no files on disk besides its identity, its secrets and the revocation registry. Settings, documents, the wiki, WhatsApp, pictures and attachments are not part of it, so a copy doesn't include them. The copy never includes the revocation registry either.
+
+## The revocation registry
+
+A copy holds the database as it was at one point. Restoring it alone would bring back the access people lost after that point, and the keys they had. The revocation registry closes that gap. Each installation has one file, `<installation id>.revocations.jsonl`, kept outside its directory and apart from its copies. In the proof it lives in `<root>-revocations/`, or in `POSTGRES_PROOF_REVOCATIONS`.
+
+- **What it records.** Each change that takes people out of a channel: its id, the channel, who left, who reads the channel from then on and the time. Letting someone in is not recorded.
+- **When.** `setChannelPeople` writes the change's id to the `channel_revocations` table and then records it in the registry, forced to disk, as the last step before the commit. If the registry can't be written, or isn't the one the database names, the change is refused and rolled back. `PostgresChat` can't be built without a registry.
+- **Whose.** The first line names the installation by id, name and server key fingerprint, and gives the registry a random id. `prepare` writes that id to `meta.revocation_registry` once. A copy records it in `backup.json`. A registry of another installation, or one started over for the same installation, is refused.
+- **Whole or refused.** The last line is a closing line with the number of revocations and the SHA-256 of everything before it. Each recording writes the whole file anew, forces it to disk and renames it over the old one. A file that is missing, unreadable, cut, ends in a partial line, lost a revocation, or whose last revocation changed, is refused as a whole.
+- **Never started over.** If the database names a registry and the file is missing, `prepare` fails and doesn't make a new one.
+
+The restore doesn't use the clock to decide what to take away again. It compares ids: a revocation the copy holds in `channel_revocations` is already in it, and any other revocation in the registry came after the recovery point. That covers a change committed after the snapshot was exported and before the copy finished.
 
 ## One recovery point
 
@@ -29,25 +41,44 @@ The copy isn't encrypted and stays on the machine that made it. Encrypting copie
 
 ## Restoring
 
-Restoring reads only the copy. It never opens the original's directory or connects to its server. Its steps are:
+Restoring reads only the copy and the revocation registry. It never opens the original's directory or connects to its server. There is no way to restore without a registry. Its steps are:
 
-1. Check the copy. Refuse it before making anything if `backup.json` or a file is missing, if a file's size or checksum differs from `backup.json`, if the server key isn't the installation's, or if the installation isn't one of the proof's (`alpha` or `beta`).
-2. Mark a new proof root. The directory must not exist yet.
-3. Start a new server from the pinned image, with its own container, volume and local port, named after the new root's id. Write the secrets next to it.
-4. Restore the dump with `pg_restore --exit-on-error --single-transaction --no-privileges`.
-5. Create the application role and its grants as `prepare` does.
-6. Compare the identity, the migrations and each table's rows and digest with `backup.json`.
-7. Apply the migrations this code has and the copy doesn't, as `prepare` does. A copy with a migration this code doesn't know is refused.
-8. Start the installation as its server would, with the application's credentials. Startup fails closed, as described in [Startup fails closed](postgres-proof.md#startup-fails-closed).
-9. Write `installation.json`. Only from this step on can the installation be loaded and opened.
+1. Check the copy. Refuse it before making anything if `backup.json` or a file is missing, if a file's size or checksum differs from `backup.json`, if the server key isn't the installation's, if the installation isn't one of the proof's (`alpha` or `beta`), or if `backup.json` names no registry.
+2. Check the target. The directory must not exist yet.
+3. Check the registry before making anything. Refuse it if it is missing, damaged or cut, if it belongs to another installation, if its id isn't the one in `backup.json`, or if it is inside the copy or the target (compared by whole path components, through links).
+4. Mark a new proof root.
+5. Start a new server from the pinned image, with its own container, volume and local port, named after the new root's id. Write the secrets next to it.
+6. Restore the dump with `pg_restore --exit-on-error --single-transaction --no-privileges`.
+7. Compare the identity, the registry id, the migrations and each table's rows and digest with `backup.json`.
+8. Apply the migrations this code has and the copy doesn't, as `prepare` does. A copy with a migration this code doesn't know is refused.
+9. In one transaction, still with the migration credentials:
+   - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
+   - Take away again, in the order they were recorded, the registry's revocations the copy doesn't hold, and add their ids to `channel_revocations`. In a closed channel, the people who left are taken out. A channel the copy has open becomes closed. Its members are the people the revocation left in it who are in the copy, still here and not limited to other channels.
+   - Delete every key in `person_keys`.
+   - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
+10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
+11. Start the installation as its server would, with the application's credentials. Startup fails closed, as described in [Startup fails closed](postgres-proof.md#startup-fails-closed).
+12. Write `installation.json`. Only from this step on can the installation be loaded and opened.
 
 If any step fails, the restoration removes the container, the volume, the secrets and the new root, and reports what failed. No usable installation is left.
 
-The restored installation has the original's id and server key. People's keys still open their sessions. A person whose access was revoked after the snapshot could regain access. The proof neither invalidates recovered sessions and keys nor checks for later revocations against an independent record. Use only disposable installations and trusted copies.
+The restored installation has the original's id, server key and revocation registry. Its server records later revocations in the same registry.
+
+### Signing in again
+
+After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-backup.ts`, or the `rekey` command, makes one new key for one person who is still here. A removed person, or an id that isn't there, gets no key. The key goes to a delivery callback inside the transaction that makes it. If the delivery fails, for example because the key file already exists, the transaction rolls back and no key is left. The `rekey` command writes the key to a new file readable by its owner alone and never prints it. A new key opens what the person reads now in the restored installation, nothing more.
+
+### Limits
+
+- Taking a revocation away again never gives anyone more than the copy did, and can leave less than the original had. Changes that gave access after the copy are not redone. A revocation recorded just before a commit that then failed is also taken away on restore.
+- The registry only covers channel removals. Removing a person from the installation and changing someone's role have no PostgreSQL flow yet, so the registry doesn't record them. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
+- The closing checksum catches accidental damage, a cut and lost lines. It is not a signature. Whoever can write the registry's directory can replace the file with another whole one. Keep the registry where only the installation's server writes, apart from the copies.
+- One process records to a registry at a time. The proof runs one server per installation.
+- Connected pages and their events are kept in memory by `PostgresChat` and `ChatSessions`. A restored server starts with none.
 
 ## Commands
 
-Run this example from the repository root with Node.js 24 and Docker after `npm ci`. It creates two disposable installations in a fresh temporary directory, copies one, removes both originals and restores from the copy alone. The subshell keeps the temporary paths separate from any existing `POSTGRES_PROOF_ROOT`.
+Run this example from the repository root with Node.js 24 and Docker after `npm ci`. It creates two disposable installations in a fresh temporary directory, copies one, removes both originals and restores from the copy and the registry alone. It then gives the owner a new key in a file only they can read. The subshell keeps the temporary paths separate from any existing `POSTGRES_PROOF_ROOT` and `POSTGRES_PROOF_REVOCATIONS`.
 
 ```sh
 (
@@ -55,18 +86,22 @@ Run this example from the repository root with Node.js 24 and Docker after `npm 
   work=$(mktemp -d)
   echo "Temporary directory: $work"
   export POSTGRES_PROOF_ROOT="$work/source"
+  export POSTGRES_PROOF_REVOCATIONS="$work/registries"
   npx -y tsx@4.23.16 scripts/postgres-proof.ts prepare
   npx -y tsx@4.23.16 scripts/postgres-restore.ts backup alpha "$work/copy"
   npx -y tsx@4.23.16 scripts/postgres-proof.ts clean
-  npx -y tsx@4.23.16 scripts/postgres-restore.ts restore "$work/copy" "$work/restored"
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts restore "$work/copy" "$work/restored" "$work/registries"
   npx -y tsx@4.23.16 scripts/postgres-restore.ts check "$work/restored"
+  npx -y tsx@4.23.16 scripts/postgres-restore.ts rekey "$work/restored" person-owner "$work/owner.key"
+  rm "$work/owner.key"
   POSTGRES_PROOF_ROOT="$work/restored" npx -y tsx@4.23.16 scripts/postgres-proof.ts clean
   npx -y tsx@4.23.16 scripts/postgres-restore.ts discard "$work/copy"
-  rmdir "$work"
+  rm "$work"/registries/*.revocations.jsonl "$work/registries/.gitignore"
+  rmdir "$work/registries" "$work"
 )
 ```
 
-If a command fails, use the printed directory to locate the test files. Run `clean` with `POSTGRES_PROOF_ROOT` set to each remaining proof root and `discard` on the copy. Keep copies and restored installations outside Git.
+`restore` takes the registry directory as a required argument. Without one, or with a registry that fails the checks above, it stops before making anything. If a command fails, use the printed directory to locate the test files. Run `clean` with `POSTGRES_PROOF_ROOT` set to each remaining proof root and `discard` on the copy. Remove the registries only once no copy of the installation is left. Keep copies, registries, key files and restored installations outside Git.
 
 ## What was measured
 
@@ -82,7 +117,7 @@ The measurements come from a separate run of the backup and restore commands on 
 | Restore: check and open | 26 ms |
 | Restore: total, as the code measures it | 1,332 ms |
 
-The server reported PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5). The image, pinned by digest, is the one in the [proof's Version section](postgres-proof.md#version).
+The server reported PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5). The image, pinned by digest, is the one in the [proof's Version section](postgres-proof.md#version). These times were measured before the revocation registry was added to the restore.
 
 These times cover only the small test installation. A larger database can take longer to dump and restore. A clean machine may also need to download the image. Measure recovery with a representative data set before choosing a backup schedule.
 
@@ -101,8 +136,8 @@ With `POSTGRES_PROOF=1`, the test also checks the following on real PostgreSQL s
 - A message Ana sends after the recovery point is fixed is in the original and not in the copy.
 - The copy's directory and files are the owner's alone, and Git ignores them.
 - The restoration runs while the original server is stopped and its directory is unreadable. The restored installation has the original's identity, with another container, volume and port.
-- People, channel members, keys, messages with their order, unread counts and reads match those from before the copy.
-- With their old keys, on new connections, Ana, Tito and Bia sign in again. Duda's key is reported as a removed person's. Each person's opening matches the one from before the copy.
+- People, channel members, messages with their order, unread counts and reads match those from before the copy. No key is left, and nothing is taken away again, since nothing was taken away after the copy.
+- On new connections, the old keys of Ana, Tito, Bia and Duda open nothing. Ana, Tito and Bia sign in with new keys. Duda, removed, gets no key. Each person's opening matches the one from before the copy.
 - Ana reads the closed channel. Tito, who was never in it, and Bia, who was taken out, get nothing of it and can't write or mark it read there. Only the owner reads what the channel held before the first invite.
 - After the restoration, a new message is written with the next order number, counts as unread for the owner and clears when the owner reads. Only the people of the channel hear of it.
 - The original, started again, has the message sent during the copy and nothing written after the restoration. The other installation's tables are unchanged, and `verify` still passes.
@@ -110,6 +145,25 @@ With `POSTGRES_PROOF=1`, the test also checks the following on real PostgreSQL s
 - A restoration never goes to a directory that exists, including the original's root.
 - Cleaning the restored root removes one container and one volume. The original and the other installation still pass `verify`.
 
+`test/postgres-restore-revocation.test.ts` checks, with `POSTGRES_PROOF=1`, that access taken away after a copy stays taken away:
+
+- Bia leaves the closed channel before the copy. Caio leaves once the copy's snapshot is exported, before the copy is written. After the copy, Tito is let into the closed channel, the open channel is closed with only the owner and Ana in it, an invite is spent and another is taken back. Duda was removed from the installation before the copy.
+- The registry is not in the copy, and each installation has its own.
+- The restore runs while the original server is stopped and its directory is unreadable. It takes away again Caio's leaving and the open channel's closing, and nothing else. Tito is not let back into the closed channel.
+- The keys of the copy open nothing, the three invites let no one in, and the history limit stays.
+- With new keys, Bia and Caio are refused the closed channel's history, threads, reads, messages and replies, as someone else's conversation. Searching it finds nothing, their openings leave it out and they hear none of its events. Tito gets the same for the channel closed after the copy. Ana reads, searches and writes in both, and only the channels' people hear of it.
+- A new key is made only for a person still here. When its delivery fails, no key is made.
+- The same checks pass again after the restored server restarts. The other installation's tables and registry never change.
+- A registry that is missing, cut before its closing line, missing its last revocation, cut in a line, changed in its last revocation, another installation's, started over, or kept in a folder named `..logs` inside the copy is refused before anything is made. A registry older than the copy is refused once the copy is restored, and the restore removes its container, volume and root. The error names no secret.
+- A chat given another installation's registry refuses to take anyone out. A registry that can't be written rolls the change back and records nothing.
+- Preparing the proof again with the registry missing fails and starts no new registry. With the registry back, it succeeds.
+
 ## Continuous integration
 
-The **PostgreSQL proof** workflow runs `npx vitest run test/postgres-*.test.ts --maxWorkers=2` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script or its helper changes, as well as on the paths the proof already watches.
+The **PostgreSQL proof** workflow runs `npx vitest run test/postgres-*.test.ts --maxWorkers=2` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script, its helper, the migrations or `src/core/postgres/` change, as well as on the paths the proof already watches.
+
+To run only the restore tests:
+
+```sh
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-restore.test.ts test/postgres-restore-revocation.test.ts --maxWorkers=2
+```

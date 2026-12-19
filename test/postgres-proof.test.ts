@@ -10,6 +10,8 @@ import { loadMigrations } from '../src/core/postgres/migrations'
 import {
   cleanProof,
   connection,
+  defaultRevocations,
+  discardRevocations,
   FIXTURE,
   loadProof,
   POSTGRES_VERSION,
@@ -93,6 +95,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
 
   afterAll(async () => {
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    // The registries outlive the proof (a copy may need them); this test's copies are gone, so they go too.
+    if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
   it('gives the same ids different people and content in each installation', async () => {

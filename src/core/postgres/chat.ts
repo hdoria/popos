@@ -21,6 +21,11 @@
 // were queued, without waiting for the listener: a slow listener delays only the later events of the same
 // conversation. `idle` waits for everything queued.
 //
+// Each change that takes someone out of a channel is written to the installation's revocation registry
+// (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations, before it commits: a
+// registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
+// away again what the registry holds and the copy doesn't (docs/postgres-restore.md).
+//
 // Someone taken out of a closed channel loses it with the change's commit: what is written there afterwards,
 // and its counts, are never addressed to them, and the conversation their page had open there is dropped, so
 // coming back later doesn't count them as watching it. Their pages, threads and search (src/core/postgres/
@@ -38,6 +43,7 @@ import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
 import { olderMessages, searchMessages, threadMessages } from './history'
 import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 
 // One event for one person.
@@ -47,6 +53,9 @@ export interface ChatDelivery {
 }
 
 export interface PostgresChatOptions {
+  // The installation's revocation registry: each change that takes someone out of a channel is recorded there
+  // before it commits. There is no default, so no chat takes anyone out without one.
+  revocations: RevocationLog
   // A committed change's events, once, after its commit; never for a change that did not commit. No connection
   // or transaction is held while it runs. The next batch of the same conversation waits for it to return (or
   // its promise to settle), so it must not wait for `idle`. A listener that fails undoes nothing. It may call
@@ -85,7 +94,7 @@ export class PostgresChat {
 
   constructor(
     private readonly pool: Pool,
-    private readonly options: PostgresChatOptions = {}
+    private readonly options: PostgresChatOptions
   ) {}
 
   // What this person's chat opens with (openingFor, src/core/postgres/opening.ts).
@@ -141,8 +150,12 @@ export class PostgresChat {
         if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
         const after = (await conversationAt(c, conv.id))!
         // Whoever read it and is left out drops it, as one that was deleted.
-        const left = before.filter((id) => !next.includes(id)).map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
-        return [...left, ...(await conversationEvents(c, after, readers(at, after)))]
+        const removed = before.filter((id) => !next.includes(id))
+        const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
+        const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
+        // Last before the commit: recorded where a copy restored later finds it.
+        if (removed.length) await revoke(c, this.options.revocations, { id: randomUUID(), conversationId: conv.id, removed, members: next, at: now })
+        return events
       })
       // Whoever was taken out no longer has it open, from the commit on, however late its events reach them: let
       // back in later, what is written there is news to them.
@@ -316,6 +329,19 @@ export class PostgresChat {
       if (queue.get(conversationId) === settled) queue.delete(conversationId)
     })
   }
+}
+
+// A change that takes people out of a channel, in its transaction: by its id in channel_revocations, then in the
+// registry, forced to disk. Refused, and so rolled back, when the registry isn't the one this installation's
+// database names, or can't be written. If the commit fails after this, the registry holds a revocation the
+// database doesn't: a restore takes it away, which leaves less access, never more.
+async function revoke(c: PoolClient, log: RevocationLog, revocation: ChannelRevocation): Promise<void> {
+  const own = (await c.query<{ id: string; key_fingerprint: string; registry: string | null }>('SELECT i.id, i.key_fingerprint, r.registry FROM meta.installation i LEFT JOIN meta.revocation_registry r ON true')).rows[0]
+  if (own?.id !== log.identity.id || own.key_fingerprint !== log.identity.keyFingerprint || own.registry !== log.registry) {
+    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel`)
+  }
+  await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.conversationId, revocation.at])
+  log.record(revocation)
 }
 
 // The people with access now and the conversation, its row locked first so what follows reads it as it is

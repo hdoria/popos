@@ -1,15 +1,20 @@
 // Copying an installation of the PostgreSQL proof and restoring it in a new, empty root (docs/postgres-restore.md).
 // Needs Docker; nothing else is installed.
-//   npx -y tsx@4.23.16 scripts/postgres-restore.ts backup <alpha|beta> <copy dir>   copy one installation at one point
-//   npx -y tsx@4.23.16 scripts/postgres-restore.ts restore <copy dir> <new root>     restore it on a server of its own
-//   npx -y tsx@4.23.16 scripts/postgres-restore.ts check <restored root>             start it as its server would
-//   npx -y tsx@4.23.16 scripts/postgres-restore.ts discard <copy dir>                remove a copy
+//   npx -y tsx@4.23.16 scripts/postgres-restore.ts backup <alpha|beta> <copy dir>                 copy one installation at one point
+//   npx -y tsx@4.23.16 scripts/postgres-restore.ts restore <copy dir> <new root> <registry dir>   restore it on a server of its own
+//   npx -y tsx@4.23.16 scripts/postgres-restore.ts check <restored root>                           start it as its server would
+//   npx -y tsx@4.23.16 scripts/postgres-restore.ts rekey <restored root> <person id> <key file>    a new key for a person still here
+//   npx -y tsx@4.23.16 scripts/postgres-restore.ts discard <copy dir>                              remove a copy
 // The copy is taken from the proof in .postgres-proof/ at the repository root, or in POSTGRES_PROOF_ROOT. Both
-// the copy directory and the new root must not exist yet. Remove a restored root with
+// the copy directory and the new root must not exist yet. Restoring needs the directory of the installation's
+// revocation registry (by default <proof root>-revocations/, apart from the copy): there is no way to restore
+// without it. The restored installation's keys open nothing; rekey writes one new key to a file that must not
+// exist yet, readable by its owner alone, and never prints it. Remove a restored root with
 // POSTGRES_PROOF_ROOT=<root> npx -y tsx@4.23.16 scripts/postgres-proof.ts clean.
+import { rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { backupInstallation, discardBackup, restoreBackup } from '../test/helpers/postgres-backup'
+import { backupInstallation, discardBackup, reissueKey, restoreBackup } from '../test/helpers/postgres-backup'
 import { INSTALLATIONS, loadProof, startInstallation } from '../test/helpers/postgres-proof'
 
 const root = resolve(process.env['POSTGRES_PROOF_ROOT'] || join(fileURLToPath(new URL('..', import.meta.url)), '.postgres-proof'))
@@ -45,28 +50,44 @@ function checkName(restored: string): string {
   throw new Error(`${restored} holds no usable installation`)
 }
 
-const [command, first, second] = process.argv.slice(2)
+const [command, first, second, third] = process.argv.slice(2)
 try {
   if (command === 'backup' && first && second) {
     const manifest = await backupInstallation(root, first, second)
     const rowsCopied = Object.values(manifest.tables).reduce((n, t) => n + t.rows, 0)
-    console.log(`Copied ${first} (installation ${manifest.installation.id}) from PostgreSQL ${manifest.serverVersion} to ${resolve(second)}`)
+    console.log(`Copied ${first} (installation ${manifest.installation.id}, revocation registry ${manifest.registry}) from PostgreSQL ${manifest.serverVersion} to ${resolve(second)}`)
     console.log(`  ${Object.keys(manifest.tables).length} tables, ${rowsCopied} rows, migrations ${manifest.migrations.map((m) => m.version).join(', ')}`)
     for (const [file, { bytes }] of Object.entries(manifest.files)) console.log(`  ${file}: ${bytes} bytes`)
-  } else if (command === 'restore' && first && second) {
-    const report = await restoreBackup(first, second)
+  } else if (command === 'restore' && first && second && third) {
+    const report = await restoreBackup(first, second, third)
     const { timings: t } = report
     console.log(`Restored ${report.installation.name} (installation ${report.installation.identity.id}) in ${report.root} on PostgreSQL ${report.serverVersion}`)
     console.log(`  container ${report.installation.container}, volume ${report.installation.volume}, port ${report.installation.port}`)
     console.log(`  ${report.applied.length ? `applied migrations ${report.applied.join(', ')}` : 'schema already up to date'}`)
+    console.log(`  revocations taken away again: ${report.reapplied.length}; keys that open nothing now: ${report.keysRevoked}; invites taken back: ${report.invitesRevoked}`)
     console.log(`  ${t.total} ms: check ${t.check}, server ${t.server}, pg_restore ${t.restore}, verify and open ${t.verify}`)
   } else if (command === 'check' && first) {
     await rows(first)
+  } else if (command === 'rekey' && first && second && third) {
+    // The file is written before the key is committed: a file that exists or can't be written makes no key. If
+    // the commit fails after it, the file holds a key that opens nothing, and is removed.
+    const file = resolve(third)
+    let wrote = false
+    try {
+      await reissueKey(first, checkName(first), second, (key) => {
+        writeFileSync(file, key + '\n', { mode: 0o600, flag: 'wx' })
+        wrote = true
+      })
+    } catch (error) {
+      if (wrote) rmSync(file, { force: true })
+      throw error
+    }
+    console.log(`Wrote a new key for ${second} to ${file}`)
   } else if (command === 'discard' && first) {
     discardBackup(first)
     console.log(`Removed the copy in ${resolve(first)}`)
   } else {
-    console.error('Usage: npx -y tsx@4.23.16 scripts/postgres-restore.ts backup <alpha|beta> <copy dir> | restore <copy dir> <new root> | check <restored root> | discard <copy dir>')
+    console.error('Usage: npx -y tsx@4.23.16 scripts/postgres-restore.ts backup <alpha|beta> <copy dir> | restore <copy dir> <new root> <registry dir> | check <restored root> | rekey <restored root> <person id> <key file> | discard <copy dir>')
     process.exitCode = 2
   }
 } catch (error) {

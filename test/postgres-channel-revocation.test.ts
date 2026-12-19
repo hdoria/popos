@@ -23,7 +23,7 @@ import type { Message, MessageHit, Person } from '../src/shared/types'
 import { signinOf, Signins } from '../src/server/people'
 import { write } from './helpers/chat-baseline'
 import { bootCore, type Client, type TestCore } from './helpers/core'
-import { cleanProof, connection, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const AT = 1_700_000_000_000
@@ -194,6 +194,7 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
     const held: { until?: Promise<void>; reached?: () => void } = {}
     const sessions: { of?: ChatSessions } = {}
     const chat = new PostgresChat(db, {
+      revocations: revocationsOf(installation),
       deliver: async (out, batch) => {
         if (held.until) {
           held.reached?.()
@@ -266,6 +267,8 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
     for (const pool of pools.splice(0)) await pool.end().catch(() => undefined)
     for (const admin of admins.values()) await admin.end().catch(() => undefined)
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    // The registries outlive the proof (a copy may need them); this test's copies are gone, so they go too.
+    if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
   describe('compared with the SQLite core', () => {

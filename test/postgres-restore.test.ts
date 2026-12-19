@@ -16,8 +16,8 @@ import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import type { CoreEvent } from '../src/shared/rpc'
-import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
-import { cleanProof, connection, docker, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer, verifyProof } from './helpers/postgres-proof'
+import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
+import { cleanProof, connection, defaultRevocations, discardRevocations, docker, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer, verifyProof } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const ROOM = FIXTURE.closed // alpha-board: a closed channel the owner looks after
@@ -84,7 +84,7 @@ describe('a copy of an installation, before any server', () => {
     const copy = handMadeCopy()
     rmSync(join(copy, 'backup.json'))
     const target = join(scratch('pg-restore-'), 'restored')
-    await expect(restoreBackup(copy, target)).rejects.toThrow(/backup.json is missing/)
+    await expect(restoreBackup(copy, target, scratch('pg-revocations-'))).rejects.toThrow(/backup.json is missing/)
     expect(existsSync(target)).toBe(false)
   })
 
@@ -156,11 +156,12 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     await pool.end()
   }
   // A server of the installation, on the application's credentials: its people, its chat and what each person heard.
-  const server = async (installation: ProofInstallation) => {
+  const server = async (installation: ProofInstallation, revocations = revocationsOf(installation)) => {
     const pool = await startInstallation(installation)
     pools.push(pool)
     const heard = new Map<string, CoreEvent[]>()
     const chat = new PostgresChat(pool, {
+      revocations,
       deliver: (out: ChatDelivery[]) => {
         for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
       }
@@ -194,6 +195,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     if (restored && existsSync(join(restored.root, 'proof.json'))) await cleanProof(restored.root)
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (copy) discardBackup(copy)
+    if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
   it('brings the chat back from a copy, in an empty place, without the original, and the copy is one point in time', async () => {
@@ -253,7 +255,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     try {
       await expect(startInstallation(alpha)).rejects.toMatchObject({ reason: 'connection' })
       expect(() => loadProof(root)).toThrow()
-      restored = await restoreBackup(copy, join(scratch('pg-restore-'), 'restored'))
+      restored = await restoreBackup(copy, join(scratch('pg-restore-'), 'restored'), defaultRevocations(root))
     } finally {
       chmodSync(root, rootMode)
     }
@@ -266,17 +268,26 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     expect(back.volume).not.toBe(alpha.volume)
     expect(back.port).not.toBe(alpha.port)
 
-    // Everything as it was at the recovery point, and nothing after it.
+    // Everything as it was at the recovery point, and nothing after it, except the keys: none opens anything now.
+    // Nothing was taken away after the copy, so nothing is taken away again.
     const backAdmin = admin(back)
-    expect(await summary(backAdmin)).toEqual(before.summary)
+    expect(await summary(backAdmin)).toEqual({ ...before.summary, keys: [] })
+    expect(restored.keysRevoked).toBe(before.summary['keys']!.length)
+    expect(restored.reapplied).toEqual([])
+    expect(restored.invitesRevoked).toBe(0)
 
-    // People sign in again with the keys they had, on new connections to the new server.
-    const again = await server(back)
+    // The keys people had open nothing, on new connections to the new server. Those still here sign in again with
+    // new keys; Duda, removed, gets none.
+    const again = await server(back, revocationsOf(back, defaultRevocations(root)))
+    for (const who of ['ana', 'tito', 'bia', 'duda'] as const) {
+      expect(await answerServer(again.people, { type: 'auth', id: who, key: keys[who] })).toEqual({ type: 'auth-result', id: who })
+    }
     for (const who of ['ana', 'tito', 'bia'] as const) {
+      await reissueKey(restored.root, 'alpha', ids[who], (key) => void (keys[who] = key))
       const reply = await answerServer(again.people, { type: 'auth', id: who, key: keys[who] })
       expect(reply).toMatchObject({ type: 'auth-result', person: { id: ids[who] } })
     }
-    expect(await answerServer(again.people, { type: 'auth', id: 'duda', key: keys.duda })).toEqual({ type: 'auth-result', id: 'duda', removed: true })
+    await expect(reissueKey(restored.root, 'alpha', ids.duda, () => undefined)).rejects.toThrow(/not a person with access to alpha; no key was made/)
     for (const who of SIGNING_IN) expect(await again.opening(ids[who])).toEqual(before.openings[who])
 
     // Ana reads the closed channel; Tito, never in it, and Bia, taken out of it, get nothing of it and can't write there.
@@ -330,7 +341,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     }
     const refused = async (dir: string, why: RegExp): Promise<void> => {
       const target = join(scratch('pg-restore-'), 'restored')
-      await expect(restoreBackup(dir, target)).rejects.toThrow(why)
+      await expect(restoreBackup(dir, target, defaultRevocations(root))).rejects.toThrow(why)
       expect(existsSync(target)).toBe(false)
       discardBackup(dir)
     }
@@ -344,7 +355,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     // the new root go away, and no installation is left to open.
     const undone = async (dir: string, why: RegExp): Promise<void> => {
       const target = join(scratch('pg-restore-'), 'restored')
-      const error = await restoreBackup(dir, target).then(
+      const error = await restoreBackup(dir, target, defaultRevocations(root)).then(
         () => undefined,
         (e: Error) => e
       )
@@ -378,9 +389,9 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     // Nor over anything that exists: a directory with files, or the original's root.
     const occupied = scratch('pg-restore-')
     writeFileSync(join(occupied, 'sentinel.txt'), 'mine')
-    await expect(restoreBackup(copy, occupied)).rejects.toThrow(/already exists/)
+    await expect(restoreBackup(copy, occupied, defaultRevocations(root))).rejects.toThrow(/already exists/)
     expect(readdirSync(occupied)).toEqual(['sentinel.txt'])
-    await expect(restoreBackup(copy, root)).rejects.toThrow(/already exists/)
+    await expect(restoreBackup(copy, root, defaultRevocations(root))).rejects.toThrow(/already exists/)
   }, 300_000)
 
   it('cleans only what the restoration made', async () => {
