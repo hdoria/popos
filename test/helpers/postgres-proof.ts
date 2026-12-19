@@ -7,17 +7,24 @@
 // says, and carry it as a label; every Docker action checks that label first. Cleaning removes
 // only those resources and the files the proof wrote. Preparing again resumes what exists:
 // identities, keys, credentials and data are kept.
+//
+// Each installation's revocation registry (src/core/postgres/revocations.ts) lives outside the
+// root, in a directory of its own (by default the root's path followed by -revocations), so it
+// is neither in the installation's directory nor in its copies. Cleaning leaves it: a copy may
+// still need it. Preparing starts it once and records its id in the database; a database that
+// already names one is never given a new one.
 import { execFile } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, type InstallationIdentity, keyFingerprint, openInstallation } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
+import { RevocationLog } from '../../src/core/postgres/revocations'
 
 // The version for the proof and for each installation's server. 19.0 is out, but the 18 series
 // has had seven fixes; the digest pins the exact image.
@@ -348,7 +355,64 @@ async function seed(admin: Pool, name: string): Promise<void> {
   }
 }
 
-async function prepareInstallation(installation: ProofInstallation): Promise<number[]> {
+// Where a proof root keeps its installations' revocation registries unless told otherwise: next
+// to the root, never in it.
+export function defaultRevocations(root: string): string {
+  return `${resolve(root)}-revocations`
+}
+
+// A path as the filesystem resolves it: through links, as far as it exists.
+function realPath(path: string): string {
+  const abs = resolve(path)
+  try {
+    return realpathSync(abs)
+  } catch {
+    const parent = dirname(abs)
+    return parent === abs ? abs : join(realPath(parent), basename(abs))
+  }
+}
+
+// Whether `path` is `dir` or anything under it, by whole path components and through links.
+export function inside(path: string, dir: string): boolean {
+  const rel = relative(realPath(dir), realPath(path))
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+}
+
+// The registry directory for a proof root: a directory of its own, outside the root.
+export function revocationsDir(root: string, dir = defaultRevocations(root)): string {
+  const path = resolve(dir)
+  if (inside(path, root) || inside(root, path)) throw new Error(`Refusing ${path} for revocation registries: it must be apart from the proof root`)
+  const stat = lstat(path)
+  if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(`Refusing ${path} for revocation registries: it is a link or not a directory`)
+  if (!stat) {
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    writeFileSync(join(path, IGNORE), '*\n', { flag: 'wx' })
+  }
+  return path
+}
+
+// The installation's revocation registry, checked whole. Its directory: the one given, or the
+// proof root's default.
+export function revocationsOf(installation: ProofInstallation, dir = defaultRevocations(dirname(installation.home))): RevocationLog {
+  return RevocationLog.open(dir, installation.identity)
+}
+
+// Starts the installation's registry the first time, and records its id in the database (with
+// the migration credentials). Once the database names one, the same must be there: a missing or
+// other registry is refused, never started over. A registry started by a run cut short before the
+// database took its id is the one taken.
+export async function claimRegistry(admin: Pool, installation: ProofInstallation, dir: string): Promise<RevocationLog> {
+  const named = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
+  const there = !!lstat(RevocationLog.fileIn(dir, installation.identity.id))
+  if (named && !there) throw new Error(`The revocation registry of ${installation.name} (${named}) is missing from ${dir}; refusing to start another`)
+  const log = there ? RevocationLog.open(dir, installation.identity) : RevocationLog.create(dir, installation.identity)
+  if (!named) await admin.query('INSERT INTO meta.revocation_registry (registry, created_at) VALUES ($1, $2) ON CONFLICT (singleton) DO NOTHING', [log.registry, Date.now()])
+  const kept = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
+  if (kept !== log.registry) throw new Error(`The database of ${installation.name} names revocation registry ${String(kept)}, not ${log.registry} in ${dir}; refusing to use it`)
+  return log
+}
+
+async function prepareInstallation(installation: ProofInstallation, revocations: string): Promise<number[]> {
   await ensureServer(installation)
   const admin = new pg.Pool(connection(installation, 'admin'))
   admin.on('error', () => undefined)
@@ -356,6 +420,7 @@ async function prepareInstallation(installation: ProofInstallation): Promise<num
     const applied = await migrate(admin, loadMigrations())
     await setUpRoles(admin, installation)
     await claimIdentity(admin, installation.identity)
+    await claimRegistry(admin, installation, revocations)
     await seed(admin, installation.name)
     return applied
   } finally {
@@ -364,13 +429,15 @@ async function prepareInstallation(installation: ProofInstallation): Promise<num
 }
 
 // Creates the proof, or resumes it: a server that stopped is started, missing migrations run,
-// and nothing that exists is replaced.
-export async function prepareProof(root: string): Promise<{ name: string; applied: number[] }[]> {
+// and nothing that exists is replaced. `revocations`: where the installations' revocation
+// registries live, outside the root.
+export async function prepareProof(root: string, revocations = defaultRevocations(root)): Promise<{ name: string; applied: number[] }[]> {
   const { path, id } = ensureRoot(root)
+  const registries = revocationsDir(path, revocations)
   const out = []
   for (const name of INSTALLATIONS) {
     const installation = await ensureHome(path, id, name)
-    out.push({ name, applied: await prepareInstallation(installation) })
+    out.push({ name, applied: await prepareInstallation(installation, registries) })
   }
   return out
 }
@@ -456,6 +523,20 @@ export async function cleanProof(root: string): Promise<{ containers: number; vo
   rmSync(join(path, MARKER), { force: true }) // last: until here, cleaning again finds the root
   removeIfEmpty(path)
   return { containers: containers.length, volumes: volumes.length, kept: lstat(path) ? readdirSync(path) : [] }
+}
+
+// Removes the revocation registries in `dir` and the directory, once nothing else is left there: for tests and
+// examples that are done with an installation and every copy of it. Only files named as registries go.
+export function discardRevocations(dir: string): void {
+  const path = resolve(dir)
+  const stat = lstat(path)
+  if (!stat) return
+  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`Refusing ${path}: it is a link or not a directory`)
+  for (const file of readdirSync(path)) if (/^[A-Za-z0-9-]{1,64}\.revocations\.jsonl$/.test(file)) rmSync(join(path, file))
+  if (readdirSync(path).every((f) => f === IGNORE)) {
+    rmSync(join(path, IGNORE), { force: true })
+    rmdirSync(path)
+  }
 }
 
 function removeIfEmpty(dir: string): void {

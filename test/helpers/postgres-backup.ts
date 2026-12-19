@@ -8,13 +8,18 @@
 // installation keeps writing. The directory and its files are the owner's alone, and its .gitignore keeps
 // them out of Git.
 //
-// Restoring reads only the copy: never the original's directory or server. It refuses a copy that is
-// missing a file or whose files don't match backup.json before it touches anything. It then marks a new
-// root, starts a new server with its own container, volume and port, restores the dump, sets up the
-// application's role, checks that every table holds what the copy says, applies this code's missing
-// migrations and starts the installation as its server would, with the application's credentials. Only then
-// does it write installation.json, which is what makes the installation usable. Any failure on the way
-// removes the container, the volume and the files it made.
+// Restoring reads only the copy and the installation's revocation registry (src/core/postgres/revocations.ts),
+// kept apart from both the copy and the original: never the original's directory or server. It refuses a copy
+// that is missing a file or whose files don't match backup.json, and a registry that is missing, damaged, of
+// another installation or another than the copy's, before it touches anything. It then marks a new root,
+// starts a new server with its own container, volume and port, restores the dump, checks that every table
+// holds what the copy says and applies this code's missing migrations. Then, in one transaction and before
+// anyone can sign in: every revocation of the registry that the copy doesn't hold is taken away again, every
+// key the copy held stops opening anything, and every invite still open in it is taken back. Only then does it
+// set up the application's role, start the installation as its server would, with the application's
+// credentials, and write installation.json, which is what makes the installation usable. Any failure on the
+// way removes the container, the volume and the files it made. People still here get new keys one by one
+// (reissueKey).
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
@@ -22,8 +27,11 @@ import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
+import { hashSecret, newKey } from '../../src/core/people'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
+import { RevocationLog } from '../../src/core/postgres/revocations'
+import { transaction } from '../../src/core/postgres/transaction'
 import {
   cleanProof,
   connection,
@@ -31,6 +39,7 @@ import {
   ensureServer,
   freePort,
   homeOf,
+  inside,
   INSTALLATION_FILE,
   INSTALLATIONS,
   loadProof,
@@ -72,6 +81,8 @@ export interface BackupManifest {
   image: string
   serverVersion: string
   installation: { id: string; name: string; keyFingerprint: string }
+  // The id of the revocation registry the installation recorded to at the recovery point.
+  registry: string
   migrations: DatabaseState['migrations']
   tables: Record<string, TableState>
   files: Record<string, { bytes: number; sha256: string }>
@@ -88,6 +99,11 @@ export interface RestoreReport {
   installation: ProofInstallation
   manifest: BackupManifest
   applied: number[]
+  // The registry's revocations the copy didn't hold, taken away again, by id; the keys that stopped opening
+  // anything and the invites taken back.
+  reapplied: string[]
+  keysRevoked: number
+  invitesRevoked: number
   serverVersion: string
   // How long each step took, in milliseconds, and the whole restoration.
   timings: { check: number; server: number; restore: number; verify: number; total: number }
@@ -193,6 +209,7 @@ export async function backupInstallation(root: string, name: string, dir: string
     let state: DatabaseState
     let serverVersion: string
     let takenAt: number
+    let registry: string
     try {
       const client = await admin.connect()
       try {
@@ -206,6 +223,10 @@ export async function backupInstallation(root: string, name: string, dir: string
         if (own?.id !== installation.identity.id || own.keyFingerprint !== installation.identity.keyFingerprint) {
           throw new Error(`The database of ${name} does not hold the identity and key of its files; refusing to copy them together`)
         }
+        // No copy can be restored without the registry it was taken with.
+        const named = (await client.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
+        if (!named) throw new Error(`The database of ${name} names no revocation registry; prepare it first`)
+        registry = named
         await options.onSnapshot?.()
         await inContainer(installation, ['pg_dump', ...clientArgs(installation), '--format=custom', `--snapshot=${snapshot}`], { to: join(path, DUMP) })
         await client.query('COMMIT')
@@ -226,6 +247,7 @@ export async function backupInstallation(root: string, name: string, dir: string
       image: POSTGRES_IMAGE,
       serverVersion,
       installation: state.installation!,
+      registry,
       migrations: state.migrations,
       tables: state.tables,
       files
@@ -282,9 +304,68 @@ function sameState(restored: DatabaseState, manifest: BackupManifest): string | 
   return undefined
 }
 
+// The installation's revocation registry in `dir`, for this copy: its own, whole, the one the copy was taken
+// with, and kept apart from the copy and the new root.
+function registryFor(dir: string, manifest: BackupManifest, copy: string, target: string): RevocationLog {
+  const file = RevocationLog.fileIn(dir, manifest.installation.id)
+  if (inside(file, copy) || inside(copy, dirname(file)) || inside(file, target) || inside(target, dirname(file))) throw new Error(`Refusing the revocation registry ${file}: it must be kept apart from the copy and the restored installation`)
+  if (typeof manifest.registry !== 'string' || !manifest.registry) throw new Error('The copy names no revocation registry; it cannot be restored safely')
+  const log = RevocationLog.open(dir, manifest.installation)
+  if (log.registry !== manifest.registry) throw new Error(`The revocation registry ${file} is ${log.registry}, not ${manifest.registry} the copy was taken with; refusing it`)
+  return log
+}
+
+// Before anyone signs in to a restored database: takes away again the registry's revocations the copy doesn't
+// hold, in the order they were recorded, and records them as done; then makes every key the copy held stop
+// opening anything and takes back every invite still open. All in one transaction. A revocation the copy holds
+// and the registry doesn't means the registry is not complete for this copy, and nothing is done.
+//
+// Taking one away again never gives anyone more than the copy did: from a closed channel, it takes out who the
+// revocation took out; an open channel becomes closed, with the people the revocation left in it, among those
+// still here. Changes that gave access after the copy are not in the registry and are not redone.
+async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<{ reapplied: string[]; keysRevoked: number; invitesRevoked: number }> {
+  const recorded = log.read()
+  return transaction(admin, async (c) => {
+    const held = (await c.query<{ id: string }>('SELECT id FROM channel_revocations')).rows.map((r) => r.id)
+    const known = new Set(recorded.map((r) => r.id))
+    const missing = held.filter((id) => !known.has(id))
+    if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
+    const done = new Set(held)
+    const reapplied: string[] = []
+    for (const r of recorded) {
+      if (done.has(r.id)) continue
+      const conv = (await c.query<{ kind: string; closed: boolean; pair: boolean }>('SELECT kind, closed, pair FROM conversations WHERE id = $1 FOR UPDATE', [r.conversationId])).rows[0]
+      if (conv?.kind === 'channel' && !conv.pair) {
+        if (conv.closed) {
+          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = ANY($2)', [r.conversationId, r.removed])
+        } else {
+          // Open in the copy: closed now to its later people who read it in the copy (still here, and not
+          // restricted to other channels), which narrows it.
+          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [r.conversationId])
+          await c.query(
+            `INSERT INTO conversation_people (conversation_id, person_id, joined_at)
+              SELECT $1, p.id, $3 FROM people p
+               WHERE p.id = ANY($2) AND NOT p.id = ANY($4) AND p.removed_at IS NULL
+                 AND (p.role <> 'member' OR p.access IS NULL OR p.access->>'mode' IS DISTINCT FROM 'picked' OR coalesce(p.access->'channels', '[]') ? $1)`,
+            [r.conversationId, r.members, r.at, r.removed]
+          )
+          await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
+        }
+      }
+      await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
+      reapplied.push(r.id)
+    }
+    const keys = await c.query('DELETE FROM person_keys')
+    // Taken back, not deleted: the first invite still sets the history limit.
+    const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
+    return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
+  })
+}
+
 // Restores the copy in `dir` as a new proof root at `root`, a directory this creates, with a server of its
-// own. Needs nothing of the original. The installation is usable once this returns, and only then.
-export async function restoreBackup(dir: string, root: string): Promise<RestoreReport> {
+// own, with the installation's revocation registry in `revocations`. Needs nothing of the original. The
+// installation is usable once this returns, and only then, with no key that opens anything yet.
+export async function restoreBackup(dir: string, root: string, revocations: string): Promise<RestoreReport> {
   const started = performance.now()
   const lap = (() => {
     let last = started
@@ -297,6 +378,8 @@ export async function restoreBackup(dir: string, root: string): Promise<RestoreR
   })()
   const { path: from, manifest, secrets } = checkBackup(dir)
   const target = newDirectory(root, 'a restored installation')
+  if (typeof revocations !== 'string' || !revocations) throw new Error('Restoring needs the installation\'s revocation registry; none was given')
+  const log = registryFor(revocations, manifest, from, target)
   const stored: StoredInstallation = { id: manifest.installation.id, port: await freePort() }
   const check = lap()
   const { path, id } = ensureRoot(target)
@@ -313,12 +396,17 @@ export async function restoreBackup(dir: string, root: string): Promise<RestoreR
     admin.on('error', () => undefined)
     let applied: number[]
     let serverVersion: string
+    let undone: Awaited<ReturnType<typeof reconcile>>
     try {
-      await setUpRoles(admin, installation)
       const differs = sameState(await databaseState(admin), manifest)
       if (differs) throw new Error(`The restored database is not the copy: ${differs}`)
+      const named = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
+      if (named !== manifest.registry) throw new Error('The restored database names another revocation registry than the copy')
       serverVersion = (await admin.query<{ server_version: string }>('SHOW server_version')).rows[0]!.server_version
       applied = await migrate(admin, loadMigrations())
+      // Before the application's role exists: no one signs in until this is done.
+      undone = await reconcile(admin, log, Date.now())
+      await setUpRoles(admin, installation)
     } finally {
       await admin.end()
     }
@@ -327,13 +415,34 @@ export async function restoreBackup(dir: string, root: string): Promise<RestoreR
     // Last: from here on the installation can be loaded and opened.
     writeFileSync(join(installation.home, INSTALLATION_FILE), JSON.stringify(stored, null, 2) + '\n', { flag: 'wx' })
     const verify = lap()
-    return { root: path, installation, manifest, applied, serverVersion, timings: { check, server, restore, verify, total: Math.round(performance.now() - started) } }
+    return { root: path, installation, manifest, applied, ...undone, serverVersion, timings: { check, server, restore, verify, total: Math.round(performance.now() - started) } }
   } catch (error) {
     const undone = await cleanProof(path).then(
       () => 'what it made was removed',
       (e: Error) => `removing what it made failed too (${e.message})`
     )
     throw new Error(`Restoring ${from} failed, and ${undone} (container ${installation.container}, volume ${installation.volume}): ${(error as Error).message}`, { cause: error })
+  }
+}
+
+// A new key for a person still here in a restored installation of the proof, after the restore made the keys
+// it held stop opening anything. The key is never written or logged here: `deliver` gets it once, inside the
+// transaction that makes it, and if `deliver` fails the key is never made. Give it to that person alone. A
+// removed person, or someone not there, gets none. What the key opens is what the person reads now.
+export async function reissueKey(root: string, name: string, personId: string, deliver: (key: string) => void | Promise<void>, now = Date.now()): Promise<void> {
+  const installation = loadProof(root, [proofName(name)])[0]!
+  const admin = new pg.Pool(connection(installation, 'admin'))
+  admin.on('error', () => undefined)
+  try {
+    await transaction(admin, async (c) => {
+      const here = (await c.query('SELECT 1 FROM people WHERE id = $1 AND removed_at IS NULL FOR UPDATE', [personId])).rows.length > 0
+      if (!here) throw new Error(`${personId} is not a person with access to ${name}; no key was made`)
+      const key = newKey()
+      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), personId, 'restore', now])
+      await deliver(key)
+    })
+  } finally {
+    await admin.end()
   }
 }
 

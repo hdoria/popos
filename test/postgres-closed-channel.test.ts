@@ -20,7 +20,7 @@ import type { CoreEvent } from '../src/shared/rpc'
 import type { Message, Person } from '../src/shared/types'
 import { write } from './helpers/chat-baseline'
 import { bootCore, type Client, type TestCore } from './helpers/core'
-import { cleanProof, connection, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const AT = 1_700_000_000_000
@@ -164,6 +164,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     const heard = new Map<string, CoreEvent[]>()
     const batches: ChatDelivery[][] = []
     const chat = new PostgresChat(pool, {
+      revocations: revocationsOf(alpha),
       deliver: (out) => {
         batches.push(out)
         for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
@@ -192,6 +193,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     for (const pool of pools.splice(0)) await pool.end().catch(() => undefined)
     await admin?.end().catch(() => undefined)
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    // The registries outlive the proof (a copy may need them); this test's copies are gone, so they go too.
+    if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
   describe('compared with the SQLite core', () => {
@@ -341,6 +344,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const heard: ChatDelivery[] = []
       // A listener that reads from another connection: it finds the message only once the send committed.
       const chat = new PostgresChat(pool, {
+        revocations: revocationsOf(alpha),
         deliver: async (out) => {
           for (const d of out) if (d.event.type === 'message') seen.push((await count('SELECT 1 FROM messages WHERE id = $1', [(d.event as { message: Message }).message.id])) === 1)
           heard.push(...out)
@@ -507,7 +511,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const pool = await open()
       const people = new PostgresPeople(pool)
       const heard = listener()
-      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const chat = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: heard.deliver })
       const { room, guest } = await fixture(people, 'Vic Vista')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       const hold = await admin.connect()
@@ -557,7 +561,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const gate = new Promise<void>((r) => (release = r))
       const held = (out: ChatDelivery[]): boolean => out.some((d) => d.event.type === 'message' && d.event.message.text === 'held back')
       const heard = listener((out) => (held(out) ? (entered(), gate) : undefined))
-      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const chat = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: heard.deliver })
       const { room, guest } = await fixture(people, 'Lia Lenta')
       const tito = await joinAs(people, 'Tito Tarde')
       const other = (await fixture(people, 'Ode Outra')).room
@@ -644,7 +648,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const pool = await open()
       const people = new PostgresPeople(pool)
       const slow = slowFirstCommit(pool)
-      const chat = new PostgresChat(slow.pool)
+      const chat = new PostgresChat(slow.pool, { revocations: revocationsOf(alpha) })
       const { room, guest } = await fixture(people, 'Jana Janela')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       slow.arm()
@@ -663,7 +667,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const people = new PostgresPeople(pool)
       const slow = slowFirstCommit(pool)
       const heard = listener()
-      const chat = new PostgresChat(slow.pool, { deliver: heard.deliver })
+      const chat = new PostgresChat(slow.pool, { revocations: revocationsOf(alpha), deliver: heard.deliver })
       const { room, guest } = await fixture(people, 'Nina Nunca')
       const tito = await joinAs(people, 'Tito Tanto')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id, tito.id] })
@@ -695,7 +699,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
         await chat.markRead({ id: guestId }, { conversationId: m.event.message.conversationId })
         order.push('marked')
       })
-      chat = new PostgresChat(pool, { deliver: heard.deliver })
+      chat = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: heard.deliver })
       const { room, guest } = await fixture(people, 'Rita Reentra')
       const guestId = guest.id
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
@@ -711,7 +715,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       const pool = await open()
       const people = new PostgresPeople(pool)
       const heard = listener((out) => (out.some((d) => d.event.type === 'message' && d.event.message.text === 'refused by the listener') ? Promise.reject(new Error('listener down')) : undefined))
-      const chat = new PostgresChat(pool, { deliver: heard.deliver })
+      const chat = new PostgresChat(pool, { revocations: revocationsOf(alpha), deliver: heard.deliver })
       const { room, guest } = await fixture(people, 'Fred Falho')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       await chat.sendMessage({ id: FIXTURE.owner }, { conversationId: room, text: 'refused by the listener' })
@@ -750,7 +754,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     it("keeps a page's successful opening when a later one fails, whether it fails before or after the first one is done", async () => {
       const pool = await open()
       const people = new PostgresPeople(pool)
-      const chat = new PostgresChat(pool)
+      const chat = new PostgresChat(pool, { revocations: revocationsOf(alpha) })
       const { room, guest } = await fixture(people, 'Olga Ok')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       const broken = await anotherRoom(chat, 'conversation-olga-broken', [guest.id])
@@ -809,7 +813,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     it('keeps the latest successful opening over an earlier one that answers late, and clears it on a refused one', async () => {
       const pool = await open()
       const people = new PostgresPeople(pool)
-      const chat = new PostgresChat(pool)
+      const chat = new PostgresChat(pool, { revocations: revocationsOf(alpha) })
       const { room, guest } = await fixture(people, 'Ugo Ultimo')
       await chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people: [guest.id] })
       const other = await anotherRoom(chat, 'conversation-ugo-other', [guest.id])

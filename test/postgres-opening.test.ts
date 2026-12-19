@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
 import { bootInstall, fillConversations, idOf, open, writeHistory, type Install, type Snap, type Who } from './helpers/chat-baseline'
 import { comparable, copyInstall, countingPool, stats, type Comparable, type Sent } from './helpers/postgres-opening'
-import { cleanProof, connection, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const whole = (name: string, fallback: number): number => {
@@ -92,6 +92,8 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
     await app?.end().catch(() => undefined)
     await admin?.end().catch(() => undefined)
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    // The registries outlive the proof (a copy may need them); this test's copies are gone, so they go too.
+    if (root) discardRevocations(defaultRevocations(root))
     if (process.env['POSTGRES_OPENING_OUT']) {
       const sqlite = (new DatabaseSync(':memory:').prepare('SELECT sqlite_version() AS v').get() as { v: string }).v
       writeFileSync(process.env['POSTGRES_OPENING_OUT'], JSON.stringify({ node: process.version, sqlite, postgres: serverVersion, warmup: WARMUP, samples: SAMPLES, results }, null, 2))
