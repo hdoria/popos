@@ -8,7 +8,7 @@ import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import packageJson from '../package.json' with { type: 'json' }
 import product from '../config/product.json' with { type: 'json' }
-import { brandCss, checkBrandFile, contrast, defaultBrand, readPublicBrand } from '../src/shared/brand'
+import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST } from '../src/shared/brand'
 import { parseProduct, PRODUCT } from '../src/shared/product'
 import { brandIndex, BrandError, loadServerBrand, serveBrand, webManifest, type ServerBrand } from '../src/server/brand'
 import { invitePage, NO_ACCESS_PAGE, noAccessPage } from '../src/server/people'
@@ -72,7 +72,7 @@ function brandDir(brand: unknown, files: Record<string, Buffer | string> = {}): 
 const acmeDir = (): string => brandDir(ACME, { 'art/icon.png': png(256), 'legal/terms.md': '# Acme terms\nPlaceholder text.', 'legal/privacy.md': 'Acme privacy placeholder.' })
 const pageDir = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'page-'))
-  writeFileSync(join(dir, 'apple-touch-icon.png'), png(256))
+  writeFileSync(join(dir, 'apple-touch-icon.png'), png(200))
   return dir
 }
 
@@ -180,13 +180,44 @@ describe('brand.json', () => {
 
   it('makes CSS only from the checked colors', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
-    expect(css).toContain("@media (prefers-color-scheme: light){html:root[data-brand]:not([data-theme='dark']){--accent:#1f5fbf;")
-    expect(css).toContain("html:root[data-brand][data-theme='dark']{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--primary:#e6edf3;--primary-text:#0b1320}")
-    expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf}')
+    expect(css).toContain("@media (prefers-color-scheme: light){html:root[data-brand]:not([data-theme='dark']),html:root[data-brand]:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;")
+    expect(css).toContain(
+      "html:root[data-brand][data-theme='dark'],html:root[data-brand][data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--toast-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}"
+    )
+    expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
     // A side left out keeps the native colors.
     expect(brandCss(checkBrandFile(GLOBEX).brand!.theme!)).not.toContain('prefers-color-scheme: dark')
     expect(contrast('#ffffff', '#000000')).toBeCloseTo(21)
+  })
+
+  it("keeps every text color it derives from the accent readable on the surfaces it sits on, light and dark", () => {
+    // A pale yellow on the light side and a deep navy on the dark side: neither reads as text as it is.
+    const theme = checkBrandFile({ name: 'Acme', theme: { light: { accent: '#ffd400', accentText: '#1d1a16' }, dark: { accent: '#16306b', accentText: '#ffffff' } } }).brand!.theme!
+    for (const side of ['light', 'dark'] as const) {
+      const vars = brandVars(theme, side)
+      for (const bg of SURFACES[side].app) expect(contrast(vars['--toast-ink']!, bg), `toast on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      for (const bg of SURFACES[side].leve) expect(contrast(vars['--lv-link']!, bg), `link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      // The fill keeps the company's color: only the text made from it moves.
+      expect(vars['--accent']).toBe(theme[side]!.accent)
+    }
+    const page = brandPageCss(theme)
+    for (const [side, bgs] of [['light', SURFACES.light.page], ['dark', SURFACES.dark.page]] as const) {
+      const block = new RegExp(`prefers-color-scheme: ${side}\\)\\{[^@]*--go-ink:(#[0-9a-f]{6});--panel-glow:(#[0-9a-f]{6})`).exec(page)!
+      for (const bg of bgs) expect(contrast(block[1]!, bg), `invite link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      expect(contrast(block[2]!, '#f7f3ec'), 'panel text over the glow').toBeGreaterThanOrEqual(TEXT_CONTRAST)
+    }
+    // A color that already reads stays as the company chose it.
+    expect(readableOn('#1f5fbf', SURFACES.light.leve, '#000000')).toBe('#1f5fbf')
+  })
+
+  it('keeps the brand on the question card at Christmas, and in Leve on links and the main button', () => {
+    const css = brandCss(checkBrandFile(ACME).brand!.theme!)
+    for (const root of ["html:root[data-brand]:not([data-theme='dark'])", "html:root[data-brand][data-theme='light']", "html:root[data-brand]:not([data-theme='light'])", "html:root[data-brand][data-theme='dark']"]) {
+      expect(css).toContain(`${root} .conversation .ask{`)
+      expect(css).toContain(`${root} .lv{`)
+      expect(css).toContain(`${root} .lv-btn--go{color:`)
+    }
   })
 })
 
@@ -285,6 +316,21 @@ describe('the pages, under two brands one after the other', () => {
     expect(usedPage(globex.page)).toContain('<title>Globex Lab</title>')
     expect(noAccessPage(acme.page)).toContain('Você não tem mais acesso a este Acme Works')
     expect(noAccessPage(acme.page)).toContain('<link rel="icon" href="data:image/png;base64,')
+  })
+
+  it('draw the icon on a light plate on the pairing, no-access and invite pages, and carry the link and glow colors', () => {
+    const pairing = pairPage({ owner: 'Ana', code: 'x', brand: acme.page })
+    expect(pairing).toMatch(/<main><img class="brand-mark" src="data:image\/png;base64,[A-Za-z0-9+\/=]+" alt="" width="56" height="56"><h2>/)
+    expect(pairing).toContain('.brand-mark{display:block;box-sizing:border-box;width:56px;height:56px;margin:0 0 16px;padding:6px;border-radius:14px;background:#fff;')
+    expect(noAccessPage(acme.page)).toContain('<main><img class="brand-mark"')
+    expect(usedPage(acme.page)).toContain('<img class="brand-mark"')
+    const invite = inLang('en', () => invitePage({ code: 'c', lang: 'en', info, owner: 'Ana', brand: acme.page }))
+    expect(invite).toMatch(/<img class="mark brand" src="data:image\/png;base64,/)
+    expect(invite).toMatch(/prefers-color-scheme: light\)\{[^@]*:root\{--go:#1f5fbf;--go-ink:#[0-9a-f]{6};--panel-glow:#[0-9a-f]{6}\}/)
+    expect(invite).toMatch(/prefers-color-scheme: dark\)\{[^@]*:root\{--go:#7fb2ff;--go-ink:#[0-9a-f]{6};--panel-glow:#[0-9a-f]{6}\}/)
+    // Without an icon of its own (Globex) the pages draw the product's, never Acme's.
+    expect(acme.page.icon).toBeDefined()
+    expect(pairPage({ owner: 'Ana', code: 'x', brand: globex.page })).not.toContain(acme.page.icon!)
   })
 
   it('without a brand, say the product name and never the old one', () => {

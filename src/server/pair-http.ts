@@ -11,7 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BASE_HEADERS, body, type Doors, sameOrigin } from './guard'
 import { browserName, CODE_SHAPE, deviceLabel } from './pair-codes'
 import { esc, PAGE_CSP, PAGE_STYLE } from './people'
-import { DEFAULT_PAGE_BRAND, pageHead, type PageBrand } from './brand'
+import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
 
 export interface PairDoor {
   codes: { peek(code: unknown): { person: string | null } | undefined; spend(code: unknown): { person: string | null } | undefined }
@@ -44,7 +44,7 @@ export function htmlPage(res: ServerResponse, html: string, status = 200): void 
 }
 
 const shell = (inner: string, b: PageBrand): string =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${inner}</main>`
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${pageMark(b)}${inner}</main>`
 
 // "Entrar no <brand> de <owner>": whose it is, as whom, and one button that spends the code.
 export function pairPage(o: { owner: string; code: string; as?: string; brand?: PageBrand }): string {

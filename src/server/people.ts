@@ -2,7 +2,7 @@
 // or a person's key (the core says whose), each event stream is someone's, and a notification
 // reaches only the streams of the people it's for. Someone new comes in through an invite's page.
 import { L, LANGS, langName, tagOf, type Lang } from '../shared/lang'
-import { DEFAULT_PAGE_BRAND, pageHead, type PageBrand } from './brand'
+import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 
 // A key's answer from the core is trusted this long: a removal drops it at once anyway.
@@ -240,7 +240,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
   const title = live ? L('server.people.pageTitle', { by, hasBy: !!by, team, hasTeam: !!team, product }) : product
   const link = (code: string): string => (code ? `?invite=${encodeURIComponent(code)}&` : '?')
   const langs = LANGS.map((l) => (l === o.lang ? `<strong>${esc(langName(l))}</strong>` : `<a href="${esc(`${link(o.code)}lang=${l}`)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`)).join('<span>·</span>')
-  const mark = picture(i.picture, 'mark') ?? picture(b.icon, 'mark', product) ?? `<span class="mark" aria-hidden="true">${esc(markOf(team || product))}</span>`
+  const mark = picture(i.picture, 'mark') ?? picture(b.icon, 'mark brand', product) ?? `<span class="mark" aria-hidden="true">${esc(markOf(team || product))}</span>`
   const people = (i.people ?? []).map((p) => `<div class="who"><span class="face" aria-hidden="true">${esc(markOf(p.name).charAt(0))}</span><div><b>${esc(p.name)}</b><span>${esc(L('server.people.role', { role: p.role, leve, product }))}</span></div></div>`).join('')
   const agents = (i.agents ?? [])
     .map((a, n) => {
@@ -314,7 +314,7 @@ export function signinOf(answer: { person?: Person; removed?: boolean }): Person
 
 // What a removed person's browser reads, instead of everything: nothing about the server itself but its brand.
 export const noAccessPage = (b: PageBrand): string =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main><h2>Você não tem mais acesso a este ${esc(b.name)}. · You no longer have access to this ${esc(b.name)}.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${pageMark(b)}<h2>Você não tem mais acesso a este ${esc(b.name)}. · You no longer have access to this ${esc(b.name)}.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
 export const NO_ACCESS_PAGE = noAccessPage(DEFAULT_PAGE_BRAND)
 
 // What a browser that isn't signed in reads.

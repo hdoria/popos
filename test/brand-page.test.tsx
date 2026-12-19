@@ -61,7 +61,15 @@ describe('the brand on the page', () => {
 
   it('gives any surface the variables of one side', () => {
     applyBrand(ACME, document as unknown as Document)
-    expect(brandStyle('dark')).toEqual({ '--accent': '#7fb2ff', '--accent-soft': 'rgba(127, 178, 255, 0.14)', '--accent-text': '#0b1320', '--lv-go': '#7fb2ff', '--lv-mark': '#7fb2ff' })
+    expect(brandStyle('dark')).toEqual({
+      '--accent': '#7fb2ff',
+      '--accent-soft': 'rgba(127, 178, 255, 0.14)',
+      '--accent-text': '#0b1320',
+      '--toast-ink': '#7fb2ff',
+      '--lv-go': '#7fb2ff',
+      '--lv-mark': '#7fb2ff',
+      '--lv-link': '#7fb2ff'
+    })
     expect(brandStyle('light', GLOBEX)).toMatchObject({ '--accent': '#0f7b4f' })
   })
 

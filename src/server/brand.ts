@@ -56,7 +56,16 @@ export const DEFAULT_PAGE_BRAND: PageBrand = { name: PRODUCT.displayName, css: '
 const escape = (t: string): string => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 // The head of a server-made page: its icon (inline: those pages load nothing) and the brand's colors.
-export const pageHead = (b: PageBrand): string => (b.icon ? `<link rel="icon" href="${b.icon}">` : '') + (b.css ? `<style>${b.css}</style>` : '')
+export const pageHead = (b: PageBrand): string => (b.icon ? `<link rel="icon" href="${b.icon}"><style>${MARK_STYLE}</style>` : '') + (b.css ? `<style>${b.css}</style>` : '')
+
+// The brand's icon on a light plate, in light and dark alike: a dark logo stays visible on the dark
+// page and the invite's dark panel, a light one keeps its edge.
+const MARK_STYLE =
+  '.brand-mark{display:block;box-sizing:border-box;width:56px;height:56px;margin:0 0 16px;padding:6px;border-radius:14px;background:#fff;object-fit:contain;box-shadow:0 0 0 1px rgba(0,0,0,.12)}' +
+  '.mark.brand{box-sizing:border-box;padding:6px;background:#fff;object-fit:contain}'
+
+// The icon at the top of a page's body (pairing, no access), when the brand has one small enough to go inline.
+export const pageMark = (b: PageBrand): string => (b.icon ? `<img class="brand-mark" src="${b.icon}" alt="" width="56" height="56">` : '')
 
 // The manifest this build ships with: config/product.json beside it when there (a renamed build
 // reads its own), else the copy bundled at build time.

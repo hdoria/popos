@@ -178,6 +178,10 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     expect(app.text).toContain('--accent:#1f5fbf')
     expect(app.text).toMatch(/"name":"Acme Works"/)
     expect(app.text).toMatch(/Carregando Acme Works|Loading Acme Works/)
+    // The theme reaches links, toasts and the question card too, light and dark.
+    expect(app.text).toContain(".conversation .ask{--accent:#1f5fbf;")
+    expect(app.text).toMatch(/--lv-link:#[0-9a-f]{6}/)
+    expect(app.text).toMatch(/--toast-ink:#[0-9a-f]{6}/)
 
     const pub = JSON.parse((await page(server, '/brand.json', false)).text)
     expect(pub).toMatchObject({ name: 'Acme Works', custom: true, support: { url: 'https://help.acme.example/' }, legal: { terms: '/brand/legal/terms' } })
@@ -192,10 +196,12 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     const pairing = await page(server, '/?code=AAAAAAAAAAAAAAAAAAAAAAAA', false)
     expect(pairing.status).toBe(410)
     expect(pairing.text).toContain('<title>Acme Works</title>')
+    expect(pairing.text).toContain('<img class="brand-mark" src="data:image/png;base64,')
     const invite = await page(server, '/?invite=nothing&lang=en', false)
     expect(invite.status).toBe(410)
     expect(invite.text).toContain('You were invited to Acme Works')
     expect(invite.text).toContain('I already have access: open Acme Works')
+    expect(invite.text).toMatch(/--go-ink:#[0-9a-f]{6};--panel-glow:#[0-9a-f]{6}/)
     await server.stop()
   }, 120_000)
 

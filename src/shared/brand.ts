@@ -202,23 +202,54 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
   return { name: raw['name'] as string, shortName: raw['shortName'] as string, custom: raw['custom'] === true, theme, icon, support, legal, product: fallback.product }
 }
 
-// The CSS variables a side of the theme sets, for any surface: the app's (--accent, --primary)
-// and the simple face's (--lv-go). Values are the checked #rrggbb colors, and the soft accent a
-// tint made from them.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--primary', '--primary-text', '--lv-go', '--lv-mark'] as const
+// The CSS variables a side of the theme sets, for any surface: the app's (--accent, --primary, the
+// accent's text on light surfaces, --toast-ink) and the simple face's (--lv-go, --lv-link). Values are
+// the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
+// darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--toast-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
+
+// The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
+// server's pages, light and dark): the toast and the panels, Leve's page and cards, the invite's page.
+export const SURFACES = {
+  light: { app: ['#fffefb', '#f3f0ea'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
+  dark: { app: ['#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
+} as const
+// The invite's dark panel and its text, over the brand's glow.
+const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
+// Text needs 4.5:1 (WCAG AA for body text).
+export const TEXT_CONTRAST = 4.5
 
 const rgba = (hex: string, alpha: number): string => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, ${alpha})`
+const mix = (a: string, b: string, t: number): string =>
+  '#' +
+  [1, 3, 5]
+    .map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0'))
+    .join('')
 
-export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): Partial<Record<(typeof BRAND_VARS)[number], string>> {
+// `color`, moved toward `toward` (black or white) in small steps until it reads at `min` on every
+// one of `backgrounds`: the color itself when it already does.
+export function readableOn(color: string, backgrounds: readonly string[], toward: '#000000' | '#ffffff', min: number = TEXT_CONTRAST): string {
+  for (let step = 0; step <= 20; step++) {
+    const c = mix(color, toward, step / 20)
+    if (backgrounds.every((b) => contrast(c, b) >= min)) return c
+  }
+  return toward
+}
+const towardFor = (sideName: 'light' | 'dark'): '#000000' | '#ffffff' => (sideName === 'light' ? '#000000' : '#ffffff')
+
+export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandVars {
   const side = theme[sideName]
   if (!side) return {}
-  const out: Partial<Record<(typeof BRAND_VARS)[number], string>> = {}
+  const out: BrandVars = {}
   if (side.accent && HEX.test(side.accent) && side.accentText && HEX.test(side.accentText)) {
     out['--accent'] = side.accent
     out['--accent-soft'] = rgba(side.accent, sideName === 'light' ? 0.12 : 0.14)
     out['--accent-text'] = side.accentText
+    out['--toast-ink'] = readableOn(side.accent, SURFACES[sideName].app, towardFor(sideName))
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
+    out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))
   }
   if (side.button && HEX.test(side.button) && side.buttonText && HEX.test(side.buttonText)) {
     out['--primary'] = side.button
@@ -237,33 +268,37 @@ const block = (selector: string, vars: Record<string, string>): string => {
 // The app's rules for a theme, over styles.css and leve.css on each side the brand sets. Written
 // under html:root[data-brand], one step stronger than the native and the holiday rules, and on the
 // same two triggers styles.css uses: the system's scheme unless the person picked one, or their pick.
+// The question card keeps the brand's accent at Christmas too (styles.css paints it orange then).
 // A side the brand leaves out keeps the native colors.
 export function brandCss(theme: BrandTheme): string {
   const out: string[] = []
   for (const sideName of ['light', 'dark'] as const) {
     const vars = brandVars(theme, sideName)
-    const { ['--lv-go']: go, ['--lv-mark']: mark, ...app } = vars
-    const lv: Record<string, string> = go && mark ? { '--lv-go': go, '--lv-mark': mark } : {}
+    const { ['--lv-go']: go, ['--lv-mark']: mark, ['--lv-link']: link, ...app } = vars
+    const lv: Record<string, string> = go && mark && link ? { '--lv-go': go, '--lv-mark': mark, '--lv-link': link } : {}
     const other = sideName === 'light' ? 'dark' : 'light'
-    const auto = `html:root[data-brand]:not([data-theme='${other}'])`
-    const picked = `html:root[data-brand][data-theme='${sideName}']`
-    const rules = [block(auto, app), block(`${auto} .lv`, lv), go ? `${auto} .lv-btn--go{color:${vars['--accent-text']}!important}` : ''].join('')
-    const pickedRules = [block(picked, app), block(`${picked} .lv`, lv), go ? `${picked} .lv-btn--go{color:${vars['--accent-text']}!important}` : ''].join('')
-    if (rules) out.push(`@media (prefers-color-scheme: ${sideName}){${rules}}`, pickedRules)
+    const rulesFor = (root: string): string =>
+      [block(`${root},${root} .conversation .ask`, app), block(`${root} .lv`, lv), go ? `${root} .lv-btn--go{color:${vars['--accent-text']}!important}` : ''].join('')
+    const rules = rulesFor(`html:root[data-brand]:not([data-theme='${other}'])`)
+    if (rules) out.push(`@media (prefers-color-scheme: ${sideName}){${rules}}`, rulesFor(`html:root[data-brand][data-theme='${sideName}']`))
   }
   return out.join('\n')
 }
 
-// The plain pages the server makes before anyone signs in (invite, pairing, errors): their button
-// and accent, light and dark, from the same checked colors.
+// The plain pages the server makes before anyone signs in (invite, pairing, errors), which follow the
+// system's scheme: their buttons, the invite's accent, its links and the glow on its dark panel, each
+// side from the same checked colors, the links and the glow kept readable under their text.
 export function brandPageCss(theme: BrandTheme): string {
   const out: string[] = []
   for (const sideName of ['light', 'dark'] as const) {
     const side = theme[sideName]
     if (!side) continue
+    const glow = side.accent ? readableOn(mix(side.accent, PANEL.fill, 0.35), [PANEL.ink], '#000000') : ''
     const rules =
       (side.button ? `button{background:${side.button};color:${side.buttonText}}` : '') +
-      (side.accent ? `:root{--go:${side.accent}}.wrap button{background:${side.accent};color:${side.accentText}}` : '')
+      (side.accent
+        ? `:root{--go:${side.accent};--go-ink:${readableOn(side.accent, SURFACES[sideName].page, towardFor(sideName))};--panel-glow:${glow}}.wrap button{background:${side.accent};color:${side.accentText}}`
+        : '')
     if (rules) out.push(`@media (prefers-color-scheme: ${sideName}){${rules}}`)
   }
   return out.join('')
