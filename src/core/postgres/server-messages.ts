@@ -1,8 +1,8 @@
 // The web server's questions about people (src/server/index.ts), answered from PostgreSQL with the replies
 // the server already reads from the SQLite core (src/core/index.ts): the person a key opens, what an
-// invite's page shows, and a join. The requests and replies are the server's as they are; nothing here is
-// wired into the web server, which runs on SQLite. A question this module doesn't answer gets no reply. A
-// failure of the database rejects: a server hearing nothing says so on the page.
+// invite's page shows, a join, and a key for a device a pairing code signs in. The requests and replies are
+// the server's as they are: on PostgreSQL the server asks here instead of the core. A question this module
+// doesn't answer gets no reply. A failure of the database rejects: a server hearing nothing says so on the page.
 //
 // answerRpc answers a page's calls (src/shared/rpc.ts) about talking in a conversation the same way, with the
 // same params, checks at the door and replies. It answers only the methods PostgreSQL has so far.
@@ -16,6 +16,7 @@ export type CoreReply =
   | { type: 'auth-result'; id: string; person?: Person; removed?: true }
   | { type: 'invite-info-result'; id: string; data: InviteInfo }
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
+  | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
 
 export async function answerServer(people: PostgresPeople, r: Record<string, unknown>, now = Date.now()): Promise<CoreReply | undefined> {
   const id = typeof r['id'] === 'string' ? r['id'] : ''
@@ -30,6 +31,8 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
       const out = await people.join(r['code'], r['name'], now, { about: r['about'], lang: r['lang'] })
       return { type: 'join-result', id, data: 'person' in out ? { person: out.person, key: out.key } : out }
     }
+    case 'device-key':
+      return { type: 'device-key-result', id, data: (await people.deviceKey(r['person'], r['label'], now)) ?? {} }
     default:
       return undefined
   }

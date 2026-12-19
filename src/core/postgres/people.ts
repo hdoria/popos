@@ -4,6 +4,10 @@
 // the person, their preferences, their key and the activity entry are written together, or none of them is.
 // Whoever listens hears of a join only after it committed.
 //
+// The owner of an installation on PostgreSQL is a person of it, as anyone else: activateOwner makes the first
+// one, once, in an installation that has no one yet, and deviceKey gives a person (the owner when none is named)
+// a key for one more device, as a pairing code is spent.
+//
 // Not here yet, and refused rather than widened: invites that bring a removed person back or pick what the
 // person sees (the schema has no agents to pick from). Nor renewing an invite, or the agents and settings an
 // invite's page shows.
@@ -78,6 +82,12 @@ export class PostgresPeople {
     private readonly options: PostgresPeopleOptions = {}
   ) {}
 
+  // Everyone with access now (no one removed), oldest first.
+  async people(): Promise<Person[]> {
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+    return rows.map(toPerson)
+  }
+
   // Someone with access now (not a removed person).
   async person(id: string): Promise<Person | undefined> {
     const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL', [id])
@@ -101,6 +111,48 @@ export class PostgresPeople {
     if (typeof key !== 'string' || !KEY.test(key)) return false
     const { rows } = await this.pool.query('SELECT 1 FROM person_keys k JOIN people p ON p.id = k.person_id WHERE k.hash = $1 AND p.removed_at IS NOT NULL', [hashSecret(key)])
     return rows.length > 0
+  }
+
+  // A key for one more device of this person (null or unset: the owner), as a pairing code is spent: someone
+  // removed, or no one, gets none. The person is held until the key is written, so a removal waits for it and
+  // then takes the key with everything else.
+  async deviceKey(personId: unknown, label: unknown, now = Date.now()): Promise<{ person: Person; key: string } | undefined> {
+    if (personId !== undefined && personId !== null && typeof personId !== 'string') return undefined
+    const key = newKey()
+    return transaction(this.pool, async (c) => {
+      const { rows } =
+        typeof personId === 'string'
+          ? await c.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
+          : await c.query<PersonRow>("SELECT id, name, role, about, access FROM people WHERE role = 'owner' AND removed_at IS NULL FOR SHARE")
+      const person = rows[0]
+      if (!person) return undefined
+      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person.id, typeof label === 'string' && label ? label.slice(0, 120) : 'aparelho', now])
+      return { person: toPerson(person), key }
+    })
+  }
+
+  // The first owner of an installation that has no one yet: a person with the owner's role and one key, made in
+  // one transaction. `deliver` gets the key inside it, before the commit, and nothing commits if it throws: the
+  // key is never kept anywhere else. An installation with anyone in it, removed people included (an owner, or
+  // people restored from a copy), gets no owner this way, so one is never replaced and no restored key comes
+  // back. Joins take turns on the same lock, and the one-owner index stands behind it.
+  async activateOwner(name: unknown, deliver: (key: string) => void | Promise<void>, now = Date.now()): Promise<{ person: Person } | { error: string }> {
+    const clean = typeof name === 'string' ? cleanName(name) : ''
+    if (!clean) return { error: 'Give the owner a name' }
+    if (clean.length > MAX_NAME) return { error: `Give the owner a name of up to ${MAX_NAME} characters` }
+    const key = newKey()
+    const out = await transaction<Person | string>(this.pool, async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      const { rows } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM people')
+      if (rows[0]!.n > 0) return 'This installation already has people (an owner, someone removed, or people restored from a copy): its owner is activated only once, in an empty installation'
+      const id = randomUUID()
+      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, access", [id, clean, now])).rows[0]!
+      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
+      await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
+      await deliver(key)
+      return toPerson(person)
+    })
+    return typeof out === 'string' ? { error: out } : { person: out }
   }
 
   // The history limit: when the installation's first invite was made (src/core/postgres/opening.ts).
