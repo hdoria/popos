@@ -168,12 +168,23 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     }
   }, 240_000)
 
-  it("refuses another installation's database", async () => {
-    const dir = dataDir(alpha.secrets.serverKey)
-    const { server, result } = await start(dir, settingsOf(alpha, beta))
-    expect(result).toBe(1)
-    expect(server.output()).toMatch(new RegExp(`belongs to installation ${beta.identity.id}`))
-    expect(sqliteFiles(dir)).toEqual([])
+  it("refuses another installation's database before migrating it", async () => {
+    const admin = new pg.Pool(connection(beta, 'admin'))
+    const versions = async (): Promise<number[]> => (await admin.query<{ version: number }>('SELECT version FROM meta.schema_migrations ORDER BY version')).rows.map((r) => r.version)
+    const latest = (await admin.query<{ version: number; name: string; checksum: string }>('SELECT version, name, checksum FROM meta.schema_migrations ORDER BY version DESC LIMIT 1')).rows[0]!
+    await admin.query('DELETE FROM meta.schema_migrations WHERE version = $1', [latest.version])
+    try {
+      const behind = await versions()
+      const dir = dataDir(alpha.secrets.serverKey)
+      const { server, result } = await start(dir, settingsOf(alpha, beta))
+      expect(result).toBe(1)
+      expect(server.output()).toMatch(new RegExp(`belongs to installation ${beta.identity.id}`))
+      expect(await versions(), 'no migration ran on the other installation').toEqual(behind)
+      expect(sqliteFiles(dir)).toEqual([])
+    } finally {
+      await admin.query('INSERT INTO meta.schema_migrations (version, name, checksum) VALUES ($1, $2, $3) ON CONFLICT (version) DO NOTHING', [latest.version, latest.name, latest.checksum])
+      await admin.end()
+    }
   }, 240_000)
 
   it('refuses to start while its database is down', async () => {
