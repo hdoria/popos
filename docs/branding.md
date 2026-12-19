@@ -33,7 +33,9 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 }
 ```
 
-Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
+Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
+
+A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries, the `tucano://` link and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
 
 The packaged apps take their shown names from the same file through `config/electron-builder.product.cjs`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
 
@@ -63,6 +65,14 @@ The server checks the whole folder when it starts. An unknown field, a color tha
 The CSS and the HTML come from the checked values only. Nothing in `brand.json` is copied into a page as markup or as a rule.
 
 The legal documents are the company's own text. The product doesn't write or check what they say.
+
+Everything in `BRAND_DIR` is public: it's served before sign-in. On Docker, mount it read-only; [server.md](server.md#a-companys-brand) has the Compose lines.
+
+### Colors, light and dark
+
+The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, toasts, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces; an accent that already reads stays as it is. The question card keeps the brand's accent at Christmas, when the app's own accent turns red.
+
+The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark.
 
 ## Try it
 
@@ -133,20 +143,21 @@ The app's own page (`/`) gets the brand's name in its title, its icon, a link to
 In React, `src/renderer/src/brand.ts` is the one place to read the brand:
 
 - `useBrand()` gives the whole brand and redraws when it changes.
-- `productName()` is the name to pass to a message: `L('ui.app.loadingYourTucano', { product: productName() })`.
+- `productName()` is the brand's name, for text outside the catalogs. Messages get it on their own: `L('ui.people.peopleInThisTucano', …)` says the brand.
 - `brandStyle('light' | 'dark')` gives the brand's CSS variables for one side, for a surface drawn apart from the page's root.
 - `applyBrand(brand | null)` replaces the brand on the page whole. With `null` it goes back to the product.
 
-On the server, `src/server/brand.ts` loads the brand once. `brand.page` (a `PageBrand`) carries the name, the inline icon and the page CSS for pages the server writes itself, and `pageHead(brand.page)` puts them in a `<head>`. `invitePage`, `pairPage`, `usedPage` and `noAccessPage` take it.
+On the server, `src/server/brand.ts` loads the brand once. `brand.page` (a `PageBrand`) carries the name, the inline icon and the page CSS for pages the server writes itself: `pageHead(brand.page)` puts them in a `<head>` and `pageMark(brand.page)` draws the icon in the body. `invitePage`, `pairPage`, `usedPage` and `noAccessPage` take it. The page an open session turns into when its access ends (`src/server/web-shim.ts`) reads the name from the page's own copy of the brand, checks it again and writes it as text.
 
 `src/shared/brand.ts` holds the checks and the CSS, shared by both sides. A new brand field starts there, with a test in `test/brand.test.ts`.
 
 ## Limits
 
-The web and the server pages carry the brand. Some places still say Tucano:
+The web app, its opening and onboarding, and the server pages carry the brand. Some places still say Tucano:
 
-- the desktop app's menus, dialogs, tray and update messages (`src/main/`, the `ui.update.*` messages)
-- messages inside the app that mention Tucano as the product, such as the invite text a person copies to share, the onboarding and the connector guides
+- the messages kept on purpose, above
+- the desktop app's menus, dialogs and tray (`src/main/`, the `main.*` messages), and its update messages
+- what the agents read (the `core.*` messages: prompts, tool descriptions, summaries), so an agent may still call the product Tucano in a reply
 - the agent Tuca and its toucan art, which belong to the product's look
 - the mobile apps (`mobile/`)
 

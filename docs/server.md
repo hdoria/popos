@@ -187,8 +187,29 @@ Keep `server.key` with the data directory: the database accepts only the key it 
 | `TUCANO_INSTALLATION_ID` | none | Required on PostgreSQL: 1 to 64 letters, digits or hyphens, the same at every start |
 | `TUCANO_INSTALLATION_NAME` | the id | A name for people |
 | `TUCANO_SYSTEM_CA` | on | Tucano trusts the system's root certificates (`/etc/ssl`) as well as Node's, for a network that inspects HTTPS; `0` turns that off |
+| `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
 
 Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame. Twenty wrong tokens from one address in ten minutes lock that address out for ten minutes.
+
+## A company's brand
+
+`BRAND_DIR` points at a folder with `brand.json`, `art/` and `legal/` ([branding.md](branding.md) has the fields and a full example). The server reads it once at start and refuses to start if anything in it is wrong.
+
+**Everything in `BRAND_DIR` is public.** The name, colors, icon, support contact and legal documents are served to anyone who reaches the server, before sign-in (`/brand.json`, `/brand/icon.png`, `/brand/legal/…`, `/manifest.webmanifest`), so that an invite and a pairing page can show them. Put nothing private there: no keys, no internal contacts, no draft contracts.
+
+With Docker, keep the folder outside the `tucano` volume and mount it read-only, so neither the server nor an agent can change it:
+
+```yaml
+services:
+  tucano:
+    volumes:
+      - tucano:/home/tucano
+      - ./brand:/etc/tucano-brand:ro
+    environment:
+      BRAND_DIR: /etc/tucano-brand
+```
+
+The files need to be readable by the container's user (uid 10001). Change them on the host and restart the container (`docker compose restart tucano`) to show the new brand. Sessions and paired devices stay.
 
 ## WhatsApp's official API
 
