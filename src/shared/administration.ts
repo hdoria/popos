@@ -1,0 +1,160 @@
+// What people may do in an installation beyond its base roles (docs/postgres-administration.md): the permissions a
+// custom role combines, what each person holds, and who may give or take them. The PostgreSQL store
+// (src/core/postgres/administration.ts) applies these rules to what it reads in each transaction; a page may use them
+// to hide what its person can't do, never to decide.
+//
+// No permission opens a conversation: a closed channel, a conversation between two people and a DM stay their
+// people's alone, whatever anyone's role.
+import type { Role } from './types'
+
+// In the order screens list them.
+// Chat first: writing in conversations, calling agents in a channel, writing to an agent in a DM, creating channels;
+// then administration.
+export const PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
+export type Permission = (typeof PERMISSIONS)[number]
+
+// Acting on people or on what others may do: only the owner gives or takes these, and only the owner acts on someone
+// who holds one (or is an admin, who holds them all).
+export const SENSITIVE: readonly Permission[] = ['manage_members', 'manage_roles']
+
+// What every member holds in a new installation, as any member of a Tucano may today: writing, calling agents in
+// channels and in DMs, creating channels. Only the owner changes it, and never to a sensitive permission.
+export const MEMBER_DEFAULTS: readonly Permission[] = ['post', 'talk_to_agents', 'dm_agents', 'create_channels']
+
+export const MAX_ROLES = 50
+export const MAX_ROLE_NAME = 40
+export const MAX_PENDING_INVITES = 100
+
+export const isPermission = (v: unknown): v is Permission => typeof v === 'string' && (PERMISSIONS as readonly string[]).includes(v)
+export const isSensitive = (p: Permission): boolean => SENSITIVE.includes(p)
+
+// A person as the rules read them: their base role and everything they may do now.
+export interface Holder {
+  id: string
+  role: Role
+  permissions: readonly Permission[]
+}
+
+// What a person may do: the owner and admins everything; a member what every member holds and each of their roles
+// gives. A stored key this code no longer lists gives nothing.
+export function permissionsFor(role: Role, roles: readonly (readonly string[])[], members: readonly string[]): Permission[] {
+  if (role === 'owner' || role === 'admin') return [...PERMISSIONS]
+  const held = new Set([...members, ...roles.flat()])
+  return PERMISSIONS.filter((p) => held.has(p))
+}
+
+// Someone only the owner acts on: an admin, or a member holding a sensitive permission.
+export const privileged = (h: Holder): boolean => h.role !== 'member' || h.permissions.some(isSensitive)
+
+export type RefusalCode =
+  | 'not-allowed' // the actor lacks the permission, or is no longer here
+  | 'owner-only' // only the owner may do this
+  | 'self' // no one changes their own role, roles, name or access here
+  | 'owner-target' // no one changes the owner
+  | 'not-found' // no such person, role or open invite
+  | 'invalid' // what was asked makes no sense (an unknown permission, roles for an admin…)
+  | 'name-taken'
+  | 'name-long'
+  | 'limit'
+
+export class AdministrationRefusal extends Error {
+  override name = 'AdministrationRefusal'
+  constructor(
+    readonly code: RefusalCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+// Whether `actor` may give or take these permissions: the owner anything; anyone else only what they hold
+// themselves, never a sensitive one.
+export function grantRefusal(actor: Holder, permissions: readonly Permission[]): RefusalCode | undefined {
+  if (actor.role === 'owner') return undefined
+  if (permissions.some(isSensitive)) return 'owner-only'
+  if (permissions.some((p) => !actor.permissions.includes(p))) return 'not-allowed'
+  return undefined
+}
+
+// Whether `actor` may change `target` with the permission `need`: never oneself or the owner, and someone privileged
+// only by the owner.
+export function targetRefusal(actor: Holder, target: Holder | undefined, need: Permission): RefusalCode | undefined {
+  if (!target) return 'not-found'
+  if (target.id === actor.id) return 'self'
+  if (target.role === 'owner') return 'owner-target'
+  if (!actor.permissions.includes(need)) return 'not-allowed'
+  if (actor.role !== 'owner' && privileged(target)) return 'owner-only'
+  return undefined
+}
+
+// A custom role, as everyone may read it.
+export interface RoleView {
+  id: string
+  name: string
+  permissions: Permission[]
+  holders: string[] // the people who hold it now, by id
+  createdAt: number
+  updatedAt: number
+}
+
+// A person as the administration screen lists them.
+export interface PersonAdmin {
+  id: string
+  name: string
+  role: Role
+  roles: string[] // their custom roles, by id
+  permissions: Permission[]
+}
+
+// What a person may do and why: for the person themselves and for whoever checks them.
+export interface AccessView {
+  id: string
+  role: Role
+  roles: { id: string; name: string }[]
+  permissions: Permission[]
+}
+
+// An invite no one used or took back yet. Never its code: only its hash, as its id.
+export interface PendingInvite {
+  id: string
+  role: Exclude<Role, 'owner'>
+  name?: string
+  about: string
+  createdBy: string
+  createdAt: number
+  expiresAt: number
+  expired: boolean
+}
+
+export const AUDIT_KINDS = [
+  'person.joined',
+  'person.removed',
+  'person.renamed',
+  'person.role',
+  'person.roles',
+  'role.created',
+  'role.updated',
+  'role.deleted',
+  'members.permissions',
+  'invite.created',
+  'invite.revoked',
+  'invite.renewed'
+] as const
+export type AuditKind = (typeof AUDIT_KINDS)[number]
+
+// Who did what to whom, and when: ids, roles and permissions, never names, codes or what anyone wrote.
+export interface AuditEntry {
+  id: string
+  at: number
+  actor?: string
+  kind: AuditKind
+  target: string
+  detail?: Record<string, unknown>
+}
+
+// What the server does once a change committed (src/server/people.ts, personNotice): a removed person's streams and
+// sign-ins end; a changed person's role and grants are read again.
+export interface PersonNotice {
+  type: 'person-removed' | 'person-changed'
+  id: string
+}
