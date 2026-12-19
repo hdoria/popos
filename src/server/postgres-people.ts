@@ -1,0 +1,101 @@
+// People, custom roles, invites and each person's theme, as a signed-in page asks for them on PostgreSQL (#34). Each
+// call goes to PostgresAdministration (src/core/postgres/administration.ts) with the id the sign-in found, never a
+// role or a permission the page sends: the store reads whoever acts again in its transaction and decides there. Once
+// a change committed, the pages it touches hear of it: everyone's people list (which tells each page to read its
+// access again), the invites when they changed, and a removed person's pages close at once.
+//
+// What a person reads of others follows src/shared/people-view.ts: names and base roles for everyone, roles and
+// permissions only for whoever oversees people or roles. A theme is the person's own, merged into their preferences
+// without touching the rest.
+import type { Pool } from 'pg'
+import { type Effects, PostgresAdministration } from '../core/postgres/administration'
+import { Refusal } from '../core/postgres/refusal'
+import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
+import { L } from '../shared/lang'
+import { isTheme, readableBy } from '../shared/people-view'
+import { limitError, paramsError } from '../shared/rpc-shapes'
+import type { Method, Params, Result } from '../shared/rpc'
+import type { Person } from '../shared/types'
+import type { PostgresChatPages } from './postgres-chat'
+
+// What a page reads when the store turned a change down, in the installation's language.
+const REFUSED: Record<RefusalCode, () => string> = {
+  'not-allowed': () => L('server.postgresPeople.youDontHavePermission'),
+  'owner-only': () => L('server.postgresPeople.onlyTheOwnerCanDoThat'),
+  self: () => L('server.postgresPeople.noOneChangesTheirOwnAccess'),
+  'owner-target': () => L('server.postgresPeople.theOwnersAccessDoesntChange'),
+  'not-found': () => L('server.postgresPeople.thatNoLongerExists'),
+  invalid: () => L('server.postgresPeople.thatRequestIsNotValid'),
+  'name-taken': () => L('server.postgresPeople.thatNameIsTaken'),
+  'name-long': () => L('server.postgresPeople.thatNameIsTooLong'),
+  limit: () => L('server.postgresPeople.thereAreTooManyAlready')
+}
+
+type Answer<M extends Method> = (person: Person, params: Params<M>, now: number) => Promise<Result<M>>
+
+export function servePeople(pages: PostgresChatPages, pool: Pool): void {
+  const admin = new PostgresAdministration(pool)
+
+  const on = <M extends Method>(method: M, answer: Answer<M>): void =>
+    pages.register(method, async ({ person, params, now }) => {
+      const wrong = paramsError(method, params) ?? limitError(method, params)
+      if (wrong) throw new Refusal(wrong)
+      try {
+        return await answer(person, (params ?? {}) as Params<M>, now)
+      } catch (error) {
+        if (error instanceof AdministrationRefusal) throw new Refusal(REFUSED[error.code]())
+        throw error
+      }
+    })
+
+  // After the commit: a removed person's pages end, every page reads its people (and so its access) again, and the
+  // invites when any was made, taken back or renewed.
+  const after = (effects: Effects, invites = false): void => {
+    for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id)
+    void pages.peopleChanged()
+    if (invites || effects.invitesRevoked.length) pages.tell({ type: 'invites' })
+  }
+
+  const accessOf = async (person: Person): Promise<AccessView> => (await admin.access(person.id)) ?? refuse('not-allowed')
+
+  on('myAccess', (person) => accessOf(person))
+  on('peopleAndRoles', async (person) => {
+    const reader = await accessOf(person)
+    const [people, { roles, members }] = await Promise.all([admin.people(person.id), admin.roles(person.id)])
+    return readableBy(reader, { people, roles, members })
+  })
+  on('openInvites', (person, _p, now) => admin.invites(person.id, now))
+  on('invitePerson', async (person, p, now) => {
+    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}) }, now)
+    after(effects, true)
+    return { id, code, expiresAt }
+  })
+  on('revokeInvite', async (person, p, now) => after(await admin.revokeInvite(person.id, p.id, now), true))
+  on('renewInvite', async (person, p, now) => {
+    const { id, code, expiresAt, ...effects } = await admin.renewInvite(person.id, p.id, now)
+    after(effects, true)
+    return { id, code, expiresAt }
+  })
+  on('saveRole', async (person, p, now) => {
+    const { role, ...effects } = p.id ? await admin.updateRole(person.id, p.id, { name: p.name, permissions: p.permissions }, now) : await admin.createRole(person.id, { name: p.name, permissions: p.permissions }, now)
+    after(effects)
+    return role
+  })
+  on('deleteRole', async (person, p, now) => after(await admin.deleteRole(person.id, p.id, now)))
+  on('setPersonRoles', async (person, p, now) => after(await admin.setPersonRoles(person.id, p.id, p.roles, now)))
+  on('setMemberPermissions', async (person, p, now) => after(await admin.setMemberPermissions(person.id, p.permissions, now)))
+  on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
+  on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
+
+  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are.
+  on('setMyTheme', async (person, p) => {
+    if (!isTheme(p.theme)) refuse('invalid')
+    const { rowCount } = await pool.query("UPDATE people SET prefs = prefs || jsonb_build_object('theme', $2::text) WHERE id = $1 AND removed_at IS NULL", [person.id, p.theme])
+    if (!rowCount) refuse('not-allowed')
+    await pages.settingsChanged(person.id)
+  })
+}
+
+function refuse(code: RefusalCode): never {
+  throw new Refusal(REFUSED[code]())
+}
