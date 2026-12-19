@@ -220,6 +220,8 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     const signedOut = await page(server, '/', false)
     expect(signedOut.status).toBe(401)
     expect(signedOut.text).toMatch(/^Acme Works: open the link/)
+    expect(signedOut.text).toContain('server.js link')
+    expect(signedOut.text).not.toContain('server.js pair')
     const pairing = await page(server, '/?code=AAAAAAAAAAAAAAAAAAAAAAAA', false)
     expect(pairing.status).toBe(410)
     expect(pairing.text).toContain('<title>Acme Works</title>')
