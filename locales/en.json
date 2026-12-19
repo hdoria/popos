@@ -1472,6 +1472,8 @@
   "core.policyPeople.thatMemoryNoLongerExists": "That memory no longer exists.",
   "core.policyPeople.thatQuestionIsntForYou": "That question isn't for you.",
   "core.policyPeople.tucanoOwnersAccessDoesnt": "The {product} owner's access doesn't change.",
+  "core.postgresChannels.youCantCreateChannels": "You can't create channels. Ask whoever runs this installation.",
+  "core.postgresChannels.youCantSendMessages": "You can't send messages. Ask whoever runs this installation.",
   "core.restore.backupTooLarge": "The backup exceeds the restore limits. Reduce the size of the database, wiki or documents and try again.",
   "core.restore.sendTheBackupAgain": "Send the backup again.",
   "core.restore.thatBackupIsFromANewerTucano": "That backup is from a newer {product}{hasApp, select, true { ({app})} other {}} than this server{hasApp2, select, true { ({app2})} other {}}. Update the server and try again.",
