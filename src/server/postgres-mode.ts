@@ -1,9 +1,13 @@
+import { closeSync, fsyncSync, openSync, rmSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, keyFingerprint, openInstallation, PostgresStartupError } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
+import { PostgresPeople } from '../core/postgres/people'
 import { INSTALLATION_ID } from '../core/postgres/revocations'
 import { restorePending } from '../core/restore'
+import type { Person } from '../shared/types'
 
 export type ServerDatabase = { kind: 'sqlite' } | PostgresDatabase
 
@@ -24,6 +28,9 @@ export function serverDatabase(env: NodeJS.ProcessEnv): ServerDatabase {
     if (stray.length) throw new Error(`${stray.join(', ')} set without ${URL_SETTING}: set ${URL_SETTING} to start on PostgreSQL, or unset them to start on SQLite`)
     return { kind: 'sqlite' }
   }
+  // On SQLite the token is the owner. On PostgreSQL the owner is a person, with a key of their own: a token
+  // there would open nothing, so one set for it is a mistake to say, not to ignore.
+  if (env['TUCANO_TOKEN']) throw new Error(`TUCANO_TOKEN set with ${URL_SETTING}: on PostgreSQL no token signs anyone in, the owner is a person with a key of their own (server.js owner, then server.js pair). Unset TUCANO_TOKEN`)
   const id = env['TUCANO_INSTALLATION_ID'] ?? ''
   if (!INSTALLATION_ID.test(id)) throw new Error('TUCANO_INSTALLATION_ID must be 1 to 64 letters, digits or hyphens to start on PostgreSQL')
   const connection = postgresUrl(URL_SETTING, url)
@@ -70,4 +77,53 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
     await admin.end().catch(() => undefined)
   }
   return openInstallation({ connection: database.connection, identity, migrations })
+}
+
+// Where the owner's key goes when the owner is activated: a file of the data directory that only this user
+// reads. Written once, by `server.js owner`; the server never writes it, so a restart never makes another.
+export const OWNER_KEY_FILE = 'owner.key'
+
+// Writes a key to a new file, readable by this user only, and forces it to disk. A file already there is
+// refused, never written over.
+export function writeKeyFile(path: string, key: string): void {
+  let fd: number
+  try {
+    fd = openSync(path, 'wx', 0o600)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${path} already exists: move it away to activate an owner`, { cause: error })
+    throw error
+  }
+  try {
+    writeSync(fd, `${key}\n`)
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+// `server.js owner <name>`: the first owner of an empty installation, with one key, written to OWNER_KEY_FILE
+// in the data directory and never printed. The database is started as the server starts it (same checks of
+// identity and key), then the owner and the key are made in one transaction, which commits only once the file
+// is on disk. If anything fails the file is taken away again, so a key is on disk only when it opens something.
+export async function activateOwner(database: PostgresDatabase, o: { dataDir: string; key: Uint8Array; migrations: Migration[]; name: string; now?: number }): Promise<{ person: Person; file: string }> {
+  const pool = await startPostgres(database, o)
+  const file = join(o.dataDir, OWNER_KEY_FILE)
+  let written = false
+  try {
+    const out = await new PostgresPeople(pool).activateOwner(
+      o.name,
+      (key) => {
+        writeKeyFile(file, key)
+        written = true
+      },
+      o.now
+    )
+    if ('error' in out) throw new Error(out.error)
+    return { person: out.person, file }
+  } catch (error) {
+    if (written) rmSync(file, { force: true })
+    throw error
+  } finally {
+    await pool.end().catch(() => undefined)
+  }
 }
