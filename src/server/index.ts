@@ -33,6 +33,7 @@ import { Preview } from './preview'
 import { vault } from './vault'
 import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { PostgresChatPages } from './postgres-chat'
+import { serveChannels } from './postgres-channels'
 import { applyRestore } from '../core/restore'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -1072,6 +1073,8 @@ if (database.kind === 'postgres') {
     // The registry keeps its original identity. Only the sidebar follows a renamed brand.
     const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
     postgresChat = new PostgresChatPages(postgresPool, registry, { installation: { name: workspaceName } })
+    // Making channels and opening a conversation with someone (src/core/postgres/channels.ts).
+    serveChannels(postgresChat, postgresPool)
   } catch (error) {
     refuseToStart(error)
   }

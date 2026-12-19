@@ -32,6 +32,7 @@ import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
+import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
@@ -293,7 +294,8 @@ export class PostgresChatPages {
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
-    if (error instanceof Refusal) return error.message
+    // A permission the database refused (post, create_channels) is said too: its words are the catalog's.
+    if (error instanceof Refusal || error instanceof AdministrationRefusal) return error.message
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
