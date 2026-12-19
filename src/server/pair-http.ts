@@ -11,14 +11,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BASE_HEADERS, body, type Doors, sameOrigin } from './guard'
 import { browserName, CODE_SHAPE, deviceLabel } from './pair-codes'
 import { esc, PAGE_CSP, PAGE_STYLE } from './people'
+import { DEFAULT_PAGE_BRAND, pageHead, type PageBrand } from './brand'
 
 export interface PairDoor {
   codes: { peek(code: unknown): { person: string | null } | undefined; spend(code: unknown): { person: string | null } | undefined }
   doors: Doors
   // The core's key for a new device of this person (null: the owner), or undefined.
   mint(person: string | null, label: string): Promise<string | undefined>
-  owner(): string // whose Tucano it is, by name ('' before they said it)
+  owner(): string // whose server it is, by name ('' before they said it)
   nameOf(person: string | null): string | undefined
+  // This server's brand on the pages (src/server/brand.ts); the product's when unset.
+  brand?: PageBrand
 }
 
 const USED =
@@ -40,22 +43,27 @@ export function htmlPage(res: ServerResponse, html: string, status = 200): void 
   res.writeHead(status, { ...BASE_HEADERS, 'referrer-policy': 'same-origin', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': PAGE_CSP, 'x-frame-options': 'DENY' }).end(html)
 }
 
-const shell = (inner: string): string =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Tucano</title><style>${PAGE_STYLE}</style><main>${inner}</main>`
+const shell = (inner: string, b: PageBrand): string =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${inner}</main>`
 
-// "Entrar no Tucano de <owner>": whose it is, as whom, and one button that spends the code.
-export function pairPage(o: { owner: string; code: string; as?: string }): string {
+// "Entrar no <brand> de <owner>": whose it is, as whom, and one button that spends the code.
+export function pairPage(o: { owner: string; code: string; as?: string; brand?: PageBrand }): string {
+  const b = o.brand ?? DEFAULT_PAGE_BRAND
   const whose = o.owner.trim()
-  const title = whose ? `Entrar no Tucano de ${whose} · Sign in to ${whose}'s Tucano` : 'Entrar no Tucano · Sign in to Tucano'
+  const title = whose ? `Entrar no ${b.name} de ${whose} · Sign in to ${whose}'s ${b.name}` : `Entrar no ${b.name} · Sign in to ${b.name}`
   const as = o.as?.trim()
   return shell(
-    `<h2>${esc(title)}</h2>${as ? `<p>Este navegador vai entrar como <b>${esc(as)}</b>. · This browser will sign in as <b>${esc(as)}</b>.</p>` : ''}<p>O link vale uma vez. Se não foi você quem pediu, feche esta página. · The link works once. If you didn't ask for it, close this page.</p><form method="post" action="./pair"><input type="hidden" name="code" value="${esc(o.code)}"><button type="submit">Entrar neste navegador · Sign in on this browser</button></form>`
+    `<h2>${esc(title)}</h2>${as ? `<p>Este navegador vai entrar como <b>${esc(as)}</b>. · This browser will sign in as <b>${esc(as)}</b>.</p>` : ''}<p>O link vale uma vez. Se não foi você quem pediu, feche esta página. · The link works once. If you didn't ask for it, close this page.</p><form method="post" action="./pair"><input type="hidden" name="code" value="${esc(o.code)}"><button type="submit">Entrar neste navegador · Sign in on this browser</button></form>`,
+    b
   )
 }
 
-export const USED_PAGE = shell(
-  '<h2>Este link já foi usado ou passou do prazo. · This link was already used or has expired.</h2><p>Gere outro em Configurações › Pessoas › Conectar um celular, ou com <code>node out/main/server.js pair</code>. · Make a new one in Settings › People › Connect a phone, or with <code>node out/main/server.js pair</code>.</p>'
-)
+export const usedPage = (b: PageBrand): string =>
+  shell(
+    '<h2>Este link já foi usado ou passou do prazo. · This link was already used or has expired.</h2><p>Gere outro em Configurações › Pessoas › Conectar um celular, ou com <code>node out/main/server.js pair</code>. · Make a new one in Settings › People › Connect a phone, or with <code>node out/main/server.js pair</code>.</p>',
+    b
+  )
+export const USED_PAGE = usedPage(DEFAULT_PAGE_BRAND)
 
 const blocked = (res: ServerResponse): void => void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
 
@@ -68,9 +76,9 @@ export function pairLinkPage(door: PairDoor, req: IncomingMessage, res: ServerRe
   const found = CODE_SHAPE.test(code) ? door.codes.peek(code) : undefined
   if (!found) {
     door.doors.fail('join', ip)
-    return htmlPage(res, USED_PAGE, 410)
+    return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)
   }
-  htmlPage(res, pairPage({ owner: door.owner(), code, as: door.nameOf(found.person) }))
+  htmlPage(res, pairPage({ owner: door.owner(), code, as: door.nameOf(found.person), ...(door.brand ? { brand: door.brand } : {}) }))
 }
 
 // POST /pair: the page's form (this browser, signed in by a cookie) or the phone's JSON (the key
@@ -92,7 +100,7 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
   const key = spent ? await door.mint(spent.person, label) : undefined
   if (!key) {
     door.doors.fail('join', ip)
-    if (form) return htmlPage(res, USED_PAGE, 410)
+    if (form) return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)
     return void res.writeHead(410, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ error: USED }))
   }
   if (form) return void res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, key), location: '/', 'cache-control': 'no-store' }).end()

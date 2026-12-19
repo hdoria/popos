@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AUTH_CACHE_MS, Grants, invitePage, joinFields, joinRequest, notifyNote, personNotice, signinOf, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from '../src/server/people'
 import { inLang, type Lang } from '../src/shared/lang'
+import { PRODUCT } from '../src/shared/product'
 import type { InviteInfo, Person } from '../src/shared/types'
 
 const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
@@ -189,9 +190,9 @@ describe('the invite page', () => {
     expect(html).not.toMatch(/<script/i)
     expect(html).toContain('<meta name="robots" content="noindex">')
     expect(html).toContain('action="./join"')
-    // The title and preview name only the team and who invited.
-    expect(page('pt')).toContain('<title>Convite de Eduardo · Costa &amp; Lima · Tucano</title>')
-    expect(page('pt')).toContain('<meta property="og:title" content="Convite de Eduardo · Costa &amp; Lima · Tucano">')
+    // The title and preview name only the team and who invited, and the product (config/product.json).
+    expect(page('pt')).toContain(`<title>Convite de Eduardo · Costa &amp; Lima · ${PRODUCT.displayName}</title>`)
+    expect(page('pt')).toContain(`<meta property="og:title" content="Convite de Eduardo · Costa &amp; Lima · ${PRODUCT.displayName}">`)
   })
 
   it('draws only an inline picture', () => {
@@ -228,7 +229,7 @@ describe('the invite page', () => {
     expect(html).not.toContain('<form')
     expect(html).not.toContain('Costa')
     expect(html).not.toContain('Eduardo')
-    expect(html).toContain('<title>Tucano</title>')
+    expect(html).toContain(`<title>${PRODUCT.displayName}</title>`)
   })
 
   it('reads the form and JSON alike, with what they do and the language when sent', () => {
