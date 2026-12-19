@@ -11,7 +11,7 @@ import { hashSecret } from '../src/core/people'
 import { type Effects, PostgresAdministration } from '../src/core/postgres/administration'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { AdministrationRefusal, MEMBER_DEFAULTS, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
+import { AdministrationRefusal, AUDIT_KINDS, type AuditEntry, MAX_PENDING_INVITES, MEMBER_DEFAULTS, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -374,6 +374,76 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     } finally {
       await old.end()
       await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+    }
+  }, 60_000)
+
+  it('pages the audit through entries of the same millisecond without skipping or repeating any', async () => {
+    // 6 invites made and taken back in one millisecond: 12 entries at the same time, across several pages of 5.
+    const at = Date.now()
+    for (let i = 0; i < 6; i++) {
+      const invite = await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, at)
+      await here.admin.revokeInvite(FIXTURE.owner, invite.id, at)
+    }
+    const all = (await sql.query<{ id: string }>('SELECT id FROM activity WHERE kind = ANY($1) ORDER BY at DESC, id DESC', [AUDIT_KINDS])).rows.map((r) => r.id)
+    const pages: AuditEntry[][] = []
+    let before: { at: number; id: string } | undefined
+    for (let guard = 0; guard <= all.length; guard++) {
+      const page = await here.admin.audit(FIXTURE.owner, { limit: 5, ...(before ? { before } : {}) })
+      if (!page.length) break
+      pages.push(page)
+      const last = page.at(-1)!
+      before = { at: last.at, id: last.id }
+    }
+    const seen = pages.flat().map((e) => e.id)
+    expect(new Set(seen).size).toBe(seen.length)
+    expect(seen).toEqual(all)
+    // Some page ends in the middle of the same millisecond the next one starts with.
+    expect(pages.slice(1).some((page, i) => page[0]!.at === pages[i]!.at(-1)!.at)).toBe(true)
+    expect(await refused(here.admin.audit(FIXTURE.owner, { before: { at: 'soon', id: 1 } as never }))).toBe('invalid')
+  }, 60_000)
+
+  it('renews an invite past its week only while there is room for one more, and one still valid takes its own place', async () => {
+    const active = async (): Promise<number> => Number((await sql.query<{ n: string }>('SELECT count(*) AS n FROM invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > $1', [Date.now()])).rows[0]!.n)
+    const pending = async (): Promise<number> => Number((await sql.query<{ n: string }>('SELECT count(*) AS n FROM invites WHERE used_at IS NULL AND revoked_at IS NULL')).rows[0]!.n)
+    const past = Date.now() - 8 * DAY
+    const lapsed = [await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, past), await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, past)]
+    const fill: { id: string; code: string }[] = []
+    try {
+      for (let left = MAX_PENDING_INVITES - 1 - (await active()); left > 0; left--) fill.push(await here.admin.createInvite(FIXTURE.owner, { role: 'member' }))
+      expect(await active()).toBe(MAX_PENDING_INVITES - 1)
+
+      // One place left, asked for by two renewals at once, from two servers: one gets it.
+      const both = await Promise.allSettled([here.admin.renewInvite(FIXTURE.owner, lapsed[0]!.id), elsewhere.admin.renewInvite(FIXTURE.owner, lapsed[1]!.id)])
+      expect(both.map((r) => (r.status === 'fulfilled' ? 'renewed' : (r.reason as AdministrationRefusal).code)).sort()).toEqual(['limit', 'renewed'])
+      expect(await active()).toBe(MAX_PENDING_INVITES)
+      const left = lapsed[both.findIndex((r) => r.status === 'rejected')]!
+      // The refused renewal changed nothing: its invite is still there to renew or take back, and no code was added.
+      expect((await sql.query('SELECT revoked_at FROM invites WHERE hash = $1', [left.id])).rows).toEqual([{ revoked_at: null }])
+      const kept = await pending()
+      expect(await refused(here.admin.renewInvite(FIXTURE.owner, left.id))).toBe('limit')
+      expect(await refused(here.admin.createInvite(FIXTURE.owner, { role: 'member' }))).toBe('limit')
+      expect(await pending()).toBe(kept)
+
+      // At the limit, an invite still valid is renewed in its own place.
+      const renewed = await here.admin.renewInvite(FIXTURE.owner, fill[0]!.id)
+      expect(await active()).toBe(MAX_PENDING_INVITES)
+      expect(await here.people.inviteOpen(fill[0]!.code)).toBe(false)
+      expect(await here.people.inviteOpen(renewed.code)).toBe(true)
+
+      // A renewal that fails halfway leaves the old code good and adds none.
+      await sql.query(`CREATE FUNCTION fail_renewal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.kind = 'invite.renewed' THEN RAISE EXCEPTION 'disk full'; END IF; RETURN NEW; END $$`)
+      await sql.query('CREATE TRIGGER fail_renewal BEFORE INSERT ON activity FOR EACH ROW EXECUTE FUNCTION fail_renewal()')
+      try {
+        await expect(here.admin.renewInvite(FIXTURE.owner, fill[1]!.id)).rejects.toThrow(/disk full/)
+      } finally {
+        await sql.query('DROP TRIGGER fail_renewal ON activity')
+        await sql.query('DROP FUNCTION fail_renewal()')
+      }
+      expect(await here.people.inviteOpen(fill[1]!.code)).toBe(true)
+      expect(await active()).toBe(MAX_PENDING_INVITES)
+      expect(await pending()).toBe(kept)
+    } finally {
+      await sql.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [Date.now()])
     }
   }, 60_000)
 })

@@ -43,7 +43,7 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 - **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
 - **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved in case they come back.
-- **Renewing an invite** takes the old code back and issues a new one with the same role, name and description for another week.
+- **Renewing an invite** takes the old code back and issues a new one with the same role, name and description for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
 Each change returns, after the commit, what the server must do:
 
@@ -59,6 +59,8 @@ interface Effects {
 ## Audit
 
 Each change writes one row to `activity` in its transaction: who acted, the kind of change, its target id, and the roles or permissions involved. Rows never hold names, invite codes, descriptions or what anyone wrote. `audit(actorId)` lists them for holders of `manage_members`.
+
+Pass the last entry's `{ at, id }` as `before` for the next page. One change can revoke several invites in the same millisecond, so both fields determine where the page ends.
 
 ## Schema
 
