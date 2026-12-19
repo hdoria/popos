@@ -72,6 +72,7 @@
     "yaml": "^2.9.1"
   },
   "build": {
+    "extends": "./config/electron-builder.product.cjs",
     "appId": "dev.tucano.app",
     "productName": "Tucano",
     "toolsets": {
@@ -101,11 +102,7 @@
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "notarize": false,
-      "extendInfo": {
-        "NSAppleEventsUsageDescription": "Tucano opens the Terminal for you when you ask it to.",
-        "NSMicrophoneUsageDescription": "Tucano listens only while you dictate, from your click on the microphone until the next one, to turn what you say into text on this computer."
-      }
+      "notarize": false
     },
     "win": {
       "target": [
