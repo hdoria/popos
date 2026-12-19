@@ -24,7 +24,7 @@ A copy holds the database as it was at one point. Restoring it alone would bring
 - **Whole or refused.** The last line is a closing line with the number of revocations and the SHA-256 of everything before it. Each recording writes the whole file anew, forces it to disk and renames it over the old one. A file that is missing, unreadable, cut, ends in a partial line, lost a revocation, or whose last revocation changed, is refused as a whole.
 - **Never started over.** If the database names a registry and the file is missing, `prepare` fails and doesn't make a new one.
 
-The restore doesn't use the clock to decide what to take away again. It compares ids: a revocation the copy holds in `channel_revocations` is already in it, and any other revocation in the registry came after the recovery point. That covers a change committed after the snapshot was exported and before the copy finished.
+Recovery compares revocation ids with the rows in `channel_revocations`. It reapplies each registry entry missing from the snapshot, even if the change committed while the backup was running. The comparison works when two changes have the same timestamp.
 
 ## One recovery point
 
@@ -53,7 +53,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
 8. Apply the migrations this code has and the copy doesn't, as `prepare` does. A copy with a migration this code doesn't know is refused.
 9. In one transaction, still with the migration credentials:
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
-   - Take away again, in the order they were recorded, the registry's revocations the copy doesn't hold, and add their ids to `channel_revocations`. In a closed channel, the people who left are taken out. A channel the copy has open becomes closed. Its members are the people the revocation left in it who are in the copy, still here and not limited to other channels.
+   - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
@@ -70,9 +70,9 @@ After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-ba
 
 ### Limits
 
-- Taking a revocation away again never gives anyone more than the copy did, and can leave less than the original had. Changes that gave access after the copy are not redone. A revocation recorded just before a commit that then failed is also taken away on restore.
+- Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. Review access before granting it again.
 - The registry only covers channel removals. Removing a person from the installation and changing someone's role have no PostgreSQL flow yet, so the registry doesn't record them. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
-- The closing checksum catches accidental damage, a cut and lost lines. It is not a signature. Whoever can write the registry's directory can replace the file with another whole one. Keep the registry where only the installation's server writes, apart from the copies.
+- The checksum detects accidental damage and missing lines. It cannot establish that a complete file is current. An older file containing every id in the snapshot can omit later removals. Keep the registry separate from backups and restrict writes to the installation's server.
 - One process records to a registry at a time. The proof runs one server per installation.
 - Connected pages and their events are kept in memory by `PostgresChat` and `ChatSessions`. A restored server starts with none.
 
@@ -101,7 +101,7 @@ Run this example from the repository root with Node.js 24 and Docker after `npm 
 )
 ```
 
-`restore` takes the registry directory as a required argument. Without one, or with a registry that fails the checks above, it stops before making anything. If a command fails, use the printed directory to locate the test files. Run `clean` with `POSTGRES_PROOF_ROOT` set to each remaining proof root and `discard` on the copy. Remove the registries only once no copy of the installation is left. Keep copies, registries, key files and restored installations outside Git.
+`restore` takes the registry directory as a required argument. A missing or damaged file stops the command before it creates a server. If the restored database contains a revocation missing from the registry, the command removes the new server and its files before anyone can sign in. If a command fails, use the printed directory to locate the test files. Run `clean` with `POSTGRES_PROOF_ROOT` set to each remaining proof root and `discard` on the copy. Remove the registries only once no copy of the installation is left. Keep copies, registries, key files and restored installations outside Git.
 
 ## What was measured
 
@@ -145,16 +145,16 @@ With `POSTGRES_PROOF=1`, the test also checks the following on real PostgreSQL s
 - A restoration never goes to a directory that exists, including the original's root.
 - Cleaning the restored root removes one container and one volume. The original and the other installation still pass `verify`.
 
-`test/postgres-restore-revocation.test.ts` checks, with `POSTGRES_PROOF=1`, that access taken away after a copy stays taken away:
+With `POSTGRES_PROOF=1`, `test/postgres-restore-revocation.test.ts` checks that restoring a copy preserves later channel removals.
 
 - Bia leaves the closed channel before the copy. Caio leaves once the copy's snapshot is exported, before the copy is written. After the copy, Tito is let into the closed channel, the open channel is closed with only the owner and Ana in it, an invite is spent and another is taken back. Duda was removed from the installation before the copy.
 - The registry is not in the copy, and each installation has its own.
-- The restore runs while the original server is stopped and its directory is unreadable. It takes away again Caio's leaving and the open channel's closing, and nothing else. Tito is not let back into the closed channel.
+- The restore runs while the original server is stopped and its directory is unreadable. It reapplies Caio's removal and the change that made the open channel private. Tito stays out of the closed channel because he joined it after the snapshot.
 - The keys of the copy open nothing, the three invites let no one in, and the history limit stays.
 - With new keys, Bia and Caio are refused the closed channel's history, threads, reads, messages and replies, as someone else's conversation. Searching it finds nothing, their openings leave it out and they hear none of its events. Tito gets the same for the channel closed after the copy. Ana reads, searches and writes in both, and only the channels' people hear of it.
 - A new key is made only for a person still here. When its delivery fails, no key is made.
 - The same checks pass again after the restored server restarts. The other installation's tables and registry never change.
-- A registry that is missing, cut before its closing line, missing its last revocation, cut in a line, changed in its last revocation, another installation's, started over, or kept in a folder named `..logs` inside the copy is refused before anything is made. A registry older than the copy is refused once the copy is restored, and the restore removes its container, volume and root. The error names no secret.
+- A registry that is missing, cut before its closing line, missing its last revocation, cut in a line, changed in its last revocation, another installation's, started over, or kept in a folder named `..logs` inside the copy is refused before anything is made. If the registry lacks a revocation stored in the snapshot, the restore removes its container, volume and root. The error names no secret.
 - A chat given another installation's registry refuses to take anyone out. A registry that can't be written rolls the change back and records nothing.
 - Preparing the proof again with the registry missing fails and starts no new registry. With the registry back, it succeeds.
 

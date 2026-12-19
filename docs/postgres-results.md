@@ -1,6 +1,6 @@
 # PostgreSQL proof results
 
-This page collects the results of the [PostgreSQL proof](postgres-proof.md) and checks them against four conditions for moving the server's storage to PostgreSQL.
+This page collects the original results of the [PostgreSQL proof](postgres-proof.md) and checks them against four conditions for moving the server's storage to PostgreSQL. The [restore guide](postgres-restore.md) covers the later changes to access recovery.
 
 1. The chat flow works on PostgreSQL.
 2. Opening the chat avoids a separate query for each conversation.
@@ -19,7 +19,7 @@ Each result links to the page and the tests that hold the details. Everything ra
 | Machine | macOS (Darwin 25.6.0) on arm64, 18 cores, 64 GiB. Docker in a Linux virtual machine (Colima) on the same machine. |
 | Code | Version 0.7.1 with the proof's changes |
 
-The integration tests run with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts --maxWorkers=2`. On the proof's final tree, 90 tests passed with the flag. Without it, 18 passed and 72 were skipped, because they need Docker.
+The integration tests run with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts --maxWorkers=2`. In the original run, 90 tests passed with the flag. Without it, 18 passed and 72 were skipped, because they need Docker.
 
 ## Results by area
 
@@ -31,7 +31,7 @@ The integration tests run with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.
 | Revocation | Messages written after the commit that takes a person out of a closed channel never reach them, on pages already open or opened later, also after the database restarts. From that commit, their pages, threads, searches and openings leave the channel out. A batch queued before the commit can still arrive late on pages that were already open. Answers and events match the SQLite core. | [Taking someone out of a closed channel](postgres-channel-revocation.md), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
 | Isolation between installations | One installation's credentials fail on the other's server, and an installation refuses another's database. Invites, keys, events and page handles of one installation do nothing in the other, also when both use the same ids. Stopping one database leaves the other installation running. | [What `verify` checks](postgres-proof.md#what-verify-checks), [`postgres-proof.test.ts`](../test/postgres-proof.test.ts), [`postgres-channel-revocation.test.ts`](../test/postgres-channel-revocation.test.ts) |
 | Isolation between channels | Only channel members see a closed channel. A reply in a different conversation cannot pull in the original message from that channel. Only the owner reads channel messages from before the history limit. | [How it was compared with SQLite](postgres-opening.md#how-it-was-compared-with-sqlite), [`postgres-opening.test.ts`](../test/postgres-opening.test.ts) |
-| Restore | A copy taken from one snapshot is restored on a new server while the original is stopped and unreadable. People, channel members, keys, messages in order, unread counts and each person's opening match. The other installation is unchanged. The restore rejects incomplete copies and checksum mismatches. These checks do not authenticate the copy. A failed restore leaves no installation. | [Restoring an installation](postgres-restore.md), [`postgres-restore.test.ts`](../test/postgres-restore.test.ts) |
+| Restore | With the original offline, the restore checks the snapshot on a new server, invalidates recovered sign-in keys and unused invites, and applies later channel removals before anyone can sign in. The other installation is unchanged. An incomplete copy or registry stops the restore. | [Restoring an installation](postgres-restore.md), [snapshot tests](../test/postgres-restore.test.ts), [access tests](../test/postgres-restore-revocation.test.ts) |
 
 ## Queries and latency when opening the chat
 
@@ -66,9 +66,9 @@ Reading back also stays flat. `olderMessages`, `threadMessages` and `searchMessa
 ## Limits of the proof
 
 - **Web server.** Nothing connects the PostgreSQL store to the HTTP server or its event streams. `ChatSessions` stands in for them in the tests. `answerRpc` answers 7 of the 319 page methods and refuses the others. `answerServer` answers `auth`, `invite-info` and `join`.
-- **Data.** The schema has 10 public tables, plus `meta.installation` and `meta.schema_migrations`. Agents, mentions, pictures and files, set-aside channels, the inbox, writing in conversations between two people and creating routines aren't supported. Documents, the wiki and WhatsApp keep their own stores.
+- **Data.** The original schema had 10 public tables, plus `meta.installation` and `meta.schema_migrations`. Migration 0004 adds `channel_revocations` and `meta.revocation_registry`. Agents, mentions, pictures and files, set-aside channels, the inbox, writing in conversations between two people and creating routines aren't supported. Documents, the wiki and WhatsApp keep their own stores.
 - **Access.** An invite that brings back a removed person or limits what they see is refused. The opening comparison with SQLite has no person with restricted access and no removed person. A separate test checks that a removed person gets an error and no opening ([`postgres-invites.test.ts`](../test/postgres-invites.test.ts)). The owner's settings store is missing.
-- **Revocation after the copy.** A restored installation keeps the original's id, server key and people's keys, with the access recorded at the copy's recovery point. In a separate automated check outside the 90 tests, a member removed after the copy signed in with the old key and could read the channel again. A member removed before the copy stayed out. Before reopening a restored installation, invalidate recovered sessions and keys and check later revocations against an independent record. The proof does neither.
+- **Revocation after the copy.** In a separate check after the original run, someone removed after the backup could sign in with the old key and read the channel again. The [regression test](../test/postgres-restore-revocation.test.ts) now requires that the key fail and both removals hold. Recovery depends on a trusted record kept separately from the copy. The proof uses disposable installations only.
 - **Copies.** A copy holds only the database and the secrets, without files. It isn't encrypted and stays on the machine that made it. Times were measured on an installation with 13 rows.
 - **One server per installation.** The chat and the open pages keep their state in the server's process.
 
@@ -78,5 +78,5 @@ Reading back also stays flat. `olderMessages`, `threadMessages` and `searchMessa
 | --- | --- | --- |
 | The chat flow works | Met in the test process | Invite, closed channel, messages, unread counts, reading back and revocation pass and match SQLite. The web server doesn't run them. |
 | No query per conversation | Met | 8 statements at 100 and 1,000 conversations. Reading back stays flat with 200 more conversations. |
-| Restore keeps data and access | Met at the recovery point | Data, openings and access as of the copy match after restore. People still in the channel, never in it, taken out of it and removed from the installation all get what they had. The separate recovery check showed that a later revocation was lost. |
+| Restore keeps data and access | Verified on disposable installations | The copy supplies the data at the recovery point. Later revocations restrict access. People need new credentials. The operational backup still needs testing. |
 | Isolation between installations and channels | Met in the tested scenarios | No test found a leak between installations or channels. The opening comparison has no restricted access. |
