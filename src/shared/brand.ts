@@ -206,7 +206,7 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 // accent's text on light surfaces, --toast-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--toast-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--toast-ink', '--link-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
@@ -246,7 +246,9 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     out['--accent'] = side.accent
     out['--accent-soft'] = rgba(side.accent, sideName === 'light' ? 0.12 : 0.14)
     out['--accent-text'] = side.accentText
-    out['--toast-ink'] = readableOn(side.accent, SURFACES[sideName].app, towardFor(sideName))
+    const ink = readableOn(side.accent, SURFACES[sideName].app, towardFor(sideName))
+    out['--toast-ink'] = ink
+    out['--link-ink'] = ink
     out['--lv-go'] = side.accent
     out['--lv-mark'] = side.accent
     out['--lv-link'] = readableOn(side.accent, SURFACES[sideName].leve, towardFor(sideName))

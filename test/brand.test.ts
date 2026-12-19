@@ -182,7 +182,7 @@ describe('brand.json', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
     expect(css).toContain("@media (prefers-color-scheme: light){html:root[data-brand]:not([data-theme='dark']),html:root[data-brand]:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;")
     expect(css).toContain(
-      "html:root[data-brand][data-theme='dark'],html:root[data-brand][data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--toast-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}"
+      "html:root[data-brand][data-theme='dark'],html:root[data-brand][data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--toast-ink:#7fb2ff;--link-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}"
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
@@ -197,6 +197,7 @@ describe('brand.json', () => {
     for (const side of ['light', 'dark'] as const) {
       const vars = brandVars(theme, side)
       for (const bg of SURFACES[side].app) expect(contrast(vars['--toast-ink']!, bg), `toast on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
+      for (const bg of SURFACES[side].app) expect(contrast(vars['--link-ink']!, bg), `app link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       for (const bg of SURFACES[side].leve) expect(contrast(vars['--lv-link']!, bg), `link on ${bg}`).toBeGreaterThanOrEqual(TEXT_CONTRAST)
       // The fill keeps the company's color: only the text made from it moves.
       expect(vars['--accent']).toBe(theme[side]!.accent)

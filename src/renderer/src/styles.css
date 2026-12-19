@@ -311,7 +311,7 @@ h3 {
   justify-content: space-between;
 }
 .link {
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
   text-decoration: underline;
   text-decoration-color: transparent;
   transition: var(--transition-ui), text-decoration-color var(--dur-fast) var(--ease-out);
@@ -1609,7 +1609,7 @@ p.group-start__title {
   padding-left: 20px;
 }
 .md a {
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
 }
 /* An agent's @handle in a message: its chip, in its color, that opens its profile. */
 /* Inline, not flex: its text then sits on the line's baseline, like the words around it. */
@@ -4538,7 +4538,7 @@ body.is-resizing webview {
   margin-left: -5px;
 }
 .thread-link__count {
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
   font-weight: 600;
   /* Keyed by the count: each new reply pops it in. */
   --pop-scale: 0.85;
@@ -9741,7 +9741,7 @@ kbd {
   line-height: 1.35;
 }
 .update-note__text a {
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
   font-size: 12px;
   text-decoration: none;
 }
@@ -10035,7 +10035,7 @@ kbd {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--link-ink, var(--accent));
   font: inherit;
   text-align: left;
   text-decoration: underline;
@@ -10219,7 +10219,7 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .wk-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* links in the text, and what they point to */
-.wiki-link { display: inline; padding: 0 2px; margin: 0; border-radius: 4px; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; border: 0; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1.5px; transition: background-color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out); }
+.wiki-link { display: inline; padding: 0 2px; margin: 0; border-radius: 4px; background: transparent; color: var(--link-ink, var(--accent)); font: inherit; font-weight: 600; cursor: pointer; border: 0; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1.5px; transition: background-color var(--dur-fast) var(--ease-out), text-decoration-color var(--dur-fast) var(--ease-out); }
 .wiki-link:hover { background: var(--accent-soft); text-decoration-color: var(--accent); }
 /* a link to one of the app's screens, in a message: a small button that goes there */
 .screen-link { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; margin: 0 1px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 0.92em; font-weight: 600; cursor: pointer; vertical-align: 1px; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }

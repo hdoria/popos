@@ -66,6 +66,7 @@ describe('the brand on the page', () => {
       '--accent-soft': 'rgba(127, 178, 255, 0.14)',
       '--accent-text': '#0b1320',
       '--toast-ink': '#7fb2ff',
+      '--link-ink': '#7fb2ff',
       '--lv-go': '#7fb2ff',
       '--lv-mark': '#7fb2ff',
       '--lv-link': '#7fb2ff'
