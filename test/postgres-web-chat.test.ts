@@ -16,6 +16,7 @@ import { hashSecret } from '../src/core/people'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { RevocationLog } from '../src/core/postgres/revocations'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { REFUSALS } from '../src/shared/agents'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Person } from '../src/shared/types'
@@ -385,13 +386,17 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       await send(FIXTURE.general, plain)
       await waitFor('the ordinary message', () => page.events().some((e) => e.type === 'message' && e.message.text === plain))
       const snap = await page.call<Snapshot>('snapshot', {})
-      for (const texts of [snap.messages.map((m) => m.text), page.events().flatMap((e) => (e.type === 'message' ? [e.message.text] : []))]) {
+      const stored = await db.query<{ text: string }>('SELECT text FROM messages WHERE conversation_id = ANY($1)', [[dm.id, FIXTURE.general]])
+      const delivered = page.events().flatMap((e) => (e.type === 'message' ? [e.message.text] : []))
+      for (const texts of [snap.messages.map((m) => m.text), delivered, stored.rows.map((m) => m.text)]) {
         expect(texts).toContain('Before the change')
         expect(texts).toContain(plain)
         expect(texts).not.toContain('Blocked direct message')
         expect(texts).not.toContain('@lia blocked mention')
       }
+      expect((await db.query('SELECT 1 FROM agent_replies')).rows).toEqual([])
     } finally {
+      await staff.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
       await page.close()
       await server.stop()
     }
