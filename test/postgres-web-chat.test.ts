@@ -13,7 +13,10 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Db } from '../src/core/db'
 import { hashSecret } from '../src/core/people'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { agentChat } from '../src/core/postgres/agent-chat'
 import { RevocationLog } from '../src/core/postgres/revocations'
+import { REFUSALS } from '../src/shared/agents'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Person } from '../src/shared/types'
 import { Viewers } from '../src/server/people'
@@ -361,6 +364,38 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(sqliteFiles(dir)).toEqual([])
     for (const d of [empty, damaged, foreign, defaultDir]) discardRevocations(d)
   }, 600_000)
+
+  it('checks agent permissions on an open page even without an AI service', async () => {
+    const beta = loadProof(root).find((i) => i.name === 'beta')!
+    const db = admin(beta)
+    const staff = new PostgresAdministration(db)
+    const { agents } = agentChat(db, { revocations: RevocationLog.open(registries, beta.identity) })
+    const bot = await agents.create(FIXTURE.owner, { name: 'Lia', handle: 'lia' })
+    const dm = await agents.openDm(FIXTURE.member, bot.id)
+    const server = await listening(dataDir(beta.secrets.serverKey), settingsOf(beta, { TUCANO_REVOCATIONS: registries }))
+    const page = await openPage(server, await keyFor(beta, FIXTURE.member))
+    const send = (conversationId: string, text: string) => page.call('sendMessage', { conversationId, text })
+    try {
+      await send(dm.id, 'Before the change')
+      await staff.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents'])
+      await expect(send(dm.id, 'Blocked direct message')).rejects.toThrow(REFUSALS['not-allowed'])
+      await staff.setMemberPermissions(FIXTURE.owner, ['post', 'dm_agents'])
+      await expect(send(FIXTURE.general, '@lia blocked mention')).rejects.toThrow(REFUSALS['not-allowed'])
+      const plain = 'The example uses `@lia`'
+      await send(FIXTURE.general, plain)
+      await waitFor('the ordinary message', () => page.events().some((e) => e.type === 'message' && e.message.text === plain))
+      const snap = await page.call<Snapshot>('snapshot', {})
+      for (const texts of [snap.messages.map((m) => m.text), page.events().flatMap((e) => (e.type === 'message' ? [e.message.text] : []))]) {
+        expect(texts).toContain('Before the change')
+        expect(texts).toContain(plain)
+        expect(texts).not.toContain('Blocked direct message')
+        expect(texts).not.toContain('@lia blocked mention')
+      }
+    } finally {
+      await page.close()
+      await server.stop()
+    }
+  }, 120_000)
 
   describe('two people in a closed channel', () => {
     let core: TestCore

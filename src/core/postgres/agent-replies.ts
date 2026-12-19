@@ -141,7 +141,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   committed(): void {
-    this.kick()
+    if (this.options.service) this.kick()
   }
 
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a

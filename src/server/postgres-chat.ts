@@ -26,12 +26,14 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
-import { PostgresChat } from '../core/postgres/chat'
+import { agentChat } from '../core/postgres/agent-chat'
+import type { PostgresChat } from '../core/postgres/chat'
 import type { Opening } from '../core/postgres/opening'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
+import { AgentRefusal, REFUSALS } from '../shared/agents'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
@@ -88,7 +90,7 @@ export class PostgresChatPages {
     private readonly o: { installation: { name: string }; log?: (line: string) => void }
   ) {
     let sessions: ChatSessions | undefined
-    this.chat = new PostgresChat(pool, { revocations, deliver: (out, batch) => sessions?.deliver(out, batch) })
+    this.chat = agentChat(pool, { revocations, deliver: (out, batch) => sessions?.deliver(out, batch) }).chat
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
     this.methods.set('snapshot', async ({ person, params, now }) => this.snapshot(person, (await answerRpc(this.chat, person, 'snapshot', params, now)) as Opening))
@@ -294,6 +296,7 @@ export class PostgresChatPages {
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
     if (error instanceof Refusal) return error.message
+    if (error instanceof AgentRefusal) return REFUSALS[error.code]
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
