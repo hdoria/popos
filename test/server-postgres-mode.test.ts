@@ -103,7 +103,7 @@ describe("the owner's key file", () => {
     const file = join(dir, OWNER_KEY_FILE)
     writeKeyFile(file, 'p_first')
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')
-    // Windows uses the directory ACL. Node's mode bits there do not distinguish owner, group and others.
+    // On Windows, Node's mode bits do not distinguish owner, group and others.
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(() => writeKeyFile(file, 'p_second')).toThrow(/already exists/)
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')

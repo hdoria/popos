@@ -79,7 +79,7 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
   return openInstallation({ connection: database.connection, identity, migrations })
 }
 
-// Written once in the private data directory by `server.js owner`. Restarting never makes another key.
+// Written once in the data directory by `server.js owner`. Restarting never makes another key.
 export const OWNER_KEY_FILE = 'owner.key'
 
 // Create exclusively and force to disk. On Windows the data directory's ACL must protect the key.
