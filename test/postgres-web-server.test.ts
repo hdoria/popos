@@ -1,23 +1,28 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { hashSecret } from '../src/core/people'
 import { loadMigrations } from '../src/core/postgres/migrations'
+import { PostgresPeople } from '../src/core/postgres/people'
+import type { Person } from '../src/shared/types'
 import {
   cleanProof,
   connection,
   defaultRevocations,
   discardRevocations,
   ensureRoot,
+  FIXTURE,
   ensureServer,
   freePort,
   loadProof,
   prepareProof,
   type ProofInstallation,
   proofInstallation,
+  startInstallation,
   startServer,
   stopServer
 } from './helpers/postgres-proof'
@@ -47,10 +52,10 @@ interface Started {
   stop: () => Promise<void>
 }
 
-async function serve(dir: string, settings: Record<string, string>): Promise<Started> {
+async function serve(dir: string, settings: Record<string, string>, args: string[] = []): Promise<Started> {
   const port = await freePort()
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_')))
-  const child: ChildProcess = spawn('npx', ['-y', 'tsx@4.23.16', SERVER], {
+  const child: ChildProcess = spawn('npx', ['-y', 'tsx@4.23.16', SERVER, ...args], {
     cwd: REPO,
     env: { ...env, TUCANO_DATA: dir, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), ...settings },
     // Its own process group: npx and tsx each start another process, and stopping it stops them all.
@@ -81,6 +86,23 @@ async function outcome(server: Started): Promise<'listening' | number | null> {
   }
 }
 
+const DAY = 86_400_000
+const KEY = /p_[\w-]{43}/
+const at = (server: Started, path: string): string => `http://127.0.0.1:${server.port}${path}`
+const withKey = (key: string): Record<string, string> => ({ cookie: `tucano=${key}` })
+const keyFile = (dir: string): string => join(dir, 'owner.key')
+
+// Who a key signs in as, by the server's own answer.
+async function session(server: Started, key: string): Promise<{ status: number; person?: Pick<Person, 'id' | 'name' | 'role'> }> {
+  const r = await fetch(at(server, '/session'), { headers: withKey(key) })
+  return r.status === 200 ? { status: 200, person: ((await r.json()) as { person: Pick<Person, 'id' | 'name' | 'role'> }).person } : { status: r.status }
+}
+
+// The answer a removed person's browser gets: the no-access page, never the unauthorized text.
+async function signedOut(r: Response): Promise<boolean> {
+  return r.status === 401 && /text\/html/.test(r.headers.get('content-type') ?? '')
+}
+
 describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
   let root = ''
   let alpha: ProofInstallation
@@ -101,6 +123,24 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     return { server, result: await outcome(server) }
   }
 
+  // A command of the server's (owner, pair, link): its exit code and everything it printed.
+  const run = async (dir: string, settings: Record<string, string>, args: string[]): Promise<{ code: number | null; out: string }> => {
+    const child = await serve(dir, settings, args)
+    running.push(child)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${args.join(' ')} did not finish:\n${child.output()}`)), 120_000)))
+    try {
+      return { code: await Promise.race([child.exited, late]), out: child.output() }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const listening = async (dir: string, settings: Record<string, string>): Promise<Started> => {
+    const { server, result } = await start(dir, settings)
+    expect(result, server.output()).toBe('listening')
+    return server
+  }
+
   beforeAll(async () => {
     root = join(mkdtempSync(join(tmpdir(), 'pg-web-proof-')), 'proof')
     mkdirSync(root)
@@ -117,19 +157,20 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  it('starts on its own database without a SQLite file, refuses every request for now, and starts again', async () => {
+  it('starts on its own database without a SQLite file or a token, asks for a key, and starts again', async () => {
     const dir = dataDir(alpha.secrets.serverKey)
     for (const round of ['first start', 'restart']) {
       const { server, result } = await start(dir, settingsOf(alpha))
       expect(result, `${round}:\n${server.output()}`).toBe('listening')
       expect(server.output()).toContain(`installation ${alpha.identity.id}`)
+      // What the image's health check reads: 401 counts as healthy.
       const page = await fetch(`http://127.0.0.1:${server.port}/`)
-      expect(page.status).toBe(503)
-      expect(await page.text()).toMatch(/PostgreSQL/)
+      expect(page.status).toBe(401)
       const rpc = await fetch(`http://127.0.0.1:${server.port}/rpc?c=x`, { method: 'POST', body: '{}' })
-      expect(rpc.status).toBe(503)
+      expect(rpc.status).toBe(401)
       await server.stop()
       expect(sqliteFiles(dir)).toEqual([])
+      expect(files(dir), 'no server token on PostgreSQL').not.toContain('server-token')
     }
   }, 240_000)
 
@@ -209,7 +250,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const { server, result } = await start(dir, settingsOf(alpha))
     expect(result).toBe(1)
     expect(server.output()).toMatch(/confirmed restore is waiting/)
-    expect(files(dir).sort()).toEqual(['restore', join('restore', 'ready.json'), 'server-token', 'server.key'].sort())
+    expect(files(dir).sort()).toEqual(['restore', join('restore', 'ready.json'), 'server.key'].sort())
   }, 240_000)
 
   it('refuses a PostgreSQL setting without its URL instead of starting on SQLite', async () => {
@@ -219,4 +260,242 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(server.output()).toMatch(/without TUCANO_DATABASE_URL/)
     expect(sqliteFiles(dir)).toEqual([])
   }, 240_000)
+  it('activates the first owner of an empty installation once, with the key only in a file of its own', async () => {
+    const settings = { TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id }
+    const admin = new pg.Pool(connection(empty, 'admin'))
+    const keys = async (): Promise<{ hash: string; person_id: string }[]> => (await admin.query<{ hash: string; person_id: string }>('SELECT hash, person_id FROM person_keys')).rows
+    try {
+      // Two operators at once, each with the installation's key: one owner, never two.
+      const dirs = [dataDir(empty.secrets.serverKey), dataDir(empty.secrets.serverKey)] as const
+      const names = ['Ana Ficticia', 'Bruno Ficticio'] as const
+      const runs = await Promise.all([run(dirs[0], settings, ['owner', names[0]]), run(dirs[1], settings, ['owner', names[1]])])
+      expect(runs.map((r) => r.code).sort(), runs.map((r) => r.out).join('\n---\n')).toEqual([0, 1])
+      const won = runs[0].code === 0 ? 0 : 1
+      const [dir, lost] = won === 0 ? dirs : [dirs[1], dirs[0]]
+      expect(runs[won === 0 ? 1 : 0].out).toMatch(/already has people/)
+      expect(existsSync(keyFile(lost))).toBe(false)
+      for (const r of runs) expect(r.out, 'no key on the screen').not.toMatch(KEY)
+
+      if (process.platform !== 'win32') expect(statSync(keyFile(dir)).mode & 0o777).toBe(0o600)
+      const key = readFileSync(keyFile(dir), 'utf8').trim()
+      expect(key).toMatch(new RegExp(`^${KEY.source}$`))
+      const people = (await admin.query<{ id: string; name: string; role: string; removed: boolean }>('SELECT id, name, role, removed_at IS NOT NULL AS removed FROM people')).rows
+      expect(people).toEqual([{ id: expect.any(String), name: names[won], role: 'owner', removed: false }])
+      const ownerId = people[0]!.id
+      expect(await keys()).toEqual([{ hash: hashSecret(key), person_id: ownerId }])
+      expect(files(dir)).not.toContain('server-token')
+
+      // Again, from a data directory without the file: refused, and nothing is written.
+      const again = await run(lost, settings, ['owner', 'Carla Ficticia'])
+      expect(again.code).toBe(1)
+      expect(again.out).toMatch(/already has people/)
+      expect(existsSync(keyFile(lost))).toBe(false)
+      expect(await keys()).toHaveLength(1)
+
+      // The owner signs in with that key, and starting the server never makes another.
+      for (const round of ['first start', 'restart']) {
+        const server = await listening(dir, settings)
+        expect(await session(server, key), round).toEqual({ status: 200, person: { id: ownerId, name: names[won], role: 'owner' } })
+        await server.stop()
+      }
+      expect(readFileSync(keyFile(dir), 'utf8').trim()).toBe(key)
+      expect(await keys()).toHaveLength(1)
+
+      // Another server key is another installation: refused before anything is written.
+      const other = dataDir()
+      const foreign = await run(other, settings, ['owner', 'Davi Ficticio'])
+      expect(foreign.code).toBe(1)
+      expect(foreign.out).toMatch(/another server key/)
+      expect(existsSync(keyFile(other))).toBe(false)
+
+      // A removed owner is not replaced, and their key is signed out.
+      await admin.query('UPDATE people SET removed_at = $1', [Date.now()])
+      const fresh = dataDir(empty.secrets.serverKey)
+      const replaced = await run(fresh, settings, ['owner', 'Eva Ficticia'])
+      expect(replaced.code).toBe(1)
+      expect(existsSync(keyFile(fresh))).toBe(false)
+      expect((await admin.query("SELECT count(*)::int AS n FROM people WHERE role = 'owner'")).rows[0]).toEqual({ n: 1 })
+      const server = await listening(dir, settings)
+      expect(await signedOut(await fetch(at(server, '/'), { headers: withKey(key) }))).toBe(true)
+      expect((await session(server, key)).status).toBe(401)
+      await server.stop()
+    } finally {
+      await admin.end()
+    }
+  }, 600_000)
+
+  it('signs no one in by the server token, and pairs a browser for the owner person', async () => {
+    const dir = dataDir(alpha.secrets.serverKey)
+    const link = await run(dir, settingsOf(alpha), ['link'])
+    expect(link.code).toBe(1)
+    expect(link.out).toMatch(/PostgreSQL/)
+    expect(link.out).not.toMatch(/token=/)
+    const chosen = await start(dataDir(alpha.secrets.serverKey), { ...settingsOf(alpha), TUCANO_TOKEN: 'a-token-chosen-by-the-operator' })
+    expect(chosen.result).toBe(1)
+    expect(chosen.server.output()).toMatch(/TUCANO_TOKEN/)
+    // The installation has its owner: another is never activated over them.
+    const owner = await run(dir, settingsOf(alpha), ['owner', 'Intrusa Ficticia'])
+    expect(owner.code).toBe(1)
+    expect(owner.out).toMatch(/already has people/)
+    expect(existsSync(keyFile(dir))).toBe(false)
+
+    const server = await listening(dir, settingsOf(alpha))
+    for (const offered of ['/?token=anything', `/?token=${randomBytes(24).toString('base64url')}`]) {
+      const r = await fetch(at(server, offered), { redirect: 'manual' })
+      expect(r.status, offered).toBe(401)
+      expect(r.headers.get('set-cookie')).toBeNull()
+    }
+    expect((await session(server, `p_${'A'.repeat(43)}`)).status).toBe(401)
+
+    // `pair` on the server: a one-time link that signs a new browser in as the owner person.
+    const pair = await run(dir, settingsOf(alpha), ['pair'])
+    expect(pair.code).toBe(0)
+    const code = /\?code=([\w-]+)/.exec(pair.out)?.[1] ?? ''
+    const peek = await fetch(at(server, `/?code=${code}`))
+    expect(peek.status).toBe(200)
+    expect(await peek.text()).toContain('Owner of Alpha')
+    const paired = await fetch(at(server, '/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Test laptop', platform: 'web' }) })
+    expect(paired.status).toBe(200)
+    const { key } = (await paired.json()) as { key: string }
+    expect(await session(server, key)).toEqual({ status: 200, person: { id: FIXTURE.owner, name: 'Owner of Alpha', role: 'owner' } })
+    const twice = await fetch(at(server, '/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })
+    expect(twice.status).toBe(410)
+
+    // From a signed-in page: a code for that same person, spent by a browser's form and kept in a cookie.
+    const made = await fetch(at(server, '/pair/new'), { method: 'POST', headers: withKey(key) })
+    expect(made.status).toBe(200)
+    const again = ((await made.json()) as { code: string }).code
+    const form = await fetch(at(server, '/pair'), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: at(server, ''), 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Chrome/130.0' },
+      body: new URLSearchParams({ code: again }).toString()
+    })
+    expect(form.status).toBe(302)
+    expect(form.headers.get('x-content-type-options')).toBe('nosniff')
+    const cookie = form.headers.get('set-cookie') ?? ''
+    expect(cookie).toMatch(new RegExp(`^tucano=${KEY.source}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000$`))
+    const browser = /^tucano=([^;]+)/.exec(cookie)![1]!
+    expect((await session(server, browser)).person).toMatchObject({ id: FIXTURE.owner, role: 'owner' })
+
+    // Signed in: what doesn't run on PostgreSQL yet says so, and another site's page gets nothing.
+    const app = await fetch(at(server, '/'), { headers: withKey(browser) })
+    expect(app.status).toBe(503)
+    expect(await app.text()).toMatch(/PostgreSQL/)
+    expect((await fetch(at(server, '/rpc?c=x'), { method: 'POST', headers: withKey(browser), body: '{}' })).status).toBe(503)
+    expect((await fetch(at(server, '/events'), { headers: withKey(browser) })).status).toBe(503)
+    expect((await fetch(at(server, '/session'), { headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
+    expect((await fetch(at(server, '/mcp'), { method: 'POST', body: '{}' })).status).toBe(503)
+    await server.stop()
+  }, 600_000)
+
+  it('lets one person in per invite, refuses late, revoked and foreign invites, and keeps each role after a restart', async () => {
+    const pool = await startInstallation(alpha)
+    const betaPool = await startInstallation(beta)
+    const admin = new pg.Pool(connection(alpha, 'admin'))
+    const servers: Started[] = []
+    try {
+      const people = new PostgresPeople(pool)
+      const betaPeople = new PostgresPeople(betaPool)
+      const owner = (await people.person(FIXTURE.owner))!
+      const member = await people.createInvite(owner, { role: 'member' })
+      const adminInvite = await people.createInvite(owner, { role: 'admin' })
+      const late = await people.createInvite(owner, { role: 'member' }, Date.now() - 8 * DAY)
+      const revoked = await people.createInvite(owner, { role: 'member' })
+      await people.revokeInvite(owner, hashSecret(revoked.code))
+      const foreign = await betaPeople.createInvite((await betaPeople.person(FIXTURE.owner))!, { role: 'member' })
+
+      const dir = dataDir(alpha.secrets.serverKey)
+      let server = await listening(dir, settingsOf(alpha))
+      const info = await fetch(at(server, `/?invite=${member.code}`), { headers: { accept: 'application/json' } })
+      expect(info.status).toBe(200)
+      expect(await info.json()).toMatchObject({ owner: 'Owner of Alpha', by: 'Owner of Alpha', role: 'member' })
+      const html = await fetch(at(server, `/?invite=${member.code}`))
+      expect(html.status).toBe(200)
+      expect(html.headers.get('x-frame-options')).toBe('DENY')
+
+      // Two joins at once by the same invite: one person comes in.
+      const join = (code: string, name: string): Promise<Response> =>
+        fetch(at(server, '/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name, lang: 'en' }) })
+      const both = await Promise.all([join(member.code, 'Carla Teste'), join(member.code, 'Davi Teste')])
+      expect(both.map((r) => r.status).sort()).toEqual([200, 400])
+      const answers = (await Promise.all(both.map((r) => r.json()))) as { key?: string; error?: string }[]
+      const memberKey = answers.find((a) => a.key)!.key!
+      expect(answers.find((a) => a.error)!.error).toMatch(/no longer valid/)
+      const joined = (await admin.query<{ id: string; name: string }>("SELECT id, name FROM people WHERE name IN ('Carla Teste', 'Davi Teste')")).rows
+      expect(joined).toHaveLength(1)
+      expect((await admin.query('SELECT used_by FROM invites WHERE hash = $1', [hashSecret(member.code)])).rows).toEqual([{ used_by: joined[0]!.id }])
+      expect(await session(server, memberKey)).toEqual({ status: 200, person: { id: joined[0]!.id, name: joined[0]!.name, role: 'member' } })
+
+      // The invite page's form, in a browser: the key goes in a cookie.
+      const form = await fetch(at(server, '/join'), {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: at(server, '') },
+        body: new URLSearchParams({ code: adminInvite.code, name: 'Elisa Teste', about: '', lang: 'en' }).toString()
+      })
+      expect(form.status).toBe(302)
+      expect(form.headers.get('set-cookie')).toMatch(/; HttpOnly; SameSite=Lax; Path=\//)
+      const adminKey = new RegExp(`^tucano=(${KEY.source});`).exec(form.headers.get('set-cookie') ?? '')![1]!
+      expect((await session(server, adminKey)).person?.role).toBe('admin')
+
+      // Late, taken back, another installation's, or spent: no page and no one in.
+      for (const [label, code] of [['late', late.code], ['revoked', revoked.code], ['foreign', foreign.code], ['spent', member.code]] as const) {
+        expect((await fetch(at(server, `/?invite=${code}`))).status, label).toBe(410)
+        const refused = await join(code, `Fulano ${label}`)
+        expect(refused.status, label).toBe(400)
+        expect(((await refused.json()) as { key?: string }).key, label).toBeUndefined()
+      }
+      expect((await admin.query("SELECT count(*)::int AS n FROM people WHERE name LIKE 'Fulano %'")).rows[0]).toEqual({ n: 0 })
+      expect((await betaPool.query('SELECT used_at FROM invites WHERE hash = $1', [hashSecret(foreign.code)])).rows).toEqual([{ used_at: null }])
+
+      // Restarted: each key signs in again with the same role.
+      await server.stop()
+      server = await listening(dir, settingsOf(alpha))
+      expect((await session(server, memberKey)).person?.role).toBe('member')
+      expect((await session(server, adminKey)).person?.role).toBe('admin')
+
+      // Alpha's key on beta's server opens nothing, and isn't taken for someone removed there.
+      const betaServer = await listening(dataDir(beta.secrets.serverKey), settingsOf(beta))
+      servers.push(betaServer)
+      const there = await fetch(at(betaServer, '/session'), { headers: withKey(memberKey) })
+      expect(there.status).toBe(401)
+      expect(await signedOut(there)).toBe(false)
+
+      // Removed: the key gets the removed answer and opens no page, here or for a new device.
+      await admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [joined[0]!.id, Date.now()])
+      expect(await signedOut(await fetch(at(server, '/'), { headers: withKey(memberKey) }))).toBe(true)
+      expect((await session(server, memberKey)).status).toBe(401)
+      expect((await fetch(at(server, '/pair/new'), { method: 'POST', headers: withKey(memberKey) })).status).toBe(401)
+      expect((await session(server, adminKey)).person?.role).toBe('admin')
+      servers.push(server)
+    } finally {
+      for (const s of servers) await s.stop()
+      await Promise.all([pool.end(), betaPool.end(), admin.end()])
+    }
+  }, 600_000)
+
+  it('answers 503 while its database is down, stays up, and signs in again once it is back', async () => {
+    const admin = new pg.Pool(connection(alpha, 'admin'))
+    admin.on('error', () => undefined)
+    const key = `p_${randomBytes(32).toString('base64url')}`
+    await admin.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), FIXTURE.member, 'test', Date.now()])
+    const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    try {
+      expect((await session(server, key)).person?.role).toBe('member')
+      await stopServer(alpha)
+      try {
+        expect((await session(server, key)).status).toBe(503)
+        expect((await fetch(at(server, `/?invite=${'x'.repeat(30)}`))).status).toBe(503)
+        // The health check asks without a key: the server itself is up.
+        expect((await fetch(at(server, '/'))).status).toBe(401)
+      } finally {
+        await startServer(alpha)
+      }
+      expect((await session(server, key)).person?.role).toBe('member')
+    } finally {
+      await server.stop()
+      await admin.end()
+    }
+  }, 600_000)
 })

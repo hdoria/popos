@@ -155,7 +155,7 @@ The server restarts on confirmation. If you started it without a service supervi
 
 ## On PostgreSQL (enterprise pilot)
 
-For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. The server starts on PostgreSQL, but sign-in, invitations and the chat still run only on SQLite. Until they move, the server answers every request with `503`.
+For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices. The chat still runs only on SQLite: a signed-in page asking for it gets `503`.
 
 Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each start, the server does the following before it listens:
 
@@ -164,9 +164,45 @@ Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each st
 3. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
 4. It opens the database with `TUCANO_DATABASE_URL`.
 
-The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when a confirmed SQLite restore is waiting in `restore/`. It never falls back to SQLite, and it never creates `tucano.db`. The SQLite backups and restores are not available in this mode. Backups of PostgreSQL are not available yet.
+The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, when a confirmed SQLite restore is waiting in `restore/`, or when `TUCANO_TOKEN` is set. It never falls back to SQLite, and it never creates `tucano.db`. The SQLite backups and restores are not available in this mode. Backups of PostgreSQL are not available yet.
 
 Keep `server.key` with the data directory: the database accepts only the key it was set up with. The PostgreSQL roles and their permissions are yours to create; [docs/postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
+
+### Who signs in
+
+Everyone signs in with a key of their own, kept in the browser's `tucano` cookie as on SQLite. The owner is a person of the installation with the owner's role. There is no server token on PostgreSQL: the server makes no `server-token`, `link` refuses to run, and a `?token=` link signs no one in. A key opens the server only while its person is active. The server asks the database about the key on every request, so a removed person's key stops at once: their browser gets the page that says they no longer have access.
+
+### Activating the owner
+
+An installation starts with no one in it. Activate its owner once, on the server, as the user that runs Tucano:
+
+```bash
+node out/main/server.js owner "Ana Lima"      # Docker: docker exec tucano node out/main/server.js owner "Ana Lima"
+node out/main/server.js pair                  # a one-time link that signs a browser in as the owner
+```
+
+`owner` starts the database as the server does, with the same checks. Then, in one transaction, it creates the owner and one key, and writes the key to `owner.key` in the data directory. On POSIX the file is created with mode `0600`. On Windows, restrict the data directory to the account that runs the server before running `owner`. [Node's file mode bits](https://nodejs.org/docs/latest-v24.x/api/fs.html#file-modes) cannot set per-user permissions on Windows. The transaction commits only once the file is on disk. The key is never printed. `owner` refuses to run, and writes nothing, when the database has anyone in it already: an owner, someone removed, or people restored from a copy. So it never replaces an owner and never brings back a key a restore took away. It also refuses when `owner.key` already exists. The server never writes that file, so restarting it makes no new key.
+
+Open the link that `pair` prints in the owner's browser. It works once, for 10 minutes. For a phone, use the first line `pair` prints, as on SQLite. Keep `owner.key` in a password manager and delete the file: it opens the installation as its owner. Run `pair` again for each new browser or phone of the owner. Each one gets a key of its own.
+
+### What answers on PostgreSQL
+
+| Before sign-in | |
+|---|---|
+| `GET /?invite=<code>` and `POST /join` | The invite's page and form, with the answers they have on SQLite. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
+| `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code, as on SQLite. A code made by `server.js pair` is the owner's. |
+| `GET /` without a key | `401`, which the image's health check counts as healthy. |
+| Everything else | `503`: it needs the chat or another part that still runs only on SQLite (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
+
+| Signed in | |
+|---|---|
+| `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
+| `POST /pair/new` | A pairing code for one more device of the person signed in. |
+| Everything else | `503` until the chat runs on PostgreSQL. |
+
+When the database fails while answering, the request gets `503`, never a refusal of the key or the invite, and the server keeps running.
+
+The chat ([#21](https://github.com/hdoria/popos/issues/21)) plugs in at `postgresSignedIn` in `src/server/index.ts`: `/events` connects the page with `ChatSessions`, and `/rpc` answers with `answerRpc` (`src/core/postgres/server-messages.ts`), both on the pool the server opened at start.
 
 ## Settings
 
@@ -175,7 +211,7 @@ Keep `server.key` with the data directory: the database accepts only the key it 
 | `TUCANO_DATA` | `~/.tucano-server` | Where everything is kept: database, memory, agents' files, the key and the token |
 | `TUCANO_HOST` | `127.0.0.1` | The address to listen on |
 | `TUCANO_PORT` | `7337` | |
-| `TUCANO_TOKEN` | a random token, kept in `server-token` | Set it to use a token of your own |
+| `TUCANO_TOKEN` | a random token, kept in `server-token` | Set it to use a token of your own. Not on PostgreSQL, where the server refuses to start with it |
 | `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `link` prints |
 | `TUCANO_PUSH_URL` | `https://tucano.sh/api/push` | The relay that delivers notifications to the iPhone app while it's closed (`site/push.js`), or `off`. The relay gets each notification's title and line, and the phone's handle, and keeps nothing |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
