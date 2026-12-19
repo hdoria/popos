@@ -334,16 +334,6 @@ export class PostgresPeople {
 }
 
 // Whether this name would read as someone else's here: a person, or one removed who may come back.
-// Called under NAME_LOCK. Never add a public channel to an existing chat or reopen a closed one.
-async function firstChannel(c: PoolClient, now: number): Promise<void> {
-  await c.query(
-    `INSERT INTO conversations (id, kind, name, created_by, created_at)
-     SELECT $1, 'channel', $2, id, $3 FROM people
-     WHERE role = 'owner' AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversations)`,
-    [randomUUID(), L('core.people.generalChannel'), now]
-  )
-}
-
 async function nameTaken(db: Pool | PoolClient, name: string): Promise<boolean> {
   const k = nameKey(name)
   if (!k) return false
@@ -354,4 +344,14 @@ async function nameTaken(db: Pool | PoolClient, name: string): Promise<boolean> 
 
 async function addActivity(c: PoolClient, e: { personId: string; kind: string; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.personId, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
+}
+
+// Called under NAME_LOCK. Never add a public channel to an existing chat or reopen a closed one.
+async function firstChannel(c: PoolClient, now: number): Promise<void> {
+  await c.query(
+    `INSERT INTO conversations (id, kind, name, created_by, created_at)
+     SELECT $1, 'channel', $2, id, $3 FROM people
+     WHERE role = 'owner' AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversations)`,
+    [randomUUID(), L('core.people.generalChannel'), now]
+  )
 }
