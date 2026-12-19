@@ -98,8 +98,8 @@ export function App(): ReactNode {
       if (e.code === 'Slash' && !e.shiftKey && !isLeve(s)) openDialog(s.dialog?.kind === 'shortcuts' ? null : { kind: 'shortcuts' })
       else if (e.key.toLowerCase() === 'f' && !e.shiftKey && s.view?.kind === 'conversation' && !s.dialog) openDialog({ kind: 'search', conversationId: s.view.id })
       else if (e.key === 'k') openDialog(s.dialog?.kind === 'search' ? null : { kind: 'search' })
-      else if (e.key === 'n' && !e.shiftKey && !isLeve(s)) openDialog({ kind: 'new-channel' })
-      else if (e.key === ',') navigate({ kind: 'settings' })
+      else if (e.key === 'n' && !e.shiftKey && !isLeve(s) && serves('createChannel')) openDialog({ kind: 'new-channel' })
+      else if (e.key === ',' && serves('updateSettings')) navigate({ kind: 'settings' })
       else if (e.key === '[') goBack()
       else if (e.key === ']') goForward()
       else if (channel && !isLeve(s)) channel.click()
@@ -210,7 +210,7 @@ export function App(): ReactNode {
           {view.kind === 'wiki' && !tab && <WikiView />}
           {view.kind === 'org' && <OrgPage />}
           {view.kind === 'board' && <BoardPage />}
-          {view.kind === 'settings' && <SettingsPage />}
+          {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'missions' && <MissionsPage />}
           {view.kind === 'app' && <MiniAppPage key={view.id} id={view.id} />}
           {view.kind === 'apps' && <MiniAppsPage />}

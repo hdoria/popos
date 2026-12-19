@@ -152,6 +152,18 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
     // The owner's page, open before the member came, names them.
     await expect.poll(() => owner.locator('.conversation').innerText()).toContain('Bruno Ficticio')
+    // Keyboard commands must offer the same actions as the sidebar.
+    const mod = await owner.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control')
+    await owner.keyboard.press(mod + '+k')
+    await owner.locator('.search input').waitFor()
+    const choices = await owner.locator('.search__hit .grow').allTextContents()
+    expect(choices.some((label) => /Tuca|Vault|Cofre|New channel|Novo canal|Settings|Configurações|Connectors|Conectores/.test(label))).toBe(false)
+    await owner.keyboard.press('Escape')
+    await owner.keyboard.press(mod + '+n')
+    await owner.keyboard.press(mod + '+,')
+    await owner.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    expect(await owner.locator('.modal').count()).toBe(0)
+    expect(await owner.locator(FIELD).isVisible()).toBe(true)
     await expect.poll(() => member.locator('.conversation').innerText()).toContain('Ana Ficticia')
     const rows = (await admin.query<{ text: string; author_id: string }>('SELECT text, author_id FROM messages ORDER BY seq')).rows
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])

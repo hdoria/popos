@@ -949,7 +949,8 @@ export async function start(): Promise<void> {
       browsers: snap.browsers,
       routines: snap.routines,
       skills: snap.skills,
-      platform: snap.platform,
+      // The PostgreSQL host reports Linux even when the browser uses Mac shortcuts.
+      platform: snap.postgres && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 'mac' : snap.platform,
       packaged: snap.packaged,
       isolatedComputers: snap.isolatedComputers,
       demoServer: snap.demoServer,
