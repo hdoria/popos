@@ -9,6 +9,7 @@ import { useSidebarParts } from './Missions'
 import { openFeedback } from './Feedback'
 import { setChannelHidden, topLabel, setHidden, useAvailable, useHidden, useHiddenChannels } from './sidebar-top'
 import { followOmarchy, useOmarchy } from '../omarchy'
+import { serves } from '../served'
 
 export function useWorkspaceList(): { list: WorkspaceList | null; error: string } {
   const [list, setList] = useState<WorkspaceList | null>(null)
@@ -283,23 +284,32 @@ export function SidebarFoot(): ReactNode {
   return (
     <div className="sidebar__foot-rows">
       {/* Always in sight, for everyone: the way to tell us something. */}
-      <button className={`sidebar__tool ${onFeedback ? 'is-active' : ''}`} onClick={() => void openFeedback()}>
-        <Icon name="ask" size={15} />
-        <span className="grow">{L('ui.workspaces.sendFeedback')}</span>
-      </button>
-      <button className={`sidebar__tool sidebar__tool--connectors ${onConnectors ? 'is-active' : ''}`} title={hint || undefined} onClick={() => (fresh && parts.seen('connectors'), navigate({ kind: 'connectors' }))}>
-        <Icon name="plug" size={15} />
-        <span className="grow">{L('ui.workspaces.connectors')}</span>
-        {hint ? <span className="ws-dot" aria-label={hint} /> : fresh ? <span className="nav-item__new">{L('ui.workspaces.new')}</span> : null}
-      </button>
+      {/* Each only where the server answers what it opens (served.ts). */}
+      {serves('sendFeedback') && (
+        <button className={`sidebar__tool ${onFeedback ? 'is-active' : ''}`} onClick={() => void openFeedback()}>
+          <Icon name="ask" size={15} />
+          <span className="grow">{L('ui.workspaces.sendFeedback')}</span>
+        </button>
+      )}
+      {serves('connectorCatalog') && (
+        <button className={`sidebar__tool sidebar__tool--connectors ${onConnectors ? 'is-active' : ''}`} title={hint || undefined} onClick={() => (fresh && parts.seen('connectors'), navigate({ kind: 'connectors' }))}>
+          <Icon name="plug" size={15} />
+          <span className="grow">{L('ui.workspaces.connectors')}</span>
+          {hint ? <span className="ws-dot" aria-label={hint} /> : fresh ? <span className="nav-item__new">{L('ui.workspaces.new')}</span> : null}
+        </button>
+      )}
     <div className="sidebar__tools">
-      <button className={`sidebar__tool ${onVault ? 'is-active' : ''}`} onClick={() => navigate({ kind: 'vault' })}>
-        <Icon name="key" size={15} />
-        <span className="grow">{L('ui.workspaces.vault')}</span>
-      </button>
-      <button className={`icon-btn sidebar__gear ${onSettings ? 'is-active' : ''}`} title={L('ui.workspaces.settingsShortcut', { shortcut: shortcut(platform, ',') })} aria-label={L('ui.workspaces.settings')} onClick={() => navigate({ kind: 'settings' })}>
-        <Icon name="gear" size={16} />
-      </button>
+      {serves('vaultKeys') && (
+        <button className={`sidebar__tool ${onVault ? 'is-active' : ''}`} onClick={() => navigate({ kind: 'vault' })}>
+          <Icon name="key" size={15} />
+          <span className="grow">{L('ui.workspaces.vault')}</span>
+        </button>
+      )}
+      {serves('updateSettings') && (
+        <button className={`icon-btn sidebar__gear ${onSettings ? 'is-active' : ''}`} title={L('ui.workspaces.settingsShortcut', { shortcut: shortcut(platform, ',') })} aria-label={L('ui.workspaces.settings')} onClick={() => navigate({ kind: 'settings' })}>
+          <Icon name="gear" size={16} />
+        </button>
+      )}
     </div>
     </div>
   )

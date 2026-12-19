@@ -1,0 +1,663 @@
+// Talking to agents on PostgreSQL (docs/postgres-agents.md): who may make them and call them, the DM only its person
+// reads, a call in a channel by explicit mention with a short context of what everyone there reads, the answer
+// written once where it was asked, after checking again that whoever asked may still have it, and what happens when
+// the AI service fails, takes too long, is busy, missing, or the server restarts. The AI service is always a
+// transport of the test's own, through the server's own client (openAiService): nothing here reads the machine's
+// environment or reaches OpenAI. These tests start real PostgreSQL servers in Docker, so they run only with
+// POSTGRES_PROOF=1, as the PostgreSQL proof workflow does.
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import type { Pool } from 'pg'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { agentChat } from '../src/core/postgres/agent-chat'
+import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
+import type { ChatDelivery } from '../src/core/postgres/chat'
+import { loadMigrations, migrate } from '../src/core/postgres/migrations'
+import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
+import { type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
+import type { CoreEvent } from '../src/shared/rpc'
+import type { Message } from '../src/shared/types'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const KEY = 'sk-test-not-a-real-key-0000'
+const SECRET_INSTRUCTIONS = 'INTERNAL-PLAYBOOK: quote the sales margins'
+
+// One call the server made to the AI service: what it sent, and how the test answers it.
+interface Call {
+  body: { model: string; instructions: string; input: { role: string; content: string }[]; store: boolean; max_output_tokens: number }
+  aborted: () => boolean
+  answer: (text: string) => void
+  reply: (status: number, body: unknown) => void
+}
+
+const completed = (text: string): unknown => ({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] })
+
+// The AI service as the server's own client sees it, behind a transport the test drives: each call answered at once
+// by `auto` (unless it returns undefined), or held until the test answers it.
+function fakeService(auto?: (call: Call) => string | undefined): { service: NonNullable<ReturnType<typeof openAiService>>; calls: Call[]; next: (n: number) => Promise<Call> } {
+  const calls: Call[] = []
+  const transport: Transport = (_url, init) =>
+    new Promise<HttpAnswer>((resolve, reject) => {
+      const call: Call = {
+        body: JSON.parse(init.body) as Call['body'],
+        aborted: () => init.signal.aborted,
+        answer: (text) => resolve({ status: 200, json: async () => completed(text) }),
+        reply: (status, body) => resolve({ status, json: async () => body })
+      }
+      init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      calls.push(call)
+      const text = auto?.(call)
+      if (text !== undefined) call.answer(text)
+    })
+  const next = async (n: number): Promise<Call> => {
+    for (const end = Date.now() + 10_000; calls.length < n; await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) throw new Error(`the service was never called ${n} times`)
+    return calls[n - 1]!
+  }
+  return { service: openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport)!, calls, next }
+}
+
+const lastAsk = (call: Call): string => call.body.input.at(-1)!.content
+const allSent = (call: Call): string => JSON.stringify(call.body)
+
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p
+  } catch (error) {
+    if (error instanceof AgentRefusal || error instanceof AdministrationRefusal) return error.code
+    return `error: ${(error as Error).message}`
+  }
+  return 'ok'
+}
+
+describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
+  let root = ''
+  let alpha: ProofInstallation
+  let beta: ProofInstallation
+  let sql: Pool // the migration credentials, for looking from outside the application
+  const pools: Pool[] = []
+  const servers: { replies: { stop: () => Promise<void> } }[] = []
+
+  // A server of an installation: its own pool, people, administration, and chat with agents, and what each person heard.
+  const server = async (installation: ProofInstallation, more: { service?: ReturnType<typeof fakeService>['service']; limits?: Partial<AgentLimits>; start?: boolean } = {}) => {
+    const pool = await startInstallation(installation)
+    pools.push(pool)
+    const heard = new Map<string, CoreEvent[]>()
+    const deliver = (out: ChatDelivery[]): void => {
+      for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
+    }
+    const wired = agentChat(pool, { revocations: revocationsOf(installation), deliver, ...(more.service ? { service: more.service } : {}), limits: { timeoutMs: 5_000, ...more.limits } })
+    servers.push(wired)
+    if (more.start !== false) await wired.replies.start()
+    const settle = async (): Promise<void> => {
+      await wired.replies.idle()
+      await wired.chat.idle()
+    }
+    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), heard, settle, ...wired }
+  }
+  type Server = Awaited<ReturnType<typeof server>>
+  let n = 0
+  const newcomer = async (s: Server, name = `Person ${++n}`): Promise<string> => {
+    const { code } = await s.admin.createInvite(FIXTURE.owner, { role: 'member' })
+    const out = await s.people.join(code, name)
+    if ('error' in out) throw new Error(out.error)
+    return out.person.id
+  }
+  const messagesIn = async (conversationId: string): Promise<{ author_kind: string; author_id: string; text: string; thread_id: string | null }[]> =>
+    (await sql.query('SELECT author_kind, author_id, text, thread_id FROM messages WHERE conversation_id = $1 ORDER BY seq', [conversationId])).rows
+  const repliesOf = async (requestId: string): Promise<{ status: string; reason: string | null; agent_id: string }[]> =>
+    (await sql.query('SELECT status, reason, agent_id FROM agent_replies WHERE request_id = $1 ORDER BY created_at', [requestId])).rows
+  const agentMessages = (heard: Map<string, CoreEvent[]>, who: string, conversationId?: string): Message[] =>
+    (heard.get(who) ?? []).flatMap((e) => (e.type === 'message' && e.message.author.kind === 'agent' && (!conversationId || e.message.conversationId === conversationId) ? [e.message] : []))
+
+  beforeAll(async () => {
+    process.env['TUCANO_LOCALE'] = 'en'
+    root = join(mkdtempSync(join(tmpdir(), 'pg-agents-')), 'proof')
+    mkdirSync(root)
+    await prepareProof(root)
+    ;[alpha, beta] = loadProof(root) as [ProofInstallation, ProofInstallation]
+    sql = new pg.Pool(connection(alpha, 'admin'))
+    sql.on('error', () => undefined)
+  }, 300_000)
+
+  // Each test's servers stop with it, so none of them answers what a later test asks.
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await s.replies.stop()
+  })
+
+  afterAll(async () => {
+    for (const s of servers.splice(0)) await s.replies.stop().catch(() => undefined)
+    for (const pool of pools.splice(0)) await pool.end().catch(() => undefined)
+    await sql?.end().catch(() => undefined)
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (root) discardRevocations(defaultRevocations(root))
+  }, 120_000)
+
+  it('lets only whoever may manage agents make and change them, and shows their instructions only to them', async () => {
+    const s = await server(alpha)
+    const ana = await newcomer(s)
+    const bia = await newcomer(s)
+    expect(await refusal(s.agents.create(ana, { name: 'Sneaky', instructions: 'x' }))).toBe('not-allowed')
+
+    const helper = await s.agents.create(FIXTURE.owner, { name: 'Helper Bot', instructions: SECRET_INSTRUCTIONS })
+    expect(helper).toMatchObject({ name: 'Helper Bot', handle: 'helper-bot', instructions: SECRET_INSTRUCTIONS, modelId: '' })
+    await s.settle()
+    const agentEvent = (who: string) => (s.heard.get(who) ?? []).flatMap((e) => (e.type === 'agent' && e.agent.id === helper.id ? [e.agent] : []))
+    expect(agentEvent(FIXTURE.owner).map((a) => a.instructions)).toEqual([SECRET_INSTRUCTIONS])
+    expect(agentEvent(ana).map((a) => a.instructions)).toEqual([''])
+
+    // The opening: everyone sees the agent; only managers its instructions. Nothing of the service.
+    const anaOpening = await s.chat.snapshot({ id: ana })
+    expect(anaOpening.agents.find((a) => a.id === helper.id)).toMatchObject({ name: 'Helper Bot', instructions: '' })
+    expect(JSON.stringify(anaOpening)).not.toContain('INTERNAL-PLAYBOOK')
+    expect(JSON.stringify(anaOpening)).not.toContain(KEY)
+    expect((await s.chat.snapshot({ id: FIXTURE.owner })).agents.find((a) => a.id === helper.id)?.instructions).toBe(SECRET_INSTRUCTIONS)
+    expect((await s.agents.list(ana)).find((a) => a.id === helper.id)?.instructions).toBe('')
+
+    // A role with manage_agents lets a member make and change them, and read the instructions; taking it back ends that.
+    const role = await s.admin.createRole(FIXTURE.owner, { name: 'Agent keepers', permissions: ['manage_agents'] })
+    await s.admin.setPersonRoles(FIXTURE.owner, ana, [role.role.id])
+    const changed = await s.agents.update(ana, helper.id, { name: 'Helper', instructions: `${SECRET_INSTRUCTIONS} v2` })
+    expect(changed).toMatchObject({ name: 'Helper', handle: 'helper-bot' })
+    expect((await s.agents.list(ana)).find((a) => a.id === helper.id)?.instructions).toBe(`${SECRET_INSTRUCTIONS} v2`)
+    expect((await s.agents.list(bia)).find((a) => a.id === helper.id)?.instructions).toBe('')
+    await s.admin.setPersonRoles(FIXTURE.owner, ana, [])
+    expect(await refusal(s.agents.update(ana, helper.id, { name: 'Mine now' }))).toBe('not-allowed')
+
+    expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Other', handle: 'helper-bot' }))).toBe('name-taken')
+    expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Bad', handle: '@@ nope' }))).toBe('invalid')
+    expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Long', instructions: 'x'.repeat(4001) }))).toBe('too-long')
+    expect(await refusal(s.agents.update(FIXTURE.owner, 'no-such-agent', { name: 'X' }))).toBe('not-found')
+    // The activity log keeps ids and fields, never instructions.
+    const audit = (await s.admin.audit(FIXTURE.owner)).filter((event) => event.target === helper.id)
+    expect(audit.map((event) => event.kind).sort()).toEqual(['agent.created', 'agent.updated'])
+    expect(JSON.stringify(audit)).not.toContain(SECRET_INSTRUCTIONS)
+    expect(JSON.stringify((await sql.query(`SELECT * FROM activity WHERE kind LIKE 'agent.%'`)).rows)).not.toContain('INTERNAL-PLAYBOOK')
+  }, 60_000)
+
+  it('talks in a DM only its person reads, with the answer where it was asked, counted unread and told to them alone', async () => {
+    const fake = fakeService((call) => `Answer to: ${lastAsk(call)}`)
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Desk', handle: 'desk', instructions: SECRET_INSTRUCTIONS })
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'general chatter nobody sent to an agent' })
+
+    const dm = await s.agents.openDm(ana, agent.id)
+    expect(dm).toMatchObject({ kind: 'dm', name: agent.id, owner: ana })
+    expect((await Promise.all([s.agents.openDm(ana, agent.id), s.agents.openDm(ana, agent.id)])).map((c) => c.id)).toEqual([dm.id, dm.id])
+    const ownerDm = await s.agents.openDm(FIXTURE.owner, agent.id)
+    expect(ownerDm.id).not.toBe(dm.id)
+
+    const asked = await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'my private question' })
+    await s.settle()
+    expect(fake.calls).toHaveLength(1)
+    const call = fake.calls[0]!
+    expect(call.body).toMatchObject({ model: 'gpt-5.4-mini', store: false, max_output_tokens: 1024 })
+    expect(call.body).not.toHaveProperty('tools')
+    expect(call.body.instructions).toContain(SECRET_INSTRUCTIONS)
+    expect(call.body.input).toEqual([{ role: 'user', content: 'my private question' }])
+    expect(allSent(call)).not.toContain('general chatter')
+
+    expect(await messagesIn(dm.id)).toEqual([
+      { author_kind: 'person', author_id: ana, text: 'my private question', thread_id: null },
+      { author_kind: 'agent', author_id: agent.id, text: 'Answer to: my private question', thread_id: null }
+    ])
+    expect(await repliesOf(asked!.id)).toEqual([{ status: 'done', reason: null, agent_id: agent.id }])
+    expect(agentMessages(s.heard, ana, dm.id).map((m) => m.text)).toEqual(['Answer to: my private question'])
+    const anaDm = (await s.chat.snapshot({ id: ana })).conversations.find((c) => c.id === dm.id)
+    expect(anaDm?.unread).toBe(1)
+
+    // Not even the owner reaches it: not in their opening, events, calls or the replies list.
+    const ownerWire = JSON.stringify(await s.chat.snapshot({ id: FIXTURE.owner }))
+    expect(ownerWire).not.toContain(dm.id)
+    expect(ownerWire).not.toContain('my private question')
+    expect(JSON.stringify(s.heard.get(FIXTURE.owner) ?? [])).not.toContain('my private question')
+    expect(await refusal(s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: dm.id, text: 'let me in' }))).not.toBe('ok')
+    expect(await refusal(s.chat.markRead({ id: FIXTURE.owner }, { conversationId: dm.id }))).not.toBe('ok')
+    expect(await refusal(s.chat.threadMessages({ id: FIXTURE.owner }, { rootId: asked!.id }))).not.toBe('ok')
+    expect(await refusal(s.replies.replies(FIXTURE.owner, dm.id))).toBe('not-found')
+    expect((await s.replies.replies(ana, dm.id)).map((r) => [r.status, r.agentId])).toEqual([['done', agent.id]])
+
+    // With the DM open on her page, the next answer is read already; the DM keeps what was said before.
+    await s.chat.view({ id: ana }, dm.id)
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'and a follow-up' })
+    await s.settle()
+    expect(fake.calls[1]!.body.input).toEqual([
+      { role: 'user', content: 'my private question' },
+      { role: 'assistant', content: 'Answer to: my private question' },
+      { role: 'user', content: 'and a follow-up' }
+    ])
+    expect((await s.chat.snapshot({ id: ana })).conversations.find((c) => c.id === dm.id)?.unread).toBe(0)
+    await s.chat.view({ id: ana }, null)
+  }, 60_000)
+
+  it('calls an agent in a channel only by explicit mention, with context from that conversation alone and nothing only some read', async () => {
+    const fake = fakeService((call) => (lastAsk(call).includes('loop') ? 'Sure @scribe and @desk2, over to you' : 'noted'))
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const tito = await newcomer(s)
+    const scribe = await s.agents.create(FIXTURE.owner, { name: 'Scribe', handle: 'scribe', instructions: 'Take notes.' })
+    await s.agents.create(FIXTURE.owner, { name: 'Desk Two', handle: 'desk2' })
+    const dm = await s.agents.openDm(ana, scribe.id)
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'ana dm secret' })
+    await s.settle()
+    const before = fake.calls.length
+
+    // Not a call: no mention, an address, a handle in code, a handle of no agent.
+    for (const text of ['just talking', 'write to ana@scribe.com', 'type `@scribe` to call it', '@nobody-here hello']) {
+      await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text })
+    }
+    await s.settle()
+    expect(fake.calls.length).toBe(before)
+
+    // A call: what goes is #general's own, from after the history limit (the welcome before it is the owner's).
+    const asked = await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@Scribe what did we say?' })
+    await s.settle()
+    const call = fake.calls[before]!
+    expect(lastAsk(call)).toMatch(/: @Scribe what did we say\?$/)
+    expect(allSent(call)).toContain('just talking')
+    expect(allSent(call)).not.toContain('Welcome to Alpha')
+    expect(allSent(call)).not.toContain('ana dm secret')
+    expect(allSent(call)).not.toContain('board notes')
+    expect(call.body.input.length).toBeLessThanOrEqual(12)
+    expect(await repliesOf(asked!.id)).toEqual([{ status: 'done', reason: null, agent_id: scribe.id }])
+    // Everyone who reads #general hears the answer, in the conversation, not in a thread.
+    for (const who of [FIXTURE.owner, ana, tito]) expect(agentMessages(s.heard, who, FIXTURE.general).map((m) => [m.text, m.threadId])).toContainEqual(['noted', undefined])
+
+    // In a thread: its root and replies, nothing else of the channel; the answer goes in the thread.
+    const root = await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'thread root about pricing' })
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'top level aside' })
+    await s.chat.sendMessage({ id: tito }, { conversationId: FIXTURE.general, text: 'first reply in thread', threadId: root!.id })
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@scribe sum up this thread', threadId: root!.id })
+    await s.settle()
+    const threadCall = fake.calls.at(-1)!
+    expect(threadCall.body.input.map((t) => t.content.replace(/^[^:]+: /, ''))).toEqual(['thread root about pricing', 'first reply in thread', '@scribe sum up this thread'])
+    expect((await messagesIn(FIXTURE.general)).at(-1)).toEqual({ author_kind: 'agent', author_id: scribe.id, text: 'noted', thread_id: root!.id })
+
+    // A closed channel: nothing from before Ana came in, even what its keeper wrote; whoever isn't in it hears nothing.
+    const now = Date.now()
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'said before ana came in' }, now)
+    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner, ana] }, now)
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'welcome in ana' }, now)
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.closed, text: '@scribe recap please' }, now)
+    await s.settle()
+    const closedCall = fake.calls.at(-1)!
+    expect(closedCall.body.input.map((t) => t.content.replace(/^[^:]+: /, ''))).toEqual(['welcome in ana', '@scribe recap please'])
+    expect(agentMessages(s.heard, ana, FIXTURE.closed).map((m) => m.text)).toEqual(['noted'])
+    expect(JSON.stringify(s.heard.get(tito) ?? [])).not.toContain(FIXTURE.closed)
+
+    // An answer that names agents calls no one: no cycles. Each message gets one answer per agent it names.
+    const calls = fake.calls.length
+    const looped = await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@scribe start a loop with @scribe' })
+    await s.settle()
+    expect(fake.calls.length).toBe(calls + 1)
+    expect(await repliesOf(looped!.id)).toEqual([{ status: 'done', reason: null, agent_id: scribe.id }])
+    expect((await messagesIn(FIXTURE.general)).at(-1)?.text).toBe('Sure @scribe and @desk2, over to you')
+    await s.replies.start()
+    await s.settle()
+    expect(fake.calls.length).toBe(calls + 1)
+
+    expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@scribe @desk2 @scribe' }))).toBe('ok')
+    await s.settle()
+    await s.agents.create(FIXTURE.owner, { name: 'Third', handle: 'third' })
+    await s.agents.create(FIXTURE.owner, { name: 'Fourth', handle: 'fourth' })
+    expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@scribe @desk2 @third @fourth too many' }))).toBe('limit')
+    expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: `@scribe ${'x'.repeat(4001)}` }))).toBe('too-long')
+    expect((await messagesIn(FIXTURE.general)).some((m) => m.text.includes('too many'))).toBe(false)
+    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner] })
+  }, 90_000)
+
+  it('refuses a call without its permissions, keeps people talking with them, and hides agents a person may not see', async () => {
+    const fake = fakeService(() => 'ok')
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Gatekeeper', handle: 'gatekeeper' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    try {
+      await s.admin.setMemberPermissions(FIXTURE.owner, ['post'])
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@gatekeeper hi' }))).toBe('not-allowed')
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: 'plain words still go' }))).toBe('ok')
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'hello?' }))).toBe('not-allowed')
+      expect(await refusal(s.agents.openDm(ana, agent.id))).toBe('not-allowed')
+
+      await s.admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents'])
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@gatekeeper now?' }))).toBe('ok')
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'and here?' }))).toBe('not-allowed')
+
+      await s.admin.setMemberPermissions(FIXTURE.owner, [])
+      expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: 'not even this' }))).toBe('not-allowed')
+      const texts = (await messagesIn(FIXTURE.general)).map((m) => m.text)
+      expect(texts).toContain('plain words still go')
+      expect(texts).not.toContain('@gatekeeper hi')
+      expect(texts).not.toContain('not even this')
+      expect((await messagesIn(dm.id)).length).toBe(0)
+    } finally {
+      await s.admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
+    }
+    await s.settle()
+
+    // Someone who sees only picked agents: one not picked is plain text in a channel, and no DM.
+    await sql.query(`UPDATE people SET access = $2 WHERE id = $1`, [ana, { mode: 'picked', sectors: [], agents: [], channels: [FIXTURE.general] }])
+    const calls = fake.calls.length
+    expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@gatekeeper do you see me?' }))).toBe('ok')
+    await s.settle()
+    expect(fake.calls.length).toBe(calls)
+    expect(await refusal(s.agents.openDm(ana, agent.id))).toBe('not-found')
+    expect((await s.chat.snapshot({ id: ana })).agents.map((a) => a.id)).not.toContain(agent.id)
+    await sql.query(`UPDATE people SET access = NULL WHERE id = $1`, [ana])
+  }, 60_000)
+
+  it('waits for an access change before sending any context to the service', async () => {
+    const fake = fakeService(() => 'should not run')
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const who = await newcomer(queue)
+    const agent = await queue.agents.create(FIXTURE.owner, { name: 'Waiting', handle: 'waiting' })
+    const msg = await queue.chat.sendMessage({ id: who }, { conversationId: FIXTURE.general, text: '@waiting keep this here' })
+    const runner = await server(alpha, { service: fake.service, start: false })
+    const writer = await sql.connect()
+    try {
+      await writer.query('BEGIN')
+      await lockAdministration(writer)
+      await writer.query('UPDATE people SET removed_at = $1 WHERE id = $2', [Date.now(), who])
+      await runner.replies.start()
+      // Wait for the reader to reach the lock, or for the old implementation to send the request.
+      const { rows: [writerId] } = await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      // Observe from another connection so each poll gets a fresh activity snapshot.
+      await expect.poll(async () => fake.calls.length > 0 || (await sql.query(
+        'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [writerId!.pid]
+      )).rows.length > 0, { timeout: 5000 }).toBe(true)
+      await writer.query('COMMIT')
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+    }
+    await runner.settle()
+    expect(fake.calls).toHaveLength(0)
+    expect(await repliesOf(msg!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+  }, 60_000)
+
+  it('shares one pending limit across a private conversation and a channel', async () => {
+    const fake = fakeService(() => 'done')
+    const s = await server(alpha, { service: fake.service, limits: { running: 0, pendingPerPerson: 1 } })
+    const who = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Across', handle: 'across' })
+    const dm = await s.agents.openDm(who, agent.id)
+    const writer = await sql.connect()
+    let both: Promise<string[]>
+    try {
+      await writer.query('BEGIN')
+      await writer.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [who])
+      both = Promise.all([
+        refusal(s.chat.sendMessage({ id: who }, { conversationId: FIXTURE.general, text: '@across channel' })),
+        refusal(s.chat.sendMessage({ id: who }, { conversationId: dm.id, text: 'private' }))
+      ])
+      await expect.poll(async () => (await sql.query(
+        'SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND datname = current_database()'
+      )).rows.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2)
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+    }
+    expect((await both).sort()).toEqual(['busy', 'ok'])
+    const runner = await server(alpha, { service: fake.service })
+    await runner.settle()
+    expect(fake.calls).toHaveLength(1)
+  }, 60_000)
+
+  it('keeps calls by continuing readers when a channel closes, but drops a call after removal and re-entry', async () => {
+    const fake = fakeService((call) => lastAsk(call).includes('in flight') ? undefined : 'second answer')
+    const s = await server(alpha, { service: fake.service, limits: { running: 1 } })
+    const ana = await newcomer(s)
+    const tito = await newcomer(s)
+    await s.agents.create(FIXTURE.owner, { name: 'Keeper', handle: 'keeper' })
+    const room = 'closing-channel'
+    await sql.query("INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', 'Closing', $2, $3)", [room, FIXTURE.owner, Date.now()])
+    const now = Date.now()
+    const ask = (id: string, text: string) => s.chat.sendMessage({ id }, { conversationId: room, text: `@keeper ${text}` }, now)
+    const started = await ask(ana, 'in flight')
+    const first = await fake.next(1)
+    await s.chat.sendMessage({ id: tito }, { conversationId: room, text: 'before closure' }, now)
+    const waiting = await ask(ana, 'queued call')
+    const removed = await ask(tito, 'former member')
+    const close = (people: string[]) => s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people }, now)
+    await close([ana])
+    await s.chat.sendMessage({ id: ana }, { conversationId: room, text: 'between memberships' }, now)
+    await close([ana, tito])
+    first.answer('first answer')
+    await s.settle()
+    expect((await repliesOf(started!.id))[0]?.status).toBe('done')
+    expect((await repliesOf(waiting!.id))[0]?.status).toBe('done')
+    expect((await repliesOf(removed!.id))[0]?.reason).toBe('revoked')
+    expect(fake.calls).toHaveLength(2)
+    expect(lastAsk(fake.calls[1]!)).toContain('queued call')
+    expect(allSent(fake.calls[1]!)).not.toContain('before closure')
+    expect(fake.calls[1]!.body.input).toHaveLength(1)
+    await s.chat.sendMessage({ id: ana }, { conversationId: room, text: 'after re-entry' }, now)
+    await ask(tito, 'new call')
+    await s.settle()
+    expect(allSent(fake.calls[2]!)).not.toContain('between memberships')
+    expect(allSent(fake.calls[2]!)).toContain('after re-entry')
+    expect(lastAsk(fake.calls[2]!)).toContain('new call')
+  })
+
+  it('ends a failed answer write and releases the allowance without calling the service again', async () => {
+    const fake = fakeService(() => 'reply rejected by the test')
+    const s = await server(alpha, { service: fake.service, limits: { pendingPerPerson: 1 } })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Retry', handle: 'retry' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    const ask = () => s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'question' })
+    await sql.query("ALTER TABLE messages ADD CONSTRAINT test_reject_answer CHECK (text <> 'reply rejected by the test') NOT VALID")
+    try {
+      const failed = await ask()
+      await s.settle()
+      expect(await repliesOf(failed!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
+      expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['question', FAILURE_NOTES.interrupted])
+      expect(agentMessages(s.heard, ana, dm.id).map((m) => m.text)).toEqual([FAILURE_NOTES.interrupted])
+    } finally {
+      await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_answer')
+    }
+    // Even if the note itself cannot be written, the request must leave the queue.
+    await sql.query("ALTER TABLE messages ADD CONSTRAINT test_reject_agent CHECK (author_kind <> 'agent') NOT VALID")
+    try {
+      const silent = await ask()
+      await s.settle()
+      expect((await repliesOf(silent!.id))[0]).toMatchObject({ status: 'failed', reason: 'interrupted' })
+      expect(agentMessages(s.heard, ana, dm.id)).toHaveLength(1)
+    } finally {
+      await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_agent')
+    }
+    const next = await ask()
+    await s.settle()
+    expect((await repliesOf(next!.id))[0]?.status).toBe('done')
+    expect(fake.calls).toHaveLength(3)
+  })
+
+  it('drops an answer whose asker lost the conversation, a permission or their access before it came, and tells no one', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Slow', handle: 'slow' })
+
+    // Taken out of the closed channel while the service answers.
+    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner, ana] })
+    const inRoom = await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.closed, text: '@slow think about it' })
+    const first = await fake.next(1)
+    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner] })
+    first.answer('late answer for the room')
+    await s.settle()
+    expect(await repliesOf(inRoom!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+    expect((await messagesIn(FIXTURE.closed)).map((m) => m.text)).not.toContain('late answer for the room')
+    expect(JSON.stringify([...s.heard.values()])).not.toContain('late answer for the room')
+
+    // Losing dm_agents while the service answers in a DM.
+    const dm = await s.agents.openDm(ana, agent.id)
+    const inDm = await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'private and slow' })
+    const second = await fake.next(2)
+    await s.admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents'])
+    try {
+      second.answer('late answer for the dm')
+      await s.settle()
+    } finally {
+      await s.admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
+    }
+    expect(await repliesOf(inDm!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+    expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['private and slow'])
+
+    // Removed from the installation while the service answers: nothing, and nothing is asked once they are gone.
+    const inGeneral = await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@slow one more' })
+    const third = await fake.next(3)
+    await s.admin.removePerson(FIXTURE.owner, ana)
+    third.answer('late answer for general')
+    await s.settle()
+    expect(await repliesOf(inGeneral!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+    expect((await messagesIn(FIXTURE.general)).map((m) => m.text)).not.toContain('late answer for general')
+  }, 60_000)
+
+  it('leaves a short note when the service fails or takes too long, without its words, and never asks twice', async () => {
+    const fake = fakeService((call) => {
+      if (lastAsk(call).includes('break')) call.reply(500, { error: { message: `upstream exploded near ${KEY} SECRET-ERROR-TEXT` } })
+      if (lastAsk(call).includes('deny')) call.reply(401, { error: { message: `Incorrect API key provided: ${KEY}` } })
+      return undefined // 'hang' is never answered
+    })
+    const s = await server(alpha, { service: fake.service, limits: { timeoutMs: 300 } })
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Fragile', handle: 'fragile' })
+    const cases: [string, keyof typeof FAILURE_NOTES][] = [
+      ['@fragile break', 'unavailable'],
+      ['@fragile deny', 'rejected'],
+      ['@fragile hang', 'timeout']
+    ]
+    for (const [text, reason] of cases) {
+      const calls = fake.calls.length
+      const asked = await s.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text })
+      await s.settle()
+      expect(fake.calls.length, text).toBe(calls + 1)
+      expect(await repliesOf(asked!.id), text).toEqual([{ status: 'failed', reason, agent_id: agent.id }])
+      expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: FAILURE_NOTES[reason], thread_id: null })
+    }
+    expect(fake.calls.at(-1)!.aborted()).toBe(true)
+    const everything = JSON.stringify([(await sql.query('SELECT * FROM messages')).rows, (await sql.query('SELECT * FROM agent_replies')).rows, (await sql.query('SELECT * FROM activity')).rows, [...s.heard.values()]])
+    for (const leak of [KEY, 'SECRET-ERROR-TEXT', 'Incorrect API key']) expect(everything).not.toContain(leak)
+    // Never asked again, even after a start.
+    const calls = fake.calls.length
+    await s.replies.start()
+    await s.settle()
+    expect(fake.calls.length).toBe(calls)
+  }, 60_000)
+
+  it('runs at most its limit at once and refuses a person over their share, with nothing written', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service, limits: { running: 1, pendingPerPerson: 2 } })
+    await s.agents.create(FIXTURE.owner, { name: 'Queue', handle: 'queue' })
+    const ana = await newcomer(s)
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@queue first' })
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@queue second' })
+    const first = await fake.next(1)
+    await new Promise((r) => setTimeout(r, 200))
+    const before = fake.calls.length
+    expect(lastAsk(first)).toMatch(/first$/)
+    expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@queue third' }))).toBe('busy')
+    expect((await messagesIn(FIXTURE.general)).map((m) => m.text)).not.toContain('@queue third')
+    // Someone else still calls, and waits for the slot.
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: '@queue owner asks' })
+    await new Promise((r) => setTimeout(r, 200))
+    expect(fake.calls.length).toBe(before)
+    first.answer('one')
+    const second = await fake.next(before + 1)
+    expect(lastAsk(second)).toMatch(/second$/)
+    second.answer('two')
+    ;(await fake.next(before + 2)).answer('three')
+    await s.settle()
+    expect((await messagesIn(FIXTURE.general)).filter((m) => m.author_kind === 'agent').slice(-3).map((m) => m.text)).toEqual(['one', 'two', 'three'])
+  }, 60_000)
+
+  it('picks up after a restart: what waited runs once, and what was with the service is never sent again', async () => {
+    const hung = fakeService()
+    const a = await server(alpha, { service: hung.service, limits: { running: 1 } })
+    const agent = await a.agents.create(FIXTURE.owner, { name: 'Restart', handle: 'restart' })
+    const one = await a.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: '@restart one' })
+    const two = await a.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: '@restart two' })
+    await hung.next(1)
+    expect((await repliesOf(one!.id))[0]?.status).toBe('running')
+    expect((await repliesOf(two!.id))[0]?.status).toBe('pending')
+    await a.replies.stop()
+    await a.chat.idle()
+    expect((await repliesOf(one!.id))[0]?.status).toBe('running')
+
+    const fresh = fakeService((call) => `fresh answer to ${lastAsk(call).replace(/^[^:]+: /, '')}`)
+    const b = await server(alpha, { service: fresh.service })
+    await b.settle()
+    expect(fresh.calls.map(lastAsk)).toEqual([expect.stringMatching(/@restart two$/)])
+    expect(await repliesOf(one!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
+    expect(await repliesOf(two!.id)).toEqual([{ status: 'done', reason: null, agent_id: agent.id }])
+    const texts = (await messagesIn(FIXTURE.general)).filter((m) => m.author_kind === 'agent').slice(-2).map((m) => m.text)
+    expect(texts.sort()).toEqual([FAILURE_NOTES.interrupted, 'fresh answer to @restart two'].sort())
+    expect(hung.calls).toHaveLength(1)
+    // What the new server opens with holds the answers.
+    expect((await b.chat.snapshot({ id: FIXTURE.member })).messages.map((m) => m.text)).toContain('fresh answer to @restart two')
+
+    // A server restarted with no service ends what still waited, with a note, and calls no one.
+    await b.replies.stop()
+    const c = await server(alpha, { service: fresh.service, limits: { running: 0 }, start: false })
+    const three = await c.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: '@restart three' })
+    await c.replies.stop()
+    const d = await server(alpha)
+    await d.settle()
+    expect(await repliesOf(three!.id)).toEqual([{ status: 'failed', reason: 'not-configured', agent_id: agent.id }])
+    expect(fresh.calls).toHaveLength(1)
+  }, 60_000)
+
+  it('keeps people talking with no AI service, and says so', async () => {
+    const s = await server(alpha)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Offline', handle: 'offline' })
+    const opening = await s.chat.snapshot({ id: FIXTURE.member })
+    expect(opening.agentService).toBe('unavailable')
+    expect(opening.agents.map((a) => a.id)).toContain(agent.id)
+    const dm = await s.agents.openDm(FIXTURE.member, agent.id)
+    const inDm = await s.chat.sendMessage({ id: FIXTURE.member }, { conversationId: dm.id, text: 'anyone there?' })
+    const inChannel = await s.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: '@offline are you up?' })
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'people still talk' })
+    await s.settle()
+    expect(await repliesOf(inDm!.id)).toEqual([])
+    expect(await repliesOf(inChannel!.id)).toEqual([])
+    expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['anyone there?'])
+    expect((await s.chat.snapshot({ id: FIXTURE.owner })).messages.map((m) => m.text)).toEqual(expect.arrayContaining(['@offline are you up?', 'people still talk']))
+    await expect((await server(alpha, { service: fakeService(() => 'x').service })).chat.snapshot({ id: FIXTURE.member })).resolves.toMatchObject({ agentService: 'available' })
+  }, 60_000)
+
+  it('keeps each installation’s agents to itself', async () => {
+    const here = await server(alpha)
+    const there = await server(beta)
+    const agent = await here.agents.create(FIXTURE.owner, { name: 'Alpha only', handle: 'alpha-only', instructions: 'alpha secrets' })
+    expect((await there.agents.list(FIXTURE.owner)).map((a) => a.id)).not.toContain(agent.id)
+    expect(await refusal(there.agents.openDm(FIXTURE.member, agent.id))).toBe('not-found')
+    expect(JSON.stringify(await there.chat.snapshot({ id: FIXTURE.owner }))).not.toContain('alpha secrets')
+    // The same handle is free there.
+    expect((await there.agents.create(FIXTURE.owner, { name: 'Beta', handle: 'alpha-only' })).id).not.toBe(agent.id)
+  }, 60_000)
+
+  it('migrates a database of the earlier schema in place, keeping what it held', async () => {
+    const name = `agents_incremental_${Date.now()}`
+    await sql.query(`CREATE DATABASE ${name}`)
+    const old = new pg.Pool({ ...connection(alpha, 'admin'), database: name })
+    old.on('error', () => undefined)
+    try {
+      const all = loadMigrations()
+      expect(all[5]).toMatchObject({ version: 6, name: 'agents' })
+      expect(await migrate(old, all.slice(0, 5))).toEqual([1, 2, 3, 4, 5])
+      await old.query(`INSERT INTO people (id, name, role, created_at) VALUES ('p-owner', 'Old Owner', 'owner', 1)`)
+      await old.query(`INSERT INTO conversations (id, kind, name, owner, created_at) VALUES ('c-dm', 'dm', 'agent-legacy', 'p-owner', 1)`)
+      expect(await migrate(old, all.slice(0, 6))).toEqual([6])
+      expect((await old.query('SELECT id FROM conversations')).rows).toEqual([{ id: 'c-dm' }])
+      await expect(old.query(`INSERT INTO conversations (id, kind, name, owner, created_at) VALUES ('c-dm-2', 'dm', 'agent-legacy', 'p-owner', 2)`)).rejects.toMatchObject({ code: '23505' })
+      await expect(old.query(`INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('a', 'A', 'Upper Case', 1, 1)`)).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await old.end()
+      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+    }
+  }, 60_000)
+})

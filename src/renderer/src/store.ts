@@ -78,6 +78,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
+import { onPostgres, serves, setServed } from './served'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -530,6 +531,7 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 // My to-dos, read again: when the board opens, and whenever they change (here or on another device).
 export async function loadTasks(): Promise<void> {
+  if (!serves('tasks')) return
   const tasks = await call('tasks').catch(() => null)
   if (tasks) set((s) => ({ ...s, tasks }))
 }
@@ -859,8 +861,13 @@ function apply(e: CoreEvent): void {
 }
 
 // A screen from the address, only if it's still there (a conversation that was removed, an agent gone).
-const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents'>): View | undefined =>
-  !view || (view.kind === 'conversation' && !s.conversations.some((c) => c.id === view.id)) || (view.kind === 'agent' && !s.agents.some((a) => a.id === view.id)) ? undefined : view
+const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents'>): View | undefined => {
+  if (!view) return undefined
+  if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
+  if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
+  if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
+  return view
+}
 
 export async function start(): Promise<void> {
   window.tucano.onNavigate((id, thread) => {
@@ -904,6 +911,7 @@ export async function start(): Promise<void> {
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
   const snap = await call('snapshot')
+  setServed(snap)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -946,7 +954,8 @@ export async function start(): Promise<void> {
       browsers: snap.browsers,
       routines: snap.routines,
       skills: snap.skills,
-      platform: snap.platform,
+      // The PostgreSQL host reports Linux even when the browser uses Mac shortcuts.
+      platform: snap.postgres && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? 'mac' : snap.platform,
       packaged: snap.packaged,
       isolatedComputers: snap.isolatedComputers,
       demoServer: snap.demoServer,
@@ -1467,7 +1476,7 @@ export const submitDecisions = (messageId: string): Promise<void> => fire(L('ui.
 const typed = new Map<string, number>()
 export const typing = (conversationId: string, threadId?: string, opened = false): void => {
   const where = `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
-  if (Date.now() - (typed.get(where) ?? 0) < 20_000) return
+  if (!serves('typing') || Date.now() - (typed.get(where) ?? 0) < 20_000) return
   typed.set(where, Date.now())
   void call('typing', { conversationId, ...(threadId ? { threadId } : {}), ...(opened ? { opened } : {}) }).catch(() => {})
 }
@@ -1701,11 +1710,11 @@ export const listInvites = (): Promise<Invite[]> => call('listInvites')
 // "<Nome> entrou no time" dismissed (inbox.joined).
 export const joinedNoticeSeen = (personId: string): Promise<void> => call('joinedNoticeSeen', { personId })
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
-export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s)
+export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')
 // The invites, for an admin, read again whenever one is made, taken back, renewed or used ('invites'
 // events). Null until read; always empty for anyone else, and while `on` is false (nothing asked).
 export function useInvites(on = true): Invite[] | null {
-  const admin = useStore(amAdmin) && on
+  const admin = useStore(amAdmin) && on && serves('listInvites')
   const rev = useStore((s) => s.invitesRev)
   const [invites, setInvites] = useState<Invite[] | null>(null)
   useEffect(() => {

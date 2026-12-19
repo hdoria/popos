@@ -1,0 +1,113 @@
+// The AI service agents answer through on a PostgreSQL installation (docs/postgres-agents.md): OpenAI's Responses API
+// (POST /v1/responses), on the server only, set up by the server's own environment. Nothing a page sends picks the
+// address, the model or the key, and nothing here is ever handed to a page.
+//
+// Each call sends the agent's instructions and a short conversation, asks for at most `maxOutputTokens`, with
+// store: false and no tools, and reads back the text. It is tried once: a failure is never sent again, since the
+// service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
+// request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
+// it one of their own and nothing reaches the service.
+import type { ReplyFailure } from '../../shared/agents'
+
+export const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses'
+export const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini'
+// The only settings read, from the environment the server is given.
+export const OPENAI_KEY_ENV = 'TUCANO_OPENAI_API_KEY'
+export const OPENAI_MODEL_ENV = 'TUCANO_OPENAI_MODEL'
+
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+
+export interface ReplyTurn {
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export interface ReplyRequest {
+  instructions: string
+  input: ReplyTurn[]
+  maxOutputTokens: number
+}
+
+export type ServiceFailure = Exclude<ReplyFailure, 'not-configured' | 'interrupted' | 'revoked'>
+
+// An answer, `cut` when the service stopped it at the token limit; or why there is none.
+export type ReplyOutcome = { ok: true; text: string; cut: boolean } | { ok: false; reason: ServiceFailure }
+
+export interface AgentService {
+  readonly model: string
+  // Settles once, whatever the service does; never rejects. `signal` ends the call: it then comes back as a timeout.
+  reply(request: ReplyRequest, signal: AbortSignal): Promise<ReplyOutcome>
+}
+
+export interface HttpAnswer {
+  status: number
+  json(): Promise<unknown>
+}
+
+// How a request leaves the server: fetch, unless a test gives its own.
+export type Transport = (url: string, init: { method: 'POST'; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<HttpAnswer>
+
+export const fetchTransport: Transport = async (url, init) => {
+  const res = await fetch(url, { ...init, redirect: 'error' })
+  return { status: res.status, json: () => res.json() as Promise<unknown> }
+}
+
+// The service this environment sets up, or undefined when it sets up none (no key, or a model name that is not one):
+// agents then don't answer, and people go on talking. Reads TUCANO_OPENAI_API_KEY and TUCANO_OPENAI_MODEL and
+// nothing else.
+export function openAiService(env: Readonly<Record<string, string | undefined>>, transport: Transport = fetchTransport): AgentService | undefined {
+  const key = env[OPENAI_KEY_ENV]?.trim()
+  const model = env[OPENAI_MODEL_ENV]?.trim() || DEFAULT_OPENAI_MODEL
+  if (!key || /\s/.test(key) || !MODEL.test(model)) return undefined
+  return {
+    model,
+    async reply(request, signal) {
+      const body = JSON.stringify({
+        model,
+        instructions: request.instructions,
+        input: request.input.map((t) => ({ role: t.role, content: t.text })),
+        max_output_tokens: request.maxOutputTokens,
+        store: false
+      })
+      let answer: HttpAnswer
+      try {
+        answer = await transport(OPENAI_RESPONSES_URL, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body, signal })
+      } catch {
+        return { ok: false, reason: signal.aborted ? 'timeout' : 'network' }
+      }
+      if (answer.status === 429) return { ok: false, reason: 'rate-limited' }
+      if (answer.status === 408 || answer.status >= 500) return { ok: false, reason: 'unavailable' }
+      if (answer.status < 200 || answer.status >= 300) return { ok: false, reason: 'rejected' }
+      try {
+        return read(await answer.json())
+      } catch {
+        return { ok: false, reason: signal.aborted ? 'timeout' : 'unavailable' }
+      }
+    }
+  }
+}
+
+interface ResponseBody {
+  status?: unknown
+  output?: unknown
+}
+
+// The text of a response, from its output messages (output_text is an SDK's convenience, not in the HTTP body).
+function read(raw: unknown): ReplyOutcome {
+  const body = (raw && typeof raw === 'object' ? raw : {}) as ResponseBody
+  const texts: string[] = []
+  let refused = false
+  for (const item of Array.isArray(body.output) ? body.output : []) {
+    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'message') continue
+    const content = (item as { content?: unknown }).content
+    for (const part of Array.isArray(content) ? content : []) {
+      const p = (part ?? {}) as { type?: unknown; text?: unknown }
+      if (p.type === 'output_text' && typeof p.text === 'string') texts.push(p.text)
+      else if (p.type === 'refusal') refused = true
+    }
+  }
+  const text = texts.join('').trim()
+  if (body.status === 'completed') return text ? { ok: true, text, cut: false } : { ok: false, reason: refused ? 'refusal' : 'empty' }
+  if (body.status === 'incomplete') return text ? { ok: true, text, cut: true } : { ok: false, reason: refused ? 'refusal' : 'incomplete' }
+  return { ok: false, reason: 'unavailable' }
+}

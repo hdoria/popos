@@ -713,7 +713,7 @@ describe('what the owner alone sees (23, 24)', () => {
     expect(structure).toMatch(/id: 'connections-phone', page: 'conexoes', .*visible: owner \}/)
     const sidebar = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'components', 'Sidebar.tsx'), 'utf8')
     expect(sidebar).toMatch(/const owner = amOwner\(/)
-    expect(sidebar).toMatch(/\{owner && settings\.onboarding\?\.done && !settings\.onboarding\.checklistHidden && <MissionsCard \/>\}/)
+    expect(sidebar).toContain("{owner && settings.onboarding?.done && !settings.onboarding.checklistHidden && serves('updateSettings', 'saveAgent') && <MissionsCard />}")
   })
 
   it('a locked channel routine says "Me avise" is all a member changes there', () => {

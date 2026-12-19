@@ -5,8 +5,8 @@
 // Whoever listens hears of a join only after it committed.
 //
 // The owner of an installation on PostgreSQL is a person of it, as anyone else: activateOwner makes the first
-// one, once, in an installation that has no one yet, and deviceKey gives a person (the owner when none is named)
-// a key for one more device, as a pairing code is spent.
+// one, once, in an installation that has no one yet, with the general channel everyone reads, and deviceKey
+// gives a person (the owner when none is named) a key for one more device, as a pairing code is spent.
 //
 // Not here yet, and refused rather than widened: invites that bring a removed person back or pick what the
 // person sees (the schema has no agents to pick from). Nor the agents and settings an invite's page shows. Who may
@@ -147,11 +147,20 @@ export class PostgresPeople {
       const id = randomUUID()
       const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, access", [id, clean, now])).rows[0]!
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
+      await firstChannel(c, now)
       await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
       await deliver(key)
       return toPerson(person)
     })
     return typeof out === 'string' ? { error: out } : { person: out }
+  }
+
+  // An installation from the sign-in release can have an owner and no chat yet.
+  async ensureFirstChannel(now = Date.now()): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      await firstChannel(c, now)
+    })
   }
 
   // The history limit: when the installation's first invite was made (src/core/postgres/opening.ts).
@@ -308,4 +317,14 @@ export class PostgresPeople {
 
 async function addActivity(c: PoolClient, e: { personId: string; kind: string; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.personId, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
+}
+
+// Called under NAME_LOCK. Never add a public channel to an existing chat or reopen a closed one.
+async function firstChannel(c: PoolClient, now: number): Promise<void> {
+  await c.query(
+    `INSERT INTO conversations (id, kind, name, created_by, created_at)
+     SELECT $1, 'channel', $2, id, $3 FROM people
+     WHERE role = 'owner' AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversations)`,
+    [randomUUID(), L('core.people.generalChannel'), now]
+  )
 }

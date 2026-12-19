@@ -5,9 +5,10 @@
 // core (events down an event stream, requests up by POST). Every request needs
 // the server's token (the owner) or a person's key (someone invited, src/server/people.ts).
 // On PostgreSQL (postgres-mode.ts) there is no core and no token: a person's key is the only way in,
-// the owner's included, and the server asks the database who a key opens (answerServer).
+// the owner's included, and the server asks the database who a key opens (answerServer). The app's page
+// talks to the chat there through postgres-chat.ts, with the same /events, /rpc and /viewing.
 //
-//   node out/main/server.js        (TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_TOKEN, TUCANO_URL, TUCANO_TRUST_PROXY)
+//   node out/main/server.js        (TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_TOKEN, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_REVOCATIONS)
 //   node out/main/server.js link   prints the link that signs a browser in (SQLite only)
 //   node out/main/server.js pair [minutes]   a one-time link for the owner's phone (or a browser)
 //   node out/main/server.js owner <name>     PostgreSQL only: the first owner of an empty installation
@@ -30,7 +31,8 @@ import { HOOK_PATH, hookRequest } from './hook-http'
 import { WHATSAPP_PATH, whatsappRequest } from './whatsapp-http'
 import { Preview } from './preview'
 import { vault } from './vault'
-import { activateOwner, serverDatabase, startPostgres } from './postgres-mode'
+import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
+import { PostgresChatPages } from './postgres-chat'
 import { applyRestore } from '../core/restore'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -45,7 +47,7 @@ import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { Grants, invitePage, joinFields, joinRequest, noAccessPage, notifyNote, personNotice, signinOf, Signins, Streams, unauthorizedText, Viewers, type Stream, type Who } from './people'
 import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
-import { inLang, isLang, L, lang, langOf, setProductName, type Lang } from '../shared/lang'
+import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
 function refuseToStart(error: unknown): never {
   console.error(`Tucano server cannot start: ${error instanceof Error ? error.message : String(error)}`)
@@ -60,6 +62,8 @@ const database = (() => {
     return refuseToStart(error)
   }
 })()
+// The PostgreSQL server names the first channel itself, both on activation and on upgrade.
+if (database.kind === 'postgres') setLang(langOf(process.env['TUCANO_LOCALE']))
 // Before anything is written: on SQLite there is no owner to activate.
 if (process.argv[2] === 'owner' && database.kind !== 'postgres') refuseToStart(new Error('`owner` is for an installation on PostgreSQL. On SQLite the server token is the owner: use `server.js link`'))
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
@@ -87,6 +91,15 @@ const version = (() => {
   }
 })()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+// On PostgreSQL, where the revocation registry lives: apart from the data directory (postgres-mode.ts).
+const revocations = (() => {
+  if (database.kind !== 'postgres') return ''
+  try {
+    return revocationsDir(process.env, dataDir)
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
 
 // A file only this user reads, made once: the server's key or token.
 function kept(name: string, make: () => string): string {
@@ -129,7 +142,7 @@ const key = Buffer.from(kept('server.key', () => randomBytes(32).toString('base6
 // written to owner.key in the data directory (never printed). Refused anywhere else (activateOwner).
 if (process.argv[2] === 'owner' && database.kind === 'postgres') {
   try {
-    const { person, file } = await activateOwner(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')), name: process.argv.slice(3).join(' ') })
+    const { person, file } = await activateOwner(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')), name: process.argv.slice(3).join(' '), revocations })
     console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
     console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
     process.exit(0)
@@ -164,9 +177,10 @@ const toCore = (data: unknown, ports: Port[] = []): boolean => parent.emit('mess
 const oauthWaits = new Map<string, (r: { ok: boolean; why?: string }) => void>()
 // Questions to the core that wait for its answer (a key's person, a join): by id, a few seconds at most.
 const waits = new Map<string, (data: unknown) => void>()
-// The installation's pool, opened once at start: the chat (#21) builds its PostgresChat on this same pool.
+// The installation's pool, opened once at start, and the chat its pages talk to (postgres-chat.ts) on that pool.
 let postgresPool: Pool | undefined
 let postgresPeople: PostgresPeople | undefined
+let postgresChat: PostgresChatPages | undefined
 // On PostgreSQL the same questions go to the database (answerServer), with the same answers; one it doesn't
 // answer gets none, and a failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>, timeoutMs = 10_000): Promise<T | undefined> {
@@ -388,7 +402,7 @@ const pairDoor: PairDoor = {
 }
 
 const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
-  void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: the chat still runs only on SQLite.')
+  void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: only the chat runs there so far.')
 // The database failed while answering: said, never taken for a wrong key or a dead invite.
 const unavailable = (req: IncomingMessage, res: ServerResponse) => (e: unknown): void => {
   console.error('[server]', req.method, e instanceof Error ? e.message : e)
@@ -397,6 +411,13 @@ const unavailable = (req: IncomingMessage, res: ServerResponse) => (e: unknown):
 // What answers before sign-in on PostgreSQL: an invite's page and form, a pairing code, and signing in. The
 // rest needs the core (a connector's authorization, MCP, a routine's or WhatsApp's address).
 const POSTGRES_OPEN = new Set(['/', '/index.html', '/join', '/pair'])
+// One of the app's own files (its script, styles, pictures), as the page asks for them once signed in.
+function appFileAt(pathname: string): string | undefined {
+  const name = decodedPath(pathname)
+  const path = name === undefined ? '' : normalize(join(page, name))
+  if (!path.startsWith(page + sep) || !statSync(path, { throwIfNoEntry: false })?.isFile()) return undefined
+  return path
+}
 
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
 const server = createServer((req, res) => {
@@ -542,17 +563,19 @@ async function seePeople(): Promise<void> {
   sawPeople(everyone)
 }
 
-// What a signed-in person reaches on PostgreSQL: who they are (/session) and a pairing code for one more of
-// their devices (/pair/new, as on SQLite). The rest is the chat's, still on SQLite, and answers 503. The chat
-// (#21) goes here: /events opening ChatSessions.connect for this person and /rpc answering with answerRpc
-// (src/core/postgres/server-messages.ts), each checking the stream is this person's as signedIn does.
-const signedInPath = (path: string): boolean => path === '/session' || path === '/pair/new' || path === '/events' || path === '/rpc' || path === '/viewing'
+// What a signed-in person reaches on PostgreSQL: who they are (/session), a pairing code for one more of their
+// devices (/pair/new, as on SQLite), the app's page and its files, and the chat (postgres-chat.ts: /events,
+// /rpc and /viewing, each only for this person's own line). The rest still needs the core and answers 503:
+// uploads, files, documents, a server's folders, agents' pages.
+const signedInPath = (path: string): boolean => path === '/session' || path === '/pair/new' || path === '/tucano-web.js' || !!postgresChat?.handles(path) || appFileAt(path) !== undefined
 function postgresSignedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
   if (url.pathname === '/pair/new' && req.method === 'POST') return authed(req, res, url, { person: person.id, role: person.role })
   if (url.pathname === '/session' && req.method === 'GET') {
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
     return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
   }
+  if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person)
+  if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url)
   notOnPostgresYet(req, res)
 }
 
@@ -760,6 +783,11 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, who: Who)
     return
   }
 
+  appPage(req, res, url)
+}
+
+// The app's page, the bridge it runs on (WEB) and the app's own files.
+function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
   if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']! }).end(WEB)
   if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': 'no-cache' }).end(index())
   const name = decodedPath(url.pathname)
@@ -1036,7 +1064,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
 if (database.kind === 'postgres') {
   try {
     postgresPool = await startPostgres(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')) })
-    postgresPeople = new PostgresPeople(postgresPool)
+    // Before anyone can be taken out of a channel: no registry, no chat.
+    const registry = await claimRevocations(database, key, revocations)
+    // Someone who joins is news to every open page: its people list says their name.
+    postgresPeople = new PostgresPeople(postgresPool, { notify: () => postgresChat?.peopleChanged() })
+    await postgresPeople.ensureFirstChannel()
+    postgresChat = new PostgresChatPages(postgresPool, registry, { installation: database.installation })
   } catch (error) {
     refuseToStart(error)
   }
@@ -1068,6 +1101,6 @@ server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
   if (database.kind === 'sqlite') console.log('To sign a browser in, open the link that `node out/main/server.js link` prints.')
   console.log(`Data: ${dataDir}`)
-  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat answers 503 until it runs on PostgreSQL. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
+  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat runs on PostgreSQL (channels and messages; the rest of the app answers 503 for now). Revocation registry: ${revocations}. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
   if (host === '127.0.0.1') console.log('Listening on this machine only: reach it through an SSH tunnel, Tailscale or a reverse proxy with HTTPS (docs/server.md).')
 })

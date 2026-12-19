@@ -222,6 +222,18 @@ export async function lockAdministration(c: PoolClient): Promise<void> {
   await c.query('SELECT pg_advisory_xact_lock($1)', [ADMINISTRATION_LOCK])
 }
 
+// Makes the transaction of `c` wait for a change of who may do what in progress, and holds off the next one until
+// it ends, without holding off other transactions that do the same: for a check that must still hold at commit
+// (writing, calling an agent, an agent's answer). Taken before any row lock, as every change takes its own.
+export async function shareAdministration(c: PoolClient): Promise<void> {
+  await c.query('SELECT pg_advisory_xact_lock_shared($1)', [ADMINISTRATION_LOCK])
+}
+
+// What everyone here may do now, by id, in one reading in the transaction of `c`.
+export async function permissionsOfEveryone(c: Db): Promise<Map<string, Permission[]>> {
+  return new Map([...(await holders(c))].map(([id, h]) => [id, [...h.permissions]]))
+}
+
 export class PostgresAdministration {
   constructor(private readonly pool: Pool) {}
 

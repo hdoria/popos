@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PostgresStartupError } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
-import { activateOwner, OWNER_KEY_FILE, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
+import { activateOwner, OWNER_KEY_FILE, revocationsDir, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
 
 const DB_URL = 'postgres://chat_app:s3cret@db.internal:6543/chat'
 
@@ -113,7 +113,41 @@ describe("the owner's key file", () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
     const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${await closedPort()}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
     if (parsed.kind !== 'postgres') throw new Error('expected PostgreSQL')
-    await expect(activateOwner(parsed, { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations(), name: 'Ana Ficticia' })).rejects.toMatchObject({ reason: 'connection' })
+    const revocations = mkdtempSync(join(tmpdir(), 'pg-owner-registry-'))
+    await expect(activateOwner(parsed, { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations(), name: 'Ana Ficticia', revocations })).rejects.toMatchObject({ reason: 'connection' })
     expect(readdirSync(dataDir)).toEqual([])
+    expect(readdirSync(revocations)).toEqual([])
+  })
+})
+
+describe('where the revocation registry lives', () => {
+  it('defaults to a sibling directory with mode 0700 on POSIX and accepts TUCANO_REVOCATIONS', () => {
+    const base = mkdtempSync(join(tmpdir(), 'pg-registry-'))
+    const data = join(base, 'data')
+    mkdirSync(data)
+    const dir = revocationsDir({}, data)
+    expect(dir).toBe(`${data}-revocations`)
+    if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
+    const chosen = join(base, 'elsewhere', 'registries')
+    expect(revocationsDir({ TUCANO_REVOCATIONS: chosen }, data)).toBe(chosen)
+    expect(existsSync(chosen)).toBe(true)
+  })
+
+  it('is never in the data directory, around it, a link or a file', () => {
+    const base = mkdtempSync(join(tmpdir(), 'pg-registry-'))
+    const data = join(base, 'data')
+    mkdirSync(data)
+    expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(data, 'revocations') }, data)).toThrow(/TUCANO_REVOCATIONS/)
+    expect(() => revocationsDir({ TUCANO_REVOCATIONS: data }, data)).toThrow(/TUCANO_REVOCATIONS/)
+    expect(() => revocationsDir({ TUCANO_REVOCATIONS: base }, data)).toThrow(/TUCANO_REVOCATIONS/)
+    symlinkSync(data, join(base, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(base, 'link') }, data)).toThrow(/TUCANO_REVOCATIONS/)
+    writeFileSync(join(base, 'file'), '')
+    expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(base, 'file') }, data)).toThrow(/TUCANO_REVOCATIONS/)
+    expect(readdirSync(data)).toEqual([])
+  })
+
+  it('is a PostgreSQL setting: set alone, the server refuses rather than starting on SQLite', () => {
+    expect(() => serverDatabase({ TUCANO_REVOCATIONS: '/srv/registries' })).toThrow(/TUCANO_REVOCATIONS set without TUCANO_DATABASE_URL/)
   })
 })

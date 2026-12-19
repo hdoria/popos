@@ -115,14 +115,20 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
   let alpha: ProofInstallation
   let beta: ProofInstallation
   let empty: ProofInstallation
+  // Where the prepared installations keep their revocation registries, and where the empty one starts its own:
+  // each server is pointed at its installation's, as the data directories here are new for each start.
+  let registries = ''
+  let emptyRegistry = ''
   const running: Started[] = []
 
   const settingsOf = (installation: ProofInstallation, on = installation): Record<string, string> => ({
     TUCANO_DATABASE_URL: url(on, 'app'),
     TUCANO_DATABASE_MIGRATION_URL: url(on, 'admin'),
     TUCANO_INSTALLATION_ID: installation.identity.id,
-    TUCANO_INSTALLATION_NAME: installation.identity.name
+    TUCANO_INSTALLATION_NAME: installation.identity.name,
+    TUCANO_REVOCATIONS: registries
   })
+  const emptySettings = (): Record<string, string> => ({ TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id, TUCANO_REVOCATIONS: emptyRegistry })
 
   const start = async (dir: string, settings: Record<string, string>): Promise<{ server: Started; result: 'listening' | number | null }> => {
     const server = await serve(dir, settings)
@@ -152,6 +158,8 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     root = join(mkdtempSync(join(tmpdir(), 'pg-web-proof-')), 'proof')
     mkdirSync(root)
     await prepareProof(root)
+    registries = defaultRevocations(root)
+    emptyRegistry = mkdtempSync(join(tmpdir(), 'pg-web-registry-'))
     ;[alpha, beta] = loadProof(root) as [ProofInstallation, ProofInstallation]
     const { path, id } = ensureRoot(root)
     empty = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
@@ -162,6 +170,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     for (const server of running) await server.stop()
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
+    if (emptyRegistry) discardRevocations(emptyRegistry)
   }, 120_000)
 
   it('starts on its own database without a SQLite file or a token, asks for a key, and starts again', async () => {
@@ -184,7 +193,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
   it('migrates an empty database and claims it for this installation and its server key', async () => {
     const admin = new pg.Pool(connection(empty, 'admin'))
     try {
-      const { server, result } = await start(dataDir(empty.secrets.serverKey), { TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id })
+      const { server, result } = await start(dataDir(empty.secrets.serverKey), emptySettings())
       expect(result, server.output()).toBe('listening')
       await server.stop()
       const versions = (await admin.query<{ version: number }>('SELECT version FROM meta.schema_migrations ORDER BY version')).rows.map((r) => r.version)
@@ -192,7 +201,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect((await admin.query('SELECT id, key_fingerprint FROM meta.installation')).rows).toEqual([{ id: empty.identity.id, key_fingerprint: empty.identity.keyFingerprint }])
 
       const other = dataDir()
-      const again = await start(other, { TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id })
+      const again = await start(other, emptySettings())
       expect(again.result).toBe(1)
       expect(again.server.output()).toMatch(/set up with another server key/)
       expect(sqliteFiles(other)).toEqual([])
@@ -206,7 +215,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     try {
       await admin.query(`INSERT INTO meta.schema_migrations (version, name, checksum) VALUES (9999, 'from_the_future', 'x')`)
       const dir = dataDir(empty.secrets.serverKey)
-      const { server, result } = await start(dir, { TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id })
+      const { server, result } = await start(dir, emptySettings())
       expect(result).toBe(1)
       expect(server.output()).toMatch(/migration 9999, which this code does not have/)
       expect(sqliteFiles(dir)).toEqual([])
@@ -268,7 +277,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(sqliteFiles(dir)).toEqual([])
   }, 240_000)
   it('activates the first owner of an empty installation once, with the key only in a file of its own', async () => {
-    const settings = { TUCANO_DATABASE_URL: url(empty, 'admin'), TUCANO_INSTALLATION_ID: empty.identity.id }
+    const settings = { ...emptySettings(), TUCANO_LOCALE: 'en' }
     const admin = new pg.Pool(connection(empty, 'admin'))
     const keys = async (): Promise<{ hash: string; person_id: string }[]> => (await admin.query<{ hash: string; person_id: string }>('SELECT hash, person_id FROM person_keys')).rows
     try {
@@ -299,10 +308,18 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect(existsSync(keyFile(lost))).toBe(false)
       expect(await keys()).toHaveLength(1)
 
-      // The owner signs in with that key, and starting the server never makes another.
+      // Reproduce the previous sign-in release: an activated owner with a valid key and no conversations.
+      const channels = async () => (await admin.query('SELECT id, kind, name, closed, created_by FROM conversations')).rows
+      expect(await channels()).toEqual([expect.objectContaining({ kind: 'channel', name: 'general', created_by: ownerId })])
+      await admin.query('DELETE FROM conversations WHERE created_by = $1', [ownerId])
+      expect(await channels()).toEqual([])
+      let general: string | undefined
       for (const round of ['first start', 'restart']) {
         const server = await listening(dir, settings)
         expect(await session(server, key), round).toEqual({ status: 200, person: { id: ownerId, name: names[won], role: 'owner' } })
+        const rooms = await channels()
+        expect(rooms, round).toEqual([{ id: general ?? expect.any(String), kind: 'channel', name: 'general', closed: false, created_by: ownerId }])
+        general = rooms[0]!.id
         await server.stop()
       }
       expect(readFileSync(keyFile(dir), 'utf8').trim()).toBe(key)
@@ -399,12 +416,22 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const browser = /^tucano=([^;]+)/.exec(cookie)![1]!
     expect((await session(server, browser)).person).toMatchObject({ id: FIXTURE.owner, role: 'owner' })
 
-    // Signed in: what doesn't run on PostgreSQL yet says so, and another site's page gets nothing.
+    // Signed in: the app's page and the chat (test/postgres-web-chat.test.ts); what doesn't run on PostgreSQL yet
+    // says so, and another site's page gets nothing.
     const app = await fetch(at(server, '/'), { headers: withKey(browser) })
-    expect(app.status).toBe(503)
-    expect(await app.text()).toMatch(/PostgreSQL/)
-    expect((await fetch(at(server, '/rpc?c=x'), { method: 'POST', headers: withKey(browser), body: '{}' })).status).toBe(503)
-    expect((await fetch(at(server, '/events'), { headers: withKey(browser) })).status).toBe(503)
+    expect(app.status).toBe(200)
+    expect(await app.text()).toContain('tucano-web.js')
+    expect((await fetch(at(server, '/rpc?c=x'), { method: 'POST', headers: withKey(browser), body: '{}' })).status).toBe(410)
+    const line = new AbortController()
+    const events = await fetch(at(server, '/events'), { headers: withKey(browser), signal: line.signal })
+    expect(events.status).toBe(200)
+    expect(events.headers.get('content-type')).toBe('text/event-stream')
+    line.abort()
+    for (const path of ['/folders', '/upload', '/doc/00000000-0000-0000-0000-000000000000/x']) {
+      const r = await fetch(at(server, path), { method: path === '/upload' ? 'POST' : 'GET', headers: withKey(browser) })
+      expect(r.status, path).toBe(503)
+      expect(await r.text(), path).toMatch(/PostgreSQL/)
+    }
     expect((await fetch(at(server, '/session'), { headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
     expect((await fetch(at(server, '/mcp'), { method: 'POST', body: '{}' })).status).toBe(503)
     await server.stop()

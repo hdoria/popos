@@ -1,11 +1,11 @@
-import { closeSync, fsyncSync, openSync, rmSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, rmSync, writeSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, keyFingerprint, openInstallation, PostgresStartupError } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
-import { INSTALLATION_ID } from '../core/postgres/revocations'
+import { claimRegistry, INSTALLATION_ID, type RevocationLog } from '../core/postgres/revocations'
 import { restorePending } from '../core/restore'
 import type { Person } from '../shared/types'
 
@@ -19,7 +19,7 @@ export interface PostgresDatabase {
 }
 
 const URL_SETTING = 'TUCANO_DATABASE_URL'
-const POSTGRES_SETTINGS = ['TUCANO_DATABASE_MIGRATION_URL', 'TUCANO_INSTALLATION_ID', 'TUCANO_INSTALLATION_NAME']
+const POSTGRES_SETTINGS = ['TUCANO_DATABASE_MIGRATION_URL', 'TUCANO_INSTALLATION_ID', 'TUCANO_INSTALLATION_NAME', 'TUCANO_REVOCATIONS']
 
 export function serverDatabase(env: NodeJS.ProcessEnv): ServerDatabase {
   const url = env[URL_SETTING]
@@ -79,6 +79,53 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
   return openInstallation({ connection: database.connection, identity, migrations })
 }
 
+// Where the installation's revocation registry lives (src/core/postgres/revocations.ts): TUCANO_REVOCATIONS, or
+// by default a directory next to the data directory (its path followed by -revocations), mode 0700 on POSIX.
+// Never in the data directory, nor around it: the registry must outlive a copy of the data, and a
+// copy of the data must not carry it. A link or a file in its place is refused.
+export function revocationsDir(env: NodeJS.ProcessEnv, dataDir: string): string {
+  const data = resolve(dataDir)
+  const dir = resolve(env['TUCANO_REVOCATIONS'] || `${data}-revocations`)
+  if (inside(dir, data) || inside(data, dir)) throw new Error(`TUCANO_REVOCATIONS must be a directory apart from the data directory (${data}), not ${dir}`)
+  const stat = lstatSync(dir, { throwIfNoEntry: false })
+  if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(`TUCANO_REVOCATIONS: ${dir} is a link or not a directory`)
+  if (!stat) mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return dir
+}
+
+// A path as the filesystem resolves it: through links, as far as it exists.
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    const parent = dirname(path)
+    return parent === path ? path : join(realPath(parent), basename(path))
+  }
+}
+
+// Whether `path` is `dir` or anything under it, by whole path components and through links.
+function inside(path: string, dir: string): boolean {
+  const rel = relative(realPath(dir), realPath(path))
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+}
+
+// The installation's revocation registry in `dir`, claimed for its database with the migration credentials
+// (claimRegistry): started there only while the database names none, and refused when the one it names is
+// missing, damaged, started over or another installation's. Every change that takes someone out of a channel
+// is recorded there before it commits (src/core/postgres/chat.ts).
+export async function claimRevocations(database: PostgresDatabase, key: Uint8Array, dir: string): Promise<RevocationLog> {
+  const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
+  admin.on('error', () => undefined)
+  try {
+    return await claimRegistry(admin, { ...database.installation, keyFingerprint: keyFingerprint(key) }, dir, `installation ${database.installation.id}`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ECONNREFUSED') throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(database.migrationConnection)} to claim the revocation registry`, { cause: error })
+    throw new PostgresStartupError('schema', `Cannot use the revocation registry in ${dir}: ${(error as Error).message}`, { cause: error })
+  } finally {
+    await admin.end().catch(() => undefined)
+  }
+}
+
 // Written once in the data directory by `server.js owner`. Restarting never makes another key.
 export const OWNER_KEY_FILE = 'owner.key'
 
@@ -101,10 +148,17 @@ export function writeKeyFile(path: string, key: string): void {
 
 // `server.js owner <name>`: the first owner of an empty installation, with one key, written to OWNER_KEY_FILE
 // in the data directory and never printed. The database is started as the server starts it (same checks of
-// identity and key), then the owner and the key are made in one transaction, which commits only once the file
+// identity and key, and the revocation registry claimed), then the owner, the key and the general channel are
+// made in one transaction, which commits only once the file
 // is on disk. If anything fails the file is taken away again, so a key is on disk only when it opens something.
-export async function activateOwner(database: PostgresDatabase, o: { dataDir: string; key: Uint8Array; migrations: Migration[]; name: string; now?: number }): Promise<{ person: Person; file: string }> {
+export async function activateOwner(database: PostgresDatabase, o: { dataDir: string; key: Uint8Array; migrations: Migration[]; name: string; revocations: string; now?: number }): Promise<{ person: Person; file: string }> {
   const pool = await startPostgres(database, o)
+  try {
+    await claimRevocations(database, o.key, o.revocations)
+  } catch (error) {
+    await pool.end().catch(() => undefined)
+    throw error
+  }
   const file = join(o.dataDir, OWNER_KEY_FILE)
   let written = false
   try {

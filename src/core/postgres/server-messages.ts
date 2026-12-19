@@ -11,6 +11,7 @@ import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
 import type { PostgresChat } from './chat'
 import type { PostgresPeople } from './people'
+import { Refusal } from './refusal'
 
 export type CoreReply =
   | { type: 'auth-result'; id: string; person?: Person; removed?: true }
@@ -40,17 +41,18 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
+export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
 // A page's call by this person (only their id is taken), answered as the SQLite core answers it: the opening,
-// a page further back, a thread, the search's hits, or nothing once the change committed. A refusal, or a
-// failure of the database, rejects with why.
+// a page further back, a thread, the search's hits, or nothing once the change committed. A refusal rejects with
+// a Refusal (src/core/postgres/refusal.ts), whose words a page may show; a failure of the database rejects with
+// its own error, for the server's log only.
 export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, method: string, params: unknown, now = Date.now()): Promise<unknown> {
-  if (!isChatMethod(method)) throw new Error(`${method} is not available on PostgreSQL yet`)
+  if (!isChatMethod(method)) throw new Refusal(`${method} is not available on PostgreSQL yet`)
   const wrong = paramsError(method, params) ?? limitError(method, params)
-  if (wrong) throw new Error(wrong)
+  if (wrong) throw new Refusal(wrong)
   switch (method) {
     case 'snapshot':
       return chat.snapshot(person)
@@ -71,7 +73,7 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
     case 'sendMessage': {
       // A steer with no reply running goes on as a message, as on SQLite; there are no replies here yet.
       const { conversationId, text, threadId, images, files } = params as Params<'sendMessage'>
-      if (images?.length || files?.length) throw new Error('Pictures and files in messages are not supported on PostgreSQL yet')
+      if (images?.length || files?.length) throw new Refusal('Pictures and files in messages are not supported on PostgreSQL yet')
       return void (await chat.sendMessage(person, { conversationId, text, ...(threadId ? { threadId } : {}) }, now))
     }
   }
