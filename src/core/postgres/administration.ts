@@ -170,6 +170,12 @@ async function audit(c: PoolClient, e: { actor: string; kind: AuditKind; target:
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
 }
 
+// Called under the administration lock, so only one new or expired invite can take the last place.
+async function requireInviteSpace(c: PoolClient, now: number): Promise<void> {
+  const open = await c.query<{ n: string }>('SELECT count(*) AS n FROM invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > $1', [now])
+  if (Number(open.rows[0]!.n) >= MAX_PENDING_INVITES) refuse('limit')
+}
+
 // Takes back the invites no one used yet whose maker may no longer invite (removed, or without invite_members), or
 // may no longer make that invite (an admin's, made by anyone but the owner). In the same transaction as the change
 // that took the permission away. A join holding one of them finishes first; one used by then stays used.
@@ -297,13 +303,16 @@ export class PostgresAdministration {
   }
 
   // Who did what to whom, newest first, for whoever manages members: only what administration records.
-  async audit(actorId: string, page: { limit?: number; before?: number } = {}): Promise<AuditEntry[]> {
+  async audit(actorId: string, page: { limit?: number; before?: Pick<AuditEntry, 'at' | 'id'> } = {}): Promise<AuditEntry[]> {
     need(await actorOf(this.pool, actorId), 'manage_members')
+    const { before } = page
+    if (before !== undefined && (!before || !Number.isSafeInteger(before.at) || typeof before.id !== 'string' || !before.id)) refuse('invalid')
     const limit = Math.min(Math.max(Math.trunc(page.limit ?? AUDIT_PAGE), 1), AUDIT_MAX)
-    const before = typeof page.before === 'number' && Number.isFinite(page.before) ? page.before : null
     const { rows } = await this.pool.query<{ id: string; at: string; person_id: string | null; kind: AuditKind; target: string; detail: string | null }>(
-      'SELECT id, at, person_id, kind, target, detail FROM activity WHERE kind = ANY($1) AND ($2::bigint IS NULL OR at < $2) ORDER BY at DESC, id LIMIT $3',
-      [AUDIT_KINDS, before, limit]
+      `SELECT id, at, person_id, kind, target, detail FROM activity
+       WHERE kind = ANY($1) AND ($2::bigint IS NULL OR (at, id) < ($2, $3::text))
+       ORDER BY at DESC, id DESC LIMIT $4`,
+      [AUDIT_KINDS, before?.at, before?.id, limit]
     )
     return rows.map((r) => ({ id: r.id, at: Number(r.at), ...(r.person_id ? { actor: r.person_id } : {}), kind: r.kind, target: r.target, ...(r.detail ? { detail: JSON.parse(r.detail) as Record<string, unknown> } : {}) }))
   }
@@ -478,8 +487,7 @@ export class PostgresAdministration {
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
-      const open = await c.query<{ n: string }>('SELECT count(*) AS n FROM invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > $1', [now])
-      if (Number(open.rows[0]!.n) >= MAX_PENDING_INVITES) refuse('limit')
+      await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
@@ -514,6 +522,7 @@ export class PostgresAdministration {
         (await c.query<InviteRow>('SELECT hash, role, name, about, access, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
         refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
       if (old.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
+      if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
