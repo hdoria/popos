@@ -1,0 +1,189 @@
+// Agents of an installation on PostgreSQL (docs/postgres-agents.md): what an agent is as everyone reads it, the
+// limits of what goes to and comes back from the AI service, who may call one, and the reasons a reply ends
+// without an answer. The PostgreSQL store (src/core/postgres/agents.ts, agent-replies.ts) applies these rules to
+// what it reads in each transaction; a page may use them to hide what its person can't do, never to decide.
+//
+// No permission opens a conversation: a DM stays its person's alone, whatever anyone's role, and calling an agent
+// in a channel needs being able to read that channel first.
+import type { Permission } from './administration'
+import { MENTION } from './mention-text'
+import { type Agent, type AgentColor, CODE_SPANS } from './types'
+
+export const AGENT_LIMITS = {
+  agents: 100, // agents in an installation
+  name: 40, // characters of an agent's name
+  instructions: 4000, // characters of an agent's instructions
+  input: 4000, // characters of a message that calls an agent
+  context: 12_000, // characters sent to the AI service, the instructions apart
+  contextMessages: 12, // messages sent to the AI service, the one that calls included
+  mentions: 3, // agents one message may call
+  answer: 8000, // characters of an answer kept; the rest is cut
+  outputTokens: 1024, // max_output_tokens asked of the AI service
+  pendingPerPerson: 3, // replies a person may have waiting or running at once
+  running: 2, // replies an installation runs at once
+  timeoutMs: 45_000 // how long one call to the AI service may take
+} as const
+
+export type AgentLimits = { [K in keyof typeof AGENT_LIMITS]: number }
+
+// What calling an agent takes, by where. In a channel, writing and calling agents; in a DM, writing to an agent too.
+export const INVOKE_NEEDS: Record<'channel' | 'dm', readonly Permission[]> = {
+  channel: ['post', 'talk_to_agents'],
+  dm: ['post', 'talk_to_agents', 'dm_agents']
+}
+
+export const missingFor = (where: 'channel' | 'dm', held: readonly Permission[]): Permission[] => INVOKE_NEEDS[where].filter((p) => !held.includes(p))
+
+export type AgentRefusalCode =
+  | 'not-allowed' // the person lacks a permission, or is no longer here
+  | 'not-found' // no such agent, or not one this person sees
+  | 'invalid' // a name, handle or instructions that make no sense
+  | 'name-taken' // another agent has that handle
+  | 'too-long' // a message, name or instructions over the limit
+  | 'busy' // the person already has AGENT_LIMITS.pendingPerPerson replies waiting
+  | 'limit' // too many agents, or too many called at once
+
+export class AgentRefusal extends Error {
+  override name = 'AgentRefusal'
+  constructor(
+    readonly code: AgentRefusalCode,
+    message: string
+  ) {
+    super(message)
+  }
+}
+
+export const REFUSALS: Record<AgentRefusalCode, string> = {
+  'not-allowed': 'You may not do that.',
+  'not-found': 'That agent is not available.',
+  invalid: 'That request is not valid.',
+  'name-taken': 'Another agent has that handle.',
+  'too-long': 'That is too long.',
+  busy: 'Wait for your agents to answer before calling them again.',
+  limit: 'There are too many already.'
+}
+
+export const refuseAgent = (code: AgentRefusalCode): never => {
+  throw new AgentRefusal(code, REFUSALS[code])
+}
+
+// Where a reply is: waiting for a slot, with the AI service, answered, ended without an answer, or dropped because
+// whoever asked may no longer have it.
+export type ReplyStatus = 'pending' | 'running' | 'done' | 'failed' | 'refused'
+
+// Why a reply ended without an answer. Never the service's own words, which may hold what was sent.
+export type ReplyFailure =
+  | 'not-configured' // no AI service on this server
+  | 'timeout' // the service took longer than AGENT_LIMITS.timeoutMs
+  | 'rate-limited' // the service said to slow down
+  | 'unavailable' // the service failed on its side
+  | 'rejected' // the service refused the request (a key or a model it doesn't take, say)
+  | 'refusal' // the model declined to answer
+  | 'incomplete' // the answer ended before any text
+  | 'empty' // the answer had no text
+  | 'network' // the service could not be reached
+  | 'interrupted' // the server stopped while the service was answering; never asked again, it may have been billed
+  | 'revoked' // whoever asked lost the conversation, a permission or the agent before the answer
+
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked']
+
+// What the agent says in the conversation when it could not answer: nothing about what was sent, or how.
+export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
+  'not-configured': 'I can’t answer here: this server has no AI service set up.',
+  timeout: 'I couldn’t answer: the AI service took too long. Ask again in a moment.',
+  'rate-limited': 'I couldn’t answer: the AI service is busy. Ask again in a moment.',
+  unavailable: 'I couldn’t answer: the AI service is unavailable right now.',
+  rejected: 'I couldn’t answer: the AI service refused the request. Ask whoever runs this server to check it.',
+  refusal: 'I can’t help with that one.',
+  incomplete: 'I couldn’t finish an answer. Try asking in fewer words.',
+  empty: 'I had nothing to say to that. Try asking another way.',
+  network: 'I couldn’t reach the AI service. Ask again in a moment.',
+  interrupted: 'I couldn’t answer: the server restarted while I was answering. Ask again if you still need it.'
+}
+
+// A reply as whoever asked may follow it.
+export interface AgentReplyView {
+  id: string
+  agentId: string
+  conversationId: string
+  requestId: string // the person's message that called the agent
+  threadId?: string // where the answer goes, when in a thread
+  status: ReplyStatus
+  reason?: ReplyFailure
+  answerId?: string // the agent's message, once written
+  createdAt: number
+}
+
+// Whether agents can answer on this server: without an AI service, people still talk, and calling an agent
+// writes the message with no reply.
+export type AgentServiceState = 'available' | 'unavailable'
+
+// An agent as the store keeps it.
+export interface AgentRecord {
+  id: string
+  name: string
+  handle: string
+  instructions: string
+  createdAt: number
+  updatedAt: number
+}
+
+const COLORS: readonly AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
+
+// The same color for the same agent, everywhere.
+function colorOf(id: string): AgentColor {
+  let h = 0
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  return COLORS[h % COLORS.length]!
+}
+
+// An agent as the Tucano's screens read it (src/shared/types.ts Agent). Its instructions only for whoever may manage
+// agents; everyone else gets them empty. It runs on the server's AI service: no model, account, tools, computer or
+// budget of its own here.
+export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
+  return {
+    id: r.id,
+    name: r.name,
+    handle: r.handle,
+    role: '',
+    color: colorOf(r.id),
+    instructions: withInstructions ? r.instructions : '',
+    modelId: '',
+    effort: 'low',
+    limit: 0,
+    used: 0,
+    grants: {},
+    memory: 'read',
+    computer: false,
+    web: false,
+    browser: false,
+    proactive: false,
+    archived: false
+  }
+}
+
+export const HANDLE = /^[a-z0-9][a-z0-9_-]{1,31}$/
+
+// "Ana Lúcia (Vendas)" → "ana-lucia-vendas": what @ calls an agent by, from its name when none is given.
+export function handleFrom(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 32)
+    .replace(/[-_]+$/, '')
+}
+
+// The @handles in a message, lowercased, once each, in order of appearance. Handles inside code are quoted content,
+// not a call, as the core reads them (src/core/context.ts mentioned).
+export function mentionedHandles(text: string): string[] {
+  const found: string[] = []
+  for (const m of text.replace(CODE_SPANS, ' ').matchAll(MENTION)) {
+    const handle = m[2]!.toLowerCase()
+    if (!found.includes(handle)) found.push(handle)
+  }
+  return found
+}

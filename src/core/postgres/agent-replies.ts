@@ -1,0 +1,360 @@
+// Agents answering in an installation's conversations on PostgreSQL (docs/postgres-agents.md): who a person's
+// message calls, the queue of replies, what is sent to the AI service, and where the answer goes.
+//
+// A person's message calls the agent of the DM it is written in, or the agents it names by @handle in a channel,
+// and only agents that person sees. Calling takes INVOKE_NEEDS, read in the message's own transaction: a call that
+// may not happen refuses the message, and the reply is queued in that transaction, so a message and its replies
+// commit together or not at all. An agent's message never calls anyone: there are no cycles. One reply per message
+// and agent (a unique key), claimed once (pending to running, SKIP LOCKED), answered once (running to done, in the
+// answer's transaction).
+//
+// What goes to the service is short and bounded: the agent's instructions, and the calling message with the few
+// before it in the same conversation and thread, never anything from another conversation. In a channel, where
+// the answer is for everyone there, nothing from before the history limit (the owner's alone) and, in a closed
+// channel, nothing from before whoever called came in.
+//
+// The answer goes where it was asked, in the conversation's turn (PostgresChat.agentMessage), once its
+// transaction checked again that whoever called is still here, still reads the conversation, still may call the
+// agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
+// written and the reply ends as revoked. Each call is tried once, within the limits of AGENT_LIMITS: a failure
+// leaves a short note from the agent in its place (FAILURE_NOTES), never the service's words, and is never sent
+// again, since the service may have billed it. Nothing here logs.
+//
+// One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
+// a reply that was with the service ends as interrupted, one still waiting runs.
+import { randomUUID } from 'node:crypto'
+import type { Pool, PoolClient } from 'pg'
+import { seesAgent } from '../../shared/access'
+import {
+  AGENT_LIMITS,
+  type AgentLimits,
+  type AgentRecord,
+  type AgentReplyView,
+  type AgentServiceState,
+  FAILURE_NOTES,
+  mentionedHandles,
+  missingFor,
+  refuseAgent,
+  type ReplyFailure,
+  type ReplyStatus
+} from '../../shared/agents'
+import type { Conversation, Person } from '../../shared/types'
+import { permissionsIn } from './administration'
+import { activeAgent, ownerIdIn, presentPerson } from './agents'
+import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
+import type { AgentService, ReplyOutcome, ReplyTurn } from './openai-responses'
+import { historyLimit, sees } from './opening'
+import { transaction } from './transaction'
+
+export interface AgentRepliesOptions {
+  // The AI service; unset, agents don't answer and people go on talking.
+  service?: AgentService
+  limits?: Partial<AgentLimits>
+}
+
+interface ReplyRow {
+  id: string
+  agent_id: string
+  conversation_id: string
+  request_id: string
+  requested_by: string
+  thread_id: string | null
+  status: ReplyStatus
+  reason: ReplyFailure | null
+  answer_id: string | null
+  created_at: string
+}
+
+const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, created_at'
+
+const toView = (r: ReplyRow): AgentReplyView => ({
+  id: r.id,
+  agentId: r.agent_id,
+  conversationId: r.conversation_id,
+  requestId: r.request_id,
+  ...(r.thread_id ? { threadId: r.thread_id } : {}),
+  status: r.status,
+  ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.answer_id ? { answerId: r.answer_id } : {}),
+  createdAt: Number(r.created_at)
+})
+
+// Whoever called, where, and the agent, as they are now: while the call may still be answered.
+interface Asked {
+  person: Person
+  conversation: Conversation
+  agent: AgentRecord
+}
+
+const where = (c: Pick<Conversation, 'kind'>): 'channel' | 'dm' => (c.kind === 'dm' ? 'dm' : 'channel')
+
+export class AgentReplies implements ChatAgents {
+  private chat?: PostgresChat
+  private readonly limits: AgentLimits
+  private stopped = false
+  // Replies with the service now, by id, each with what ends its call.
+  private readonly running = new Map<string, AbortController>()
+  private readonly jobs = new Set<Promise<void>>()
+  private filling: Promise<void> | undefined
+  private again = false
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly options: AgentRepliesOptions = {}
+  ) {
+    this.limits = { ...AGENT_LIMITS, ...options.limits }
+  }
+
+  // The chat its answers are written through: the one it was given to as `agents`.
+  attach(chat: PostgresChat): void {
+    this.chat = chat
+  }
+
+  service(): AgentServiceState {
+    return this.options.service ? 'available' : 'unavailable'
+  }
+
+  // ---------- calling (ChatAgents) ----------
+
+  async sent(c: PoolClient, s: SentMessage, now: number): Promise<void> {
+    const agents = await this.called(c, s)
+    if (!agents.length) return
+    if (missingFor(where(s.conversation), await permissionsIn(c, s.person.id)).length) refuseAgent('not-allowed')
+    if (s.message.text.length > this.limits.input) refuseAgent('too-long')
+    // Without a service the message stands, and no one waits for an answer.
+    if (!this.options.service) return
+    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [s.person.id])).rows[0]!.n)
+    if (open + agents.length > this.limits.pendingPerPerson) refuseAgent('busy')
+    for (const agent of agents) {
+      await c.query(
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.message.threadId ?? null, now]
+      )
+    }
+  }
+
+  committed(): void {
+    this.kick()
+  }
+
+  // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
+  // conversation between two people), among those not set aside that the person sees.
+  private async called(c: PoolClient, s: SentMessage): Promise<AgentRecord[]> {
+    const conv = s.conversation
+    if (conv.kind === 'dm') {
+      const agent = await activeAgent(c, conv.name)
+      return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
+    }
+    if (conv.pair) return []
+    const handles = mentionedHandles(s.message.text)
+    if (!handles.length) return []
+    const { rows } = await c.query<{ id: string; handle: string }>('SELECT id, handle FROM agents WHERE handle = ANY($1) AND archived_at IS NULL', [handles])
+    const seen = handles.map((h) => rows.find((r) => r.handle === h)).filter((r): r is { id: string; handle: string } => !!r && seesAgent(s.person, [], r.id))
+    if (seen.length > this.limits.mentions) refuseAgent('limit')
+    const out: AgentRecord[] = []
+    for (const r of seen) out.push((await activeAgent(c, r.id))!)
+    return out
+  }
+
+  // ---------- following ----------
+
+  // This person's replies in a conversation they read, newest first: only their own, never anyone else's.
+  async replies(actorId: string, conversationId: string): Promise<AgentReplyView[]> {
+    return transaction(
+      this.pool,
+      async (c) => {
+        const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
+        const conv = await conversationAt(c, conversationId)
+        if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
+        const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE conversation_id = $1 AND requested_by = $2 ORDER BY created_at DESC, id`, [conversationId, person.id])
+        return rows.map(toView)
+      },
+      'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    )
+  }
+
+  // ---------- running ----------
+
+  // At a server's start, once its migrations ran: a reply that was with the service when the server stopped ends
+  // as interrupted, with a note, and is not sent again; those still waiting run.
+  async start(now = Date.now()): Promise<void> {
+    this.stopped = false
+    const { rows } = await this.pool.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE status = 'running' ORDER BY created_at, id`)
+    for (const row of rows) if (!this.running.has(row.id)) await this.fail(row, 'interrupted', now)
+    this.kick()
+  }
+
+  // Takes no more replies and ends the calls in progress: their replies stay running, for the next start to end as
+  // interrupted. Resolves once nothing of this runner is left.
+  async stop(): Promise<void> {
+    this.stopped = true
+    for (const call of this.running.values()) call.abort()
+    await this.idle()
+  }
+
+  // Resolves once nothing is being claimed and no reply is with the service or being written.
+  async idle(): Promise<void> {
+    while (this.filling || this.jobs.size) await Promise.all([this.filling, ...this.jobs])
+  }
+
+  // Claims waiting replies while there is room: once each, oldest first.
+  private kick(): void {
+    // A running job calls kick again when it frees its slot. At capacity there would be
+    // no await in the loop below, leaving a resolved promise in filling after finally.
+    if (this.stopped || !this.chat || this.running.size >= this.limits.running) return
+    if (this.filling) {
+      this.again = true
+      return
+    }
+    this.filling = (async () => {
+      try {
+        do {
+          this.again = false
+          while (!this.stopped && this.running.size < this.limits.running) {
+            const row = await this.claim()
+            if (!row) break
+            const call = new AbortController()
+            this.running.set(row.id, call)
+            const job = this.run(row, call)
+              .catch(() => undefined)
+              .finally(() => {
+                this.running.delete(row.id)
+                this.jobs.delete(job)
+                this.kick()
+              })
+            this.jobs.add(job)
+          }
+        } while (this.again && !this.stopped && this.running.size < this.limits.running)
+      } catch {
+        // The database failed: what waits stays pending, for the next kick or start.
+      } finally {
+        this.filling = undefined
+      }
+    })()
+  }
+
+  private async claim(now = Date.now()): Promise<ReplyRow | undefined> {
+    const { rows } = await this.pool.query<ReplyRow>(
+      `UPDATE agent_replies SET status = 'running', started_at = $1
+        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending' ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+        RETURNING ${COLUMNS}`,
+      [now]
+    )
+    return rows[0]
+  }
+
+  private async run(row: ReplyRow, call: AbortController): Promise<void> {
+    const asked = await transaction(this.pool, async (c) => {
+      const a = await this.stillAsked(c, row)
+      return a && { a, request: await this.request(c, row, a) }
+    })
+    if (!asked) return this.end(row, 'refused', 'revoked')
+    const service = this.options.service
+    if (!service) return this.fail(row, 'not-configured')
+    const outcome = await this.ask(service, asked.request, call)
+    // Stopped: left running, for the next start.
+    if (this.stopped && call.signal.aborted) return
+    if (!outcome.ok) return this.fail(row, outcome.reason)
+    const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
+    await this.answer(row, text, 'done')
+  }
+
+  // The service's outcome, or a timeout once the limit passed, whatever the service does.
+  private async ask(service: AgentService, request: { instructions: string; input: ReplyTurn[] }, call: AbortController): Promise<ReplyOutcome> {
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<ReplyOutcome>((resolve) => {
+      timer = setTimeout(() => {
+        call.abort()
+        resolve({ ok: false, reason: 'timeout' })
+      }, this.limits.timeoutMs)
+      call.signal.addEventListener('abort', () => resolve({ ok: false, reason: 'timeout' }), { once: true })
+    })
+    try {
+      return await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens }, call.signal).catch((): ReplyOutcome => ({ ok: false, reason: 'unavailable' })), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  // The agent's note in place of an answer, or nothing where it may no longer go.
+  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now()): Promise<void> {
+    return this.answer(row, FAILURE_NOTES[reason], 'failed', reason, now)
+  }
+
+  // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way.
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
+    const gate: AgentGate = {
+      allowed: async (c) => {
+        const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
+        return open?.status === 'running' && !!(await this.stillAsked(c, row))
+      },
+      written: async (c, message) => {
+        await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5 WHERE id = $1', [row.id, status, reason ?? null, message.id, now])
+      }
+    }
+    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(row.thread_id ? { threadId: row.thread_id } : {}) }, gate, now)
+    if (!written) await this.end(row, 'refused', 'revoked', now)
+  }
+
+  // Ends a reply that is still running, without a message.
+  private async end(row: ReplyRow, status: 'refused' | 'failed', reason: ReplyFailure, now = Date.now()): Promise<void> {
+    await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason, now])
+  }
+
+  // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
+  // conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
+  // own, in a DM); the calling message is still there.
+  private async stillAsked(c: PoolClient, row: ReplyRow): Promise<Asked | undefined> {
+    const person = await presentPerson(c, row.requested_by)
+    const conversation = await conversationAt(c, row.conversation_id)
+    if (!person || !conversation || !sees(person, conversation, await ownerIdIn(c))) return undefined
+    if (missingFor(where(conversation), await permissionsIn(c, person.id)).length) return undefined
+    const agent = await activeAgent(c, row.agent_id)
+    if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
+    if (!(await c.query('SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2', [row.request_id, row.conversation_id])).rowCount) return undefined
+    return { person, conversation, agent }
+  }
+
+  // What goes to the service: the agent's instructions, and the calling message with the few before it in its
+  // conversation and thread, from people and agents, newest kept first within the limits.
+  private async request(c: PoolClient, row: ReplyRow, a: Asked): Promise<{ instructions: string; input: ReplyTurn[] }> {
+    const conv = a.conversation
+    const channel = conv.kind === 'channel'
+    const asked = (await c.query<{ seq: string }>('SELECT seq FROM messages WHERE id = $1', [row.request_id])).rows[0]!
+    // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
+    // channel nothing from before whoever called came in.
+    const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
+    const floor = channel ? Math.max(await historyLimit(c), joined) : 0
+    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string }>(
+      `SELECT id, author_kind, author_id, text FROM messages
+        WHERE conversation_id = $1 AND seq <= $2 AND at >= $3 AND author_kind IN ('person', 'agent')
+          AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
+        ORDER BY seq DESC LIMIT $5`,
+      [conv.id, asked.seq, floor, row.thread_id, this.limits.contextMessages]
+    )
+    const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
+    const names = new Map(
+      [
+        ...(await c.query<{ id: string; name: string }>('SELECT id, name FROM people WHERE id = ANY($1)', [ids])).rows,
+        ...(await c.query<{ id: string; name: string }>('SELECT id, name FROM agents WHERE id = ANY($1)', [ids])).rows
+      ].map((r) => [r.id, r.name])
+    )
+    const input: ReplyTurn[] = []
+    let used = 0
+    for (const m of rows) {
+      const own = m.author_kind === 'agent' && m.author_id === a.agent.id
+      const body = m.text.slice(0, this.limits.input)
+      const who = names.get(m.author_id ?? '') ?? 'Someone'
+      const text = own || !channel ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
+      // The calling message always goes; the ones before it while they fit.
+      if (input.length && used + text.length > this.limits.context) break
+      used += text.length
+      input.unshift({ role: own ? 'assistant' : 'user', text })
+    }
+    const setting = channel
+      ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
+      : 'You are talking privately with one person.'
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.`, a.agent.instructions].filter(Boolean).join('\n\n')
+    return { instructions, input }
+  }
+}
