@@ -79,12 +79,10 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
   return openInstallation({ connection: database.connection, identity, migrations })
 }
 
-// Where the owner's key goes when the owner is activated: a file of the data directory that only this user
-// reads. Written once, by `server.js owner`; the server never writes it, so a restart never makes another.
+// Written once in the private data directory by `server.js owner`. Restarting never makes another key.
 export const OWNER_KEY_FILE = 'owner.key'
 
-// Writes a key to a new file, readable by this user only, and forces it to disk. A file already there is
-// refused, never written over.
+// Create exclusively and force to disk. On Windows the data directory's ACL must protect the key.
 export function writeKeyFile(path: string, key: string): void {
   let fd: number
   try {

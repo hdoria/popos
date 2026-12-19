@@ -98,12 +98,13 @@ describe('starting on PostgreSQL', () => {
 })
 
 describe("the owner's key file", () => {
-  it('is new, readable by this user only, and never written over', () => {
+  it('creates a new file, sets mode 0600 on POSIX and never overwrites it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
     const file = join(dir, OWNER_KEY_FILE)
     writeKeyFile(file, 'p_first')
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')
-    expect(statSync(file).mode & 0o777).toBe(0o600)
+    // Windows uses the directory ACL. Node's mode bits there do not distinguish owner, group and others.
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(() => writeKeyFile(file, 'p_second')).toThrow(/already exists/)
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')
   })
