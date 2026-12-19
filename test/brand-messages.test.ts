@@ -52,7 +52,9 @@ describe("the screens' messages", () => {
   afterEach(() => setProductName(PRODUCT.displayName))
 
   it('name the product only through {product}, but for the upstream and technical names kept on purpose', () => {
-    const stray = Object.keys(en!).filter((id) => /^(ui|shared|server)\./.test(id) && !kept.has(id) && [en![id], pt![id]].some((t) => /\bTucano(?!s\b)(?! Pro\b)(?! Agents\b)/.test(t ?? '') && !/(Tucano’s version|versão do Tucano)/.test(t ?? '')))
+    // Include core errors shown directly to people. Some other core messages are instructions for agents.
+    const visible = /^(ui|shared|server|core\.(people|policyPeople|agentImport|computer|connectors|restore|nodeLink|nodeServer|team|zip))\./
+    const stray = Object.keys(en!).filter((id) => visible.test(id) && !kept.has(id) && [en![id], pt![id]].some((t) => /\bTucano(?!s\b)(?! Pro\b)(?! Agents\b)/.test(t ?? '') && !/(Tucano’s version|versão do Tucano)/.test(t ?? '')))
     expect(stray).toEqual([])
     for (const id of kept) expect(en![id], id).toMatch(/Tucano/)
   })

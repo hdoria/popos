@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { events } from '../src/core/node-link'
 
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
@@ -182,6 +183,32 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     expect(app.text).toContain(".conversation .ask{--accent:#1f5fbf;")
     expect(app.text).toMatch(/--lv-link:#[0-9a-f]{6}/)
     expect(app.text).toMatch(/--toast-ink:#[0-9a-f]{6}/)
+
+    // The owner's refusal comes from the separate core process, via the same stream the browser uses.
+    const headers = { cookie, origin: server.base }
+    const signal = AbortSignal.timeout(10_000)
+    const stream = await fetch(`${server.base}/events`, { headers, signal })
+    expect(stream.status).toBe(200)
+    let refusal = ''
+    try {
+      for await (const { event, data } of events(stream.body!)) {
+        if (event === 'hello') {
+          const sent = await fetch(`${server.base}/rpc?c=${encodeURIComponent(data)}`, {
+            method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, signal,
+            body: JSON.stringify({ id: 1, method: 'leave' })
+          })
+          expect(sent.status).toBe(204)
+        } else if (event === 'message') {
+          const answer = JSON.parse(data)
+          if (answer.id !== 1) continue
+          refusal = answer.error
+          break
+        }
+      }
+    } finally {
+      await stream.body!.cancel()
+    }
+    expect(refusal).toMatch(/owner can't leave their own Acme Works|dono não sai do próprio Acme Works/)
 
     const pub = JSON.parse((await page(server, '/brand.json', false)).text)
     expect(pub).toMatchObject({ name: 'Acme Works', custom: true, support: { url: 'https://help.acme.example/' }, legal: { terms: '/brand/legal/terms' } })
