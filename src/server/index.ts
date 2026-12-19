@@ -1046,6 +1046,7 @@ if (database.kind === 'postgres') {
     const registry = await claimRevocations(database, key, revocations)
     // Someone who joins is news to every open page: its people list says their name.
     postgresPeople = new PostgresPeople(postgresPool, { notify: () => postgresChat?.peopleChanged() })
+    await postgresPeople.ensureFirstChannel()
     postgresChat = new PostgresChatPages(postgresPool, registry, { installation: database.installation })
   } catch (error) {
     refuseToStart(error)

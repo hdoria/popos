@@ -301,10 +301,18 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect(existsSync(keyFile(lost))).toBe(false)
       expect(await keys()).toHaveLength(1)
 
-      // The owner signs in with that key, and starting the server never makes another.
+      // Reproduce the previous sign-in release: an activated owner with a valid key and no conversations.
+      const channels = async () => (await admin.query('SELECT id, kind, name, closed, created_by FROM conversations')).rows
+      expect(await channels()).toEqual([expect.objectContaining({ kind: 'channel', created_by: ownerId })])
+      await admin.query('DELETE FROM conversations WHERE created_by = $1', [ownerId])
+      expect(await channels()).toEqual([])
+      let general: string | undefined
       for (const round of ['first start', 'restart']) {
         const server = await listening(dir, settings)
         expect(await session(server, key), round).toEqual({ status: 200, person: { id: ownerId, name: names[won], role: 'owner' } })
+        const rooms = await channels()
+        expect(rooms, round).toEqual([{ id: general ?? expect.any(String), kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), closed: false, created_by: ownerId }])
+        general = rooms[0]!.id
         await server.stop()
       }
       expect(readFileSync(keyFile(dir), 'utf8').trim()).toBe(key)

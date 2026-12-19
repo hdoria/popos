@@ -221,7 +221,7 @@ When the database fails while answering, the request gets `503`, never a refusal
 
 The opening is the app's whole `Snapshot`: the person, the people, the conversations they read and their messages, settings that open the chat directly (the person's name, the installation's name, their language and theme when they chose one), and every other part empty. `postgres.methods` lists the methods above, and the app offers only what they serve: no agents, store, missions, connectors, vault, settings, attachments or dictation yet.
 
-`owner` makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it.
+`owner` makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it. When upgrading from the sign-in release, the server creates this channel at startup only if there is an active owner and no conversations. Existing conversations and their access rules stay as they are.
 
 ## Settings
 
