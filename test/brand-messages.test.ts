@@ -86,6 +86,7 @@ describe("the screens' messages", () => {
         .map(([, n]) => `${f.slice(root.length + 1)}:${n}`)
     )
     // The Store's official author is the upstream's.
-    expect(written.filter((w) => !w.startsWith('components/store/Publish.tsx'))).toEqual([])
+    const author = join('components', 'store', 'Publish.tsx')
+    expect(written.filter((w) => !w.startsWith(`${author}:`))).toEqual([])
   })
 })
