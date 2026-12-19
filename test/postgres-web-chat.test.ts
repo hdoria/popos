@@ -457,6 +457,14 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       expect(heard(second)).toEqual(['first note'])
       expect(heard(third)).toEqual([])
 
+      // Even a malformed first call must release the held events on this line.
+      const malformed = await openPage(server, memberKey, undefined, true)
+      await expect(malformed.call('snapshot', [])).rejects.toThrow()
+      const page = await ownerPage.call<{ messages: { id: string; text: string }[] }>('olderMessages', { conversationId: ROOM, before: Date.now() + 1 })
+      const note = page.messages.find((m) => m.text === 'first note')!
+      expect(await ownerPage.call('threadMessages', { rootId: note.id })).toContainEqual(expect.objectContaining({ id: note.id }))
+      expect(await ownerPage.call('searchMessages', { conversationId: ROOM, q: 'first note' })).toContainEqual(expect.objectContaining({ messageId: note.id }))
+
       // The bridge's first answer is the opening, read as the line opened; what commits before the page asks for it
       // is in it or follows it, never lost and never before it.
       const fresh = await openPage(server, memberKey, undefined, true)
@@ -466,6 +474,8 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       expect(fresh.wires[0]).toMatchObject({ id: 1 })
       const inOpening = opening.messages.some((m) => m.text === 'between the line and the opening')
       await waitFor('the note in the opening or after it', () => inOpening || fresh.events().some((e) => e.type === 'message' && e.message.text === 'between the line and the opening'))
+      await waitFor('delivery after a malformed opening', () => malformed.events().some((e) => e.type === 'message' && e.message.text === 'between the line and the opening'), 3000)
+      await malformed.close()
       await fresh.close()
 
       // A page of the member's, open, hears the owner live; the owner takes the member out and the page hears that.

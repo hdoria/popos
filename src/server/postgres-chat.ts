@@ -212,9 +212,11 @@ export class PostgresChatPages {
         if (method === 'snapshot') {
           // The opening read as the line opened, when it's the first and asks for nothing else; another opening
           // holds the line's events until it was sent.
-          const read = line.opening && !paramsError('snapshot', call.params) ? line.opening : undefined
+          const first = line.opening
+          const read = first && !paramsError('snapshot', call.params) ? first : undefined
           line.opening = undefined
-          if (!read) line.holding++
+          // The connection already holds one slot for its first reply, even if the params were invalid.
+          if (!first) line.holding++
           return void this.sendOpening(line, person, id, call.params, read)
         }
         void this.answer(person, method, call.params).then(
