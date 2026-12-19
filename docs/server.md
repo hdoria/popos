@@ -241,7 +241,7 @@ The opening is the app's whole `Snapshot`: the person, the people, the conversat
 | `TUCANO_DATABASE_URL` | none (SQLite) | `postgres://user:password@host:5432/database`: keep the data in this PostgreSQL database (**On PostgreSQL**, above) |
 | `TUCANO_DATABASE_MIGRATION_URL` | `TUCANO_DATABASE_URL` | A role that may change the schema, to apply migrations and record the installation |
 | `TUCANO_INSTALLATION_ID` | none | Required on PostgreSQL: 1 to 64 letters, digits or hyphens, the same at every start |
-| `TUCANO_INSTALLATION_NAME` | the id | A name for people, shown at the top of the sidebar. Keep it once the revocation registry started: the registry is named after it |
+| `TUCANO_INSTALLATION_NAME` | brand in the sidebar, id in the registry | An explicit name overrides the sidebar label. Keep this setting unchanged after the first start, even if you left it unset. With no explicit name, the sidebar follows the [brand](branding.md) across restarts. |
 | `TUCANO_REVOCATIONS` | the data directory's path followed by `-revocations` | PostgreSQL only: where the installation's revocation registry lives, apart from the data directory (**The revocation registry**, above) |
 | `TUCANO_SYSTEM_CA` | on | Tucano trusts the system's root certificates (`/etc/ssl`) as well as Node's, for a network that inspects HTTPS; `0` turns that off |
 | `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |

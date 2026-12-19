@@ -66,7 +66,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       TUCANO_LOCALE: 'pt',
       TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
       TUCANO_INSTALLATION_ID: db.identity.id,
-      TUCANO_INSTALLATION_NAME: 'Empresa Ficticia'
+      BRAND_DIR: join(data, 'brand')
     }
   }
   const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000 })
@@ -110,6 +110,11 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
   }, 120_000)
 
   it('opens on the general channel for two people, who talk live by name, and comes back after a restart', async () => {
+    // No explicit installation name. The sidebar follows the brand across a restart with the same registry.
+    const brandDir = join(data, 'brand')
+    mkdirSync(brandDir)
+    const setBrand = (name: string) => writeFileSync(join(brandDir, 'brand.json'), JSON.stringify({ name }))
+    setBrand('Pomar')
     cli('owner', 'Ana Ficticia')
     await start()
     const context = async (): Promise<Page> => {
@@ -129,6 +134,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
     await owner.locator(FIELD).waitFor()
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
+    expect(await owner.locator('.workspace__name').first().innerText()).toBe('Pomar')
 
     // A member joins with an invite, in another browser, while the owner's page is open.
     const people = new PostgresPeople(admin)
@@ -189,11 +195,13 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
 
     // Restarted: both come back to the conversation as it was.
     await stop()
+    setBrand('Lume')
     await start()
     for (const page of [owner, member]) {
       await page.goto(`${url()}/`)
       await page.locator(FIELD).waitFor()
       await page.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
+      expect(await page.locator('.workspace__name').first().innerText()).toBe('Lume')
     }
     expect(ownerWatch.errors).toEqual([])
     expect(memberWatch.errors).toEqual([])

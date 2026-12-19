@@ -1069,7 +1069,9 @@ if (database.kind === 'postgres') {
     // Someone who joins is news to every open page: its people list says their name.
     postgresPeople = new PostgresPeople(postgresPool, { notify: () => postgresChat?.peopleChanged() })
     await postgresPeople.ensureFirstChannel()
-    postgresChat = new PostgresChatPages(postgresPool, registry, { installation: database.installation })
+    // The registry keeps its original identity. Only the sidebar follows a renamed brand.
+    const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
+    postgresChat = new PostgresChatPages(postgresPool, registry, { installation: { name: workspaceName } })
   } catch (error) {
     refuseToStart(error)
   }
