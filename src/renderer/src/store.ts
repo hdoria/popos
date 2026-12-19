@@ -78,6 +78,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
+import { serves, setServed } from './served'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -530,6 +531,7 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 // My to-dos, read again: when the board opens, and whenever they change (here or on another device).
 export async function loadTasks(): Promise<void> {
+  if (!serves('tasks')) return
   const tasks = await call('tasks').catch(() => null)
   if (tasks) set((s) => ({ ...s, tasks }))
 }
@@ -904,6 +906,7 @@ export async function start(): Promise<void> {
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
   const snap = await call('snapshot')
+  setServed(snap)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -1467,7 +1470,7 @@ export const submitDecisions = (messageId: string): Promise<void> => fire(L('ui.
 const typed = new Map<string, number>()
 export const typing = (conversationId: string, threadId?: string, opened = false): void => {
   const where = `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
-  if (Date.now() - (typed.get(where) ?? 0) < 20_000) return
+  if (!serves('typing') || Date.now() - (typed.get(where) ?? 0) < 20_000) return
   typed.set(where, Date.now())
   void call('typing', { conversationId, ...(threadId ? { threadId } : {}), ...(opened ? { opened } : {}) }).catch(() => {})
 }
@@ -1701,11 +1704,11 @@ export const listInvites = (): Promise<Invite[]> => call('listInvites')
 // "<Nome> entrou no time" dismissed (inbox.joined).
 export const joinedNoticeSeen = (personId: string): Promise<void> => call('joinedNoticeSeen', { personId })
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
-export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s)
+export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')
 // The invites, for an admin, read again whenever one is made, taken back, renewed or used ('invites'
 // events). Null until read; always empty for anyone else, and while `on` is false (nothing asked).
 export function useInvites(on = true): Invite[] | null {
-  const admin = useStore(amAdmin) && on
+  const admin = useStore(amAdmin) && on && serves('listInvites')
   const rev = useStore((s) => s.invitesRev)
   const [invites, setInvites] = useState<Invite[] | null>(null)
   useEffect(() => {

@@ -10,6 +10,7 @@ import { call } from '../rpc'
 import { Modal } from './Modal'
 import { useUpdate } from './Update'
 import { Icon } from './ui'
+import { serves } from '../served'
 
 export type Shot = { type: 'image/png' | 'image/jpeg'; data: string }
 type Kind = 'bug' | 'idea' | 'other'
@@ -179,7 +180,7 @@ export function SurveyLine(): ReactNode {
 
   // Asked on start and every few hours; the core keeps the answer meanwhile.
   useEffect(() => {
-    if (!owner || !on) return setSurvey(null)
+    if (!owner || !on || !serves('survey')) return setSurvey(null)
     let live = true
     const ask = (): void =>
       void call('survey', { lang: lang() }).then(

@@ -45,6 +45,7 @@ import { olderMessages, searchMessages, threadMessages } from './history'
 import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
+import { Refusal } from './refusal'
 
 // One event for one person.
 export interface ChatDelivery {
@@ -126,8 +127,8 @@ export class PostgresChat {
         const conv = at.conversation
         if (conv?.kind !== 'channel' || conv.pair) return []
         const person = present(at)
-        if (!mayEditChannel(person, conv, at.ownerId)) throw new Error(channelEditError())
-        if (!sees(person, conv, at.ownerId)) throw new Error(L('core.accessPolicy.thatChannelIsntAvailable'))
+        if (!mayEditChannel(person, conv, at.ownerId)) throw new Refusal(channelEditError())
+        if (!sees(person, conv, at.ownerId)) throw new Refusal(L('core.accessPolicy.thatChannelIsntAvailable'))
         // Whoever looks after it: its maker while they are here; one whose maker left is taken by whoever closes it now.
         const known = new Set(at.everyone.map((q) => q.id))
         const made = conv.createdBy ?? at.ownerId
@@ -135,7 +136,7 @@ export class PostgresChat {
         if (p.people === null) {
           if (!conv.people) return []
           // What was said there was said to its people: it doesn't become everyone's afterwards.
-          if (conv.people.length > 1 || (await othersWrote(c, conv.id, keeper))) throw new Error(L('core.index.closedGroupThatHadOtherPeople'))
+          if (conv.people.length > 1 || (await othersWrote(c, conv.id, keeper))) throw new Refusal(L('core.index.closedGroupThatHadOtherPeople'))
           await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
           await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
           const opened = (await conversationAt(c, conv.id))!
@@ -364,15 +365,15 @@ async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<C
 
 // The caller, while they have access.
 function present(at: Place): Person {
-  if (!at.person) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
+  if (!at.person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   return at.person
 }
 
 // The caller and the conversation, when they read it; otherwise why not, as People.conversationError says it.
 function reach(at: Place): [Person, Conversation] {
   const person = present(at)
-  if (!at.conversation) throw new Error(L('core.people.thatConversationNoLonger'))
-  if (!sees(person, at.conversation, at.ownerId)) throw new Error(L('core.people.thatConversationBelongsTo'))
+  if (!at.conversation) throw new Refusal(L('core.people.thatConversationNoLonger'))
+  if (!sees(person, at.conversation, at.ownerId)) throw new Refusal(L('core.people.thatConversationBelongsTo'))
   return [person, at.conversation]
 }
 

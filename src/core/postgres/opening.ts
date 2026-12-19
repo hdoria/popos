@@ -25,6 +25,7 @@ import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role }
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
 import { transaction } from './transaction'
+import { Refusal } from './refusal'
 
 // The messages outside threads a conversation's opening brings, as the SQLite core's snapshot pages them
 // (PAGE in src/core/index.ts).
@@ -75,7 +76,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   ).rows
   const everyone = all.filter((r) => !r.removed).map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
   const person = everyone.find((p) => p.id === personId)
-  if (!person) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
+  if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
   const names = new Map(all.map((p) => [p.id, p.name]))
   const limit = await historyLimit(db)

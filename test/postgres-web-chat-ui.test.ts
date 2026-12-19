@@ -1,0 +1,182 @@
+// The app's real page on the built server (out/), on PostgreSQL, in Chromium (#21): the owner pairs a browser, a
+// member joins with an invite in another, and the two talk in the general channel live, by name. The page calls only
+// what the server answers (Snapshot.postgres), shows no screen that needs anything else, and has no error, failed
+// request or blank screen; after a restart both come back to the same conversation.
+// Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import { chromium, type Browser, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const BUILT = join(REPO, 'out', 'main', 'server.js')
+const ready = PROOF && existsSync(BUILT) && existsSync(chromium.executablePath())
+const FIELD = '.composer__field textarea'
+
+// What a page did: the methods it called, what failed over HTTP, and the errors it threw.
+interface Watch {
+  methods: Set<string>
+  failed: string[]
+  errors: string[]
+}
+
+function watch(page: Page): Watch {
+  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname !== '/rpc') return
+    const method = (r.postDataJSON() as { method?: string } | null)?.method
+    if (method) w.methods.add(method)
+  })
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+  })
+  page.on('pageerror', (e) => w.errors.push(e.message))
+  return w
+}
+
+describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
+  let root = ''
+  let db: ProofInstallation
+  let admin: pg.Pool
+  let browser: Browser
+  let server: ChildProcess | undefined
+  let data = ''
+  let revocations = ''
+  let port = 0
+  const url = (): string => `http://127.0.0.1:${port}`
+
+  const env = (): NodeJS.ProcessEnv => {
+    const c = connection(db, 'admin')
+    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_')))
+    return {
+      ...base,
+      TUCANO_DATA: data,
+      TUCANO_REVOCATIONS: revocations,
+      TUCANO_HOST: '127.0.0.1',
+      TUCANO_PORT: String(port),
+      TUCANO_LOCALE: 'pt',
+      TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      TUCANO_INSTALLATION_NAME: 'Empresa Ficticia'
+    }
+  }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000 })
+  const start = async (): Promise<void> => {
+    let out = ''
+    server = spawn(process.execPath, [BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
+    server.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+    server.stderr!.on('data', (d: Buffer) => (out += d.toString()))
+    for (const end = Date.now() + 60_000; !/Tucano server: http/.test(out); await new Promise((r) => setTimeout(r, 100))) {
+      if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${out}`)
+    }
+  }
+  const stop = async (): Promise<void> => {
+    if (!server || server.exitCode !== null) return
+    const exited = new Promise((r) => server!.once('exit', r))
+    server.kill('SIGTERM')
+    await exited
+  }
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-chat-ui-')), 'proof')
+    mkdirSync(root)
+    const { path, id } = ensureRoot(root)
+    db = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    admin = new pg.Pool(connection(db, 'admin'))
+    admin.on('error', () => undefined)
+    data = mkdtempSync(join(tmpdir(), 'pg-chat-ui-data-'))
+    revocations = mkdtempSync(join(tmpdir(), 'pg-chat-ui-registry-'))
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    port = await freePort()
+    browser = await chromium.launch({ headless: true })
+  }, 300_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await stop()
+    await admin?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (revocations) discardRevocations(revocations)
+  }, 120_000)
+
+  it('opens on the general channel for two people, who talk live by name, and comes back after a restart', async () => {
+    cli('owner', 'Ana Ficticia')
+    await start()
+    const context = async (): Promise<Page> => {
+      const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
+      // Nothing leaves for another site.
+      await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(20_000)
+      return page
+    }
+
+    // The owner pairs this browser with the code `pair` prints.
+    const owner = await context()
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+    await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
+
+    // A member joins with an invite, in another browser, while the owner's page is open.
+    const people = new PostgresPeople(admin)
+    const ownerPerson = (await people.people()).find((p) => p.role === 'owner')!
+    const invite = await people.createInvite(ownerPerson, { role: 'member' })
+    const member = await context()
+    const memberWatch = watch(member)
+    await member.goto(`${url()}/?invite=${invite.code}`)
+    await member.locator('#name').fill('Bruno Ficticio')
+    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await member.locator(FIELD).waitFor()
+
+    const say = async (page: Page, text: string): Promise<void> => {
+      const field = page.locator(FIELD)
+      await field.fill(text)
+      await field.press('Enter')
+    }
+    await say(owner, 'Bom dia, equipe.')
+    await member.getByText('Bom dia, equipe.', { exact: true }).waitFor()
+    await say(member, 'Bom dia! Chegando agora.')
+    await owner.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
+    // The owner's page, open before the member came, names them.
+    await expect.poll(() => owner.locator('.conversation').innerText()).toContain('Bruno Ficticio')
+    await expect.poll(() => member.locator('.conversation').innerText()).toContain('Ana Ficticia')
+    const rows = (await admin.query<{ text: string; author_id: string }>('SELECT text, author_id FROM messages ORDER BY seq')).rows
+    expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
+
+    // Only what the server answers, nothing that leads where it doesn't, and no error.
+    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead']
+    for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
+      expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
+      expect(w.failed, who).toEqual([])
+      expect(w.errors, who).toEqual([])
+      const sidebar = await page.locator('.sidebar').innerText()
+      for (const absent of ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Conhecimento', 'Operação', 'Tuca', 'Agentes', 'AGENTES']) expect(sidebar, `${who}: ${absent}`).not.toContain(absent)
+      expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
+      expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: no attachments`).toBe(0)
+    }
+
+    // Restarted: both come back to the conversation as it was.
+    await stop()
+    await start()
+    for (const page of [owner, member]) {
+      await page.goto(`${url()}/`)
+      await page.locator(FIELD).waitFor()
+      await page.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
+    }
+    expect(ownerWatch.errors).toEqual([])
+    expect(memberWatch.errors).toEqual([])
+    expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
+  }, 300_000)
+})

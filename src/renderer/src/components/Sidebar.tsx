@@ -70,6 +70,7 @@ import { markStoreSeen, storeSeen } from './store/seen'
 import { MiniAppMark } from './MiniApp'
 import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
+import { serves } from '../served'
 
 // The wiki stays lit on any of its pages, and the Loja on any of its own.
 const same = (a: View | null, b: View): boolean => (b.kind === 'wiki' || b.kind === 'store' ? a?.kind === b.kind : JSON.stringify(a) === JSON.stringify(b))
@@ -446,9 +447,9 @@ export function Sidebar(): ReactNode {
       : { label: L('ui.sidebar.takeOutOfTheSidebar'), icon: 'hide', onClick: () => setChannelHidden(c.id, true) }
   const channelRow = (c: (typeof channels)[number]): ReactNode =>
     channelShows(c.id) && (
-      <div key={c.id} className={`channel-row${sortClass(channelSort, c.id)}`} {...channelSort.rowProps(c.id)} onContextMenu={(e) => open(e, channelMenu(c))}>
+      <div key={c.id} className={`channel-row${sortClass(channelSort, c.id)}`} {...(serves('updateSettings') ? channelSort.rowProps(c.id) : {})} onContextMenu={(e) => (channelMenu(c).length ? open(e, channelMenu(c)) : e.preventDefault())}>
         <ChannelItem id={c.id} name={c.name} unread={c.unread} closed={!!c.people} />
-        <button
+        {serves('updateSettings') && <button
           type="button"
           className="icon-btn icon-btn--sm channel-row__more"
           title={L('ui.sidebar.moreOptionsName', { name: c.name })}
@@ -459,7 +460,7 @@ export function Sidebar(): ReactNode {
           }}
         >
           <Icon name="more" size={14} />
-        </button>
+        </button>}
       </div>
     )
   // The wiki's curator reads every conversation; one can be kept out (a personal DM, say).
@@ -475,14 +476,14 @@ export function Sidebar(): ReactNode {
     checked: on,
     onClick: () => void call('setProactive', { conversationId: id, on: !on })
   })
+  // Each item only where the server answers what it does (served.ts).
   const channelMenu = (c: (typeof channels)[number]): MenuItem[] => [
-    ...(canEditChannel({ people, you }, c) ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
-    { label: L('ui.sidebar.channelSettings'), icon: 'gear', onClick: () => openDialog({ kind: 'settings', id: c.id }) },
-    ...(team && (canEditChannel({ people, you }, c) || c.people) ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
+    ...(canEditChannel({ people, you }, c) && serves('setChannelMembers') ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
+    ...(serves('setTopic', 'renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
+    ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
-    ...(canEditChannel({ people, you }, c) ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
-    channelHide(c),
-    ...channelMenuRest(c)
+    ...(canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
+    ...(serves('updateSettings') ? [channelHide(c), ...channelMenuRest(c)] : [])
   ]
   const channelMenuRest = (c: (typeof channels)[number]): MenuItem[] => [
     'separator',
@@ -494,7 +495,7 @@ export function Sidebar(): ReactNode {
     ...(arranged.groups.some((g) => g.channels.includes(c)) ? [{ label: L('ui.sidebar.takeOutOfTheGroup'), onClick: () => saveLayout(moveChannel(channels, layout, c.id, {})) }] : []),
     { label: L('ui.sidebar.newGroupWithThisChannel'), icon: 'plus', onClick: () => newGroup(c.id) },
     // An open channel is the admins' to delete; a closed one, whoever looks after it (the core's rule).
-    ...((c.people ? canEditChannel({ people, you }, c) : admin) ? channelDelete(c) : [])
+    ...((c.people ? canEditChannel({ people, you }, c) : admin) && serves('deleteConversation') ? channelDelete(c) : [])
   ]
   const channelDelete = (c: (typeof channels)[number]): MenuItem[] => [
     'separator',
@@ -603,7 +604,7 @@ export function Sidebar(): ReactNode {
       </div>
 
       {team && me && (
-        <button className="me-row" title={L('ui.sidebar.yourNameAndWhoCoversForYou')} onClick={() => (setTab('settings', 'pessoas'), navigate({ kind: 'settings' }))}>
+        <button className="me-row" title={L('ui.sidebar.yourNameAndWhoCoversForYou')} disabled={!serves('updateSettings')} onClick={() => (setTab('settings', 'pessoas'), navigate({ kind: 'settings' }))}>
           <MeAvatar initials={initials(me.name)} picture={me.picture} size={24} />
           <span className="me-row__who">
             <strong>{me.name}</strong>
@@ -664,7 +665,7 @@ export function Sidebar(): ReactNode {
           unread={unreadIn(channels)}
           waiting={channelsWaiting}
           action={
-            parts.shows('channels') ? (
+            parts.shows('channels') && serves('createChannel') ? (
               <button className="icon-btn icon-btn--sm" title={L('ui.sidebar.newChannelShortcut', { shortcut: shortcut(platform, 'N') })} onClick={() => (parts.seen('channels'), openDialog({ kind: 'new-channel' }))}>
                 <Icon name="plus" size={14} />
               </button>
@@ -761,15 +762,16 @@ export function Sidebar(): ReactNode {
           </Section>
         )}
 
-        {/* One list: an agent's row opens its DM; its page is behind the gear (or the right click). */}
-        <Section
+        {/* One list: an agent's row opens its DM; its page is behind the gear (or the right click). Not there
+            while there are no agents and no way to make one here (served.ts). */}
+        {(agents.length > 0 || serves('saveAgent')) && <Section
           id="agents"
           label={L('ui.sidebar.agents')}
           unread={unreadIn([...dmOf.values()])}
           waiting={dmsWaiting}
           action={
             <span className="section__actions">
-              {admin && (
+              {admin && serves('saveAgent') && (
                 <button className="icon-btn icon-btn--sm" title={L('ui.sidebar.newAgent')} aria-label={L('ui.sidebar.newAgent')} onClick={makeAgent}>
                   <Icon name="plus" size={14} />
                 </button>
@@ -810,11 +812,11 @@ export function Sidebar(): ReactNode {
               </button>
             </SectorGroup>
           )}
-        </Section>
+        </Section>}
       </nav>
 
       {/* The missions set the Tucano up and walk through it: the owner's. */}
-      {owner && settings.onboarding?.done && !settings.onboarding.checklistHidden && <MissionsCard />}
+      {owner && settings.onboarding?.done && !settings.onboarding.checklistHidden && serves('updateSettings', 'saveAgent') && <MissionsCard />}
       <ContextMenu menu={menu} onClose={closeMenu} />
       <SurveyLine />
       <div className="sidebar__foot">
@@ -868,7 +870,7 @@ function PersonItem({ person, pair, fresh }: { person: { id: string; name: strin
   const active = useStore((s) => !!pair && s.view?.kind === 'conversation' && s.view.id === pair.id)
   const unread = pair?.unread ?? 0
   return (
-    <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id))}>
+    <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} disabled={!pair && !serves('openPair')} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id))}>
       <MeAvatar initials={initials(person.name)} picture={person.picture} size={18} />
       <span className="nav-item__label">{person.name}</span>
       {fresh ? <span className="person-item__new">{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}

@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode 
 import { agentById, amOwner, getState, messagesIn, navigate, teamMode, updateSettings, useStore } from '../store'
 import { missionFacts } from './Missions'
 import { Icon, TucaMark } from './ui'
+import { serves } from '../served'
 
 // What an agent asks the person, in the conversation on screen: an approval, its questions, a proposal.
 const ASKS = '.main .approval--pending, .main .ask--answer, .main .draft-card:not(.is-settled)'
@@ -47,7 +48,8 @@ const dismissTour = (): void => {
 // tour was never taken nor turned down. Installs from before the tour existed never see it.
 export function TourOffer(): ReactNode {
   const show = useStore((s) => !!s.settings.onboarding?.done && !s.settings.onboarding.tour)
-  if (!show) return null
+  // The tour's marks are kept with updateSettings.
+  if (!show || !serves('updateSettings')) return null
   return (
     <div className="tour-offer">
       <button className="tour-offer__go" onClick={startTour}>

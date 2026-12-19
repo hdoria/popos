@@ -5,8 +5,8 @@
 // Whoever listens hears of a join only after it committed.
 //
 // The owner of an installation on PostgreSQL is a person of it, as anyone else: activateOwner makes the first
-// one, once, in an installation that has no one yet, and deviceKey gives a person (the owner when none is named)
-// a key for one more device, as a pairing code is spent.
+// one, once, in an installation that has no one yet, with the general channel everyone reads, and deviceKey
+// gives a person (the owner when none is named) a key for one more device, as a pairing code is spent.
 //
 // Not here yet, and refused rather than widened: invites that bring a removed person back or pick what the
 // person sees (the schema has no agents to pick from). Nor renewing an invite, or the agents and settings an
@@ -148,6 +148,8 @@ export class PostgresPeople {
       const id = randomUUID()
       const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, access", [id, clean, now])).rows[0]!
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
+      // The chat opens on a channel of everyone's, as a new installation's first page does.
+      await c.query("INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', $2, $3, $4)", [randomUUID(), L('core.people.generalChannel'), id, now])
       await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
       await deliver(key)
       return toPerson(person)

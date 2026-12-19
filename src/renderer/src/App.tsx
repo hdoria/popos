@@ -32,6 +32,7 @@ import { Icon } from './components/ui'
 import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
 import { paintOmarchy, useOmarchy } from './omarchy'
+import { serves } from './served'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const OrgPage = lazy(() => import('./components/OrgChart').then((m) => ({ default: m.OrgPage })))
@@ -222,8 +223,9 @@ export function App(): ReactNode {
       <Dialogs />
       <InviteDialogs />
       <NameModal />
-      <WhatsNew />
-      <UsageAsk />
+      {/* Both are settled with updateSettings: not offered where it doesn't answer (served.ts). */}
+      {serves('updateSettings') && <WhatsNew />}
+      {serves('updateSettings') && <UsageAsk />}
       <Lightbox />
       <ImageMenu />
       <JoinedNotice />

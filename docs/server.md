@@ -155,18 +155,25 @@ The server restarts on confirmation. If you started it without a service supervi
 
 ## On PostgreSQL (enterprise pilot)
 
-For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices. The chat still runs only on SQLite: a signed-in page asking for it gets `503`.
+For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices, and the app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. Agents, files, documents, settings and the other screens still need SQLite: the page doesn't offer them, and asking for them gets `503` or a refusal.
 
 Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each start, the server does the following before it listens:
 
 1. It connects with `TUCANO_DATABASE_MIGRATION_URL`, or with `TUCANO_DATABASE_URL` when that is not set.
 2. It applies the migrations in `db/migrations/` that the database does not have yet.
 3. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
-4. It opens the database with `TUCANO_DATABASE_URL`.
+4. It claims the installation's revocation registry (below), with the same connection.
+5. It opens the database with `TUCANO_DATABASE_URL`.
 
-The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, when a confirmed SQLite restore is waiting in `restore/`, or when `TUCANO_TOKEN` is set. It never falls back to SQLite, and it never creates `tucano.db`. The SQLite backups and restores are not available in this mode. Backups of PostgreSQL are not available yet.
+The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, when the revocation registry is missing, damaged or another installation's, when a confirmed SQLite restore is waiting in `restore/`, or when `TUCANO_TOKEN` is set. It never falls back to SQLite, and it never creates `tucano.db`. The SQLite backups and restores are not available in this mode. Backups of PostgreSQL are not available yet.
 
-Keep `server.key` with the data directory: the database accepts only the key it was set up with. The PostgreSQL roles and their permissions are yours to create; [docs/postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
+Keep `server.key` with the data directory: the database accepts only the key it was set up with.
+
+### The revocation registry
+
+Each change that takes someone out of a closed channel is written to the installation's revocation registry before it commits, so a restored copy of the database can take that access away again ([postgres-restore.md](postgres-restore.md)). The registry is the file `<installation id>.revocations.jsonl` in `TUCANO_REVOCATIONS`, by default the data directory's path followed by `-revocations` (`~/.tucano-server-revocations`). It must be apart from the data directory: the server refuses a directory inside it, around it, or a link.
+
+The first start (or `owner`) on a database that names no registry starts one there and records its id in `meta.revocation_registry`, with the migration connection: the application role only reads `meta`. From then on the server starts only with that registry, whole and named after this installation, its name and its key. It never starts another one in its place. So keep the directory, back it up apart from the database, and keep `TUCANO_INSTALLATION_NAME` as it was when the registry started. An installation prepared elsewhere (the [proof](postgres-proof.md), say) is started with `TUCANO_REVOCATIONS` pointing at the directory that already holds its registry. The PostgreSQL roles and their permissions are yours to create; [docs/postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
 
 ### Who signs in
 
@@ -192,17 +199,29 @@ Open the link that `pair` prints in the owner's browser. It works once, for 10 m
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form, with the answers they have on SQLite. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code, as on SQLite. A code made by `server.js pair` is the owner's. |
 | `GET /` without a key | `401`, which the image's health check counts as healthy. |
-| Everything else | `503`: it needs the chat or another part that still runs only on SQLite (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
+| Everything else | `503`: it needs a part that still runs only on SQLite (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
 
 | Signed in | |
 |---|---|
 | `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
 | `POST /pair/new` | A pairing code for one more device of the person signed in. |
-| Everything else | `503` until the chat runs on PostgreSQL. |
+| `GET /`, `/tucano-web.js` and the app's files | The app's page, as on SQLite. It opens on the general channel. |
+| `GET /events`, `POST /rpc`, `POST /viewing` | The chat, as the page's bridge uses them on SQLite (below). Same origin only. |
+| Everything else | `503`: uploads, files, documents, the server's folders and agents' pages still need SQLite. |
 
 When the database fails while answering, the request gets `503`, never a refusal of the key or the invite, and the server keeps running.
 
-The chat ([#21](https://github.com/hdoria/popos/issues/21)) plugs in at `postgresSignedIn` in `src/server/index.ts`: `/events` connects the page with `ChatSessions`, and `/rpc` answers with `answerRpc` (`src/core/postgres/server-messages.ts`), both on the pool the server opened at start.
+### The chat
+
+`src/server/postgres-chat.ts` answers the page's line on the pool the server opened at start, with `PostgresChat`, `ChatSessions` and `answerRpc` (`src/core/postgres/`). Nothing there reaches SQLite.
+
+- `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The page's opening is read as the line opens and is the answer to its first `snapshot`. Changes committed meanwhile follow it, in order. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
+- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` past 8 MiB) and answers it on the line. It answers `snapshot`, `olderMessages`, `threadMessages`, `searchMessages`, `setChannelPeople`, `sendMessage` and `markRead`. Any other method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
+- `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
+
+The opening is the app's whole `Snapshot`: the person, the people, the conversations they read and their messages, settings that open the chat directly (the person's name, the installation's name, their language and theme when they chose one), and every other part empty. `postgres.methods` lists the methods above, and the app offers only what they serve: no agents, store, missions, connectors, vault, settings, attachments or dictation yet.
+
+`owner` makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it.
 
 ## Settings
 
@@ -221,7 +240,8 @@ The chat ([#21](https://github.com/hdoria/popos/issues/21)) plugs in at `postgre
 | `TUCANO_DATABASE_URL` | none (SQLite) | `postgres://user:password@host:5432/database`: keep the data in this PostgreSQL database (**On PostgreSQL**, above) |
 | `TUCANO_DATABASE_MIGRATION_URL` | `TUCANO_DATABASE_URL` | A role that may change the schema, to apply migrations and record the installation |
 | `TUCANO_INSTALLATION_ID` | none | Required on PostgreSQL: 1 to 64 letters, digits or hyphens, the same at every start |
-| `TUCANO_INSTALLATION_NAME` | the id | A name for people |
+| `TUCANO_INSTALLATION_NAME` | the id | A name for people, shown at the top of the sidebar. Keep it once the revocation registry started: the registry is named after it |
+| `TUCANO_REVOCATIONS` | the data directory's path followed by `-revocations` | PostgreSQL only: where the installation's revocation registry lives, apart from the data directory (**The revocation registry**, above) |
 | `TUCANO_SYSTEM_CA` | on | Tucano trusts the system's root certificates (`/etc/ssl`) as well as Node's, for a network that inspects HTTPS; `0` turns that off |
 
 Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame. Twenty wrong tokens from one address in ten minutes lock that address out for ten minutes.

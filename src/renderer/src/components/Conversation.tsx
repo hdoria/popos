@@ -146,6 +146,7 @@ import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { toolName } from '../../../shared/tool-aliases'
+import { onPostgres, serves } from '../served'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -311,15 +312,21 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="user" />
                 <h1>{title}</h1>
               </span>
-            ) : (
+            ) : serves('setTopic', 'renameChannel') ? (
               <button className="topbar__name" title={L('ui.conversation.channelSettings')} onClick={() => openDialog({ kind: 'settings', id })}>
                 <Icon name={conv.people ? 'lock' : 'hash'} />
                 <h1>{title}</h1>
               </button>
+            ) : (
+              // Its settings don't answer on this server (served.ts): the name only.
+              <span className="topbar__name">
+                <Icon name={conv.people ? 'lock' : 'hash'} />
+                <h1>{title}</h1>
+              </span>
             )}
             {conv.pair && <span className="tag">{L('ui.conversation.onlyTheTwoOfYouReadIt')}</span>}
             {conv.kind === 'channel' && !conv.pair && conv.people && (
-              <button className="tag" title={L('ui.conversation.onlyThesePeopleReadThisChannel')} onClick={() => openDialog({ kind: 'channel-people', id })}>
+              <button className="tag" title={L('ui.conversation.onlyThesePeopleReadThisChannel')} disabled={!serves('setChannelPeople')} onClick={() => openDialog({ kind: 'channel-people', id })}>
                 <Icon name="lock" size={12} /> {conv.people.length} {L('ui.conversation.people', { peopleCount: conv.people.length })}
               </button>
             )}
@@ -337,7 +344,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             {conv.topic && <span className="topbar__topic">{conv.topic}</span>}
           </div>
           <div className="topbar__actions">
-            {conv.kind === 'channel' && !conv.pair && (
+            {conv.kind === 'channel' && !conv.pair && serves('setChannelMembers') && (
               <div className="stack" title={L('ui.conversation.agentsInTheChannel')}>
                 {members.map((a) => (
                   <AgentCardButton key={a.id} agentId={a.id} below className="stack__item" title={a.name}>
@@ -357,9 +364,11 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="clock" size={14} /> {L('ui.conversation.routineshereRoutines', { routinesHere })}
               </button>
             )}
-            <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
-              <Icon name="book" size={14} /> {L('ui.conversation.summary')}
-            </button>
+            {serves('summarizeNow') && (
+              <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
+                <Icon name="book" size={14} /> {L('ui.conversation.summary')}
+              </button>
+            )}
             {dmAgent && (
               <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => navigate({ kind: 'agent', id: dmAgent.id })}>
                 <Icon name="gear" size={16} />
@@ -406,7 +415,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             {studyOpen && createPortal(<StudyScreen agentId={dmAgent.id} onClose={() => setStudyOpen(false)} />, document.body)}
           </div>
         ) : (
-          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
+          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
               <TeamWorkStrip agent={dmAgent} />
               <ComputerOff agent={dmAgent} />
@@ -4079,7 +4088,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { text, setText, items: images, setItems: setImages, note, setNote, add: addFiles, uploading } = useAttachments(focusField, draft)
+  const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
+  // Dropped, pasted or picked: nowhere to go where the server takes no files (served.ts).
+  const addFiles: typeof attach = (files) => (onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -4380,7 +4391,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               void addFiles(files)
             }}
             onKeyDown={(e) => {
-              if (e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord()) {
+              if (e.code === 'Space' && (platform === 'mac' ? e.altKey : e.ctrlKey) && canRecord() && serves('voiceStatus', 'transcribe')) {
                 e.preventDefault()
                 if (!e.repeat) voiceControls.press()
                 return
@@ -4401,10 +4412,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         </div>
         <div className="composer__bar">
           <VoiceButton controls={voiceControls} state={voice} />
-          <AttachButton add={(files) => void addFiles(files)} />
+          {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
+          {!onPostgres() && <AttachButton add={(files) => void addFiles(files)} />}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
-            {note || (plain || tools ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}
+            {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}
           </span>
           {working.length > 0 ? (
             <button className="btn btn--sm" onClick={() => working.forEach((id) => stopRun(id))}>
