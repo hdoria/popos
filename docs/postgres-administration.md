@@ -1,0 +1,90 @@
+# Administering people, roles and invites on PostgreSQL
+
+This page is part of the [PostgreSQL proof](postgres-proof.md). It describes custom roles, what every member holds, and how people and invites are administered when an installation's data lives in PostgreSQL. `PostgresAdministration` in `src/core/postgres/administration.ts` holds the rules. The web server and the pages don't call it yet: routes and screens come in a later delivery.
+
+## Permissions
+
+A person has one base role (owner, admin or member) and, if they are a member, any number of custom roles. A custom role has a name and a set of permissions from this catalog (`src/shared/administration.ts`):
+
+| Permission | What it lets a person do | Sensitive |
+|---|---|---|
+| `post` | Write in conversations | no |
+| `talk_to_agents` | Call agents in a channel | no |
+| `dm_agents` | Write to an agent in a DM | no |
+| `create_channels` | Create channels | no |
+| `invite_members` | Make, list, take back and renew member invites | no |
+| `manage_agents` | Create, change and remove agents | no |
+| `manage_members` | Rename and remove members, read the audit | yes |
+| `manage_roles` | Create, change and delete roles, give and take them | yes |
+
+What a person may do is computed on every call, from the database:
+
+- The owner and admins hold every permission.
+- A member holds what every member holds, plus each permission of each of their roles. Roles add up.
+- Someone removed, or never here, holds nothing.
+
+Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` in a new installation, as any member of a Tucano may today. Only the owner changes that set (`setMemberPermissions`), and it never includes a sensitive permission.
+
+**No permission opens a conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The module never reads or writes `conversations` or `conversation_people`.
+
+## Who may change what
+
+Every method takes the id of the person acting, as the server's sign-in found it. The module reads that person again inside the transaction. A role or permission sent by a page never counts.
+
+- **Giving.** Only the owner gives or takes a sensitive permission, by role or by base role. Anyone else gives or takes only permissions they hold themselves. Nobody raises their own permissions.
+- **People.** No one acts on the owner or on themselves through these methods. Only the owner acts on an admin or on a member who holds a sensitive permission. A removed person can't be changed and can't act.
+- **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either way the person starts with no custom role, so nothing they held before comes back with a later change.
+- **Invites.** `invite_members` makes, lists, takes back and renews member invites. An admin's invite is the owner's alone.
+
+## What a change leaves behind
+
+Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK`). Two changes to who may do what never interleave. A change that fails writes nothing.
+
+- **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
+- **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
+- **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved in case they come back.
+- **Renewing an invite** takes the old code back and issues a new one with the same role, name and description for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
+
+Each change returns, after the commit, what the server must do:
+
+```ts
+interface Effects {
+  notices: { type: 'person-removed' | 'person-changed'; id: string }[]
+  invitesRevoked: string[]
+}
+```
+
+`notices` has the shape that `personNotice` in `src/server/people.ts` reads. `person-removed` ends the person's streams and sign-ins. `person-changed` makes the server read the person's role and grants again. Only people whose role or permissions changed get a notice, plus the person renamed or given different roles.
+
+## Audit
+
+Each change writes one row to `activity` in its transaction: who acted, the kind of change, its target id, and the roles or permissions involved. Rows never hold names, invite codes, descriptions or what anyone wrote. `audit(actorId)` lists them for holders of `manage_members`.
+
+Pass the last entry's `{ at, id }` as `before` for the next page. One change can revoke several invites in the same millisecond, so both fields determine where the page ends.
+
+## Schema
+
+Migration `0005_roles_and_administration.sql` only adds tables and an index:
+
+- `roles`: id, name (unique regardless of case), permissions. A check refuses any permission outside the catalog.
+- `person_roles`: who holds which role.
+- `member_permissions`: one row, what every member holds. A check keeps sensitive permissions out.
+- `invites_pending_by_creator`: a partial index for taking back a person's pending invites.
+
+An installation on schema 4 migrates in place and keeps its people and invites. `test/postgres-administration.test.ts` checks this on a separate database.
+
+## Tests
+
+```sh
+npx vitest run test/postgres-administration-rules.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-administration.test.ts
+```
+
+The first file needs no database. It checks the rules and that the migration's lists match the catalog. The second starts the proof's two disposable installations and covers roles that add up, escalation attempts, removal, invites, concurrency, a rollback halfway through a removal, closed channels, the audit, isolation between installations and the migration from schema 4.
+
+## Not here yet
+
+- Routes, events and screens for any of this.
+- Checking `post`, `talk_to_agents`, `dm_agents`, `create_channels` and `manage_agents` in the chat and agent operations. Those call `PostgresAdministration.can`, or `permissionsIn` inside their own transaction.
+- Moving the owner role to someone else, reversible suspension, and invites that carry custom roles.
+- Handing a removed person's agents and routines to the owner, as SQLite's `People.remove` does.
