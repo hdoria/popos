@@ -6,7 +6,10 @@
 
 -- Messages and a change of membership can share a millisecond. Capture the last sequence already
 -- present when someone joins. Older memberships have only their time and omit ties from AI context.
-ALTER TABLE conversation_people ADD COLUMN joined_after_seq bigint;
+-- A continuing reader keeps outstanding calls on closure, but the same boundary limits their context.
+ALTER TABLE conversation_people
+  ADD COLUMN joined_after_seq bigint,
+  ADD COLUMN kept_access boolean NOT NULL DEFAULT false;
 
 -- An agent: a name, the handle @ calls it by, and its instructions, which only whoever may manage agents reads.
 -- It answers through the server's AI service: no model, key or tools of its own.

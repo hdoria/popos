@@ -22,7 +22,7 @@ Closing a channel keeps pending requests from people who keep access. A queued r
 
 One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. On restart the worker resumes pending replies and marks interrupted requests without sending them again.
 
-If dispatch or saving the answer fails in the database, the worker marks the request as interrupted and releases the person's slot. If the database is still unavailable, the next queue run retries that status update. It never resends the request to the provider.
+If dispatch or saving the answer fails in the database, the worker checks access again before posting a short interruption notice. If even the notice fails, the worker updates just the status to release the person's slot. After an outage the next queue run or new request retries that status update. It never resends the request to the provider.
 
 ## Tests
 

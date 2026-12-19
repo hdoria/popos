@@ -409,20 +409,23 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
   }, 60_000)
 
   it('keeps calls by continuing readers when a channel closes, but drops a call after removal and re-entry', async () => {
-    const fake = fakeService((call) => allSent(call).includes('queued call') ? 'second answer' : undefined)
+    const fake = fakeService((call) => lastAsk(call).includes('in flight') ? undefined : 'second answer')
     const s = await server(alpha, { service: fake.service, limits: { running: 1 } })
     const ana = await newcomer(s)
     const tito = await newcomer(s)
     await s.agents.create(FIXTURE.owner, { name: 'Keeper', handle: 'keeper' })
     const room = 'closing-channel'
     await sql.query("INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', 'Closing', $2, $3)", [room, FIXTURE.owner, Date.now()])
-    const ask = (id: string, text: string) => s.chat.sendMessage({ id }, { conversationId: room, text: `@keeper ${text}` })
+    const now = Date.now()
+    const ask = (id: string, text: string) => s.chat.sendMessage({ id }, { conversationId: room, text: `@keeper ${text}` }, now)
     const started = await ask(ana, 'in flight')
     const first = await fake.next(1)
+    await s.chat.sendMessage({ id: tito }, { conversationId: room, text: 'before closure' }, now)
     const waiting = await ask(ana, 'queued call')
     const removed = await ask(tito, 'former member')
-    const close = (people: string[]) => s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people })
+    const close = (people: string[]) => s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people }, now)
     await close([ana])
+    await s.chat.sendMessage({ id: ana }, { conversationId: room, text: 'between memberships' }, now)
     await close([ana, tito])
     first.answer('first answer')
     await s.settle()
@@ -431,6 +434,14 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect((await repliesOf(removed!.id))[0]?.reason).toBe('revoked')
     expect(fake.calls).toHaveLength(2)
     expect(lastAsk(fake.calls[1]!)).toContain('queued call')
+    expect(allSent(fake.calls[1]!)).not.toContain('before closure')
+    expect(fake.calls[1]!.body.input).toHaveLength(1)
+    await s.chat.sendMessage({ id: ana }, { conversationId: room, text: 'after re-entry' }, now)
+    await ask(tito, 'new call')
+    await s.settle()
+    expect(allSent(fake.calls[2]!)).not.toContain('between memberships')
+    expect(allSent(fake.calls[2]!)).toContain('after re-entry')
+    expect(lastAsk(fake.calls[2]!)).toContain('new call')
   })
 
   it('ends a failed answer write and releases the allowance without calling the service again', async () => {
@@ -445,15 +456,25 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const failed = await ask()
       await s.settle()
       expect(await repliesOf(failed!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
-      expect(await messagesIn(dm.id)).toHaveLength(1)
-      expect(agentMessages(s.heard, ana, dm.id)).toEqual([])
+      expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['question', FAILURE_NOTES.interrupted])
+      expect(agentMessages(s.heard, ana, dm.id).map((m) => m.text)).toEqual([FAILURE_NOTES.interrupted])
     } finally {
       await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_answer')
+    }
+    // Even if the note itself cannot be written, the request must leave the queue.
+    await sql.query("ALTER TABLE messages ADD CONSTRAINT test_reject_agent CHECK (author_kind <> 'agent') NOT VALID")
+    try {
+      const silent = await ask()
+      await s.settle()
+      expect((await repliesOf(silent!.id))[0]).toMatchObject({ status: 'failed', reason: 'interrupted' })
+      expect(agentMessages(s.heard, ana, dm.id)).toHaveLength(1)
+    } finally {
+      await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_agent')
     }
     const next = await ask()
     await s.settle()
     expect((await repliesOf(next!.id))[0]?.status).toBe('done')
-    expect(fake.calls).toHaveLength(2)
+    expect(fake.calls).toHaveLength(3)
   })
 
   it('drops an answer whose asker lost the conversation, a permission or their access before it came, and tells no one', async () => {

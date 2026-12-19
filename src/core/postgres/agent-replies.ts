@@ -128,6 +128,8 @@ export class AgentReplies implements ChatAgents {
     if (!this.options.service) return
     // A DM and a channel have different locks but share this person's allowance.
     await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [s.person.id])
+    // If the last status update failed during an outage, even a person at the limit can try again.
+    if (this.interrupted.size) await this.releaseInterrupted(c, now)
     const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [s.person.id])).rows[0]!.n)
     if (open + agents.length > this.limits.pendingPerPerson) refuseAgent('busy')
     for (const agent of agents) {
@@ -221,9 +223,16 @@ export class AgentReplies implements ChatAgents {
             const call = new AbortController()
             this.running.set(row.id, call)
             const job = this.run(row, call)
-              .catch(() => {
+              .catch(async () => {
                 call.abort()
-                this.interrupted.add(row.id)
+                if (this.stopped) return
+                // A message that failed to commit is safe to replace with a note. The same access
+                // and status checks prevent duplicate replies if only the commit acknowledgement failed.
+                try {
+                  await this.fail(row, 'interrupted')
+                } catch {
+                  this.interrupted.add(row.id)
+                }
               })
               .finally(() => {
                 this.running.delete(row.id)
@@ -241,17 +250,19 @@ export class AgentReplies implements ChatAgents {
     })()
   }
 
+  // If even the note could not be written, release the allowance without resending the request.
+  private async releaseInterrupted(db: Pool | PoolClient, now: number): Promise<void> {
+    const ids = [...this.interrupted]
+    await db.query(
+      "UPDATE agent_replies SET status = 'failed', reason = 'interrupted', finished_at = $1 WHERE id = ANY($2::text[]) AND status = 'running'",
+      [now, ids]
+    )
+    // A send transaction can still roll back. Only the worker's independent write retires these ids.
+    if (db === this.pool) for (const id of ids) this.interrupted.delete(id)
+  }
+
   private async claim(now = Date.now()): Promise<ReplyRow | undefined> {
-    // The dispatch or answer transaction failed. Release the allowance without repeating the call.
-    // Keep the ids for the next kick if the database itself is still unavailable.
-    if (this.interrupted.size) {
-      const ids = [...this.interrupted]
-      await this.pool.query(
-        "UPDATE agent_replies SET status = 'failed', reason = 'interrupted', finished_at = $1 WHERE id = ANY($2::text[]) AND status = 'running'",
-        [now, ids]
-      )
-      for (const id of ids) this.interrupted.delete(id)
-    }
+    if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending' ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
@@ -340,7 +351,7 @@ export class AgentReplies implements ChatAgents {
     const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
       `SELECT m.seq, p.joined_after_seq FROM messages m
        LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
-       WHERE m.id = $1 AND m.conversation_id = $2 AND (p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+       WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
       [row.request_id, row.conversation_id, person.id]
     )
     if (!rows[0]) return undefined
