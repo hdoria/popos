@@ -1,8 +1,12 @@
 -- Agents people talk to (src/core/postgres/agents.ts, agent-replies.ts, docs/postgres-agents.md): who they are, one
--- DM per person and agent, and each reply asked of one. Only adds tables and indexes: what exists keeps its meaning,
+-- DM per person and agent, and each reply asked of one. The additions preserve existing rows,
 -- and a database of the earlier schema reads the same once migrated. An agent's messages are rows of `messages` with
 -- author_kind 'agent' and its id, as on SQLite. No agent opens a conversation: a DM stays its person's alone, and an
 -- agent answers in a channel only where whoever called it reads.
+
+-- Messages and a change of membership can share a millisecond. Capture the last sequence already
+-- present when someone joins. Older memberships have only their time and omit ties from AI context.
+ALTER TABLE conversation_people ADD COLUMN joined_after_seq bigint;
 
 -- An agent: a name, the handle @ calls it by, and its instructions, which only whoever may manage agents reads.
 -- It answers through the server's AI service: no model, key or tools of its own.

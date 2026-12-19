@@ -12,7 +12,7 @@ import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
-import { PostgresAdministration } from '../src/core/postgres/administration'
+import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
@@ -173,6 +173,9 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Long', instructions: 'x'.repeat(4001) }))).toBe('too-long')
     expect(await refusal(s.agents.update(FIXTURE.owner, 'no-such-agent', { name: 'X' }))).toBe('not-found')
     // The activity log keeps ids and fields, never instructions.
+    const audit = (await s.admin.audit(FIXTURE.owner)).filter((event) => event.target === helper.id)
+    expect(audit.map((event) => event.kind).sort()).toEqual(['agent.created', 'agent.updated'])
+    expect(JSON.stringify(audit)).not.toContain(SECRET_INSTRUCTIONS)
     expect(JSON.stringify((await sql.query(`SELECT * FROM activity WHERE kind LIKE 'agent.%'`)).rows)).not.toContain('INTERNAL-PLAYBOOK')
   }, 60_000)
 
@@ -276,12 +279,11 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect((await messagesIn(FIXTURE.general)).at(-1)).toEqual({ author_kind: 'agent', author_id: scribe.id, text: 'noted', thread_id: root!.id })
 
     // A closed channel: nothing from before Ana came in, even what its keeper wrote; whoever isn't in it hears nothing.
-    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'said before ana came in' })
-    await new Promise((r) => setTimeout(r, 5))
-    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner, ana] })
-    await new Promise((r) => setTimeout(r, 5))
-    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'welcome in ana' })
-    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.closed, text: '@scribe recap please' })
+    const now = Date.now()
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'said before ana came in' }, now)
+    await s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: FIXTURE.closed, people: [FIXTURE.owner, ana] }, now)
+    await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.closed, text: 'welcome in ana' }, now)
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.closed, text: '@scribe recap please' }, now)
     await s.settle()
     const closedCall = fake.calls.at(-1)!
     expect(closedCall.body.input.map((t) => t.content.replace(/^[^:]+: /, ''))).toEqual(['welcome in ana', '@scribe recap please'])
@@ -347,6 +349,63 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(await refusal(s.agents.openDm(ana, agent.id))).toBe('not-found')
     expect((await s.chat.snapshot({ id: ana })).agents.map((a) => a.id)).not.toContain(agent.id)
     await sql.query(`UPDATE people SET access = NULL WHERE id = $1`, [ana])
+  }, 60_000)
+
+  it('waits for an access change before sending any context to the service', async () => {
+    const fake = fakeService(() => 'should not run')
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const who = await newcomer(queue)
+    const agent = await queue.agents.create(FIXTURE.owner, { name: 'Waiting', handle: 'waiting' })
+    const msg = await queue.chat.sendMessage({ id: who }, { conversationId: FIXTURE.general, text: '@waiting keep this here' })
+    const runner = await server(alpha, { service: fake.service, start: false })
+    const writer = await sql.connect()
+    try {
+      await writer.query('BEGIN')
+      await lockAdministration(writer)
+      await writer.query('UPDATE people SET removed_at = $1 WHERE id = $2', [Date.now(), who])
+      await runner.replies.start()
+      // Wait for the reader to reach the lock, or for the old implementation to send the request.
+      const { rows: [writerId] } = await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      // Observe from another connection so each poll gets a fresh activity snapshot.
+      await expect.poll(async () => fake.calls.length > 0 || (await sql.query(
+        'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [writerId!.pid]
+      )).rows.length > 0, { timeout: 5000 }).toBe(true)
+      await writer.query('COMMIT')
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+    }
+    await runner.settle()
+    expect(fake.calls).toHaveLength(0)
+    expect(await repliesOf(msg!.id)).toEqual([{ status: 'refused', reason: 'revoked', agent_id: agent.id }])
+  }, 60_000)
+
+  it('shares one pending limit across a private conversation and a channel', async () => {
+    const fake = fakeService(() => 'done')
+    const s = await server(alpha, { service: fake.service, limits: { running: 0, pendingPerPerson: 1 } })
+    const who = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Across', handle: 'across' })
+    const dm = await s.agents.openDm(who, agent.id)
+    const writer = await sql.connect()
+    let both: Promise<string[]>
+    try {
+      await writer.query('BEGIN')
+      await writer.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [who])
+      both = Promise.all([
+        refusal(s.chat.sendMessage({ id: who }, { conversationId: FIXTURE.general, text: '@across channel' })),
+        refusal(s.chat.sendMessage({ id: who }, { conversationId: dm.id, text: 'private' }))
+      ])
+      await expect.poll(async () => (await sql.query(
+        'SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND datname = current_database()'
+      )).rows.length, { timeout: 5000 }).toBeGreaterThanOrEqual(2)
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+    }
+    expect((await both).sort()).toEqual(['busy', 'ok'])
+    const runner = await server(alpha, { service: fake.service })
+    await runner.settle()
+    expect(fake.calls).toHaveLength(1)
   }, 60_000)
 
   it('drops an answer whose asker lost the conversation, a permission or their access before it came, and tells no one', async () => {

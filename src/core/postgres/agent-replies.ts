@@ -39,7 +39,7 @@ import {
   type ReplyStatus
 } from '../../shared/agents'
 import type { Conversation, Person } from '../../shared/types'
-import { permissionsIn } from './administration'
+import { permissionsIn, shareAdministration } from './administration'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import type { AgentService, ReplyOutcome, ReplyTurn } from './openai-responses'
@@ -84,6 +84,8 @@ interface Asked {
   person: Person
   conversation: Conversation
   agent: AgentRecord
+  seq: string
+  joinedAfter: string | null
 }
 
 const where = (c: Pick<Conversation, 'kind'>): 'channel' | 'dm' => (c.kind === 'dm' ? 'dm' : 'channel')
@@ -123,6 +125,8 @@ export class AgentReplies implements ChatAgents {
     if (s.message.text.length > this.limits.input) refuseAgent('too-long')
     // Without a service the message stands, and no one waits for an answer.
     if (!this.options.service) return
+    // A DM and a channel have different locks but share this person's allowance.
+    await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [s.person.id])
     const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [s.person.id])).rows[0]!.n)
     if (open + agents.length > this.limits.pendingPerPerson) refuseAgent('busy')
     for (const agent of agents) {
@@ -244,14 +248,22 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
-    const asked = await transaction(this.pool, async (c) => {
+    const dispatched = await transaction(this.pool, async (c) => {
+      await shareAdministration(c)
       const a = await this.stillAsked(c, row)
-      return a && { a, request: await this.request(c, row, a) }
+      if (!a) return undefined
+      const service = this.options.service
+      if (!service) return { response: undefined }
+      const request = await this.request(c, row, a)
+      if (this.stopped || call.signal.aborted) return undefined
+      // Start the transport while access changes are excluded. Only await the network after
+      // the transaction returns the connection, so a slow provider never holds these locks.
+      return { response: this.ask(service, request, call) }
     })
-    if (!asked) return this.end(row, 'refused', 'revoked')
-    const service = this.options.service
-    if (!service) return this.fail(row, 'not-configured')
-    const outcome = await this.ask(service, asked.request, call)
+    if (this.stopped) return
+    if (!dispatched) return this.end(row, 'refused', 'revoked')
+    if (!dispatched.response) return this.fail(row, 'not-configured')
+    const outcome = await dispatched.response
     // Stopped: left running, for the next start.
     if (this.stopped && call.signal.aborted) return
     if (!outcome.ok) return this.fail(row, outcome.reason)
@@ -306,13 +318,19 @@ export class AgentReplies implements ChatAgents {
   // own, in a DM); the calling message is still there.
   private async stillAsked(c: PoolClient, row: ReplyRow): Promise<Asked | undefined> {
     const person = await presentPerson(c, row.requested_by)
-    const conversation = await conversationAt(c, row.conversation_id)
+    const conversation = await conversationAt(c, row.conversation_id, 'FOR SHARE')
     if (!person || !conversation || !sees(person, conversation, await ownerIdIn(c))) return undefined
     if (missingFor(where(conversation), await permissionsIn(c, person.id)).length) return undefined
     const agent = await activeAgent(c, row.agent_id)
     if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-    if (!(await c.query('SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2', [row.request_id, row.conversation_id])).rowCount) return undefined
-    return { person, conversation, agent }
+    const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
+      `SELECT m.seq, p.joined_after_seq FROM messages m
+       LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
+       WHERE m.id = $1 AND m.conversation_id = $2 AND (p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+      [row.request_id, row.conversation_id, person.id]
+    )
+    if (!rows[0]) return undefined
+    return { person, conversation, agent, seq: rows[0].seq, joinedAfter: rows[0].joined_after_seq }
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
@@ -320,7 +338,6 @@ export class AgentReplies implements ChatAgents {
   private async request(c: PoolClient, row: ReplyRow, a: Asked): Promise<{ instructions: string; input: ReplyTurn[] }> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
-    const asked = (await c.query<{ seq: string }>('SELECT seq FROM messages WHERE id = $1', [row.request_id])).rows[0]!
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
     // channel nothing from before whoever called came in.
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
@@ -328,9 +345,10 @@ export class AgentReplies implements ChatAgents {
     const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string }>(
       `SELECT id, author_kind, author_id, text FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3 AND author_kind IN ('person', 'agent')
+          AND (CASE WHEN $6::bigint IS NULL THEN at > $7 OR id = $8 ELSE seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
-      [conv.id, asked.seq, floor, row.thread_id, this.limits.contextMessages]
+      [conv.id, a.seq, floor, row.thread_id, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id]
     )
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
     const names = new Map(

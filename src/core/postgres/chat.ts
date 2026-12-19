@@ -189,7 +189,12 @@ export class PostgresChat {
         const before = conv.people ? conv.people.map((q) => q.id) : [...known]
         await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
         // Whoever was there keeps their date.
-        await c.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT $1, unnest($2::text[]), $3 ON CONFLICT DO NOTHING', [conv.id, next, now])
+        await c.query(
+          `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq)
+           SELECT $1, unnest($2::text[]), $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0)
+           ON CONFLICT DO NOTHING`,
+          [conv.id, next, now]
+        )
         await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
         if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
         const after = (await conversationAt(c, conv.id))!
