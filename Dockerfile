@@ -70,6 +70,7 @@ COPY --from=build /src/package.json ./
 COPY --from=build /src/node_modules ./node_modules
 COPY --from=build /src/vendor ./vendor
 COPY --from=build /src/out ./out
+COPY --from=build /src/db ./db
 COPY --from=build /whisper /opt/whisper
 COPY --from=whatsapp /whatsapp /opt/whatsapp
 COPY --chmod=755 docker/chrome /usr/bin/google-chrome-stable
