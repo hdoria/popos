@@ -285,7 +285,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect(existsSync(keyFile(lost))).toBe(false)
       for (const r of runs) expect(r.out, 'no key on the screen').not.toMatch(KEY)
 
-      expect(statSync(keyFile(dir)).mode & 0o777).toBe(0o600)
+      if (process.platform !== 'win32') expect(statSync(keyFile(dir)).mode & 0o777).toBe(0o600)
       const key = readFileSync(keyFile(dir), 'utf8').trim()
       expect(key).toMatch(new RegExp(`^${KEY.source}$`))
       const people = (await admin.query<{ id: string; name: string; role: string; removed: boolean }>('SELECT id, name, role, removed_at IS NOT NULL AS removed FROM people')).rows

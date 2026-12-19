@@ -128,7 +128,7 @@ const key = Buffer.from(kept('server.key', () => randomBytes(32).toString('base6
 if (process.argv[2] === 'owner' && database.kind === 'postgres') {
   try {
     const { person, file } = await activateOwner(database, { dataDir, key, migrations: loadMigrations(join(import.meta.dirname, '..', '..', 'db', 'migrations')), name: process.argv.slice(3).join(' '), revocations })
-    console.log(`${person.name} is the owner of installation ${database.installation.id}. Their key is in ${file}, readable by this user only.`)
+    console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
     console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
     process.exit(0)
   } catch (error) {
