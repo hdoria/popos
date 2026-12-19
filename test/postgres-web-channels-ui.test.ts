@@ -1,0 +1,254 @@
+// Making a channel and talking to one person in the app's real page on the built server (out/), on PostgreSQL, in
+// Chromium, on a wide screen and on a 390 px phone: the owner makes a channel closed to one colleague from its
+// dialog, a colleague on a phone makes an open one, and two people open their conversation by clicking each other's
+// name. Each page shows only what its person reads, an @handle between two people stays text, nothing calls what
+// the server doesn't answer, nothing fails, and after a restart it is all there. Needs `npm run build`, Chromium
+// (Playwright) and Docker: runs only with POSTGRES_PROOF=1. CHANNELS_SHOTS: a folder for screenshots, if wanted.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import { chromium, type Browser, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const BUILT = join(REPO, 'out', 'main', 'server.js')
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
+const SHOTS = process.env['CHANNELS_SHOTS']
+const FIELD = '.composer__field textarea'
+const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair']
+
+interface Watch {
+  methods: Set<string>
+  failed: string[]
+  errors: string[]
+}
+
+function watch(page: Page): Watch {
+  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname !== '/rpc') return
+    const method = (r.postDataJSON() as { method?: string } | null)?.method
+    if (method) w.methods.add(method)
+  })
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+  })
+  page.on('pageerror', (e) => w.errors.push(e.message))
+  return w
+}
+
+describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () => {
+  let root = ''
+  let db: ProofInstallation
+  let admin: pg.Pool
+  let browser: Browser
+  let server: ChildProcess | undefined
+  let data = ''
+  let revocations = ''
+  let port = 0
+  const url = (): string => `http://127.0.0.1:${port}`
+
+  const env = (): NodeJS.ProcessEnv => {
+    const c = connection(db, 'admin')
+    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/OPENAI|GEMINI/.test(name)))
+    return {
+      ...base,
+      TUCANO_DATA: data,
+      TUCANO_REVOCATIONS: revocations,
+      TUCANO_HOST: '127.0.0.1',
+      TUCANO_PORT: String(port),
+      TUCANO_LOCALE: 'pt',
+      TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      TUCANO_INSTALLATION_NAME: 'Pomar'
+    }
+  }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000 })
+  const start = async (): Promise<void> => {
+    let out = ''
+    server = spawn(process.execPath, [BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
+    server.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+    server.stderr!.on('data', (d: Buffer) => (out += d.toString()))
+    for (const end = Date.now() + 60_000; !/Tucano server: http/.test(out); await new Promise((r) => setTimeout(r, 100))) {
+      if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${out}`)
+    }
+  }
+  const stop = async (): Promise<void> => {
+    if (!server || server.exitCode !== null) return
+    const exited = new Promise((r) => server!.once('exit', r))
+    server.kill('SIGTERM')
+    await exited
+  }
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-channels-ui-')), 'proof')
+    mkdirSync(root)
+    const { path, id } = ensureRoot(root)
+    db = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    admin = new pg.Pool(connection(db, 'admin'))
+    admin.on('error', () => undefined)
+    data = mkdtempSync(join(tmpdir(), 'pg-channels-ui-data-'))
+    revocations = mkdtempSync(join(tmpdir(), 'pg-channels-ui-registry-'))
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    port = await freePort()
+    browser = await chromium.launch({ headless: true })
+  }, 300_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await stop()
+    await admin?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (revocations) discardRevocations(revocations)
+  }, 120_000)
+
+  it('makes a closed and an open channel from their dialog and opens a pair by a name, wide and on a phone', async () => {
+    cli('owner', 'Ana Ficticia')
+    await start()
+    const context = async (phone = false): Promise<Page> => {
+      const ctx = await browser.newContext({ locale: 'pt-BR', viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, ...(phone ? { isMobile: true, hasTouch: true } : {}), serviceWorkers: 'block' })
+      await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(20_000)
+      return page
+    }
+    const shot = async (page: Page, name: string): Promise<void> => {
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
+    }
+    // Nothing wider than the screen: no sideways scroll, and a dialog within it.
+    const fits = async (page: Page): Promise<void> => {
+      const { width, scroll } = await page.evaluate(() => ({ width: window.innerWidth, scroll: document.documentElement.scrollWidth }))
+      expect(scroll).toBeLessThanOrEqual(width)
+      const box = (await page.locator('.modal__card').count()) ? await page.locator('.modal__card').first().boundingBox() : null
+      if (box) {
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5)
+      }
+    }
+    const sidebar = (page: Page): Promise<string> => page.locator('.sidebar').innerText()
+    const say = async (page: Page, text: string): Promise<void> => {
+      const field = page.locator(FIELD)
+      await field.fill(text)
+      await field.press('Enter')
+    }
+
+    const owner = await context()
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+
+    const people = new PostgresPeople(admin)
+    const ownerPerson = (await people.people()).find((p) => p.role === 'owner')!
+    const join_ = async (name: string, phone = false): Promise<Page> => {
+      const invite = await people.createInvite(ownerPerson, { role: 'member' })
+      const page = await context(phone)
+      await page.goto(`${url()}/?invite=${invite.code}`)
+      await page.locator('#name').fill(name)
+      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await page.locator(FIELD).waitFor()
+      return page
+    }
+    const bruno = await join_('Bruno Ficticio')
+    const brunoWatch = watch(bruno)
+    const caio = await join_('Caio Ficticio', true)
+    const caioWatch = watch(caio)
+    await expect.poll(() => sidebar(owner)).toContain('Caio Ficticio')
+
+    // Wide: the owner's new channel, closed to Bruno, from its dialog.
+    await owner.locator('.sidebar button[title^="Novo canal"]').click()
+    const dialog = owner.locator('.modal')
+    await dialog.getByText('Quem lê', { exact: true }).waitFor()
+    await dialog.locator('input').first().fill('Projeto Sigiloso')
+    await dialog.getByRole('button', { name: 'Todo o time' }).click()
+    await dialog.getByRole('button', { name: /Bruno Ficticio/ }).click()
+    await dialog.getByText(/Só você e as pessoas marcadas leem/).waitFor()
+    await fits(owner)
+    await shot(owner, 'wide-new-closed-channel')
+    await dialog.getByRole('button', { name: 'Criar canal' }).click()
+    await expect.poll(() => owner.locator('.modal').count()).toBe(0)
+    await expect.poll(() => sidebar(owner)).toContain('projeto-sigiloso')
+    await say(owner, 'Pauta reservada do projeto')
+    await expect.poll(() => sidebar(bruno)).toContain('projeto-sigiloso')
+    await bruno.locator('.sidebar').getByText('projeto-sigiloso').click()
+    await bruno.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
+    await shot(bruno, 'wide-closed-channel-as-member')
+
+    // Phone: Caio makes an open channel from the drawer; everyone hears of it.
+    await caio.locator('.mobile-nav').click()
+    await caio.locator('.sidebar button[title^="Novo canal"]').click()
+    const small = caio.locator('.modal')
+    await small.getByText('Quem lê', { exact: true }).waitFor()
+    await small.locator('input').first().fill('Mural')
+    await fits(caio)
+    await shot(caio, 'phone-new-open-channel')
+    await small.getByRole('button', { name: 'Criar canal' }).click()
+    await expect.poll(() => caio.locator('.modal').count()).toBe(0)
+    await caio.locator(FIELD).waitFor()
+    await caio.locator(`${FIELD}[placeholder*="mural"]`).waitFor()
+    await say(caio, 'Bom dia no mural')
+    for (const page of [owner, bruno]) await expect.poll(() => sidebar(page)).toContain('mural')
+    // Not the closed one: neither its name nor what was said there.
+    await caio.locator('.mobile-nav').click()
+    expect(await sidebar(caio)).not.toContain('projeto-sigiloso')
+    expect(await caio.locator('body').innerText()).not.toContain('Pauta reservada')
+
+    // Phone: Caio opens his conversation with Bruno by his name, and writes an @ that calls no one.
+    await caio.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
+    await caio.locator(`${FIELD}[placeholder*="Bruno Ficticio"]`).waitFor()
+    await say(caio, '@lia oi, conversa so nossa')
+    await caio.locator('.messages').getByText(/conversa so nossa/).waitFor()
+    expect(await caio.locator('.conversation .mention').count()).toBe(0)
+    await fits(caio)
+    await shot(caio, 'phone-pair')
+    // Wide: Bruno sees it under Caio's name and answers; the owner never does.
+    await expect.poll(() => bruno.locator('.sidebar .person-item', { hasText: 'Caio Ficticio' }).innerText()).toMatch(/1/)
+    await bruno.locator('.sidebar .person-item', { hasText: 'Caio Ficticio' }).click()
+    await bruno.locator(`${FIELD}[placeholder*="Caio Ficticio"]`).waitFor()
+    await bruno.locator('.messages').getByText(/conversa so nossa/).waitFor()
+    expect(await bruno.locator('.conversation .mention').count()).toBe(0)
+    await say(bruno, 'Combinado, so entre nos')
+    await caio.getByText('Combinado, so entre nos', { exact: true }).waitFor()
+    await shot(bruno, 'wide-pair')
+    await owner.locator('.sidebar').getByText('mural').click()
+    await owner.getByText('Bom dia no mural', { exact: true }).waitFor()
+    expect(await owner.locator('body').innerText()).not.toMatch(/conversa so nossa|so entre nos/)
+
+    // In the database: one pair of two, closed; the closed channel with its two; each message once.
+    const rows = (await admin.query<{ name: string; closed: boolean; pair: boolean; people: number }>('SELECT c.name, c.closed, c.pair, (SELECT count(*)::int FROM conversation_people p WHERE p.conversation_id = c.id) AS people FROM conversations c ORDER BY c.created_at')).rows
+    expect(rows.filter((r) => r.pair)).toEqual([expect.objectContaining({ closed: true, people: 2 })])
+    expect(rows.find((r) => r.name === 'projeto-sigiloso')).toEqual(expect.objectContaining({ closed: true, pair: false, people: 2 }))
+    expect(rows.find((r) => r.name === 'mural')).toEqual(expect.objectContaining({ closed: false, pair: false, people: 0 }))
+
+    for (const [who, w] of [['owner', ownerWatch], ['bruno', brunoWatch], ['caio', caioWatch]] as const) {
+      expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
+      expect(w.failed, who).toEqual([])
+      expect(w.errors, who).toEqual([])
+    }
+    expect(caioWatch.methods).toContain('openPair')
+    expect(ownerWatch.methods).toContain('createChannel')
+
+    // Restarted: the phone comes back with its channel and its conversation, and the owner still without it.
+    await stop()
+    await start()
+    await caio.goto(`${url()}/`)
+    await caio.locator(FIELD).waitFor()
+    await caio.locator('.mobile-nav').click()
+    await expect.poll(() => sidebar(caio)).toContain('mural')
+    await caio.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
+    await caio.getByText('Combinado, so entre nos', { exact: true }).waitFor()
+    await owner.goto(`${url()}/`)
+    await owner.locator(FIELD).waitFor()
+    expect(await owner.locator('body').innerText()).not.toMatch(/so entre nos|conversa so nossa/)
+    expect(caioWatch.errors).toEqual([])
+  }, 300_000)
+})

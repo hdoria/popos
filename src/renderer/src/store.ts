@@ -1326,11 +1326,12 @@ export function newAgentDraft(): Agent {
 // Creates a channel and stays where it is (the caller decides where to go).
 export const newChannel = (name: string): Promise<string> => call('createChannel', { name })
 
-// A new channel opens with the window to pick who's in it.
-export async function createChannel(name: string, threads?: boolean): Promise<void> {
-  const id = await call('createChannel', { name, ...(threads ? { threads } : {}) })
+// A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
+// closed to them (and me) from the start.
+export async function createChannel(name: string, o: { threads?: boolean; people?: string[] } = {}): Promise<void> {
+  const id = await call('createChannel', { name, ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
-  set((s) => ({ ...s, dialog: { kind: 'members', id } }))
+  set((s) => ({ ...s, dialog: serves('setChannelMembers') ? { kind: 'members', id } : null }))
 }
 
 // The Tuca and his DM, made if missing.
