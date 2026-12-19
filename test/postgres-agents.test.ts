@@ -408,6 +408,54 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(fake.calls).toHaveLength(1)
   }, 60_000)
 
+  it('keeps calls by continuing readers when a channel closes, but drops a call after removal and re-entry', async () => {
+    const fake = fakeService((call) => allSent(call).includes('queued call') ? 'second answer' : undefined)
+    const s = await server(alpha, { service: fake.service, limits: { running: 1 } })
+    const ana = await newcomer(s)
+    const tito = await newcomer(s)
+    await s.agents.create(FIXTURE.owner, { name: 'Keeper', handle: 'keeper' })
+    const room = 'closing-channel'
+    await sql.query("INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', 'Closing', $2, $3)", [room, FIXTURE.owner, Date.now()])
+    const ask = (id: string, text: string) => s.chat.sendMessage({ id }, { conversationId: room, text: `@keeper ${text}` })
+    const started = await ask(ana, 'in flight')
+    const first = await fake.next(1)
+    const waiting = await ask(ana, 'queued call')
+    const removed = await ask(tito, 'former member')
+    const close = (people: string[]) => s.chat.setChannelPeople({ id: FIXTURE.owner }, { id: room, people })
+    await close([ana])
+    await close([ana, tito])
+    first.answer('first answer')
+    await s.settle()
+    expect((await repliesOf(started!.id))[0]?.status).toBe('done')
+    expect((await repliesOf(waiting!.id))[0]?.status).toBe('done')
+    expect((await repliesOf(removed!.id))[0]?.reason).toBe('revoked')
+    expect(fake.calls).toHaveLength(2)
+    expect(lastAsk(fake.calls[1]!)).toContain('queued call')
+  })
+
+  it('ends a failed answer write and releases the allowance without calling the service again', async () => {
+    const fake = fakeService(() => 'reply rejected by the test')
+    const s = await server(alpha, { service: fake.service, limits: { pendingPerPerson: 1 } })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Retry', handle: 'retry' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    const ask = () => s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'question' })
+    await sql.query("ALTER TABLE messages ADD CONSTRAINT test_reject_answer CHECK (text <> 'reply rejected by the test') NOT VALID")
+    try {
+      const failed = await ask()
+      await s.settle()
+      expect(await repliesOf(failed!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
+      expect(await messagesIn(dm.id)).toHaveLength(1)
+      expect(agentMessages(s.heard, ana, dm.id)).toEqual([])
+    } finally {
+      await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_answer')
+    }
+    const next = await ask()
+    await s.settle()
+    expect((await repliesOf(next!.id))[0]?.status).toBe('done')
+    expect(fake.calls).toHaveLength(2)
+  })
+
   it('drops an answer whose asker lost the conversation, a permission or their access before it came, and tells no one', async () => {
     const fake = fakeService()
     const s = await server(alpha, { service: fake.service })

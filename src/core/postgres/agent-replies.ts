@@ -97,6 +97,7 @@ export class AgentReplies implements ChatAgents {
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
   private readonly jobs = new Set<Promise<void>>()
+  private readonly interrupted = new Set<string>()
   private filling: Promise<void> | undefined
   private again = false
 
@@ -220,7 +221,10 @@ export class AgentReplies implements ChatAgents {
             const call = new AbortController()
             this.running.set(row.id, call)
             const job = this.run(row, call)
-              .catch(() => undefined)
+              .catch(() => {
+                call.abort()
+                this.interrupted.add(row.id)
+              })
               .finally(() => {
                 this.running.delete(row.id)
                 this.jobs.delete(job)
@@ -238,6 +242,16 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async claim(now = Date.now()): Promise<ReplyRow | undefined> {
+    // The dispatch or answer transaction failed. Release the allowance without repeating the call.
+    // Keep the ids for the next kick if the database itself is still unavailable.
+    if (this.interrupted.size) {
+      const ids = [...this.interrupted]
+      await this.pool.query(
+        "UPDATE agent_replies SET status = 'failed', reason = 'interrupted', finished_at = $1 WHERE id = ANY($2::text[]) AND status = 'running'",
+        [now, ids]
+      )
+      for (const id of ids) this.interrupted.delete(id)
+    }
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
         WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending' ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
@@ -341,11 +355,11 @@ export class AgentReplies implements ChatAgents {
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
     // channel nothing from before whoever called came in.
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
-    const floor = channel ? Math.max(await historyLimit(c), joined) : 0
+    const floor = channel ? await historyLimit(c) : 0
     const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string }>(
       `SELECT id, author_kind, author_id, text FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3 AND author_kind IN ('person', 'agent')
-          AND (CASE WHEN $6::bigint IS NULL THEN at > $7 OR id = $8 ELSE seq > $6 END)
+          AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       [conv.id, a.seq, floor, row.thread_id, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id]

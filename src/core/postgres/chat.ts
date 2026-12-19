@@ -188,12 +188,16 @@ export class PostgresChat {
         const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
         const before = conv.people ? conv.people.map((q) => q.id) : [...known]
         await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
-        // Whoever was there keeps their date.
+        // Closing an open channel leaves its continuing readers' outstanding calls valid. Only
+        // someone gaining access (including a re-entry) needs a new message boundary.
+        const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)
         await c.query(
           `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq)
-           SELECT $1, unnest($2::text[]), $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0)
+           SELECT $1, member, $3, CASE WHEN member = ANY($4::text[]) THEN 0
+             ELSE COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0) END
+           FROM unnest($2::text[]) AS member
            ON CONFLICT DO NOTHING`,
-          [conv.id, next, now]
+          [conv.id, next, now, continuing]
         )
         await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
         if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])

@@ -82,7 +82,7 @@ export type ReplyFailure =
   | 'incomplete' // the answer ended before any text
   | 'empty' // the answer had no text
   | 'network' // the service could not be reached
-  | 'interrupted' // the server stopped while the service was answering; never asked again, it may have been billed
+  | 'interrupted' // the server could not finish the request; never asked again, it may have been billed
   | 'revoked' // whoever asked lost the conversation, a permission or the agent before the answer
 
 export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked']
@@ -98,7 +98,7 @@ export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   incomplete: 'I couldn’t finish an answer. Try asking in fewer words.',
   empty: 'I had nothing to say to that. Try asking another way.',
   network: 'I couldn’t reach the AI service. Ask again in a moment.',
-  interrupted: 'I couldn’t answer: the server restarted while I was answering. Ask again if you still need it.'
+  interrupted: 'The server could not finish this reply. Ask again if you still need it.'
 }
 
 // A reply as whoever asked may follow it.

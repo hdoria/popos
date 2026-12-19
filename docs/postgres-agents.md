@@ -16,9 +16,13 @@ The worker checks access and starts the request under the same locks that protec
 
 The context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
+Closing a channel keeps pending requests from people who keep access. A queued request still includes the message that called the agent. Other messages from before the channel closed stay out of its context. Removing a person and adding them back starts a new membership and cancels their earlier requests.
+
 ## Queue and restart
 
 One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. On restart the worker resumes pending replies and marks interrupted requests without sending them again.
+
+If dispatch or saving the answer fails in the database, the worker marks the request as interrupted and releases the person's slot. If the database is still unavailable, the next queue run retries that status update. It never resends the request to the provider.
 
 ## Tests
 
