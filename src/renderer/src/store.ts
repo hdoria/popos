@@ -78,7 +78,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
-import { serves, setServed } from './served'
+import { onPostgres, serves, setServed } from './served'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -861,8 +861,13 @@ function apply(e: CoreEvent): void {
 }
 
 // A screen from the address, only if it's still there (a conversation that was removed, an agent gone).
-const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents'>): View | undefined =>
-  !view || (view.kind === 'conversation' && !s.conversations.some((c) => c.id === view.id)) || (view.kind === 'agent' && !s.agents.some((a) => a.id === view.id)) ? undefined : view
+const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents'>): View | undefined => {
+  if (!view) return undefined
+  if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
+  if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
+  if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
+  return view
+}
 
 export async function start(): Promise<void> {
   window.tucano.onNavigate((id, thread) => {

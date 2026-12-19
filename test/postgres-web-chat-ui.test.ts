@@ -164,6 +164,13 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     expect(await owner.locator('.modal').count()).toBe(0)
     expect(await owner.locator(FIELD).isVisible()).toBe(true)
+    for (const path of ['settings', 'wiki', 'connectors', 'vault']) {
+      await owner.evaluate((name) => {
+        location.hash = '#/' + name
+        return new Promise<void>((done) => window.addEventListener('hashchange', () => requestAnimationFrame(() => done()), { once: true }))
+      }, path)
+      expect(await owner.locator(FIELD).isVisible(), path).toBe(true)
+    }
     await expect.poll(() => member.locator('.conversation').innerText()).toContain('Ana Ficticia')
     const rows = (await admin.query<{ text: string; author_id: string }>('SELECT text, author_id FROM messages ORDER BY seq')).rows
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
