@@ -356,13 +356,13 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     old.on('error', () => undefined)
     try {
       const all = loadMigrations()
-      expect(all.at(-1)).toMatchObject({ version: 5, name: 'roles_and_administration' })
+      expect(all[4]).toMatchObject({ version: 5, name: 'roles_and_administration' })
       expect(await migrate(old, all.slice(0, 4))).toEqual([1, 2, 3, 4])
       await old.query(`INSERT INTO people (id, name, role, created_at) VALUES ('p-owner', 'Old Owner', 'owner', 1), ('p-member', 'Old Member', 'member', 2)`)
       await old.query(`INSERT INTO invites (hash, role, created_by, created_at, expires_at) VALUES ('h-pending', 'member', 'p-owner', 3, 9999999999999)`)
 
-      expect(await migrate(old, all)).toEqual([5])
-      expect(await migrate(old, all)).toEqual([])
+      expect(await migrate(old, all.slice(0, 5))).toEqual([5])
+      expect(await migrate(old, all.slice(0, 5))).toEqual([])
       const admin = new PostgresAdministration(old)
       expect(await admin.access('p-member')).toEqual({ id: 'p-member', role: 'member', roles: [], permissions: ['post', 'talk_to_agents', 'dm_agents', 'create_channels'] })
       expect((await old.query('SELECT permissions FROM member_permissions')).rows).toEqual([{ permissions: [...MEMBER_DEFAULTS] }])

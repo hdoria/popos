@@ -32,15 +32,27 @@
 // history.ts) refuse it from that commit on. What was queued for them before the commit still arrives first,
 // followed by the removal.
 //
-// Not here yet, and refused or left out rather than guessed: agents, mentions, pictures and files, routines,
-// archived channels, pairs and the inbox.
+// Writing takes `post`, read in the same transaction after a shared hold on administration
+// (shareAdministration), so a change of who may do what waits for the sends in progress and the next send sees it.
+//
+// Agents plug in through `agents` (src/core/postgres/agent-replies.ts, docs/postgres-agents.md): each person's
+// message is shown to them inside its transaction, so a call that may not happen refuses the message, and a
+// reply is queued with it or not at all. An agent's answer goes through agentMessage, in the conversation's turn,
+// after `gate` checked again that it may still go there. Agents' messages never reach `agents`: no agent calls
+// another.
+//
+// Not here yet, and refused or left out rather than guessed: pictures and files, routines, archived channels,
+// pairs and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
+import { AdministrationRefusal } from '../../shared/administration'
+import type { AgentServiceState } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
+import { permissionsIn, shareAdministration } from './administration'
 import { olderMessages, searchMessages, threadMessages } from './history'
 import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
@@ -51,6 +63,32 @@ import { Refusal } from './refusal'
 export interface ChatDelivery {
   to: string
   event: CoreEvent
+}
+
+// A person's message as the chat wrote it, in its transaction: who wrote it, where, and who else reads it now.
+export interface SentMessage {
+  person: Person
+  conversation: Conversation
+  message: Message
+  ownerId: string
+}
+
+// What agents need of the chat (src/core/postgres/agent-replies.ts).
+export interface ChatAgents {
+  // Whether agents can answer on this server now; the opening says so.
+  service(): AgentServiceState
+  // Inside the transaction of a person's message, once it is written: throwing refuses the message (nothing is
+  // written); what it writes commits with the message.
+  sent(c: PoolClient, sent: SentMessage, now: number): Promise<void>
+  // After that message committed and its events were queued. Must not wait for the conversation's turn.
+  committed(message: Message): void
+}
+
+// Whether an agent's message may still go where it was asked for, decided inside its transaction after the
+// conversation's row is locked; and what to record with it once written.
+export interface AgentGate {
+  allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
+  written(c: PoolClient, message: Message): Promise<void>
 }
 
 export interface PostgresChatOptions {
@@ -64,7 +102,12 @@ export interface PostgresChatOptions {
   // in the order their changes were queued, across conversations: one numbered at most `posted` was queued
   // before `posted` was read.
   deliver?: (out: ChatDelivery[], batch: number) => void | Promise<void>
+  // Agents that answer in its conversations; unset, people talk and no agent answers.
+  agents?: ChatAgents
 }
+
+// The queue of events that belong to no conversation (an agent made or changed): never a conversation's id.
+const ANNOUNCEMENTS = '\u0000announcements'
 
 // The people with access now, the caller among them (unless they were removed), and the conversation.
 interface Place {
@@ -100,7 +143,8 @@ export class PostgresChat {
 
   // What this person's chat opens with (openingFor, src/core/postgres/opening.ts).
   snapshot(who: Pick<Person, 'id'>): Promise<Opening> {
-    return openingFor(this.pool, who)
+    const agents = this.options.agents
+    return agents ? openingFor(this.pool, who).then((o) => ({ ...o, agentService: agents.service() })) : openingFor(this.pool, who)
   }
 
   // A page further back, a thread whole and the message search, in what the person reads now
@@ -145,8 +189,15 @@ export class PostgresChat {
         const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
         const before = conv.people ? conv.people.map((q) => q.id) : [...known]
         await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
-        // Whoever was there keeps their date.
-        await c.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT $1, unnest($2::text[]), $3 ON CONFLICT DO NOTHING', [conv.id, next, now])
+        // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
+        const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)
+        await c.query(
+          `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq, kept_access)
+           SELECT $1, member, $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0), member = ANY($4::text[])
+           FROM unnest($2::text[]) AS member
+           ON CONFLICT DO NOTHING`,
+          [conv.id, next, now, continuing]
+        )
         await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
         if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
         const after = (await conversationAt(c, conv.id))!
@@ -182,9 +233,11 @@ export class PostgresChat {
     const typed = withoutGoal(p.text.trim())
     return this.inTurn(p.conversationId, async () => {
       const out = await transaction(this.pool, async (c) => {
+        await shareAdministration(c)
         const at = await place(c, who.id, p.conversationId, 'FOR NO KEY UPDATE')
         const [person, conv] = reach(at)
         if (!typed) return undefined
+        if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', 'You may not write here.')
         const limit = await historyLimit(c)
         // As People.visibleAt: before the history limit, a channel's messages are the owner's.
         const reads = (q: Person, when: number): boolean => q.role === 'owner' || !limit || when >= limit || conv.kind !== 'channel'
@@ -192,6 +245,7 @@ export class PostgresChat {
         const thread = root && root.conversation_id === conv.id && reads(person, Number(root.at)) ? (root.thread_id ?? p.threadId) : undefined
         const message: Message = { id: randomUUID(), conversationId: conv.id, author: { kind: 'person', id: person.id }, text: typed, at: now, ...(thread ? { threadId: thread } : {}) }
         await c.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, 'person', $3, $4, $5, $6)`, [message.id, conv.id, person.id, typed, now, thread ?? null])
+        await this.options.agents?.sent(c, { person, conversation: conv, message, ownerId: at.ownerId }, now)
         // News to the others who read it there, but not to whoever has it open on a page: read already.
         const all = readers(at, conv)
         const told = all.filter((q) => q.id !== person.id && this.viewing.get(q.id) !== conv.id).map((q) => q.id)
@@ -203,8 +257,42 @@ export class PostgresChat {
       })
       if (!out) return undefined
       this.post(p.conversationId, out.events)
+      this.options.agents?.committed(out.message)
       return out.message
     })
+  }
+
+  // An agent's message in a conversation, in the conversation's turn, as a person's is written: news to whoever
+  // reads it there and doesn't have it open, and the conversation with their own count. `gate` decides in the
+  // transaction whether it may still go there; nothing is written, and no one hears of it, otherwise. Never shown
+  // to `agents`. Returns the message written.
+  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+    return this.inTurn(p.conversationId, async () => {
+      const out = await transaction(this.pool, async (c) => {
+        await shareAdministration(c)
+        const at = await place(c, '', p.conversationId, 'FOR NO KEY UPDATE')
+        const conv = at.conversation
+        if (!conv || !(await gate.allowed(c, conv, at.ownerId))) return undefined
+        const message: Message = { id: randomUUID(), conversationId: conv.id, author: { kind: 'agent', id: p.agentId }, text: p.text, at: now, ...(p.threadId ? { threadId: p.threadId } : {}) }
+        await c.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, 'agent', $3, $4, $5, $6)`, [message.id, conv.id, p.agentId, p.text, now, p.threadId ?? null])
+        const all = readers(at, conv)
+        const told = all.filter((q) => this.viewing.get(q.id) !== conv.id).map((q) => q.id)
+        if (told.length) await c.query('INSERT INTO unread (person_id, message_id) SELECT unnest($1::text[]), $2', [told, message.id])
+        await gate.written(c, message)
+        const events = all.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
+        if (told.length) events.push(...(await conversationEvents(c, conv, all)))
+        return { message, events }
+      })
+      if (!out) return undefined
+      this.post(p.conversationId, out.events)
+      return out.message
+    })
+  }
+
+  // Events that belong to no change of a conversation (an agent made or changed), or to one made elsewhere (a DM
+  // opened), queued after what was queued before for the same conversation: each to its one person.
+  announce(out: ChatDelivery[], conversationId?: string): void {
+    this.post(conversationId ?? ANNOUNCEMENTS, out)
   }
 
   // Everything in a conversation the person reads is read now. Twice is the same as once.
@@ -356,7 +444,7 @@ async function place(c: PoolClient, personId: string, conversationId: string, lo
   return { ...(person ? { person } : {}), everyone, ownerId: everyone.find((q) => q.role === 'owner')?.id ?? '', ...(conversation ? { conversation } : {}) }
 }
 
-async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
+export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
   const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
@@ -387,7 +475,7 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
 }
 
 // The conversation for each of these people, with their own unread count.
-async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
+export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
   const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
   return all.map((q) => ({ to: q.id, event: { type: 'conversation', conversation: { ...conv, unread: counts.get(`${q.id} ${conv.id}`) ?? 0 } } }))
 }

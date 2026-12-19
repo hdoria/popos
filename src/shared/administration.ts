@@ -127,6 +127,8 @@ export interface PendingInvite {
 }
 
 export const AUDIT_KINDS = [
+  'agent.created',
+  'agent.updated',
   'person.joined',
   'person.removed',
   'person.renamed',

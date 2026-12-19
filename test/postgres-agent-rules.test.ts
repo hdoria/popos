@@ -1,0 +1,139 @@
+// Agents on PostgreSQL without a database (src/shared/agents.ts, src/core/postgres/openai-responses.ts): who may call
+// one, what @ calls, what a page reads of an agent, and the AI service as the server talks to it. The service is
+// always a transport of the test's own: nothing here reads the machine's environment or reaches OpenAI.
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
+import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { FAILURE_NOTES, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+
+const KEY = 'test-key-not-real-0000'
+const record = { id: 'agent-1', name: 'Helper', handle: 'helper', instructions: 'Internal: answer as the sales desk.', createdAt: 1, updatedAt: 2 }
+const request: ReplyRequest = { instructions: 'Be brief.', input: [{ role: 'user', text: 'Ana: hello' }, { role: 'assistant', text: 'Hi Ana' }, { role: 'user', text: 'Ana: and now?' }], maxOutputTokens: 64 }
+
+// A transport that answers what the test says and keeps what it was sent.
+function fake(answer: (signal: AbortSignal) => Promise<HttpAnswer> | HttpAnswer): { transport: Transport; sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] } {
+  const sent: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = []
+  return {
+    sent,
+    transport: async (url, init) => {
+      sent.push({ url, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> })
+      return answer(init.signal)
+    }
+  }
+}
+const json = (status: number, body: unknown): HttpAnswer => ({ status, json: async () => body })
+const completed = (text: string): unknown => ({ id: 'resp_1', status: 'completed', output: [{ type: 'reasoning', summary: [] }, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] }] })
+
+describe('who may call an agent', () => {
+  it('asks for writing and calling agents in a channel, and writing to an agent too in a DM', () => {
+    expect(INVOKE_NEEDS.channel).toEqual(['post', 'talk_to_agents'])
+    expect(INVOKE_NEEDS.dm).toEqual(['post', 'talk_to_agents', 'dm_agents'])
+    expect(missingFor('dm', MEMBER_DEFAULTS)).toEqual([])
+    expect(missingFor('dm', ['post', 'talk_to_agents'])).toEqual(['dm_agents'])
+    expect(missingFor('channel', ['dm_agents'])).toEqual(['post', 'talk_to_agents'])
+  })
+
+  it('calls only by explicit @handle, once each, and never from inside code', () => {
+    expect(mentionedHandles('@Helper can you look? cc @helper and @sales-bot')).toEqual(['helper', 'sales-bot'])
+    expect(mentionedHandles('mail ana@helper.com, `@helper` and ```\n@helper\n```')).toEqual([])
+    expect(mentionedHandles('no one here')).toEqual([])
+  })
+
+  it('makes a handle from a name', () => {
+    expect(handleFrom('Ana Lúcia (Vendas)')).toBe('ana-lucia-vendas')
+    expect(handleFrom('  --Bot__ ')).toBe('bot')
+    expect(handleFrom('x'.repeat(50))).toHaveLength(32)
+  })
+})
+
+describe('an agent as a page reads it', () => {
+  it('gives its instructions only to whoever may manage agents, and nothing of a model, key or tools', () => {
+    const managed = toAgent(record, true)
+    const seen = toAgent(record, false)
+    expect(managed.instructions).toBe(record.instructions)
+    expect(seen.instructions).toBe('')
+    expect(JSON.stringify(seen)).not.toContain('Internal')
+    expect(seen).toMatchObject({ id: 'agent-1', name: 'Helper', handle: 'helper', modelId: '', computer: false, web: false, browser: false, grants: {}, archived: false })
+    expect(toAgent(record, false).color).toBe(seen.color)
+  })
+
+  it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
+    const sql = readFileSync(`${MIGRATIONS_DIR}0006_agents.sql`, 'utf8')
+    const reasons = /reason text CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
+    expect(reasons).toEqual([...REPLY_FAILURES])
+    expect(Object.keys(FAILURE_NOTES).sort()).toEqual(REPLY_FAILURES.filter((r) => r !== 'revoked').sort())
+    for (const note of Object.values(FAILURE_NOTES)) expect(note).not.toMatch(/openai|api key|http|status|\d{3}/i)
+  })
+})
+
+describe('the AI service', () => {
+  it('is set up only by TUCANO_OPENAI_API_KEY, on gpt-5.4-mini unless TUCANO_OPENAI_MODEL says otherwise', () => {
+    expect(openAiService({})).toBeUndefined()
+    expect(openAiService({ OPENAI_API_KEY: KEY })).toBeUndefined()
+    expect(openAiService({ TUCANO_OPENAI_API_KEY: '   ' })).toBeUndefined()
+    expect(openAiService({ TUCANO_OPENAI_API_KEY: KEY, TUCANO_OPENAI_MODEL: 'bad model; rm' })).toBeUndefined()
+    expect(openAiService({ TUCANO_OPENAI_API_KEY: KEY })?.model).toBe(DEFAULT_OPENAI_MODEL)
+    expect(DEFAULT_OPENAI_MODEL).toBe('gpt-5.4-mini')
+    expect(openAiService({ TUCANO_OPENAI_API_KEY: KEY, TUCANO_OPENAI_MODEL: 'gpt-5.5' })?.model).toBe('gpt-5.5')
+  })
+
+  it('sends one Responses request with store false and no tools, and reads the text of its output', async () => {
+    const { transport, sent } = fake(() => json(200, completed('Hello Ana.')))
+    const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport)!
+    expect(await service.reply(request, new AbortController().signal)).toEqual({ ok: true, text: 'Hello Ana.', cut: false })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.url).toBe(OPENAI_RESPONSES_URL)
+    expect(OPENAI_RESPONSES_URL).toBe('https://api.openai.com/v1/responses')
+    expect(sent[0]!.headers).toEqual({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })
+    expect(sent[0]!.body).toEqual({
+      model: 'gpt-5.4-mini',
+      instructions: 'Be brief.',
+      input: [
+        { role: 'user', content: 'Ana: hello' },
+        { role: 'assistant', content: 'Hi Ana' },
+        { role: 'user', content: 'Ana: and now?' }
+      ],
+      max_output_tokens: 64,
+      store: false
+    })
+    expect(sent[0]!.body).not.toHaveProperty('tools')
+    expect(sent[0]!.body).not.toHaveProperty('previous_response_id')
+  })
+
+  it('keeps what an answer cut at the token limit said, and names why there is no answer otherwise', async () => {
+    const cases: [HttpAnswer, unknown][] = [
+      [json(200, { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'message', content: [{ type: 'output_text', text: 'Half an' }] }] }), { ok: true, text: 'Half an', cut: true }],
+      [json(200, { status: 'incomplete', output: [] }), { ok: false, reason: 'incomplete' }],
+      [json(200, { status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'No.' }] }] }), { ok: false, reason: 'refusal' }],
+      [json(200, { status: 'completed', output: [] }), { ok: false, reason: 'empty' }],
+      [json(200, { status: 'failed', error: { code: 'server_error', message: `boom ${KEY}` } }), { ok: false, reason: 'unavailable' }],
+      [json(200, 'not json at all'), { ok: false, reason: 'unavailable' }],
+      [json(429, { error: { message: 'slow down' } }), { ok: false, reason: 'rate-limited' }],
+      [json(500, { error: { message: 'oops' } }), { ok: false, reason: 'unavailable' }],
+      [json(401, { error: { message: `Incorrect API key provided: ${KEY}` } }), { ok: false, reason: 'rejected' }],
+      [json(400, { error: { message: 'Unsupported model' } }), { ok: false, reason: 'rejected' }],
+      [{ status: 200, json: async () => Promise.reject(new Error(`bad body with ${KEY}`)) }, { ok: false, reason: 'unavailable' }]
+    ]
+    for (const [answer, outcome] of cases) {
+      const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, fake(() => answer).transport)!
+      const got = await service.reply(request, new AbortController().signal)
+      expect(got).toEqual(outcome)
+      expect(JSON.stringify(got)).not.toContain(KEY)
+    }
+  })
+
+  it('names a network failure and an aborted call without the error’s words', async () => {
+    const down = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, async () => Promise.reject(new Error(`connect ECONNREFUSED with ${KEY}`)))!
+    expect(await down.reply(request, new AbortController().signal)).toEqual({ ok: false, reason: 'network' })
+    const slow = openAiService(
+      { TUCANO_OPENAI_API_KEY: KEY },
+      fake((signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))).transport
+    )!
+    const stop = new AbortController()
+    const pending = slow.reply(request, stop.signal)
+    stop.abort()
+    expect(await pending).toEqual({ ok: false, reason: 'timeout' })
+  })
+})

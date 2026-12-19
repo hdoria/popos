@@ -16,14 +16,18 @@
 // it was at its first query: who the person is now (their role and access come from there, never from the
 // caller), the conversations they are in and those conversations' messages. Someone taken out of a closed
 // channel while an opening runs gets that channel as it was before, and the next opening leaves it out.
-// Not here yet: agents, the routines themselves, and what a message carries beyond its author, text, time
-// and thread (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
+// The agents are those the person sees (src/core/postgres/agents.ts), as the Tucano's screens read them, with
+// their instructions only for whoever may manage agents.
+// Not here yet: the routines themselves, and what a message carries beyond its author, text, time and thread
+// (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import type { ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
+import { type AgentRecord, type AgentServiceState, toAgent } from '../../shared/agents'
+import type { Agent, ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
+import { permissionsIn } from './administration'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 
@@ -38,6 +42,10 @@ export interface Opening {
   messages: Message[]
   // Per conversation with older messages outside threads to page back to: from when its opening is whole.
   since?: Record<string, number>
+  // The agents this person sees.
+  agents: Agent[]
+  // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
+  agentService?: AgentServiceState
 }
 
 export interface ConversationRow {
@@ -113,7 +121,22 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
     if (at !== null && at !== undefined) c.lastAt = Number(at)
   }
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
-  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since }
+  const agents = await agentsFor(db, person)
+  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents }
+}
+
+// The agents this person sees, oldest first: their instructions only for whoever may manage agents.
+async function agentsFor(db: PoolClient, person: Person): Promise<Agent[]> {
+  const manages = (await permissionsIn(db, person.id)).includes('manage_agents')
+  return (await activeAgents(db)).filter((a) => seesAgent(person, [], a.id)).map((a) => toAgent(a, manages))
+}
+
+// Every agent not set aside, oldest first.
+export async function activeAgents(db: Pool | PoolClient): Promise<AgentRecord[]> {
+  const { rows } = await db.query<{ id: string; name: string; handle: string; instructions: string; created_at: string; updated_at: string }>(
+    'SELECT id, name, handle, instructions, created_at, updated_at FROM agents WHERE archived_at IS NULL ORDER BY created_at, id'
+  )
+  return rows.map((r) => ({ id: r.id, name: r.name, handle: r.handle, instructions: r.instructions, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) }))
 }
 
 interface PageRow {
@@ -236,7 +259,7 @@ export function sees(person: Person, c: Conversation, ownerId: string): boolean 
   if (dm !== undefined && dm !== person.id) return false
   if (c.kind !== 'dm' && c.people) return c.people.some((p) => p.id === person.id)
   if (!restricted(person)) return true
-  // No agents in this schema yet: a restricted person's DM is one with an agent they were given by name.
+  // No sectors on PostgreSQL: a restricted person's DM is one with an agent they were given by name.
   return c.kind === 'dm' ? seesAgent(person, [], c.name) : seesChannel(person, c.id)
 }
 
