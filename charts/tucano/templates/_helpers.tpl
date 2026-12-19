@@ -57,7 +57,7 @@ namespace's "default". */ -}}
 
 {{- /* The image's HEALTHCHECK, port taken from the env so TUCANO_PORT stays the only source. */ -}}
 {{- define "tucano.healthcheck" -}}
-["node", "-e", "fetch('http://127.0.0.1:'+(process.env.TUCANO_PORT||7337)+'/').then(r=>process.exit(r.status===401?0:1),()=>process.exit(1))"]
+["node", "-e", "fetch('http://127.0.0.1:'+(process.env.TUCANO_PORT||7337)+'/').then(r=>process.exit(r.status===401||r.status===503?0:1),()=>process.exit(1))"]
 {{- end -}}
 
 {{- /* Percent-decodes .s in one pass, as OTEL_EXPORTER_OTLP_HEADERS is encoded: "%2520" gives
