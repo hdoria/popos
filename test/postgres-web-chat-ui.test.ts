@@ -17,7 +17,8 @@ import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, f
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
-const ready = PROOF && existsSync(BUILT) && existsSync(chromium.executablePath())
+// In CI a missing browser or build must fail the proof. Local database-only runs can omit them.
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const FIELD = '.composer__field textarea'
 
 // What a page did: the methods it called, what failed over HTTP, and the errors it threw.
