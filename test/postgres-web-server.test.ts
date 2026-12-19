@@ -42,6 +42,13 @@ function dataDir(serverKey = randomBytes(32).toString('base64')): string {
   return dir
 }
 
+function brandDir(dir: string): string {
+  const brand = join(dir, 'brand')
+  mkdirSync(brand)
+  writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Acme Works', shortName: 'Acme' }))
+  return brand
+}
+
 const files = (dir: string): string[] => readdirSync(dir, { recursive: true, encoding: 'utf8' })
 const sqliteFiles = (dir: string): string[] => files(dir).filter((f) => /\.db(-wal|-shm)?$/.test(f))
 
@@ -339,7 +346,19 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(owner.out).toMatch(/already has people/)
     expect(existsSync(keyFile(dir))).toBe(false)
 
-    const server = await listening(dir, settingsOf(alpha))
+    const server = await listening(dir, { ...settingsOf(alpha), BRAND_DIR: brandDir(dir) })
+    const brand = await fetch(at(server, '/brand.json'))
+    expect(brand.status).toBe(200)
+    expect(await brand.json()).toMatchObject({ name: 'Acme Works', custom: true })
+    const manifest = await fetch(at(server, '/manifest.webmanifest'))
+    expect(manifest.status).toBe(200)
+    expect(await manifest.json()).toMatchObject({ name: 'Acme Works', short_name: 'Acme' })
+    const landing = await fetch(at(server, '/'))
+    expect(landing.status).toBe(401)
+    const help = await landing.text()
+    expect(help).toContain('Acme Works')
+    expect(help).toContain('server.js pair')
+    expect(help).not.toContain('server.js link')
     for (const offered of ['/?token=anything', `/?token=${randomBytes(24).toString('base64url')}`]) {
       const r = await fetch(at(server, offered), { redirect: 'manual' })
       expect(r.status, offered).toBe(401)
@@ -353,7 +372,9 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const code = /\?code=([\w-]+)/.exec(pair.out)?.[1] ?? ''
     const peek = await fetch(at(server, `/?code=${code}`))
     expect(peek.status).toBe(200)
-    expect(await peek.text()).toContain('Owner of Alpha')
+    const pairing = await peek.text()
+    expect(pairing).toContain('Owner of Alpha')
+    expect(pairing).toContain('Acme Works')
     const paired = await fetch(at(server, '/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Test laptop', platform: 'web' }) })
     expect(paired.status).toBe(200)
     const { key } = (await paired.json()) as { key: string }
@@ -406,13 +427,14 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       const foreign = await betaPeople.createInvite((await betaPeople.person(FIXTURE.owner))!, { role: 'member' })
 
       const dir = dataDir(alpha.secrets.serverKey)
-      let server = await listening(dir, settingsOf(alpha))
+      let server = await listening(dir, { ...settingsOf(alpha), BRAND_DIR: brandDir(dir) })
       const info = await fetch(at(server, `/?invite=${member.code}`), { headers: { accept: 'application/json' } })
       expect(info.status).toBe(200)
       expect(await info.json()).toMatchObject({ owner: 'Owner of Alpha', by: 'Owner of Alpha', role: 'member' })
       const html = await fetch(at(server, `/?invite=${member.code}`))
       expect(html.status).toBe(200)
       expect(html.headers.get('x-frame-options')).toBe('DENY')
+      expect(await html.text()).toContain('Acme Works')
 
       // Two joins at once by the same invite: one person comes in.
       const join = (code: string, name: string): Promise<Response> =>

@@ -318,6 +318,8 @@ export const noAccessPage = (b: PageBrand): string =>
 export const NO_ACCESS_PAGE = noAccessPage(DEFAULT_PAGE_BRAND)
 
 // What a browser that isn't signed in reads.
-export const unauthorizedText = (name: string): string =>
-  `${name}: open the link from \`node out/main/server.js link\`, or the invite link someone sent you.\n${name}: abra o link que o \`node out/main/server.js link\` mostra, ou o link de convite que te mandaram.`
+export function unauthorizedText(name: string, database: 'sqlite' | 'postgres' = 'sqlite'): string {
+  const command = database === 'postgres' ? 'pair' : 'link'
+  return `${name}: open the link from \`node out/main/server.js ${command}\`, or the invite link someone sent you.\n${name}: abra o link que o \`node out/main/server.js ${command}\` mostra, ou o link de convite que te mandaram.`
+}
 export const UNAUTHORIZED_TEXT = unauthorizedText(DEFAULT_PAGE_BRAND.name)

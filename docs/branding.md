@@ -161,4 +161,4 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the agent Tuca and its toucan art, which belong to the product's look
 - the mobile apps (`mobile/`)
 
-Telling the server about a brand takes a restart. A server with PostgreSQL configured answers every request with 503 for now, brand addresses included.
+Restart the server to apply brand changes. On both PostgreSQL and SQLite, the public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

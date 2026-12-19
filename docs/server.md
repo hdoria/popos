@@ -189,6 +189,7 @@ Open the link that `pair` prints in the owner's browser. It works once, for 10 m
 
 | Before sign-in | |
 |---|---|
+| `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form, with the answers they have on SQLite. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code, as on SQLite. A code made by `server.js pair` is the owner's. |
 | `GET /` without a key | `401`, which the image's health check counts as healthy. |

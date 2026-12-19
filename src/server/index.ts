@@ -465,7 +465,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
-      res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))
+      res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product, database.kind))
     })
     .catch((e: unknown) => {
       console.error('[server]', req.method, e instanceof Error ? e.message : e)
