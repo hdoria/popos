@@ -62,7 +62,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
 
 If any step fails, the restoration removes the container, the volume, the secrets and the new root, and reports what failed. No usable installation is left.
 
-The restored installation has the original's id, server key and revocation registry. Its server records later revocations in the same registry.
+The restored installation keeps the original's id, server key and revocation registry. It stores the registry id but not its directory. When you set `POSTGRES_PROOF_ROOT` to the restored root, keep `POSTGRES_PROOF_REVOCATIONS` set to the directory you passed to `restore`. Otherwise `prepare` looks in `<restored root>-revocations/` and stops if it cannot find the original registry there. When constructing the chat in a test, pass that same directory to `revocationsOf(installation, dir)`.
 
 ### Signing in again
 

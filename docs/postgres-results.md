@@ -19,7 +19,12 @@ Each result links to the page and the tests that hold the details. Everything ra
 | Machine | macOS (Darwin 25.6.0) on arm64, 18 cores, 64 GiB. Docker in a Linux virtual machine (Colima) on the same machine. |
 | Code | Version 0.7.1 with the proof's changes |
 
-The integration tests run with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts --maxWorkers=2`. In the original run, 90 tests passed with the flag. Without it, 18 passed and 72 were skipped, because they need Docker.
+Run the integration tests with `POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts --maxWorkers=2`. Omit `POSTGRES_PROOF=1` to skip the tests that need Docker.
+
+| Run | With Docker | Without Docker |
+| --- | --- | --- |
+| Original proof | 90 passed | 18 passed, 72 skipped |
+| After adding the four access recovery tests | 94 passed | 18 passed, 76 skipped |
 
 ## Results by area
 
