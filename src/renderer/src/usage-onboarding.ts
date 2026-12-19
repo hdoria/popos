@@ -4,6 +4,7 @@
 // person went: never anything typed on them.
 import type { ONBOARDING_ACTIONS, ONBOARDING_STEPS } from '../../shared/usage-telemetry'
 import { call } from './rpc'
+import { serves } from './served'
 
 type Step = (typeof ONBOARDING_STEPS)[number]
 type Action = (typeof ONBOARDING_ACTIONS)[number]
@@ -24,7 +25,7 @@ export const keptSteps = (): readonly { step: Step; action: Action }[] => kept
 export function finishOnboarding(share: boolean, flow: 'leve' | 'completo', engine: string | undefined): void {
   const steps = kept
   kept = []
-  if (!share) return
+  if (!share || !serves('trackUsage')) return
   const events = [...steps.map((s) => ({ name: 'onboarding_step', props: { ...s, flow } })), { name: 'onboarding_completed', props: { flow, engine: engine ?? 'none' } }]
   void call('trackUsage', { events }).catch(() => {})
 }

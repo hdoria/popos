@@ -24,7 +24,7 @@ import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, type InstallationIdentity, keyFingerprint, openInstallation } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
-import { RevocationLog } from '../../src/core/postgres/revocations'
+import { claimRegistry as claimInstallationRegistry, RevocationLog } from '../../src/core/postgres/revocations'
 
 // The version for the proof and for each installation's server. 19.0 is out, but the 18 series
 // has had seven fixes; the digest pins the exact image.
@@ -400,16 +400,9 @@ export function revocationsOf(installation: ProofInstallation, dir = defaultRevo
 // Starts the installation's registry the first time, and records its id in the database (with
 // the migration credentials). Once the database names one, the same must be there: a missing or
 // other registry is refused, never started over. A registry started by a run cut short before the
-// database took its id is the one taken.
-export async function claimRegistry(admin: Pool, installation: ProofInstallation, dir: string): Promise<RevocationLog> {
-  const named = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
-  const there = !!lstat(RevocationLog.fileIn(dir, installation.identity.id))
-  if (named && !there) throw new Error(`The revocation registry of ${installation.name} (${named}) is missing from ${dir}; refusing to start another`)
-  const log = there ? RevocationLog.open(dir, installation.identity) : RevocationLog.create(dir, installation.identity)
-  if (!named) await admin.query('INSERT INTO meta.revocation_registry (registry, created_at) VALUES ($1, $2) ON CONFLICT (singleton) DO NOTHING', [log.registry, Date.now()])
-  const kept = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
-  if (kept !== log.registry) throw new Error(`The database of ${installation.name} names revocation registry ${String(kept)}, not ${log.registry} in ${dir}; refusing to use it`)
-  return log
+// database took its id is the one taken. The server claims it the same way at start (claimRegistry).
+export function claimRegistry(admin: Pool, installation: ProofInstallation, dir: string): Promise<RevocationLog> {
+  return claimInstallationRegistry(admin, installation.identity, dir, installation.name)
 }
 
 async function prepareInstallation(installation: ProofInstallation, revocations: string): Promise<number[]> {

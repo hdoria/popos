@@ -17,6 +17,7 @@ import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } fr
 import { snippetOf } from '../message-search'
 import { historyLimit, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { transaction } from './transaction'
+import { Refusal } from './refusal'
 
 // As on SQLite: messages outside threads per page further back (PAGE in src/core/index.ts), the search's
 // limits (src/core/message-search.ts) and the newest rows it reads (SEARCH_SCAN_ROWS in src/core/db.ts).
@@ -123,15 +124,15 @@ async function reader(c: PoolClient, personId: string): Promise<Reader> {
     [personId]
   )
   const row = rows.find((q) => q.id === personId)
-  if (!row) throw new Error(L('core.people.thatPersonIsNoLongerHere'))
+  if (!row) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const person: Person = { id: row.id, name: row.name, role: row.role, about: row.about, ...(row.access ? { access: row.access } : {}) }
   return { person, ownerId: rows.find((q) => q.role === 'owner')?.id ?? '', limit: await historyLimit(c) }
 }
 
 // The conversation, when the person reads it; otherwise why not, as People.conversationError says it.
 function reach(r: Reader, conv: Conversation | undefined): Conversation {
-  if (!conv) throw new Error(L('core.people.thatConversationNoLonger'))
-  if (!sees(r.person, conv, r.ownerId)) throw new Error(L('core.people.thatConversationBelongsTo'))
+  if (!conv) throw new Refusal(L('core.people.thatConversationNoLonger'))
+  if (!sees(r.person, conv, r.ownerId)) throw new Refusal(L('core.people.thatConversationBelongsTo'))
   return conv
 }
 

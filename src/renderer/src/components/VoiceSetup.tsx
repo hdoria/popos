@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { updateSettings, useStore, voiceCancelDownload, voiceDownload, voiceStatus, windowless, type VoiceModelId, type VoiceStatus } from '../store'
 import { Icon } from './ui'
+import { serves } from '../served'
 
 export const VOICE_CHOICES = (): { id: VoiceModelId; name: string; size: string; about: string }[] => [
   { id: 'recommended', name: L('ui.voiceSetup.recommended'), size: '574 MB', about: L('ui.voiceSetup.mostAccurateInAnyLanguage') },
@@ -22,7 +23,8 @@ export function useVoice(): VoiceStatus | null {
   const rev = useStore((s) => s.voiceRev)
   const voice = useStore((s) => s.settings.voice)
   const [status, setStatus] = useState<VoiceStatus | null>(null)
-  useEffect(() => void voiceStatus().then(setStatus), [rev, voice])
+  // Not on this server (served.ts): no dictation, and nothing asked.
+  useEffect(() => void (serves('voiceStatus') && voiceStatus().then(setStatus, () => setStatus(null))), [rev, voice])
   return status
 }
 

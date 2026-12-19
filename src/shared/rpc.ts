@@ -51,6 +51,9 @@ export interface Snapshot {
   inbox: Inbox // what waits on this person: approvals they can decide, questions to them
   delegations?: Delegation[] // work handed down the tree (src/shared/org.ts) that is open, or ended in the last day, in channels this person sees
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
+  // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
+  // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
+  postgres?: { methods: Method[] }
 }
 
 // A model id is `<prefix>/<name>`; without a prefix the group names the harness alone.

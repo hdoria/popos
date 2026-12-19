@@ -1,6 +1,6 @@
 # Taking someone out of a closed channel on PostgreSQL
 
-This page is part of the [PostgreSQL proof](postgres-proof.md). It describes what changes for a person who is taken out of a closed channel while the installation's data lives in PostgreSQL. Once the change commits, messages written afterwards reach none of the person's pages, including pages opened later. The other people in the channel are not affected, and the rest of the chat stays available to the person. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+This page is part of the [PostgreSQL proof](postgres-proof.md). It describes what changes for a person who is taken out of a closed channel while the installation's data lives in PostgreSQL. Once the change commits, messages written afterwards reach none of the person's pages, including pages opened later. The other people in the channel are not affected, and the rest of the chat stays available to the person. The web server serves this chat to the app's page (`src/server/postgres-chat.ts`, [docs/server.md](server.md#the-chat)).
 
 ## What the person taken out gets
 
@@ -79,7 +79,7 @@ POSTGRES_PROOF=1 npx vitest run test/postgres-channel-revocation.test.ts -t 'rea
 
 ## Limits
 
-- `ChatSessions` is not connected to the web server yet. The tests stand in for the server's event streams.
+- The tests here stand in for the server's event streams. `test/postgres-web-chat.test.ts` runs the same cycle through the web server's `/events`, `/rpc` and `/viewing`.
 - The chat and the pages keep their state in the server's process, as on SQLite. One server runs each installation.
 - A page connected while a batch waits does not get that batch. The page reads the same changes in its opening.
 - A close that waits for another page's answers returns only after those answers arrive.

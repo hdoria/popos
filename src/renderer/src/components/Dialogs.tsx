@@ -10,6 +10,7 @@ import { Modal } from './Modal'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
+import { onPostgres, serves } from '../served'
 import { call } from '../rpc'
 import type { MessageHit } from '../../../shared/types'
 
@@ -100,7 +101,7 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
-  if (dialog?.kind === 'new-channel') return <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} />
+  if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} /> : null
   if (!dialog || !conv) return null
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
@@ -491,37 +492,41 @@ const fold = (s: string): string =>
     .toLowerCase()
 
 // The report, the usage and the Loja are the admins' screens, as in the sidebar (the Loja, once it has something in it).
-export const PAGES = (admin = true): { label: string; view: View; icon: IconName }[] => [
-  { label: L('ui.dialogs.approvals'), view: { kind: 'approvals' }, icon: 'shield' },
-  { label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' },
-  { label: L('ui.dialogs.memory'), view: { kind: 'memory' }, icon: 'book' },
-  { label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' },
-  { label: L('ui.dialogs.routines'), view: { kind: 'routines' }, icon: 'clock' },
-  { label: 'Skills', view: { kind: 'skills' }, icon: 'layers' },
-  { label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' },
-  { label: L('ui.dialogs.team'), view: { kind: 'org' }, icon: 'users' },
-  ...(admin
-    ? ([
-        { label: L('ui.dialogs.report'), view: { kind: 'report' }, icon: 'report' },
-        { label: L('ui.dialogs.usageAndLimits'), view: { kind: 'usage' }, icon: 'chart' },
-        ...(STORE.length ? ([{ label: L('ui.dialogs.store'), view: { kind: 'store' }, icon: 'store' }] as const) : [])
-      ] as const)
-    : []),
-  { label: L('ui.dialogs.connectors'), view: { kind: 'connectors' }, icon: 'plug' },
-  { label: L('ui.dialogs.vault'), view: { kind: 'vault' }, icon: 'key' },
-  { label: L('ui.dialogs.settings'), view: { kind: 'settings' }, icon: 'gear' }
-]
+export const PAGES = (admin = true): { label: string; view: View; icon: IconName }[] => {
+  const settings = { label: L('ui.dialogs.settings'), view: { kind: 'settings' }, icon: 'gear' } as const
+  if (onPostgres()) return serves('updateSettings') ? [settings] : []
+  return [
+    { label: L('ui.dialogs.approvals'), view: { kind: 'approvals' }, icon: 'shield' },
+    { label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' },
+    { label: L('ui.dialogs.memory'), view: { kind: 'memory' }, icon: 'book' },
+    { label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' },
+    { label: L('ui.dialogs.routines'), view: { kind: 'routines' }, icon: 'clock' },
+    { label: 'Skills', view: { kind: 'skills' }, icon: 'layers' },
+    { label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' },
+    { label: L('ui.dialogs.team'), view: { kind: 'org' }, icon: 'users' },
+    ...(admin
+      ? ([
+          { label: L('ui.dialogs.report'), view: { kind: 'report' }, icon: 'report' },
+          { label: L('ui.dialogs.usageAndLimits'), view: { kind: 'usage' }, icon: 'chart' },
+          ...(STORE.length ? ([{ label: L('ui.dialogs.store'), view: { kind: 'store' }, icon: 'store' }] as const) : [])
+        ] as const)
+      : []),
+    { label: L('ui.dialogs.connectors'), view: { kind: 'connectors' }, icon: 'plug' },
+    { label: L('ui.dialogs.vault'), view: { kind: 'vault' }, icon: 'key' },
+    settings
+  ]
+}
 
 function hits(s: State): Hit[] {
-  const agents = s.agents.filter(isTeam)
+  const agents = serves('openDm') ? s.agents.filter(isTeam) : []
   return [
     ...s.conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived).map((c): Hit => ({ key: c.id, label: `#${c.name}`, detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id }) })),
     ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => void openDm(a.id) })),
-    ...agents.map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
+    ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
     ...PAGES(amAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
-    { key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(getState().platform, 'N'), icon: 'plus', go: () => openDialog({ kind: 'new-channel' }) },
+    ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(getState().platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),
     // Making agents is the admins'.
-    ...(amAdmin(s)
+    ...(amAdmin(s) && serves('ensureTuca', 'saveAgent')
       ? [
           { key: 'tuca-ask', label: L('ui.dialogs.tucaAskForSomething'), detail: L('ui.dialogs.conversation'), icon: 'ask' as const, go: openTuca },
           { key: 'tuca', label: L('ui.dialogs.tucaBuildAnAgent'), detail: L('ui.dialogs.conversation'), icon: 'plus' as const, go: makeWithTuca },
@@ -550,7 +555,11 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
     if (!words) return
     let live = true
     const t = setTimeout(() => {
-      void Promise.all([conversationId ? [] : call('wikiSearch', { q: words }).catch(() => []), conversationId ? [] : call('docSearch', { q: words }).catch(() => []), words.length >= 2 ? messagesFor(words, conversationId) : Promise.resolve([])]).then(([pages, docs, messages]) => {
+      void Promise.all([
+        conversationId || !serves('wikiSearch') ? [] : call('wikiSearch', { q: words }).catch(() => []),
+        conversationId || !serves('docSearch') ? [] : call('docSearch', { q: words }).catch(() => []),
+        words.length >= 2 && serves('searchMessages') ? messagesFor(words, conversationId) : Promise.resolve([])
+      ]).then(([pages, docs, messages]) => {
         if (!live) return
         const said = L('ui.dialogs.messages')
         setFound({
@@ -605,8 +614,8 @@ function Shortcuts({ onClose }: { onClose: () => void }): ReactNode {
       keys: [
         ['Shift+B', L('ui.desktop.collapse')],
         ['Shift+F', L('ui.desktop.focus')],
-        ['N', L('ui.dialogs.newChannel')],
-        [',', L('ui.dialogs.settings')],
+        ...(serves('createChannel') ? [['N', L('ui.dialogs.newChannel')]] as const : []),
+        ...(serves('updateSettings') ? [[',', L('ui.dialogs.settings')]] as const : []),
         ['/', L('ui.desktop.keys')]
       ] as const
     }
@@ -648,7 +657,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const active = state.view?.kind === 'conversation' ? state.view.id : undefined
   const quick: Hit[] = [
     ...(active ? [{ key: 'find', label: L('ui.desktop.find'), detail: shortcut(state.platform, 'F'), icon: 'search' as IconName, go: () => openDialog({ kind: 'search', conversationId: active }) }] : []),
-    { key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell', go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) },
+    ...(serves('activity') ? [{ key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) }] : []),
     { key: 'keys', label: L('ui.desktop.keys'), detail: shortcut(state.platform, '/'), icon: 'keyboard', go: () => openDialog({ kind: 'shortcuts' }) }
   ]
   const recent = state.recents.flatMap((id): Hit[] => {

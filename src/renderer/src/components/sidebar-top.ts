@@ -12,9 +12,14 @@ import { amAdmin, docsWaitingCount, getState, inboxCount, isTeam, pendingApprova
 import { STORE } from '../../../shared/store'
 import { useHubTabs } from './Hubs'
 import { useSidebarParts } from './Missions'
+import { serves } from '../served'
+import type { Method } from '../../../shared/rpc'
 
 export type TopItem = 'tuca' | 'approvals' | 'board' | 'knowledge' | 'operations' | 'store'
 export const TOP_ITEMS: readonly TopItem[] = ['tuca', 'approvals', 'board', 'knowledge', 'operations', 'store']
+
+// The method each item's screen can't open without: where the server doesn't answer it (served.ts), the item isn't there.
+const TOP_METHOD: Record<TopItem, Method> = { tuca: 'ensureTuca', approvals: 'inbox', board: 'tasks', knowledge: 'wiki', operations: 'report', store: 'addFromStore' }
 
 export const topLabel = (item: TopItem, team: boolean): string =>
   ({
@@ -44,7 +49,7 @@ export function useAvailable(): TopItem[] {
   const operations = useHubTabs('operations').length
   const admin = useStore(amAdmin)
   const hasStore = useStore(() => STORE.length > 0)
-  return TOP_ITEMS.filter((i) => (i === 'board' ? agents > 0 && parts.shows('board') : i === 'knowledge' ? knowledge > 0 : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
+  return TOP_ITEMS.filter((i) => serves(TOP_METHOD[i]) && (i === 'board' ? agents > 0 && parts.shows('board') : i === 'knowledge' ? knowledge > 0 : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
 }
 
 // Takes an item out of the sidebar, or brings it back. Taking it out from the item says where it comes

@@ -23,6 +23,12 @@ on:
       - 'src/server/people.ts'
       - 'src/server/index.ts'
       - 'src/server/postgres-mode.ts'
+      - 'src/server/postgres-chat.ts'
+      - 'src/renderer/src/App.tsx'
+      - 'src/renderer/src/components/Dialogs.tsx'
+      - 'src/renderer/src/served.ts'
+      - 'src/renderer/src/rpc.ts'
+      - 'src/renderer/src/store.ts'
       - 'src/core/restore.ts'
       - 'test/helpers/core.ts'
       - 'test/helpers/chat-baseline.ts'
@@ -66,6 +72,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Build the server and the web app for the browser test
+        run: npm run build
+      - name: Install the browser for the chat test
+        run: npx --no-install playwright install --with-deps chromium
       - name: Prepare both installations
         run: $PROOF prepare
       - name: Start each installation and check isolation
