@@ -103,7 +103,7 @@ describe("the owner's key file", () => {
     const file = join(dir, OWNER_KEY_FILE)
     writeKeyFile(file, 'p_first')
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')
-    // Windows uses the directory ACL. Node's mode bits there do not distinguish owner, group and others.
+    // On Windows, Node's mode bits do not distinguish owner, group and others.
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(() => writeKeyFile(file, 'p_second')).toThrow(/already exists/)
     expect(readFileSync(file, 'utf8')).toBe('p_first\n')
@@ -121,13 +121,13 @@ describe("the owner's key file", () => {
 })
 
 describe('where the revocation registry lives', () => {
-  it('is next to the data directory unless TUCANO_REVOCATIONS says, made for this user only', () => {
+  it('defaults to a sibling directory with mode 0700 on POSIX and accepts TUCANO_REVOCATIONS', () => {
     const base = mkdtempSync(join(tmpdir(), 'pg-registry-'))
     const data = join(base, 'data')
     mkdirSync(data)
     const dir = revocationsDir({}, data)
     expect(dir).toBe(`${data}-revocations`)
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
     const chosen = join(base, 'elsewhere', 'registries')
     expect(revocationsDir({ TUCANO_REVOCATIONS: chosen }, data)).toBe(chosen)
     expect(existsSync(chosen)).toBe(true)
@@ -140,7 +140,7 @@ describe('where the revocation registry lives', () => {
     expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(data, 'revocations') }, data)).toThrow(/TUCANO_REVOCATIONS/)
     expect(() => revocationsDir({ TUCANO_REVOCATIONS: data }, data)).toThrow(/TUCANO_REVOCATIONS/)
     expect(() => revocationsDir({ TUCANO_REVOCATIONS: base }, data)).toThrow(/TUCANO_REVOCATIONS/)
-    symlinkSync(data, join(base, 'link'))
+    symlinkSync(data, join(base, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
     expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(base, 'link') }, data)).toThrow(/TUCANO_REVOCATIONS/)
     writeFileSync(join(base, 'file'), '')
     expect(() => revocationsDir({ TUCANO_REVOCATIONS: join(base, 'file') }, data)).toThrow(/TUCANO_REVOCATIONS/)

@@ -80,8 +80,8 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
 }
 
 // Where the installation's revocation registry lives (src/core/postgres/revocations.ts): TUCANO_REVOCATIONS, or
-// by default a directory next to the data directory (its path followed by -revocations), made for this user only
-// when missing. Never in the data directory, nor around it: the registry must outlive a copy of the data, and a
+// by default a directory next to the data directory (its path followed by -revocations), mode 0700 on POSIX.
+// Never in the data directory, nor around it: the registry must outlive a copy of the data, and a
 // copy of the data must not carry it. A link or a file in its place is refused.
 export function revocationsDir(env: NodeJS.ProcessEnv, dataDir: string): string {
   const data = resolve(dataDir)
@@ -126,7 +126,7 @@ export async function claimRevocations(database: PostgresDatabase, key: Uint8Arr
   }
 }
 
-// Written once in the private data directory by `server.js owner`. Restarting never makes another key.
+// Written once in the data directory by `server.js owner`. Restarting never makes another key.
 export const OWNER_KEY_FILE = 'owner.key'
 
 // Create exclusively and force to disk. On Windows the data directory's ACL must protect the key.
