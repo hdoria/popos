@@ -19,6 +19,7 @@ import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, rena
 import { dirname, join, resolve } from 'node:path'
 import type { Pool } from 'pg'
 import type { InstallationIdentity } from './installation'
+import { transaction } from './transaction'
 
 const FORMAT = 1
 export const INSTALLATION_ID = /^[A-Za-z0-9-]{1,64}$/
@@ -211,7 +212,15 @@ function check(path: string, identity: InstallationIdentity): { lines: string[];
 // names none. Once it names one, that one must be in `dir`, whole and this installation's: one missing, damaged,
 // started over or of another installation is refused, never replaced. A registry started by a start cut short
 // before the database took its id is the one taken. `label` names the installation in what is refused.
-export async function claimRegistry(admin: Pick<Pool, 'query'>, identity: InstallationIdentity, dir: string, label = identity.id): Promise<RevocationLog> {
+export async function claimRegistry(pool: Pool, identity: InstallationIdentity, dir: string, label = identity.id): Promise<RevocationLog> {
+  return transaction(pool, async (admin) => {
+    // Two first starts must agree on the file as well as the row, even when neither exists yet.
+    await admin.query('LOCK TABLE meta.revocation_registry IN SHARE ROW EXCLUSIVE MODE')
+    return claimRegistryLocked(admin, identity, dir, label)
+  })
+}
+
+async function claimRegistryLocked(admin: Pick<Pool, 'query'>, identity: InstallationIdentity, dir: string, label: string): Promise<RevocationLog> {
   const registryOf = async (): Promise<string | undefined> => (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
   const named = await registryOf()
   const there = !!lstatSync(RevocationLog.fileIn(dir, identity.id), { throwIfNoEntry: false })
