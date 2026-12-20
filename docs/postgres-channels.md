@@ -7,10 +7,10 @@ On an installation whose data lives in PostgreSQL, a signed-in page can make a c
 `createChannel({ name, label?, people? })` makes a channel and returns its id.
 
 - Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
-- The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. Asking for names never tells anyone which closed channels exist.
+- The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
 - Someone who sees only picked channels sees the open channel they make, as on SQLite.
-- Agents, the threads choice, a typed label and a topic are not stored. On PostgreSQL an agent answers in a channel when someone mentions it by handle (`docs/postgres-agents.md`).
+- Agents, the threads choice, a typed label and a topic are not stored. On PostgreSQL an agent answers in a channel when someone mentions it by handle (`docs/postgres-agents.md`). That depends on the web integration of the agents service (#35), which this branch doesn't have yet: here the server runs no agents, and an `@handle` in a channel stays text too.
 
 In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
 

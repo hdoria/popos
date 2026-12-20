@@ -12,8 +12,8 @@
 // Its events go to the chat's queue for that conversation (PostgresChat.announce) only after the commit, each
 // addressed to one person who reads it: an open channel to everyone who sees it, a closed one to its people, a pair
 // to its two. No role adds anyone: the owner and the admins read a closed channel or a pair only when they are in it.
-// A #name taken by a closed channel the caller doesn't read gets a number without a word, so asking for names tells
-// nobody which closed channels exist.
+// A #name taken by a closed channel the caller doesn't read gets a number without a word: the suffix can tell that the
+// name was taken, never anything else of that channel.
 //
 // Not here, and left out rather than kept: a channel's agents (on PostgreSQL an agent answers where it is called by
 // name, src/core/postgres/agent-replies.ts), its threads choice, its typed label and its topic.
