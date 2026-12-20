@@ -4,7 +4,7 @@ Plano de implementação de 17/12/2026, revisado em 18/12/2026. **PopOS é um no
 
 Uma pessoa sai de Vendas no meio de uma reunião restrita a essa equipe. Ela deve perder o áudio, o vídeo e o acesso ao agente de propostas. Se também trabalha em Operações, precisa continuar nos canais que essa equipe liberou. A tela de pessoas deve mostrar ao administrador a origem de cada acesso.
 
-Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação por empresa e PostgreSQL na própria VPS. A primeira semana serve pra medir o custo de migrar o servidor. As tarefas abaixo descrevem o trabalho proposto.
+Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação por empresa e PostgreSQL próprio. A primeira semana serve pra medir o custo de migrar o servidor. As tarefas abaixo descrevem o trabalho proposto.
 
 ## Ponto de partida
 
@@ -17,7 +17,7 @@ Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação 
 
 ## Arquitetura e limites
 
-- **Uma VPS por empresa.** Usar Docker Compose com o servidor Node.js, PostgreSQL em volume persistente, serviço de voz em Python e LiveKit. Restringir o banco à rede interna. Separar as credenciais de migração das credenciais da aplicação.
+- **[Uma instalação por empresa](../adr/0001-postgresql-por-instalacao.md).** Uma VPS pode receber várias instalações, com limites de CPU e memória e volumes separados para cada uma. Usar Docker Compose com o servidor Node.js, PostgreSQL em volume persistente, serviço de voz em Python e LiveKit. Restringir o banco à rede interna. Separar as credenciais de migração das credenciais da aplicação.
 - **Um servidor ativo por instalação no piloto.** Preservar o protocolo RPC e os eventos SSE. Os apps falam com o servidor. Manter as regras de acesso no servidor e validar as permissões nas consultas. As conexões de eventos e a execução de rotinas ainda dependem do processo Node.
 - **Uma versão do produto.** Preservar o histórico do Tucano e o remoto `upstream`. Fixar as versões das imagens. Desenvolver os adaptadores e as telas no fork e revisar a [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0), os avisos de modificação e as licenças de terceiros antes de distribuir.
 - **Um app por plataforma.** A tela de conversa mostra os agentes disponíveis e o botão de reunião. Administração reúne equipes, convites, consumo e auditoria. Ao trocar de servidor, o app carrega a marca da empresa ativa.
@@ -44,7 +44,7 @@ Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação 
 
 ## Ordem de execução
 
-A prova de recuperação de acessos foi concluída em instalações descartáveis. O próximo passo é integrar o servidor web ao PostgreSQL. A definição da marca pode avançar em paralelo. As equipes precisam da identidade e do PostgreSQL. As chamadas dependem da mesma política de acesso das conversas.
+A prova de recuperação de acessos foi concluída em instalações descartáveis. A primeira versão web com PostgreSQL e marca por instalação foi validada localmente. Ver [resultado, limites e estimativas](postgres-decision.md#resultado-do-servidor-web). As equipes precisam da identidade e do PostgreSQL. As chamadas dependem da mesma política de acesso das conversas.
 
 ### 1. Prova de persistência em 5 dias úteis
 
@@ -73,7 +73,7 @@ Revisar o uso do nome em [`src/main/index.ts`](../../src/main/index.ts) e [`src/
 
 #### Instalação e recuperação
 
-- [ ] Criar `ops/new-client.ts`, `deploy/compose.yaml` e `src/server/brand.ts`. O comando proposto `new-client <slug> --dry-run` valida domínio e marca. Ao instalar, gerar segredos fora do Git, configurar HTTPS e verificar a saúde dos serviços. Entregar a ativação inicial ao dono. Rodar 2 vezes deve preservar dados, identidade e chaves.
+- [ ] Criar `ops/new-client.ts` e `deploy/compose.yaml` com limites por instalação. Reutilizar `src/server/brand.ts`. O comando proposto `new-client <slug> --dry-run` valida domínio e marca. Ao instalar, gerar segredos fora do Git, configurar HTTPS e verificar a saúde dos serviços. Entregar a ativação inicial ao dono. Rodar 2 vezes deve preservar dados, identidade e chaves.
 - [ ] Ler o manifesto do produto e aplicar os campos permitidos de `BRAND_DIR/brand.json`, `art/` e `legal/`. Validar nome, cores, ícones e suporte. Revisar termos, privacidade e fornecedores. Integrar a resolução da marca em `src/server/index.ts`, `src/server/people.ts`, `src/server/pair-http.ts` e React. Conferir convite, carregamento, erro e aba do navegador. Testar também o manifesto web, o e-mail, a tela Sobre e a troca de servidor.
 - [ ] Automatizar [backup lógico do PostgreSQL](https://www.postgresql.org/docs/18/app-pgdump.html) com `pg_dump -Fc`. Coordenar o mesmo ponto de recuperação dos arquivos, configurações e `server.key`. Cifrar e guardar cópias fora da VPS, com chaves protegidas separadamente. Recriar papéis e testar `pg_restore` em máquina limpa. Metas propostas de perda máxima de 24 h e recuperação em 2 h.
 - [ ] **Backup operacional (6b).** Depois da integração web, desligar a instalação e restaurar a cópia cifrada. Repetir os [testes de acesso do módulo 6a](postgres-decision.md#o-que-libera-a-integração-web) com o registro de revogações mantido fora da VPS. Usar o mesmo aparelho que tinha acesso antes do desligamento.
