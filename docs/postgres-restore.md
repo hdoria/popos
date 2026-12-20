@@ -55,7 +55,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
-   - Revoke pending tool proposals. Someone may already have approved or refused them on the original server.
+   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
