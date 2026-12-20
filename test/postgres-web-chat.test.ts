@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Db } from '../src/core/db'
+import parity from './fixtures/tucano-rpc.json'
 import { hashSecret } from '../src/core/people'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { agentChat } from '../src/core/postgres/agent-chat'
@@ -326,7 +327,8 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.settings.workspaceName).toBe('Ana Ficticia')
     expect(snap.settings.workspaceLabel).toBe('Empresa Ficticia')
     expect(snap.settings.onboarding).toEqual({ done: true })
-    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['snapshot', 'sendMessage', 'markRead', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']))
+    // Capabilities of the built server. Removing or adding a handler requires updating the parity inventory.
+    expect(snap.postgres?.methods).toEqual([...parity.sameName, ...parity.forkOnly].sort())
     // No AI key in this server's environment: agents don't answer, and the opening says so.
     expect(snap.postgres?.agents).toEqual({ service: 'unavailable', manage: true })
     expect(snap.postgres?.methods).not.toContain('setThreads')

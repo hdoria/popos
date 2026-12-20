@@ -15,6 +15,13 @@ on:
       - 'test/helpers/postgres-proof.ts'
       - 'test/helpers/postgres-backup.ts'
       - 'test/postgres-*.test.ts'
+      - 'test/fixtures/tucano-rpc.json'
+      - 'src/shared/agent-files.ts'
+      - 'src/shared/rpc-shapes.ts'
+      - 'src/shared/rpc.ts'
+      - 'src/renderer/src/components/MyNameForm.tsx'
+      - 'src/renderer/src/components/PeopleRoles.tsx'
+      - 'src/renderer/src/components/Sidebar.tsx'
       # Accepting an invite is compared with the SQLite core and goes through the server's join and sign-in.
       - 'src/core/people.ts'
       - 'src/core/policy-people.ts'
