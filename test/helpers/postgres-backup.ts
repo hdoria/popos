@@ -25,9 +25,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { inArray } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people'
+import { drizzleOn } from '../../src/core/postgres/drizzle'
+import { agentReplies } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -355,6 +358,11 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
       reapplied.push(r.id)
     }
+    // The original server may have dispatched these calls since the recovery point. Only an ordinary
+    // restart may resume them. Keep the requests and completed replies in the restored history.
+    await drizzleOn(c).update(agentReplies)
+      .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
+      .where(inArray(agentReplies.status, ['pending', 'running']))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
