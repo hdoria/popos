@@ -1,0 +1,63 @@
+/* Agents on PostgreSQL (components/PostgresAgents.tsx): the editor's instructions, and the line over the field
+   that says what the replies a person asked for are doing. */
+.agent-editor textarea {
+  resize: vertical;
+  min-height: 120px;
+  line-height: 1.5;
+}
+.agent-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: var(--chat-w);
+  width: calc(100% - 40px);
+  margin: 0 auto 8px;
+  box-sizing: border-box;
+}
+.agent-status.is-off {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.agent-status__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.agent-status__line.is-fail {
+  border-left: 3px solid var(--danger);
+}
+.agent-status__line.is-wait {
+  border-left: 3px solid var(--warn);
+}
+.agent-status__dots {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: agent-status-pulse 1.2s ease-in-out infinite;
+}
+@keyframes agent-status-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-status__dots {
+    animation: none;
+  }
+}

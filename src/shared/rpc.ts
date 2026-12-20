@@ -9,6 +9,7 @@ export type MiniAppDataOp = { op: 'list' } | { op: 'put'; id: string; value: unk
 export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: string; at: number } | { op: 'remove'; id: string; at: number }
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
+import type { AgentReplyView, AgentServiceState } from './agents'
 import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
@@ -55,7 +56,14 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[] }
+  postgres?: { methods: Method[]; agents?: AgentAccess; pendingDms?: string[] }
+}
+
+// On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
+// make and edit them (and read their instructions), as the database said when it was read.
+export interface AgentAccess {
+  service: AgentServiceState
+  manage: boolean
 }
 
 // A model id is `<prefix>/<name>`; without a prefix the group names the harness alone.
@@ -106,6 +114,11 @@ export interface Api {
   setChannelMembers(p: { id: string; agentIds: string[] }): void
   deleteConversation(p: { id: string }): void // a channel or a DM, with its messages and routines
   openDm(p: { agentId: string }): string
+  // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
+  // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
+  createAgent(p: { name: string; handle?: string; instructions?: string }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string }): Agent
+  agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
@@ -452,6 +465,8 @@ export type CoreEvent =
   | { type: 'thinking'; id: string; text: string } // appended to what the model is thinking, shown apart from the reply
   | { type: 'agent'; agent: Agent }
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
+  | { type: 'agent_replies'; conversationId: string; replies: AgentReplyView[] } // PostgreSQL: the replies this person asked for there, as they change
+  | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }
@@ -482,7 +497,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

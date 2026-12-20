@@ -12,8 +12,8 @@ import { PostgresAgents } from './agents'
 import { PostgresChat, type PostgresChatOptions } from './chat'
 
 export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & AgentRepliesOptions): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies } {
-  const { service, limits, ...chatOptions } = options
-  const replies = new AgentReplies(pool, { ...(service ? { service } : {}), ...(limits ? { limits } : {}) })
+  const { service, limits, changed, ...chatOptions } = options
+  const replies = new AgentReplies(pool, { ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(changed ? { changed } : {}) })
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   return { chat, agents: new PostgresAgents(pool, chat), replies }

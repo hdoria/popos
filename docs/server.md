@@ -155,7 +155,7 @@ The server restarts on confirmation. If you started it without a service supervi
 
 ## On PostgreSQL (enterprise pilot)
 
-For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices, and the app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. Agents, files, documents, settings and the other screens still need SQLite: the page doesn't offer them, and asking for them gets `503` or a refusal.
+For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices, and the app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. The page also supports team management, invitations, roles, themes and [agent conversations](postgres-agents.md). Uploads and documents still require SQLite.
 
 Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each start, the server does the following before it listens:
 
@@ -216,11 +216,13 @@ When the database fails while answering, the request gets `503`, never a refusal
 
 `src/server/postgres-chat.ts` answers the page's line on the pool the server opened at start, with `PostgresChat`, `ChatSessions` and `answerRpc` (`src/core/postgres/`). Nothing there reaches SQLite.
 
-- `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The page's opening is read as the line opens and is the answer to its first `snapshot`. Changes committed meanwhile follow it, in order. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
-- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` past 8 MiB) and answers it on the line. It answers `snapshot`, `olderMessages`, `threadMessages`, `searchMessages`, `setChannelPeople`, `sendMessage` and `markRead`. Any other method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
+- `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
+- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` past 8 MiB) and answers it on the line. It serves the chat, channels, team management and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
 - `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
 
-The opening is the app's whole `Snapshot`: the person, the people, the conversations they read and their messages, settings that open the chat directly (the person's name, the installation's name, their language and theme when they chose one), and every other part empty. `postgres.methods` lists the methods above, and the app offers only what they serve: no agents, store, missions, connectors, vault, settings, attachments or dictation yet.
+The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
+
+With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other. Uploads, the store, missions, connectors and the vault remain unavailable here.
 
 `owner` makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it. When upgrading from the sign-in release, the server creates this channel at startup only if there is an active owner and no conversations. Existing conversations and their access rules stay as they are.
 
@@ -238,6 +240,8 @@ The opening is the app's whole `Snapshot`: the person, the people, the conversat
 | `TUCANO_TELEMETRY` | the owner's setting | `off` keeps the anonymous usage data off whatever the setting says (so does `DO_NOT_TRACK=1`). See [telemetry.md](telemetry.md) |
 | `TUCANO_TELEMETRY_DEFAULT` | off | `on`: the usage data is on until the owner turns it off in Settings (Tucano Pro) |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | none | An outbound proxy for connectors and the server's other requests (`http://user:password@proxy:3128`); `localhost` never goes through it |
+| `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies on PostgreSQL. Keep it out of the browser and brand directory. |
+| `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies |
 | `TUCANO_DATABASE_URL` | none (SQLite) | `postgres://user:password@host:5432/database`: keep the data in this PostgreSQL database (**On PostgreSQL**, above) |
 | `TUCANO_DATABASE_MIGRATION_URL` | `TUCANO_DATABASE_URL` | A role that may change the schema, to apply migrations and record the installation |
 | `TUCANO_INSTALLATION_ID` | none | Required on PostgreSQL: 1 to 64 letters, digits or hyphens, the same at every start |

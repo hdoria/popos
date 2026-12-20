@@ -44,6 +44,9 @@ export interface Opening {
   since?: Record<string, number>
   // The agents this person sees.
   agents: Agent[]
+  // Read in the same snapshot that decides whether the instructions above are visible.
+  managesAgents: boolean
+  pendingDms: string[]
   // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
   agentService?: AgentServiceState
 }
@@ -121,14 +124,16 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
     if (at !== null && at !== undefined) c.lastAt = Number(at)
   }
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
-  const agents = await agentsFor(db, person)
-  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents }
-}
-
-// The agents this person sees, oldest first: their instructions only for whoever may manage agents.
-async function agentsFor(db: PoolClient, person: Person): Promise<Agent[]> {
-  const manages = (await permissionsIn(db, person.id)).includes('manage_agents')
-  return (await activeAgents(db)).filter((a) => seesAgent(person, [], a.id)).map((a) => toAgent(a, manages))
+  const managesAgents = (await permissionsIn(db, person.id)).includes('manage_agents')
+  const agents = (await activeAgents(db)).filter((a) => seesAgent(person, [], a.id)).map((a) => toAgent(a, managesAgents))
+  // One indexed read for the whole sidebar, restricted to this person's visible DMs.
+  const dms = conversations.filter((c) => c.kind === 'dm').map((c) => c.id)
+  const pendingDms = dms.length ? (await db.query<{ conversation_id: string }>(
+    `SELECT DISTINCT conversation_id FROM agent_replies WHERE requested_by = $1
+       AND status IN ('pending', 'running') AND conversation_id = ANY($2::text[])`,
+    [person.id, dms]
+  )).rows.map((r) => r.conversation_id) : []
+  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // Every agent not set aside, oldest first.
@@ -268,7 +273,9 @@ export function toConversation(r: ConversationRow): Conversation {
     id: r.id,
     kind: r.kind,
     name: r.name,
-    members: [],
+    // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel has none: any agent
+    // its people see is called there by @handle.
+    members: r.kind === 'dm' ? [r.name] : [],
     ...(r.owner ? { owner: r.owner } : {}),
     ...(r.created_by ? { createdBy: r.created_by } : {}),
     ...(r.closed ? { people: r.people.map((p) => ({ id: p.id, since: Number(p.since) })) } : {}),
