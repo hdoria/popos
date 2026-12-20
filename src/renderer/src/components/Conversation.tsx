@@ -4278,7 +4278,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
 
   const pick = (a: { handle: string }): void => {
-    if (!mention) return
+    if (leaving || !mention) return
     const caret = ref.current?.selectionStart ?? text.length
     const next = `${text.slice(0, mention.start)}@${a.handle} ${text.slice(caret)}`
     setText(next)
@@ -4291,6 +4291,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
 
   const insert = (said: string): void => {
+    if (leaving) return
     const el = ref.current
     const start = el?.selectionStart ?? text.length
     const end = el?.selectionEnd ?? start

@@ -175,6 +175,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('Lia')
 
     // The member, on a phone, hears of it live: no way to edit it, and never its instructions.
+    const draft = 'Rascunho do canal @li'
+    await member.locator(FIELD).fill(draft)
     await drawer(member)
     await expect.poll(() => member.locator('.sidebar').innerText()).toContain('Lia')
     expect(await member.locator('.agent-row__gear').count()).toBe(0)
@@ -203,19 +205,23 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       await previous.focus()
       await member.keyboard.type('Only for Lia')
       await member.keyboard.press('Enter')
-      expect(await previous.inputValue()).toBe('')
+      expect(await previous.inputValue()).toBe(draft)
     } finally {
       releaseDm()
     }
     await member.waitForFunction((was) => location.hash.startsWith('#/c/') && location.hash !== was, before)
     const dm = new URL(member.url()).hash
     await member.unroute('**/rpc?*')
-    expect((await admin.query("SELECT 1 FROM messages WHERE text = 'Only for Lia'")).rows).toEqual([])
+    expect((await admin.query("SELECT 1 FROM messages WHERE text LIKE 'Only for Lia%' OR text LIKE 'Rascunho do canal%'")).rows).toEqual([])
     await member.locator(`${FIELD}[placeholder="Mensagem pra Lia"]`).waitFor()
     for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)
     await say(member, 'Oi Lia, me responde devagar')
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     await shot(member, 'member-dm-writing-390')
+    // The event that started this reply is gone. Reload while the service is waiting for the test.
+    await member.reload()
+    await member.getByText('Lia está escrevendo a resposta.').waitFor()
+    writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
     await member.locator('.agent-status').waitFor({ state: 'detached' })
     expect(await fits(member)).toBe(true)

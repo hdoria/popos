@@ -1,8 +1,11 @@
 // Loaded with `node --import` into a server a test starts (test/postgres-web-agents-ui.test.ts), never into a real
 // one: the server's own OpenAI client (src/core/postgres/openai-responses.ts) goes out through fetch, and here fetch
 // answers the Responses API itself, so nothing reaches OpenAI. It answers only a request made with the fixture key,
-// and refuses any other address that isn't this machine's. A message with "devagar" (slowly) is answered after a
-// moment, so the page can show the reply being written.
+// and refuses any other address that isn't this machine's. The test releases a slow reply after reloading.
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as pause } from 'node:timers/promises'
+
 const KEY = 'fixture-only-not-a-key'
 const URL_ = 'https://api.openai.com/v1/responses'
 const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//
@@ -18,10 +21,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (body.store !== false || 'tools' in body) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   if (/devagar/i.test(asked)) {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, 2500)
-      init.signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('aborted'))), { once: true })
-    })
+    while (!existsSync(join(process.env.TUCANO_DATA, 'allow-reply'))) await pause(50, undefined, { signal: init.signal })
   }
   const text = `Resposta simulada para: ${asked.slice(0, 60)}`
   return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] })
