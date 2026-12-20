@@ -28,7 +28,11 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 
 ## Permissions and locks
 
-Both methods take the shared administration lock first (`shareAdministration`), then read the caller and their permissions. A change of roles or permissions waits for them, and the next call sees it. Channel names take turns under one advisory lock, and each pair under a lock keyed by its name. Two people asking for the same name at once get one channel and one refusal.
+Both methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them.
+
+`createChannel` then locks channel names before reading the caller's access and permissions. If a restricted member requests the same open channel name twice at once, the second request sees the first grant and refuses the duplicate.
+
+`openPair` looks up the two people and takes a lock keyed by the pair name. Requests from either side return the same conversation.
 
 `sendMessage` keeps its own `post` check. Without `post` a page now hears "You can't send messages. Ask whoever runs this installation." instead of a generic failure.
 

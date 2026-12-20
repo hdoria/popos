@@ -181,7 +181,7 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     const s = await server(alpha)
     const ugo = await newcomer(s, 'Ugo Ficticio')
     await sql.query('UPDATE people SET access = $2 WHERE id = $1', [ugo, { mode: 'picked', sectors: [], agents: [], channels: [] }])
-    // Both requests read what they need before the names' turn comes: held from outside until both wait for it.
+    // Hold the names lock until both requests are waiting, then let them proceed one at a time.
     const hold = await sql.connect()
     try {
       await hold.query('SELECT pg_advisory_lock($1)', [CHANNEL_NAMES_LOCK])

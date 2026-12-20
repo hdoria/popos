@@ -2,12 +2,11 @@
 // people picked, and a conversation between two people, with the rules and answers of the SQLite core
 // (createChannel and openPair in src/core/index.ts), made asynchronous.
 //
-// Each one is one transaction. It takes the shared hold on administration first (shareAdministration), so a change of
-// who may do what waits for it and the next one sees it, then reads who the caller is and what they may do from the
-// database: only their id is taken. Making a channel takes `create_channels`; starting a conversation with someone
-// takes `post` (opening one that exists takes nothing). Then a lock of its own: channels' names take turns, so two
-// people asking for the same #name get one channel and a refusal, and each pair takes turns with itself, so two
-// pages opening the same two people's conversation at once, from either side, get the same one.
+// Each transaction takes the shared administration lock first, so changes to permissions wait for it.
+// createChannel then locks channel names before reading the caller's access and checking create_channels.
+// Even a restricted maker sees the grant from a previous request for the same name.
+// openPair looks up the two people and locks their pair. Starting a new conversation requires post.
+// Requests from either side open the same conversation.
 //
 // Its events go to the chat's queue for that conversation (PostgresChat.announce) only after the commit, each
 // addressed to one person who reads it: an open channel to everyone who sees it, a closed one to its people, a pair
