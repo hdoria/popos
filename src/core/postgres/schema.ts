@@ -302,6 +302,8 @@ export const agentReplies = pgTable(
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
+    sharesFiles: boolean('shares_files').notNull().default(false),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')

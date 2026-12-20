@@ -1506,14 +1506,15 @@ let openNext: { conversationId: string; until: number } | null = null
 // `threadId`: a reply in the thread that message started. `mode` 'steer': from a running reply's own pill, for it (`steerTo`).
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
-// each call is a new send with an id of its own. Nothing here asks again by itself.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID()): Promise<boolean> => {
+// each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
+// person chose to send this message's pictures and PDFs to the DM's agent (src/shared/agent-files.ts).
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const threads = !threadId && state.conversations.find((c) => c.id === conversationId)?.threads
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles ? { shareFiles } : {}) })
     return true
   } catch (e) {
     if (openNext === opening) openNext = null

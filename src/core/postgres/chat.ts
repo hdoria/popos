@@ -46,7 +46,8 @@
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
 // (announce). A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
-// its readers get their details on it; agents never get them. Not here yet, and refused or left out rather than
+// its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
+// (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts). Not here yet, and refused or left out rather than
 // guessed: routines, archived channels and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -81,6 +82,8 @@ export interface SentMessage {
   conversation: Conversation
   message: Message
   ownerId: string
+  // The person asked to send this message's pictures and PDFs to the agent it calls.
+  shareFiles?: boolean
 }
 
 // What agents need of the chat (src/core/postgres/agent-replies.ts).
@@ -129,7 +132,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -285,8 +288,10 @@ export class PostgresChat {
       }
       if (!typed && !attachments.length) return undefined
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
+      // Files go to an agent only from a DM: a channel's message calls no agent with them.
+      if (p.shareFiles && conversation.kind !== 'dm') throw new Refusal(L('core.postgresAgentFiles.dmOnly'))
       const threadId = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
-      return { by: 'person', person, conversation, text: typed, attachments, ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -422,7 +427,7 @@ export class PostgresChat {
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
           // File-only DMs still require permission to talk privately to that agent.
-          if (message.text || conv.kind === 'dm') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId }, now)
+          if (message.text || conv.kind === 'dm') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.

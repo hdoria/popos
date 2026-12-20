@@ -1,7 +1,7 @@
 // The rule of a person's message sent again, with no database: a page names each send with an id of its own
 // (clientId) and, having lost the answer, asks again with the same id. The second ask finds the receipt the first one
 // left in its transaction (message-store.ts) and writes nothing. What the page sent is compared as a digest of its
-// normalized content: text, thread, mode and validated attachments. The same id with other content is a mistake of
+// normalized content: text, thread, mode, validated attachments and whether they go to the agent. The same id with other content is a mistake of
 // the page, refused rather than taken for the first message or written as a new one. A send without an id is written
 // each time, as before.
 import { createHash } from 'node:crypto'
@@ -14,6 +14,8 @@ export interface SentContent {
   mode?: string
   steerTo?: string
   attachments?: NewAttachment[]
+  // Send the pictures and PDFs to the agent (src/shared/agent-files.ts).
+  shareFiles?: boolean
 }
 
 // A receipt as stored: the message it wrote (none once that message was deleted) and the digest of what was sent.
@@ -32,7 +34,9 @@ export const isClientId = (id: unknown): id is string => typeof id === 'string' 
 export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map(({ name, kind, mime, data }) => [name, kind, mime, createHash('sha256').update(data).digest('hex')]) ?? []
-  return createHash('sha256').update(JSON.stringify([text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files])).digest('hex')
+  // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : [])]
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
 // What a send with an id does: write it (no receipt yet), answer with what the first one wrote, or refuse.
