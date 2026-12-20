@@ -221,9 +221,8 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const ownTimeline = useMemo(() => (asked.size ? all.filter((m) => !asked.has(m.id)) : all), [all, asked])
   // The index, not its Map: useStore's shallow compare finds no keys in a Map and would keep the first one.
   const { replies } = useStore((s) => conversationIndex(s, id))
-  // A DM reads as one chat: what went into a thread (a reply that handed work on, what came back, an old thread)
-  // shows in it, in the order it was said, and no thread opens there.
-  const chat = conv?.kind === 'dm'
+  // A DM reads in order, including old replies, unless its participant chose separate threads.
+  const chat = conv?.kind === 'dm' && !conv.threads
   const timeline = useMemo(() => (chat ? asSaid([...ownTimeline, ...ownTimeline.flatMap((m) => replies.get(m.id) ?? [])]) : ownTimeline), [chat, ownTimeline, replies])
   const older = useStore((s) => !!s.history[id])
   const focus = useStore((s) => (s.view?.kind === 'conversation' && s.view.id === id ? s.view.message : undefined))
@@ -239,7 +238,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   // The count is what makes pressing the same one again move again.
   const [jump, setJump] = useState<{ id: string; rootId?: string; n: number } | null>(null)
   const onJump = (messageId: string, threadId?: string): void => {
-    // In a DM what went into a thread reads in the chat: the jump goes there, not into a thread.
+    // In a flat DM the jump goes to the message in the timeline.
     const into = chat ? undefined : threadId
     if (into) openThread(into)
     setJump((j) => ({ id: messageId, ...(into ? { rootId: into } : {}), n: (j?.n ?? 0) + 1 }))
@@ -309,7 +308,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             )}
             {/* A channel's name opens its settings; a DM's, like Slack, the agent's card. In a DM the gear on the right opens the agent's page. */}
             {dmAgent ? (
-              <AgentCardButton agentId={dmAgent.id} below className="topbar__name" title={L('ui.conversation.nameSProfile', { name: dmAgent.name })}>
+              <AgentCardButton agentId={dmAgent.id} settingsOf={id} below className="topbar__name" title={L('ui.conversation.nameSProfile', { name: dmAgent.name })}>
                 <AgentAvatar agent={dmAgent} size={22} />
                 <h1>{title}</h1>
               </AgentCardButton>

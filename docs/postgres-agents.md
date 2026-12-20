@@ -8,6 +8,12 @@ This module stores agents, private conversations and pending replies for one ins
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
 - In a channel, mention an agent by handle. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 
+## Where the answer goes
+
+The [routing rules](../src/core/message-routing.ts) run without a database. The server stores the answer's destination in `agent_replies.thread_id` when it writes the person's message. A call inside a thread stays there, including a reply to a reply. A new call in a team channel starts a thread under the message that called the agent. A solo channel or a private conversation with an agent uses its [reply preference](postgres-channels.md#where-agents-answer). A mention between two people stays plain text on this server.
+
+The worker reads context from the original request's thread, independently of the answer's destination. The first call in a channel can therefore include previous top-level messages. A follow-up in the resulting thread sees the root and that thread's replies, subject to the same history and membership limits. A failure note goes where the answer would have gone.
+
 ## What leaves the server
 
 The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals). A provider request still sends the agent instructions and conversation text to OpenAI. It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).

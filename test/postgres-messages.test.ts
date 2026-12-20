@@ -1,5 +1,5 @@
 // Writing a message on PostgreSQL, a person's or an agent's, through the one path both take (PostgresChat.write,
-// src/core/postgres/messages.ts and message-store.ts): who it is news to and who hears of it, a reply's thread,
+// src/core/message-routing.ts and message-store.ts): who it is news to and who hears of it, a reply's thread,
 // what each author's kind adds in the same transaction, and that a failure in the middle of that transaction
 // leaves nothing. The rules run without a database; the rest starts real PostgreSQL servers in Docker, so it runs
 // only with POSTGRES_PROOF=1, as the PostgreSQL proof workflow does. No AI service is involved: the hooks agents
@@ -12,7 +12,7 @@ import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type AgentGate, type ChatAgents, type ChatDelivery, PostgresChat, type SentMessage } from '../src/core/postgres/chat'
-import { addressees, type NewMessage, threadOf, visibleAt } from '../src/core/postgres/messages'
+import { addressees, type NewMessage, replyThread, threadOf, visibleAt } from '../src/core/message-routing'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { Conversation, Message, Person } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
@@ -28,6 +28,18 @@ describe('the rules of a new message', () => {
   const LIMIT = 1_000
   const message = (author: NewMessage['author'], at: number, conversationId = channel.id): NewMessage => ({ id: 'm', conversationId, author, text: 'hi', at })
   const ids = (people: Person[]): string[] => people.map((q) => q.id)
+
+  it('keeps a thread, otherwise uses the team rule or the chosen setting', () => {
+    const prompt = { id: 'm' }
+    expect(replyThread(channel, prompt, false)).toBeUndefined()
+    expect(replyThread({ ...channel, threads: true }, prompt, false)).toBe('m')
+    expect(replyThread(channel, prompt, true)).toBe('m')
+    expect(replyThread(channel, prompt, true, true)).toBeUndefined()
+    expect(replyThread({ ...channel, pair: true }, prompt, true)).toBeUndefined()
+    expect(replyThread(dm, prompt, true)).toBeUndefined()
+    expect(replyThread({ ...dm, threads: true }, prompt, true)).toBe('m')
+    for (const conv of [dm, channel, { ...channel, pair: true }]) expect(replyThread(conv, { ...prompt, threadId: 'root' }, true)).toBe('root')
+  })
 
   it('makes a person message news to the others who read it and are not looking at it', () => {
     const to = addressees(message({ kind: 'person', id: ana.id }, LIMIT + 1), channel, [owner, ana, bia], (id) => id === bia.id, LIMIT)

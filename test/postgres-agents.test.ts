@@ -20,7 +20,10 @@ import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
 import { type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
+import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
+import { checkTeamThread } from './helpers/message-routing'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import type { Message } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -237,6 +240,59 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     await s.chat.view({ id: ana }, null)
   }, 60_000)
 
+  it('lets only the participant choose where their DM answers and keeps the choice at send time', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const channels = new PostgresChannels(s.pool, s.chat)
+    const owner = { id: FIXTURE.owner }
+    const member = { id: await newcomer(s) }
+    const agent = await s.agents.create(owner.id, { name: 'Fio', handle: 'fio' })
+    const dm = await s.agents.openDm(member.id, agent.id)
+    const set = (who: typeof member, on: boolean) => channels.setThreads(who, { conversationId: dm.id, on })
+    await s.settle()
+    s.heard.clear()
+    await expect(set(owner, true)).rejects.toThrow(L('core.accessPolicy.thatChannelIsntAvailable'))
+    await expect(channels.setTopic(member, { id: dm.id, topic: 'x' })).rejects.toThrow(L('core.accessPolicy.thatChannelIsntAvailable'))
+    await expect(channels.renameChannel(member, { id: dm.id, name: 'x', threads: true })).rejects.toThrow(L('core.accessPolicy.thatChannelIsntAvailable'))
+    await set(member, true)
+    await s.settle()
+    expect(s.heard.get(member.id)).toMatchObject([{ type: 'conversation', conversation: { id: dm.id, threads: true } }])
+    expect(s.heard.has(owner.id)).toBe(false)
+    expect((await s.chat.snapshot(member)).conversations.find((c) => c.id === dm.id)?.threads).toBe(true)
+    const first = await s.chat.sendMessage(member, { conversationId: dm.id, text: 'in a thread' })
+    const pending = await fake.next(1)
+    await set(member, false)
+    pending.answer('here')
+    await s.settle()
+    expect((await messagesIn(dm.id)).at(-1)?.thread_id).toBe(first!.id)
+    await s.chat.sendMessage(member, { conversationId: dm.id, text: 'inline' })
+    const second = await fake.next(2)
+    second.answer('below')
+    await s.settle()
+    expect((await messagesIn(dm.id)).at(-1)).toMatchObject({ text: 'below', thread_id: null })
+    expect(s.heard.has(owner.id)).toBe(false)
+  })
+
+  it('keeps a team conversation in a single thread across a reply to a reply', async () => {
+    const fake = fakeService(() => 'resposta do agente')
+    const s = await server(alpha, { service: fake.service })
+    const channels = new PostgresChannels(s.pool, s.chat)
+    const owner = { id: FIXTURE.owner }
+    const id = await channels.createChannel(owner, { name: 'conversa', people: [] })
+    await s.agents.create(owner.id, { name: 'Leo', handle: 'leo' })
+    // Only its creator reads this channel. Team size is counted for the whole installation.
+    await checkTeamThread(async (text, replyTo) => {
+      const previous = new Set((await s.chat.snapshot(owner)).messages.map((m) => m.id))
+      await s.chat.sendMessage(owner, { conversationId: id, text, ...(replyTo ? { threadId: replyTo } : {}) })
+      await s.settle()
+      return (await s.chat.snapshot(owner)).messages.filter((m) => m.conversationId === id && !previous.has(m.id))
+    })
+    expect(fake.calls).toHaveLength(2)
+    expect(allSent(fake.calls[0]!)).toContain('texto com')
+    expect(allSent(fake.calls[1]!)).not.toContain('texto com')
+    expect(allSent(fake.calls[1]!)).toContain('resposta do agente')
+  })
+
   it('calls an agent in a channel only by explicit mention, with context from that conversation alone and nothing only some read', async () => {
     const fake = fakeService((call) => (lastAsk(call).includes('loop') ? 'Sure @scribe and @desk2, over to you' : 'noted'))
     const s = await server(alpha, { service: fake.service })
@@ -267,8 +323,8 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(allSent(call)).not.toContain('board notes')
     expect(call.body.input.length).toBeLessThanOrEqual(12)
     expect(await repliesOf(asked!.id)).toEqual([{ status: 'done', reason: null, agent_id: scribe.id }])
-    // Everyone who reads #general hears the answer, in the conversation, not in a thread.
-    for (const who of [FIXTURE.owner, ana, tito]) expect(agentMessages(s.heard, who, FIXTURE.general).map((m) => [m.text, m.threadId])).toContainEqual(['noted', undefined])
+    // Everyone who reads #general hears the answer in the calling message's thread.
+    for (const who of [FIXTURE.owner, ana, tito]) expect(agentMessages(s.heard, who, FIXTURE.general).map((m) => [m.text, m.threadId])).toContainEqual(['noted', asked!.id])
 
     // In a thread: its root and replies, nothing else of the channel; the answer goes in the thread.
     const root = await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'thread root about pricing' })
@@ -550,7 +606,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await s.settle()
       expect(fake.calls.length, text).toBe(calls + 1)
       expect(await repliesOf(asked!.id), text).toEqual([{ status: 'failed', reason, agent_id: agent.id }])
-      expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: FAILURE_NOTES[reason], thread_id: null })
+      expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: FAILURE_NOTES[reason], thread_id: asked!.id })
     }
     expect(fake.calls.at(-1)!.aborted()).toBe(true)
     const everything = JSON.stringify([(await sql.query('SELECT * FROM messages')).rows, (await sql.query('SELECT * FROM agent_replies')).rows, (await sql.query('SELECT * FROM activity')).rows, [...s.heard.values()]])
@@ -651,6 +707,48 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(JSON.stringify(await there.chat.snapshot({ id: FIXTURE.owner }))).not.toContain('alpha secrets')
     // The same handle is free there.
     expect((await there.agents.create(FIXTURE.owner, { name: 'Beta', handle: 'alpha-only' })).id).not.toBe(agent.id)
+  }, 60_000)
+
+  it('keeps the solo preference across a restart and uses team threads after a join', async () => {
+    const name = `solo_threads_${Date.now()}`
+    await sql.query(`CREATE DATABASE ${name}`)
+    const pool = new pg.Pool({ ...connection(alpha, 'admin'), database: name })
+    const fake = fakeService(() => 'reply')
+    const start = () => agentChat(pool, { revocations: revocationsOf(alpha), deliver: () => {}, service: fake.service })
+    let s = start()
+    try {
+      await migrate(pool, loadMigrations())
+      const people = new PostgresPeople(pool)
+      const result = await people.activateOwner('Sol', () => {})
+      if ('error' in result) throw new Error(result.error)
+      const owner = result.person
+      await s.replies.start()
+      await s.agents.create(owner.id, { name: 'Lua', handle: 'lua' })
+      const id = await new PostgresChannels(pool, s.chat).createChannel(owner, { name: 'ideias' })
+      const ask = async (text: string, threaded: boolean) => {
+        const sent = await s.chat.sendMessage(owner, { conversationId: id, text })
+        await s.replies.idle()
+        const answers = (await s.chat.snapshot(owner)).messages.filter((m) => m.conversationId === id && m.author.kind === 'agent')
+        expect(answers).toHaveLength(fake.calls.length)
+        expect(answers.at(-1)).toMatchObject({ text: 'reply' })
+        expect(answers.at(-1)?.threadId).toBe(threaded ? sent!.id : undefined)
+      }
+      await ask('@lua first', false)
+      await new PostgresChannels(pool, s.chat).setThreads(owner, { conversationId: id, on: true })
+      await s.replies.stop()
+      s = start()
+      await s.replies.start()
+      await ask('@lua second', true)
+      await new PostgresChannels(pool, s.chat).setThreads(owner, { conversationId: id, on: false })
+      const invitation = await people.createInvite(owner, { role: 'member' })
+      expect(await people.join(invitation.code, 'Nina')).toHaveProperty('person')
+      await ask('@lua team', true)
+      expect(fake.calls).toHaveLength(3)
+    } finally {
+      await s.replies.stop()
+      await pool.end()
+      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+    }
   }, 60_000)
 
   it('migrates a database of the earlier schema in place, keeping what it held', async () => {

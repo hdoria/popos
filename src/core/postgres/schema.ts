@@ -123,6 +123,8 @@ export const conversations = pgTable(
     closed: boolean('closed').notNull().default(false),
     pair: boolean('pair').notNull().default(false),
     topic: text('topic'),
+    // 0012: each message's answers go in its thread; only a channel not between two people.
+    threads: boolean('threads').notNull().default(false),
     owner: text('owner').references(() => people.id),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull()
@@ -130,6 +132,7 @@ export const conversations = pgTable(
   (t) => [
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
     check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
+    check('conversations_threads_check', sql.raw(`((NOT threads) OR (NOT pair))`)),
     // 0006: one DM per person and agent.
     uniqueIndex('conversations_one_dm').on(t.owner, t.name).where(sql.raw(`(kind = 'dm'::text)`))
   ]

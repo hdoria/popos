@@ -62,6 +62,8 @@ import { anyoneOf, askKind, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorNam
 import type { Delegation, DelegationRef } from '../shared/types'
 import type { Requester } from '../shared/doc-access'
 import { canContinue, WORKLESS_LABELS } from '../shared/run-progress'
+import { AGENT_LIMITS } from '../shared/agents'
+import { replyThread, threadOf } from './message-routing'
 import { countAsk, jobTurn, MAX_CHIMES, newJob, resumeJob, stopNote, withoutGoal, type Job } from './jobs'
 import { passes } from '../shared/errors'
 import { APP_GUIDE, CREATE_APP, EDIT_APP_DATA, editMiniAppData, makeMiniApp, MINI_APP_GUIDE, MINI_APP_TOOL_NAMES, READ_APP, readMiniApp, UPDATE_APP } from './mini-apps'
@@ -90,7 +92,7 @@ export const PRELOAD_DAYS = 14
 export const MAX_CONCURRENT_URGENT = 6
 const MAX_TURN_IMAGES = 6 // attached images a reply sees as images; older ones only by name
 const mimeOf = (name: string): string => ({ png: 'image/png', gif: 'image/gif', webp: 'image/webp' })[name.split('.').pop()!.toLowerCase()] ?? 'image/jpeg'
-const MAX_MENTIONS = 3
+const MAX_MENTIONS = AGENT_LIMITS.mentions
 // A request whose thread has nothing after it at all: the one asked never got going. It's knocked on
 // once, and if that comes to nothing either it ends as failed, so whoever asked always hears (delegations).
 const FIRST_NUDGE_MS = 4 * 60_000
@@ -730,8 +732,7 @@ export class Runner {
     const writer = (by ? db.person(by) : undefined) ?? db.owner()
     // Threads are one level deep: replying to a reply goes in its thread. A root that isn't
     // in this conversation (or is gone) doesn't make one: the message goes to the conversation.
-    const root = threadId ? db.message(threadId) : undefined
-    const thread = root?.conversationId === conv.id ? (root.threadId ?? root.id) : undefined
+    const thread = threadId ? threadOf(writer, conv, threadId, db.message(threadId), new People(db).heritageAt()) : undefined
     // A question an agent left waiting is answered by my next message in its thread. What I
     // write outside threads stays outside: it only answers a question that is outside too.
     // A question to someone answers only with their message (or an admin's, or whoever covers
@@ -779,7 +780,7 @@ export class Runner {
     // With more than one person a call opens its thread too, but an answer to a question asked outside one
     // (a routine's, say) goes on where it was asked.
     // A conversation between two people stays a chat: its agent answers below, as before.
-    const replyIn = thread ?? (conv.threads || (team && !conv.pair && !asked) ? mine.id : undefined)
+    const replyIn = replyThread(conv, mine, team, !!asked)
     for (const img of pictures) this.keepImage(mine, img)
     const reading = docs.map((f) => this.keepFile(mine, f))
     db.saveMessage(mine)
@@ -945,7 +946,7 @@ export class Runner {
       // With more than one person, a group's agents answer only when called, in the message's thread (send).
       const team = conv.kind === 'channel' && db.severalPeople()
       if (team && !named.length) continue
-      const threadId = m.threadId ?? ((team && !conv.pair) || conv.threads ? m.id : undefined)
+      const threadId = replyThread(conv, m, team)
       if (!named.length && conv.kind !== 'dm' && members.length > 1) this.runIn(conv.id, () => this.routeAndRun(conv, members, m.threadId, m.id, true), m, cap)
       else for (const agent of named.length ? named : members) this.runIn(conv.id, () => this.startReply(agent, conv, { depth: 1, ...(threadId ? { threadId } : {}), replyTo: m.id }, { urgent: true, parallel: true }), m, cap)
     }

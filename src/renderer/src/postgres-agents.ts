@@ -40,6 +40,7 @@ export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent
 }
 
 const readAccess = (): AgentAccess | null => access
+export const agentsCanAnswer = (): boolean => access?.service === 'available'
 export const useAgentAccess = (): AgentAccess | null => useSyncExternalStore(subscribe, readAccess, readAccess)
 
 // May this person make and edit agents here: on PostgreSQL, as the server said; elsewhere, an admin's.

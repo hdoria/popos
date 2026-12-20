@@ -1,7 +1,6 @@
-// The rules of a new message in a conversation on PostgreSQL, a person's or an agent's, with no database: which
-// thread a reply goes in, who it is news to and who hears of it. PostgresChat applies them in the message's
-// transaction (chat.ts) and message-store.ts writes what they decide.
-import type { Conversation, Message, Person } from '../../shared/types'
+// Chat rules shared by the reference Runner and the server. Callers supply the conversation,
+// visible history and current participants, and write the result in their own transaction.
+import type { Conversation, Message, Person } from '../shared/types'
 
 // A message written in a conversation: a person's or an agent's.
 export type NewMessage = Message & { author: { kind: 'person' | 'agent'; id: string } }
@@ -9,7 +8,7 @@ export type NewMessage = Message & { author: { kind: 'person' | 'agent'; id: str
 // A message as the database holds it, for finding the thread a reply goes in.
 export interface StoredMessage {
   conversationId: string
-  threadId: string | null
+  threadId?: string | null
   at: number
 }
 
@@ -24,6 +23,15 @@ export function visibleAt(person: Pick<Person, 'role'>, conv: Pick<Conversation,
 export function threadOf(person: Pick<Person, 'role'>, conv: Conversation, rootId: string, root: StoredMessage | undefined, limit: number): string | undefined {
   if (!root || root.conversationId !== conv.id || !visibleAt(person, conv, root.at, limit)) return undefined
   return root.threadId ?? rootId
+}
+
+// A reply stays in its thread. A team channel opens one for each new call, except when
+// answering a question already asked in the channel. A private pair never starts one.
+// Count the installation's active people, even when only one of them reads this channel.
+export function replyThread(conv: Pick<Conversation, 'kind' | 'pair' | 'threads'>, message: Pick<Message, 'id' | 'threadId'>, team: boolean, answeringQuestion = false): string | undefined {
+  if (message.threadId) return message.threadId
+  if (conv.pair) return undefined
+  return conv.threads || (conv.kind === 'channel' && team && !answeringQuestion) ? message.id : undefined
 }
 
 // Who a new message reaches, among those who read its conversation now: whoever may see a message of its moment.

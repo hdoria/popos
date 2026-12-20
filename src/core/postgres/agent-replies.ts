@@ -13,7 +13,7 @@
 // the answer is for everyone there, nothing from before the history limit (the owner's alone) and, in a closed
 // channel, nothing from before whoever called came in.
 //
-// The answer goes where it was asked, in the conversation's turn (PostgresChat.agentMessage), once its
+// The answer goes to the thread or conversation chosen at send time, in the conversation's turn (PostgresChat.agentMessage), once its
 // transaction checked again that whoever called is still here, still reads the conversation, still may call the
 // agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
 // written and the reply ends as revoked. Each call is tried once, within the limits of AGENT_LIMITS: a failure
@@ -33,13 +33,14 @@
 // One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
+import { and, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_FILES, agentFiles, type AgentFilesRefusal } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
-  type AgentRecord,
+  agentsMentioned,
   type AgentReplyView,
   type AgentServiceState,
   FAILURE_NOTES,
@@ -55,6 +56,9 @@ import { shareAdministration } from './administration'
 import { type Asked, canInvoke, stillAsked } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
+import { drizzleOn } from './drizzle'
+import { database } from './message-store'
+import { agents } from './schema'
 import type { AgentService, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
@@ -169,7 +173,7 @@ export class AgentReplies implements ChatAgents {
     for (const agent of agents) {
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.message.threadId ?? null, !!s.shareFiles, now]
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.replyThreadId ?? null, !!s.shareFiles, now]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -191,7 +195,7 @@ export class AgentReplies implements ChatAgents {
 
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
   // conversation between two people), among those not set aside that the person sees.
-  private async called(c: PoolClient, s: SentMessage): Promise<AgentRecord[]> {
+  private async called(c: PoolClient, s: SentMessage): Promise<{ id: string }[]> {
     const conv = s.conversation
     if (conv.kind === 'dm') {
       const agent = await activeAgent(c, conv.name)
@@ -200,12 +204,15 @@ export class AgentReplies implements ChatAgents {
     if (conv.pair) return []
     const handles = mentionedHandles(s.message.text)
     if (!handles.length) return []
-    const { rows } = await c.query<{ id: string; handle: string }>('SELECT id, handle FROM agents WHERE handle = ANY($1) AND archived_at IS NULL', [handles])
-    const seen = handles.map((h) => rows.find((r) => r.handle === h)).filter((r): r is { id: string; handle: string } => !!r && seesAgent(s.person, [], r.id))
+    const candidates = await database(
+      drizzleOn(c)
+        .select({ id: agents.id, handle: agents.handle })
+        .from(agents)
+        .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
+    )
+    const seen = agentsMentioned(handles, candidates.filter((a) => seesAgent(s.person, [], a.id)))
     if (seen.length > this.limits.mentions) refuseAgent('limit')
-    const out: AgentRecord[] = []
-    for (const r of seen) out.push((await activeAgent(c, r.id))!)
-    return out
+    return seen
   }
 
   // ---------- following ----------
@@ -418,7 +425,8 @@ export class AgentReplies implements ChatAgents {
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
-      [conv.id, a.seq, floor, row.thread_id, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id]
+      // Read where the person wrote. A new thread for the answer has no earlier context.
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id]
     )
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
     const names = new Map(

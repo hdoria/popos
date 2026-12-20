@@ -13,6 +13,7 @@ export interface Asked {
   conversation: Conversation
   agent: AgentRecord
   seq: string
+  requestThreadId: string | null
   joinedAfter: string | null
 }
 
@@ -38,12 +39,12 @@ export async function stillAsked(c: PoolClient, row: AgentRequest): Promise<Aske
   if (!(await canInvoke(c, conversation, person.id))) return undefined
   const agent = await activeAgent(c, row.agent_id)
   if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-  const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
-    `SELECT m.seq, p.joined_after_seq FROM messages m
+  const { rows } = await c.query<{ seq: string; thread_id: string | null; joined_after_seq: string | null }>(
+    `SELECT m.seq, m.thread_id, p.joined_after_seq FROM messages m
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
      WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
     [row.request_id, row.conversation_id, person.id]
   )
   if (!rows[0]) return undefined
-  return { person, conversation, agent, seq: rows[0].seq, joinedAfter: rows[0].joined_after_seq }
+  return { person, conversation, agent, seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
 }

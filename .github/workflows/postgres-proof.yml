@@ -10,6 +10,9 @@ on:
     paths: &paths
       - 'db/migrations/**'
       - 'src/core/postgres/**'
+      - 'src/core/message-routing.ts'
+      - 'src/core/context.ts'
+      - 'test/helpers/message-routing.ts'
       - 'scripts/postgres-proof.ts'
       - 'scripts/postgres-restore.ts'
       - 'test/helpers/postgres-proof.ts'
@@ -36,6 +39,8 @@ on:
       - 'src/renderer/src/App.tsx'
       - 'src/renderer/src/components/Dialogs.tsx'
       - 'src/renderer/src/components/Conversation.tsx'
+      - 'src/renderer/src/components/AgentCard.tsx'
+      - 'src/renderer/src/components/leve/team/Group.tsx'
       - 'src/renderer/src/components/Attachments.tsx'
       - 'src/renderer/src/components/Panel.tsx'
       - 'src/renderer/src/components/Postgres*.tsx'

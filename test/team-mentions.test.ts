@@ -12,6 +12,7 @@ import type { Engine, Turn } from '../src/core/engines/types'
 import { People } from '../src/core/people'
 import { chimeSystem, handoffSystem, routerSystem } from '../src/core/router'
 import { memorySystem } from '../src/core/memory'
+import { checkTeamThread } from './helpers/message-routing'
 import { Runner } from '../src/core/runs'
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'tucano-mentions-'))
@@ -74,6 +75,29 @@ const after = (db: Db, conversationId: string, text: string): Message[] => {
 }
 
 describe('with more than one person, in a group', () => {
+  it('does not turn a hidden message into a thread root for a new member', async () => {
+    const { db, ana, bruno } = place(true)
+    db.saveMessage({ id: 'old', conversationId: 'ch', author: { kind: 'person', id: ana.id }, text: 'owner only', at: 1 })
+    db.setMeta('heritageAt', '2')
+    const { runner } = rig(db)
+    await runner.send('ch', 'new message', [], 'old', bruno!.id)
+    await runner.idle()
+    const sent = db.messages().find((m) => m.text === 'new message')
+    expect(sent).toMatchObject({ conversationId: 'ch' })
+    expect(sent?.threadId).toBeUndefined()
+  })
+
+  it('keeps a team conversation in a single thread across a reply to a reply', async () => {
+    const { db, ana } = place(true)
+    const { runner } = rig(db)
+    await checkTeamThread(async (text, replyTo) => {
+      const previous = new Set(db.messages().map((m) => m.id))
+      await runner.send('ch', text, [], replyTo, ana.id)
+      await runner.idle()
+      return db.messages().filter((m) => !previous.has(m.id))
+    })
+  })
+
   it('a message with no @ wakes no agent, calls no router and says nothing', async () => {
     const { db, ana, bruno } = place(true)
     const { runner, replied, routed } = rig(db)
