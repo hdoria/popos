@@ -4053,6 +4053,7 @@
   "ui.conversation.groupStartLeveRule": "Pra um colega fazer algo, marque com @. A resposta vem logo abaixo da sua mensagem, pra conversa do grupo não se perder.",
   "ui.conversation.groupStartLeveTitle": "{open, select, true {Aqui o time todo conversa} other {Aqui só quem está no grupo conversa}}",
   "ui.conversation.groupStartPairRule": "{leve, select, true {Pra um colega fazer algo, marque com @.} other {Pra um agente agir, marque com @.}} A resposta fica aqui na conversa.",
+  "ui.conversation.groupStartPairRuleNoAgents": "Só vocês dois leem, e um @ aqui não chama nenhum agente.",
   "ui.conversation.groupStartPairTitle": "{hasName, select, true {Começo da conversa com {name}} other {Começo da conversa}}",
   "ui.conversation.groupStartRule": "Pra um agente agir, marque com @. A resposta vem numa thread, pra conversa do canal não se perder.",
   "ui.conversation.groupStartTitle": "Começo do #{name}",

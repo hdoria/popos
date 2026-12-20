@@ -61,3 +61,27 @@ describe('an @handle in a conversation between two people', () => {
     expect(await shown('pair')).toContain('class="mention')
   })
 })
+
+describe('an empty conversation between two people', () => {
+  afterEach(() => setServed({}))
+  const empty = async (): Promise<string> => {
+    fake = { ready: true, agents: [lia], people: [ana, bruno], you: 'ana', conversations: [geral, pair] }
+    const root = createRoot(document.getElementById('root')!)
+    await act(async () => root.render(<MessageList messages={[]} conversationId="pair" />))
+    const text = document.querySelector('.group-start')?.textContent ?? ''
+    act(() => root.unmount())
+    return text
+  }
+
+  it('on PostgreSQL, says only the two read it and an @ calls no agent', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'openPair'] } })
+    const text = await empty()
+    expect(text).toContain('Só vocês dois leem, e um @ aqui não chama nenhum agente.')
+    expect(text).not.toMatch(/agente agir|marque com @/)
+  })
+
+  it('on SQLite, still says how to call an agent there', async () => {
+    setServed({})
+    expect(await empty()).toContain('Pra um agente agir, marque com @.')
+  })
+})

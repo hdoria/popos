@@ -63,6 +63,7 @@ import { canEditChannel,
   forgetMemory,
   modelById,
   navigate,
+  leavingView,
   openExternal,
   openDm,
   openPanel,
@@ -509,7 +510,8 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
     : leve
       ? L('ui.conversation.groupStartLeveTitle', { open: !conv.people })
       : L('ui.conversation.groupStartTitle', { name: conv.name })
-  const rule = conv.pair ? L('ui.conversation.groupStartPairRule', { leve }) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
+  // On PostgreSQL no agent answers between two people (src/core/postgres/agent-replies.ts).
+  const rule = conv.pair ? (onPostgres() ? L('ui.conversation.groupStartPairRuleNoAgents') : L('ui.conversation.groupStartPairRule', { leve })) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
   return (
     <div className="messages messages--empty">
       <div className="empty group-start">
@@ -4101,7 +4103,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
   const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked: nowhere to go where the server takes no files (served.ts).
-  const addFiles: typeof attach = (files) => (onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
+  // While a conversation is being made from this view (openMade, PostgreSQL), nothing is typed, sent or taken here.
+  const leaving = useStore(leavingView)
+  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -4289,7 +4293,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // A prompt starts its own reply beside what runs here, up to the replies at once the workspace allows;
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
-    if (uploading) return
+    if (uploading || leaving) return
     void draft.send((body, { images, files }) => sendMessage(conversationId, body, images, threadId, files))
     setMention(null)
   }
@@ -4391,6 +4395,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             rows={1}
             onScroll={followField}
             value={text}
+            // Nothing new is typed into this conversation's draft while another one is being opened from here: what
+            // is typed then was meant for that one. What was here stays, and the field keeps its focus.
+            readOnly={leaving}
+            aria-busy={leaving || undefined}
             placeholder={asker ? L('ui.conversation.replyToAsker', { asker }) : placeholder}
             onChange={(e) => {
               setText(e.target.value)
@@ -4436,7 +4444,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               <Icon name="stop" size={12} /> {L('ui.conversation.stop')}
             </button>
           ) : null}
-          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
+          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || leaving || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
             <Icon name={plain ? 'up' : 'send'} size={plain ? 16 : 14} />
           </button>
         </div>

@@ -243,9 +243,50 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await say(bruno, 'De volta, Caio')
     await caio.getByText('De volta, Caio', { exact: true }).waitFor()
 
+    // A slow answer to openPair. Meanwhile the field on screen takes no new words and sends nothing, keeping the draft
+    // it had, so what is meant for the new conversation never lands in the channel; then the conversation opens.
+    await owner.route('**/rpc*', async (route) => {
+      if ((route.request().postDataJSON() as { method?: string } | null)?.method === 'openPair') await new Promise((r) => setTimeout(r, 2_500))
+      await route.continue()
+    })
+    await owner.locator('.sidebar').getByText('mural').click()
+    const typed = owner.locator(`${FIELD}[placeholder*="mural"]`)
+    await typed.fill('Rascunho do mural')
+    await owner.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
+    await expect.poll(() => typed.getAttribute('readonly')).not.toBeNull()
+    await typed.focus()
+    await owner.keyboard.type(' e algo particular para o Bruno')
+    await owner.keyboard.press('Enter')
+    expect(await typed.inputValue()).toBe('Rascunho do mural')
+    expect(await owner.locator('.composer__send').isDisabled()).toBe(true)
+    await shot(owner, 'wide-pair-opening')
+    await owner.locator(`${FIELD}[placeholder*="Bruno Ficticio"]`).waitFor()
+    expect((await admin.query(`SELECT count(*)::int AS n FROM messages WHERE text LIKE '%Rascunho do mural%' OR text LIKE '%particular para o Bruno%'`)).rows[0].n).toBe(0)
+    await say(owner, 'Agora sim, Bruno')
+    await bruno.locator('.sidebar .person-item', { hasText: 'Ana Ficticia' }).click()
+    await bruno.locator('.messages').getByText('Agora sim, Bruno', { exact: true }).waitFor()
+    // Back in the channel, the draft is as it was before the click, and sends there.
+    await owner.locator('.sidebar').getByText('mural').click()
+    await expect.poll(() => owner.locator(`${FIELD}[placeholder*="mural"]`).inputValue()).toBe('Rascunho do mural')
+    await owner.locator(FIELD).press('Enter')
+    await expect.poll(async () => (await admin.query<{ pair: boolean; text: string }>(`SELECT c.pair, m.text FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.text LIKE 'Rascunho do mural%'`)).rows).toEqual([{ pair: false, text: 'Rascunho do mural' }])
+    // Changed her mind while it was on its way: she stays where she went, though the conversation was made.
+    await owner.locator('.sidebar .person-item', { hasText: 'Caio Ficticio' }).click()
+    await owner.locator('.sidebar').getByText('geral').click()
+    await owner.locator(`${FIELD}[placeholder*="geral"]`).waitFor()
+    await new Promise((r) => setTimeout(r, 3_500))
+    expect(await owner.locator(`${FIELD}[placeholder*="geral"]`).count()).toBe(1)
+    await expect.poll(async () => (await admin.query(`SELECT count(*)::int AS n FROM conversations WHERE pair`)).rows[0].n).toBe(3)
+    await say(owner, 'Ainda no geral')
+    await expect.poll(async () => (await admin.query<{ name: string }>(`SELECT c.name FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.text = 'Ainda no geral'`)).rows).toEqual([{ name: 'geral' }])
+    await owner.unroute('**/rpc*')
+    await owner.locator('.sidebar').getByText('mural').click()
+    await owner.getByText('Bom dia no mural', { exact: true }).waitFor()
+    expect(await owner.locator('body').innerText()).not.toMatch(/conversa so nossa|so entre nos/)
+
     // In the database: one pair of two, closed; the closed channel with its two; each message once.
     const rows = (await admin.query<{ name: string; closed: boolean; pair: boolean; people: number }>('SELECT c.name, c.closed, c.pair, (SELECT count(*)::int FROM conversation_people p WHERE p.conversation_id = c.id) AS people FROM conversations c ORDER BY c.created_at')).rows
-    expect(rows.filter((r) => r.pair)).toEqual([expect.objectContaining({ closed: true, people: 2 })])
+    expect(rows.filter((r) => r.pair)).toEqual([0, 1, 2].map(() => expect.objectContaining({ closed: true, people: 2 })))
     expect(rows.find((r) => r.name === 'projeto-sigiloso')).toEqual(expect.objectContaining({ closed: true, pair: false, people: 2 }))
     expect(rows.find((r) => r.name === 'mural')).toEqual(expect.objectContaining({ closed: false, pair: false, people: 0 }))
 

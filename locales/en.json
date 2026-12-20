@@ -4053,6 +4053,7 @@
   "ui.conversation.groupStartLeveRule": "To have a colleague do something, mention them with @. The answer comes right below your message, so the group's conversation doesn't get lost.",
   "ui.conversation.groupStartLeveTitle": "{open, select, true {The whole team talks here} other {Only the people in this group talk here}}",
   "ui.conversation.groupStartPairRule": "{leve, select, true {To have a colleague do something, mention them with @.} other {To have an agent act, mention it with @.}} The answer stays here in the conversation.",
+  "ui.conversation.groupStartPairRuleNoAgents": "Only the two of you read it, and an @ here calls no agent.",
   "ui.conversation.groupStartPairTitle": "{hasName, select, true {The start of your conversation with {name}} other {The start of the conversation}}",
   "ui.conversation.groupStartRule": "To have an agent act, mention it with @. The answer comes in a thread, so the channel's conversation doesn't get lost.",
   "ui.conversation.groupStartTitle": "The start of #{name}",
