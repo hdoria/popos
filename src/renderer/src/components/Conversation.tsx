@@ -22,7 +22,7 @@ import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
-import { MAX_IMAGES_PER_MESSAGE, asSaid, saidAt, type Run } from '../../../shared/types'
+import { asSaid, saidAt, type Run } from '../../../shared/types'
 import { CUT, WORKLESS_LABELS, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
 import { localLinkFor } from './LocalLink'
@@ -125,7 +125,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop, type Attached } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
@@ -4141,17 +4141,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   useEffect(
     () =>
       onComposerImages(key, (arrived) => {
-        setImages((cur) => {
-          // Pictures only, and the ceiling is the pictures': a document already in the field keeps its place.
-          const all = [...cur, ...(arrived as Attached[])]
-          const pics = all.filter((a) => !isFile(a))
-          if (pics.length > MAX_IMAGES_PER_MESSAGE) setNote(L('ui.conversation.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
-          const room = [...pics.slice(0, MAX_IMAGES_PER_MESSAGE), ...all.filter(isFile)]
-          return room
-        })
+        const added = draft.addImages(arrived)
         ref.current?.focus()
+        return added
       }),
-    [key]
+    [draft, key]
   )
   useEffect(() => {
     if (!touchScreen()) ref.current?.focus()

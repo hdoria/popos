@@ -259,6 +259,34 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     }
     expect((await get(path, memberKey)).status).toBe(200)
 
+    // Six attachments share a single allowance, whether picked together or in batches.
+    const picker = owner.locator('.composer input[type="file"]')
+    const chips = owner.locator('.composer__file, .composer__image')
+    for (const pictures of [3, 0, 6]) {
+      const label = `Lote com ${pictures} imagens`
+      const batch = Array.from({ length: 6 }, (_, i) => i < pictures
+        ? { name: `foto-${i}.png`, mimeType: 'image/png', buffer: PNG }
+        : { name: `nota-${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from(NOTES) })
+      if (pictures === 3) {
+        await picker.setInputFiles(batch.slice(0, 5))
+        await expect.poll(() => chips.count()).toBe(5)
+        await picker.setInputFiles(batch.slice(5))
+      } else await picker.setInputFiles(batch)
+      await expect.poll(() => chips.count()).toBe(6)
+      if (pictures === 3) {
+        await owner.locator('.artifact-image__show').first().click({ button: 'right' })
+        await owner.getByRole('menuitem', { name: 'Enviar para o campo de mensagem' }).click()
+      } else await picker.setInputFiles({ name: 'extra.txt', mimeType: 'text/plain', buffer: Buffer.from(NOTES) })
+      await expect.poll(() => owner.locator('.composer__hint').textContent()).toContain('Até 6 arquivos por mensagem.')
+      expect(await chips.count()).toBe(6)
+      await owner.locator(FIELD).fill(label)
+      await owner.locator(FIELD).press('Enter')
+      await member.getByText(label, { exact: true }).waitFor()
+      await expect.poll(() => chips.count()).toBe(0)
+      const stored = await admin.query('SELECT a.name FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.text = $1 ORDER BY a.ordinal', [label])
+      expect(stored.rows.map((r) => r.name)).toEqual(batch.map((f) => f.name))
+    }
+
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect(w.failed, who).toEqual([])
       expect(w.errors, who).toEqual([])

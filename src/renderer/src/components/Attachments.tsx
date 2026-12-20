@@ -2,7 +2,7 @@
 // conversation's composer and the Team page's ask box share it, so both take the same things.
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
-import { MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
+import { decodedLength, MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
 import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -87,6 +87,23 @@ export function uploadsOf(items: Attached[]): { images: ImageUpload[]; files: Fi
   }
 }
 
+const itemBytes = (item: Attached): number => item.size ?? decodedLength(item.data)
+const totalBytes = (items: Attached[]): number => items.reduce((sum, item) => sum + itemBytes(item), 0)
+
+// Picker, paste, drop and "send to prompt" all reserve space in the same draft.
+function appendAttachment(items: Attached[], item: Attached, limits?: typeof MESSAGE_ATTACHMENTS): string | undefined {
+  if (limits) {
+    if (items.length >= limits.count) return L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count })
+    const size = itemBytes(item)
+    if (size > limits.bytes || totalBytes(items) + size > limits.total) return L('ui.attachments.nameIsTooBig', { name: item.name })
+  } else {
+    const count = items.filter((a) => isFile(a) === isFile(item)).length
+    if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) return L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE })
+    if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) return L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE })
+  }
+  items.push(item)
+}
+
 // A draft owns outstanding reads, uploads and the send acknowledgement. Keeping these together
 // lets a completion update its original conversation even after the field has been unmounted.
 type DraftState = { text: string; items: Attached[]; pending: number; note: string; sending: boolean }
@@ -164,6 +181,16 @@ export class MessageDraft {
     return onPostgres() ? this.add(files, undefined, MESSAGE_ATTACHMENTS) : this.add(files, window.tucano?.upload)
   }
 
+  // Pictures copied from a reply have already been read.
+  addImages(images: Attached[]): number {
+    const items = [...this.state.items]
+    const before = items.length
+    const limits = onPostgres() ? MESSAGE_ATTACHMENTS : undefined
+    const errors = images.map((image) => appendAttachment(items, image, limits)).filter(Boolean)
+    this.update({ items, note: [...new Set(errors)].join(' ') })
+    return items.length - before
+  }
+
   // `upload`: where a file that doesn't fit goes instead (a server's disk). `limits`: what one message may carry at
   // all (PostgreSQL keeps them in the database: src/shared/message-attachments.ts); what is over them is said, not sent.
   async add(files: File[], upload?: Window['tucano']['upload'], limits?: typeof MESSAGE_ATTACHMENTS): Promise<void> {
@@ -185,21 +212,15 @@ export class MessageDraft {
       }))
       // Commit the reservation before awaiting any upload. Another batch sees the new total.
       const items = [...this.state.items]
-      let bytes = items.reduce((sum, item) => sum + (item.size ?? Math.ceil(item.data.length * 3 / 4)), 0)
       const remote: File[] = []
       for (const [i, item] of prepared.entries()) {
         if (typeof item === 'string') { errors.push(item); continue }
-        const size = item?.size ?? files[i]!.size
-        if (!item || (upload && !withMessage([{ size, type: files[i]!.type }], bytes)[0])) {
+        if (!item || (upload && !withMessage([{ size: itemBytes(item), type: files[i]!.type }], totalBytes(items))[0])) {
           remote.push(files[i]!)
           continue
         }
-        const count = items.filter((a) => isFile(a) === isFile(item)).length
-        if (limits && items.length >= limits.count) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count }))
-        else if (limits && bytes + size > limits.total) errors.push(L('ui.attachments.nameIsTooBig', { name: files[i]!.name }))
-        else if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }))
-        else if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
-        else { items.push(item); bytes += size }
+        const error = appendAttachment(items, item, limits)
+        if (error) errors.push(error)
       }
       this.setItems(items)
       if (upload && remote.length) {
