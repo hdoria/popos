@@ -132,12 +132,15 @@ describe('G. every event reaches only who may see what it is about', () => {
     db.saveMiniApp({ id: 'ap1', agentId: 'a1', conversationId: 'dm-ana', messageId: 'm-dm', title: 'segredo', tools: [], version: 1, versionId: 'v1', createdAt: 1, updatedAt: 1 })
     const routine = { id: 'r1', conversationId: 'dm-ana', agentId: 'a1', name: 'segredo', task: 'segredo', trigger: { kind: 'schedule', cron: '0 9 * * *' }, enabled: true, scope: 'me', owner: ana.id } as unknown as Routine
     // hidden: Bruno gets nothing. shown: as it is. own: something of his own instead (his settings, his inbox, a view without the secret).
-    const cases: Record<CoreEvent['type'], { event: CoreEvent; is: 'hidden' | 'shown' | 'own' }> = {
+    const cases: Record<CoreEvent['type'], { event: CoreEvent; is: 'hidden' | 'shown' | 'own' | 'none' }> = {
       store_catalog: { event: { type: 'store_catalog', items: [] }, is: 'shown' },
       voice: { event: { type: 'voice' }, is: 'shown' },
       node: { event: { type: 'node', info: { apps: [], folders: ['/Users/ana/segredo'], links: [] } }, is: 'hidden' },
       message: { event: { type: 'message', message }, is: 'hidden' },
       delta: { event: { type: 'delta', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
+      // PostgreSQL's own, addressed there to one person: the SQLite core passes them to no one.
+      agent_replies: { event: { type: 'agent_replies', conversationId: 'dm-ana', replies: [] }, is: 'none' },
+      agent_access: { event: { type: 'agent_access', access: { service: 'available', manage: true } }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },
@@ -173,6 +176,11 @@ describe('G. every event reaches only who may see what it is about', () => {
     expect(Object.keys(cases).sort()).toEqual([...CORE_EVENT_TYPES].sort())
     for (const [type, c] of Object.entries(cases)) {
       const got = people.eventFor(c.event, bruno)
+      if (c.is === 'none') {
+        expect(got, type).toBeUndefined()
+        expect(people.eventFor(c.event, ana), type).toBeUndefined()
+        continue
+      }
       if (c.is === 'hidden') expect(got, type).toBeUndefined()
       else if (c.is === 'shown') expect(got, type).toEqual(c.event)
       else expect(JSON.stringify(got ?? {}), type).not.toContain('segredo')

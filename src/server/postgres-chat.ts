@@ -23,23 +23,31 @@
 // tells the app which methods answer, so it offers nothing else. Any other method is refused with a Refusal the
 // page shows. A failure of the database is logged here and reaches the page only as a plain "try again": never
 // its error, SQL, hosts or files.
+//
+// Its chat is built once, with the installation's agents (agentChat): the same instance answers the chat's methods,
+// the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
+// takes back the replies a stopped server left, once, before the server listens; without an AI service people
+// talk and agents don't answer.
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { agentChat } from '../core/postgres/agent-chat'
+import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
+import type { AgentService } from '../core/postgres/openai-responses'
 import type { Opening } from '../core/postgres/opening'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
-import { AgentRefusal, REFUSALS } from '../shared/agents'
+import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { paramsError } from '../shared/rpc-shapes'
-import type { CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
+import type { AgentAccess, CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type PersonAccess, type Role, type Settings } from '../shared/types'
 import { peopleFor } from '../core/access-policy'
 import { openEventStream } from './event-stream'
+import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 
 // A call's body: a message's text is at most 1 MB of characters (src/shared/rpc-shapes.ts), and nothing else
@@ -81,18 +89,32 @@ const OPENING_TRIES = 5
 export class PostgresChatPages {
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
+  readonly replies: AgentReplies
+  private readonly agentPages: PostgresAgentPages
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
 
   constructor(
     private readonly pool: Pool,
     revocations: RevocationLog,
-    private readonly o: { installation: { name: string }; log?: (line: string) => void }
+    // agents: the AI service its agents answer through (unset: they don't), and limits for tests.
+    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AgentService; limits?: Partial<AgentLimits> } }
   ) {
     let sessions: ChatSessions | undefined
-    this.chat = agentChat(pool, { revocations, deliver: (out, batch) => sessions?.deliver(out, batch) }).chat
+    let agentPages: PostgresAgentPages | undefined
+    const built = agentChat(pool, {
+      revocations,
+      deliver: (out, batch) => sessions?.deliver(out, batch),
+      ...(o.agents?.service ? { service: o.agents.service } : {}),
+      ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
+      changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
+    })
+    this.chat = built.chat
+    this.replies = built.replies
+    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
+    for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
     this.methods.set('snapshot', async ({ person, params, now }) => this.snapshot(person, (await answerRpc(this.chat, person, 'snapshot', params, now)) as Opening))
     // Someone taken out of a conversation, from its commit on: an opening of theirs read before is read again, and
     // what their lines still hold of that conversation (queued before the commit, waiting for an opening) goes.
@@ -111,6 +133,17 @@ export class PostgresChatPages {
   register(method: Method, answer: PostgresMethod): void {
     if (this.methods.has(method)) throw new Error(`${method} already answers on PostgreSQL`)
     this.methods.set(method, answer)
+  }
+
+  // Once, before the server listens: replies a stopped server left with the service end as interrupted, and those
+  // still waiting run.
+  start(): Promise<void> {
+    return this.replies.start()
+  }
+
+  // No more replies are taken, and the calls in progress end; they are taken back at the next start.
+  stop(): Promise<void> {
+    return this.replies.stop()
   }
 
   // The methods that answer, in a fixed order.
@@ -132,8 +165,10 @@ export class PostgresChatPages {
     res.writeHead(405, BASE_HEADERS).end()
   }
 
-  // Someone joined (PostgresPeople's notify, after the commit): every open page hears the people as its person may
-  // see them, after the events it already had. A failure of the database leaves the pages as they were.
+  // Someone joined, or who may do what changed (PostgresPeople's notify, a role's change, after the commit): every
+  // open page hears the people as its person may see them, and the agents as they may now see them (their
+  // instructions only for whoever still manages agents), after the events it already had. A failure of the
+  // database leaves the pages as they were.
   async peopleChanged(): Promise<void> {
     try {
       const { rows } = await this.pool.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
@@ -145,6 +180,7 @@ export class PostgresChatPages {
         if (line.holding) line.held.push(event)
         else line.send({ event })
       }
+      await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)))
     } catch (error) {
       this.log('people', error)
     }
@@ -290,13 +326,14 @@ export class PostgresChatPages {
   private answer(person: Person, method: string, params: unknown): Promise<unknown> {
     const answer = this.methods.get(method as Method)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
-    return answer({ person, params, now: Date.now() })
+    // A method that throws before its first await still answers the page.
+    return Promise.resolve().then(() => answer({ person, params, now: Date.now() }))
   }
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
     if (error instanceof Refusal) return error.message
-    if (error instanceof AgentRefusal) return REFUSALS[error.code]
+    if (error instanceof AgentRefusal) return agentRefusalText(error)
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
   }
@@ -315,12 +352,14 @@ export class PostgresChatPages {
   private async snapshot(person: Person, opening: Opening): Promise<Snapshot> {
     const prefs = (await this.pool.query<{ prefs: Record<string, unknown> | null }>('SELECT prefs FROM people WHERE id = $1', [person.id])).rows[0]?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
-    return postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available() })
+    const agents = await this.agentPages.access(person, opening.agentService)
+    return postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
   }
 }
 
 // Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
-const about = (e: CoreEvent, conversationId: string): boolean => (e.type === 'message' && e.message.conversationId === conversationId) || (e.type === 'conversation' && e.conversation.id === conversationId)
+const about = (e: CoreEvent, conversationId: string): boolean =>
+  (e.type === 'message' && e.message.conversationId === conversationId) || (e.type === 'conversation' && e.conversation.id === conversationId) || (e.type === 'agent_replies' && e.conversationId === conversationId)
 
 // An opening went out (or was let go): once none is on its way, the events held for them follow, in order.
 function release(line: Line): void {
@@ -336,7 +375,7 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
 // settings open the chat at once (Completo, the introduction done), named after the person and the installation,
 // in the person's own language and theme when they chose one.
-export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[] }): Snapshot {
+export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[]; agents?: AgentAccess }): Snapshot {
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
   const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
   const settings: Settings = {
@@ -356,7 +395,8 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
   }
   return {
     settings,
-    agents: [],
+    // The agents this person sees, as the chat read them: their instructions only for whoever manages agents.
+    agents: opening.agents,
     conversations: opening.conversations,
     messages: opening.messages,
     ...(opening.since ? { since: opening.since } : {}),
@@ -377,6 +417,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods }
+    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents } : {}) }
   }
 }

@@ -1,0 +1,155 @@
+// Agents in the web chat on PostgreSQL (docs/postgres-agents.md, #35): the page's methods for them, what the
+// opening says of them, and the news a person's pages hear of the replies they asked for. The rules are the
+// domain's (src/core/postgres/agents.ts, agent-replies.ts), each read again from the database with the id the
+// server's sign-in found: nothing here trusts what a page says of its person, role or permissions.
+//
+// - openDm: the person's own DM with an agent they see, the same one every time.
+// - createAgent, updateAgent: name, @handle and instructions, by whoever may manage agents. Every page whose
+//   person sees the agent hears of it after the commit (an `agent` event), with its instructions only for those who
+//   manage agents.
+// - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
+//   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
+// - The opening's `postgres.agents` and the `agent_access` event: whether agents answer on this server, and whether
+//   the person manages them. A page uses them to offer what the server would allow, never to decide.
+//
+// Talking to an agent is sendMessage: a message in an agent's DM, or one naming agents by @handle in a channel,
+// queues their replies in its own transaction (src/core/postgres/chat.ts). Without an AI service the message
+// stands and nothing is queued. The service is the server's own (openAiService): no page picks its address, model
+// or key, and none of its errors reach a page.
+import type { Pool } from 'pg'
+import { permissionsIn, PostgresAdministration } from '../core/postgres/administration'
+import type { AgentReplies } from '../core/postgres/agent-replies'
+import { type PostgresAgents, presentPerson } from '../core/postgres/agents'
+import type { PostgresChat } from '../core/postgres/chat'
+import { activeAgents } from '../core/postgres/opening'
+import { Refusal } from '../core/postgres/refusal'
+import { transaction } from '../core/postgres/transaction'
+import { seesAgent } from '../shared/access'
+import { AgentRefusal, type AgentRefusalCode, type AgentServiceState, refuseAgent, toAgent } from '../shared/agents'
+import { L } from '../shared/lang'
+import { limitError, paramsError } from '../shared/rpc-shapes'
+import type { AgentAccess, CoreEvent, Method, Params } from '../shared/rpc'
+import type { Person } from '../shared/types'
+
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies'] as const satisfies readonly Method[]
+
+type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
+
+// The words a page shows for each refusal, in the server's language.
+const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
+  'not-allowed': 'server.postgresAgents.notAllowed',
+  'not-found': 'server.postgresAgents.notFound',
+  invalid: 'server.postgresAgents.invalid',
+  'name-taken': 'server.postgresAgents.nameTaken',
+  'too-long': 'server.postgresAgents.tooLong',
+  busy: 'server.postgresAgents.busy',
+  limit: 'server.postgresAgents.limit'
+}
+
+export const agentRefusalText = (error: AgentRefusal): string => L(REFUSAL_TEXT[error.code])
+
+export class PostgresAgentPages {
+  private readonly staff: PostgresAdministration
+  // One read of a person's replies in a conversation at a time, so their pages hear them in the order they changed.
+  private readonly reading = new Map<string, Promise<void>>()
+  // The rounds of refresh, and the latest each person was told.
+  private rounds = 0
+  private readonly told = new Map<string, number>()
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; log: (what: string, error: unknown) => void }
+  ) {
+    this.staff = new PostgresAdministration(pool)
+  }
+
+  // The methods a page calls, each checked for its shape before the domain checks who may.
+  methods(): [Method, Answer][] {
+    const { agents, replies } = this.o
+    return [
+      ['openDm', async ({ person, params, now }) => (await agents.openDm(person.id, checked('openDm', params).agentId, now)).id],
+      [
+        'createAgent',
+        async ({ person, params, now }) => {
+          const p = checked('createAgent', params)
+          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}) }, now)
+        }
+      ],
+      [
+        'updateAgent',
+        async ({ person, params, now }) => {
+          const p = checked('updateAgent', params)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}) }, now)
+        }
+      ],
+      ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)]
+    ]
+  }
+
+  // What the opening and the `agent_access` event say of agents for this person, as the database has it now.
+  async access(person: Pick<Person, 'id'>, service: AgentServiceState = this.o.replies.service()): Promise<AgentAccess> {
+    return { service, manage: await this.staff.can(person.id, 'manage_agents') }
+  }
+
+  // After a change of who may do what (PostgresChatPages.peopleChanged): each of these people hears whether they
+  // manage agents now and the agents they see, their instructions only if they do, read together. The news goes
+  // through the chat's queue, after any agent change committed before it was read, and a round read before another
+  // never follows it to a person: a slow read from before a permission was taken away can't bring it back. Each
+  // person is read apart and at once, so no one waits for another's read.
+  async refresh(people: readonly Person[]): Promise<void> {
+    const round = ++this.rounds
+    await Promise.all(
+      people.map(async (person) => {
+        let events: CoreEvent[]
+        try {
+          events = await this.news(person)
+        } catch (error) {
+          if (!(error instanceof AgentRefusal)) this.o.log('agents', error)
+          return
+        }
+        if ((this.told.get(person.id) ?? 0) > round) return
+        this.told.set(person.id, round)
+        this.o.chat.announce(events.map((event) => ({ to: person.id, event })))
+      })
+    )
+  }
+
+  // What this person may do with agents and the agents they see, in one read.
+  private news(person: Pick<Person, 'id'>): Promise<CoreEvent[]> {
+    return transaction(
+      this.pool,
+      async (c) => {
+        const actor = (await presentPerson(c, person.id)) ?? refuseAgent('not-allowed')
+        const manage = (await permissionsIn(c, actor.id)).includes('manage_agents')
+        const agents = (await activeAgents(c)).filter((a) => seesAgent(actor, [], a.id)).map((a) => toAgent(a, manage))
+        return [{ type: 'agent_access', access: { service: this.o.replies.service(), manage } }, ...agents.map((agent): CoreEvent => ({ type: 'agent', agent }))]
+      },
+      'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+    )
+  }
+
+  // A reply of this person's changed there: their pages hear their replies in that conversation, after what was
+  // queued before for it. Someone who no longer reads it hears nothing.
+  changed(personId: string, conversationId: string): void {
+    const key = `${personId} ${conversationId}`
+    const next = (this.reading.get(key) ?? Promise.resolve()).then(async () => {
+      try {
+        const replies = await this.o.replies.replies(personId, conversationId)
+        this.o.chat.announce([{ to: personId, event: { type: 'agent_replies', conversationId, replies } }], conversationId)
+      } catch (error) {
+        if (!(error instanceof AgentRefusal)) this.o.log('agentReplies', error)
+      }
+    })
+    this.reading.set(key, next)
+    void next.then(() => {
+      if (this.reading.get(key) === next) this.reading.delete(key)
+    })
+  }
+}
+
+// A call's params in the shape its method takes, or a Refusal the page shows.
+function checked<M extends (typeof AGENT_METHODS)[number]>(method: M, params: unknown): Params<M> {
+  const wrong = paramsError(method, params) ?? limitError(method, params)
+  if (wrong) throw new Refusal(wrong)
+  return params as Params<M>
+}

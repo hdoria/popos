@@ -268,7 +268,9 @@ export function toConversation(r: ConversationRow): Conversation {
     id: r.id,
     kind: r.kind,
     name: r.name,
-    members: [],
+    // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel has none: any agent
+    // its people see is called there by @handle.
+    members: r.kind === 'dm' ? [r.name] : [],
     ...(r.owner ? { owner: r.owner } : {}),
     ...(r.created_by ? { createdBy: r.created_by } : {}),
     ...(r.closed ? { people: r.people.map((p) => ({ id: p.id, since: Number(p.since) })) } : {}),

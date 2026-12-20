@@ -475,6 +475,10 @@ export class People {
       case 'wiki':
       case 'docs': // a signal only: each page reads docs() again and gets what it may see
         return event
+      // PostgreSQL's own (src/server/postgres-agents.ts), addressed there to one person: never the SQLite core's.
+      case 'agent_replies':
+      case 'agent_access':
+        return undefined
       // A number's state (its link code among it) is the admins' to read.
       case 'whatsapp':
         return isAdmin(person) ? event : undefined
