@@ -38,14 +38,14 @@ import {
   type AgentServiceState,
   FAILURE_NOTES,
   mentionedHandles,
-  missingFor,
   refuseAgent,
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
-import type { Conversation, Message, Person } from '../../shared/types'
-import { permissionsIn, shareAdministration } from './administration'
+import type { Message } from '../../shared/types'
+import { shareAdministration } from './administration'
+import { type Asked, canInvoke, stillAsked } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import type { AgentService, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
@@ -90,17 +90,6 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   createdAt: Number(r.created_at)
 })
 
-// Whoever called, where, and the agent, as they are now: while the call may still be answered.
-interface Asked {
-  person: Person
-  conversation: Conversation
-  agent: AgentRecord
-  seq: string
-  joinedAfter: string | null
-}
-
-const where = (c: Pick<Conversation, 'kind'>): 'channel' | 'dm' => (c.kind === 'dm' ? 'dm' : 'channel')
-
 export class AgentReplies implements ChatAgents {
   private chat?: PostgresChat
   private readonly limits: AgentLimits
@@ -137,7 +126,7 @@ export class AgentReplies implements ChatAgents {
   async sent(c: PoolClient, s: SentMessage, now: number): Promise<void> {
     const agents = await this.called(c, s)
     if (!agents.length) return
-    if (missingFor(where(s.conversation), await permissionsIn(c, s.person.id)).length) refuseAgent('not-allowed')
+    if (!(await canInvoke(c, s.conversation, s.person.id))) refuseAgent('not-allowed')
     if (s.message.text.length > this.limits.input) refuseAgent('too-long')
     // A file without a prompt stays in the chat even when a service is available.
     if (!s.message.text || !this.options.service) return
@@ -200,7 +189,8 @@ export class AgentReplies implements ChatAgents {
         const conv = await conversationAt(c, conversationId)
         if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE conversation_id = $1 AND requested_by = $2 ORDER BY created_at DESC, id`, [conversationId, person.id])
-        const proposals = await proposalsOn(c, rows.map((r) => r.id), Date.now())
+        if (!rows.length) return []
+        const proposals = await proposalsOn(c, person.id, conversationId, Date.now())
         return rows.map((r) => {
           const proposal = proposals.get(r.id)
           return { ...toView(r), ...(proposal ? { proposal } : {}) }
@@ -423,25 +413,4 @@ export class AgentReplies implements ChatAgents {
     const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input }
   }
-}
-
-// Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
-// conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
-// own, in a DM); the calling message is still there, and from after they last came in. A proposal's decision
-// (tool-approvals.ts) checks the same.
-export async function stillAsked(c: PoolClient, row: Pick<ReplyRow, 'requested_by' | 'conversation_id' | 'agent_id' | 'request_id'>): Promise<Asked | undefined> {
-  const person = await presentPerson(c, row.requested_by)
-  const conversation = await conversationAt(c, row.conversation_id, 'FOR SHARE')
-  if (!person || !conversation || !sees(person, conversation, await ownerIdIn(c))) return undefined
-  if (missingFor(where(conversation), await permissionsIn(c, person.id)).length) return undefined
-  const agent = await activeAgent(c, row.agent_id)
-  if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-  const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
-    `SELECT m.seq, p.joined_after_seq FROM messages m
-     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
-     WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
-    [row.request_id, row.conversation_id, person.id]
-  )
-  if (!rows[0]) return undefined
-  return { person, conversation, agent, seq: rows[0].seq, joinedAfter: rows[0].joined_after_seq }
 }

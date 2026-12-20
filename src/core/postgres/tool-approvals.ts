@@ -16,12 +16,12 @@
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
 // channel they read: failed, and nothing is made. Past its time: expired.
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import { type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
 import { permissionsIn, shareAdministration } from './administration'
-import { stillAsked } from './agent-replies'
+import { stillAsked } from './agent-access'
 import { makeChannel } from './channels'
 import type { ChatDelivery } from './chat'
 import { drizzleOn } from './drizzle'
@@ -42,9 +42,9 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 }
 
 // The proposals on these replies, by reply, as whoever asked reads them.
-export async function proposalsOn(c: PoolClient, replyIds: string[], now: number): Promise<Map<string, ToolProposalView>> {
-  if (!replyIds.length) return new Map()
-  const rows = await drizzleOn(c).select().from(toolApprovals).where(inArray(toolApprovals.replyId, replyIds))
+export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
+  const rows = await drizzleOn(c).select().from(toolApprovals)
+    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId)))
   return new Map(rows.map((r) => [r.replyId, viewOf(r, now)]))
 }
 
