@@ -131,6 +131,8 @@ export interface State {
   threadSeen: Record<string, number> // thread root id → when I last had it open (what came after is new)
   navOpen: boolean // on a phone, the sidebar slid in over the view
   view: View | null
+  // The view a conversation is being made from (openMade): it sends nothing until the answer comes.
+  leaving: View | null
   recents: string[]
   navBack: View[] // the screens behind this one, newest last: the ← button walks back through them
   navForward: View[] // the screens ahead after going back, newest last: the → button walks forward
@@ -225,6 +227,7 @@ let state: State = {
   voiceRev: 0,
   navOpen: false,
   view: null,
+  leaving: null,
   recents: [],
   navBack: [],
   navForward: [],
@@ -1336,11 +1339,12 @@ export function newAgentDraft(): Agent {
 // Creates a channel and stays where it is (the caller decides where to go).
 export const newChannel = (name: string): Promise<string> => call('createChannel', { name })
 
-// A new channel opens with the window to pick who's in it.
-export async function createChannel(name: string, threads?: boolean): Promise<void> {
-  const id = await call('createChannel', { name, ...(threads ? { threads } : {}) })
+// A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
+// closed to them (and me) from the start.
+export async function createChannel(name: string, o: { threads?: boolean; people?: string[] } = {}): Promise<void> {
+  const id = await call('createChannel', { name, ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
-  set((s) => ({ ...s, dialog: { kind: 'members', id } }))
+  set((s) => ({ ...s, dialog: serves('setChannelMembers') ? { kind: 'members', id } : null }))
 }
 
 // The Tuca and his DM, made if missing.
@@ -1441,8 +1445,31 @@ export const setChannelPeople = (id: string, people: string[] | null): Promise<v
 export const leaveChannel = (id: string, to?: string): Promise<void> => call('leaveChannel', { id, ...(to ? { to } : {}) })
 export const passChannel = (id: string, to: string): Promise<void> => call('passChannel', { id, to })
 export const restoreChannel = (id: string): Promise<void> => call('restoreChannel', { id })
-// My conversation with a person, opened.
+// A conversation a PostgreSQL server makes, then opens (openPair; openDm can go the same way). Until it answers, the
+// view it was asked from takes nothing typed, sent or attached (Composer reads leavingView), its draft kept as it was:
+// a message meant for the new conversation never lands in the one on screen. It opens only if that view is still on
+// screen and no later one was asked for, so a click elsewhere meanwhile wins. Refused, the view takes words again and
+// the refusal is the caller's to show.
+let made = 0
+export async function openMade(make: () => Promise<string>): Promise<string> {
+  const mine = ++made
+  const from = state.view
+  set((s) => ({ ...s, leaving: from }))
+  try {
+    const id = await make()
+    // The same view, even if it was opened again meanwhile (a click on the channel already on screen).
+    if (mine === made && (from === null ? state.view === null : sameView(state.view, from))) navigate({ kind: 'conversation', id })
+    return id
+  } finally {
+    if (mine === made) set((s) => ({ ...s, leaving: null }))
+  }
+}
+// Whether the view on screen waits for a conversation being made from it.
+export const leavingView = (s: Pick<State, 'view' | 'leaving'>): boolean => s.leaving !== null && sameView(s.view, s.leaving)
+
+// My conversation with a person, opened. On SQLite as it always was; on PostgreSQL through openMade.
 export async function openPair(personId: string): Promise<void> {
+  if (onPostgres()) return void (await openMade(() => call('openPair', { personId })))
   const id = await call('openPair', { personId })
   navigate({ kind: 'conversation', id })
 }

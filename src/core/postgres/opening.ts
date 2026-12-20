@@ -228,7 +228,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
 }
 
 // A conversation between two people is named after the other one, as pairLabelFor in src/core/access-policy.ts.
-function pairLabel(c: Conversation, viewerId: string, names: Map<string, string>): Conversation {
+export function pairLabel(c: Conversation, viewerId: string, names: Map<string, string>): Conversation {
   if (!c.pair) return c
   const other = c.people?.find((p) => p.id !== viewerId)?.id
   const name = other ? names.get(other) : undefined

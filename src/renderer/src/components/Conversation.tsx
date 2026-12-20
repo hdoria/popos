@@ -63,6 +63,7 @@ import { canEditChannel,
   forgetMemory,
   modelById,
   navigate,
+  leavingView,
   openExternal,
   openDm,
   openPanel,
@@ -509,7 +510,8 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
     : leve
       ? L('ui.conversation.groupStartLeveTitle', { open: !conv.people })
       : L('ui.conversation.groupStartTitle', { name: conv.name })
-  const rule = conv.pair ? L('ui.conversation.groupStartPairRule', { leve }) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
+  // On PostgreSQL no agent answers between two people (src/core/postgres/agent-replies.ts).
+  const rule = conv.pair ? (onPostgres() ? L('ui.conversation.groupStartPairRuleNoAgents') : L('ui.conversation.groupStartPairRule', { leve })) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
   return (
     <div className="messages messages--empty">
       <div className="empty group-start">
@@ -825,7 +827,18 @@ const PLAIN_PLUGINS = [remarkGfm, remarkBreaks, remarkMentions]
 // The synchronous Markdown parser returns an immutable element tree. The message identity
 // scopes local-link components to their source. Avoid retaining partial streams and large trees.
 const parsed = new Map<Message, { text: string; plugins: unknown; tree: ReactNode }>()
-const MessageMarkdown = memo(function MessageMarkdown({ source, ...props }: ComponentProps<typeof Markdown> & { source?: Message }) {
+// On PostgreSQL no agent is called in a conversation between two people (src/core/postgres/agent-replies.ts): an
+// @handle written there stays text, never an agent's chip.
+const mentionless = new Map<unknown, ComponentProps<typeof Markdown>['remarkPlugins']>()
+const withoutMentions = (plugins: ComponentProps<typeof Markdown>['remarkPlugins']): ComponentProps<typeof Markdown>['remarkPlugins'] => {
+  if (!mentionless.has(plugins)) mentionless.set(plugins, plugins?.filter((p) => p !== remarkMentions))
+  return mentionless.get(plugins)
+}
+const pairOnPostgres = (s: State, conversationId: string | undefined): boolean => onPostgres() && !!conversationId && !!s.conversations.find((c) => c.id === conversationId)?.pair
+
+const MessageMarkdown = memo(function MessageMarkdown({ source, ...given }: ComponentProps<typeof Markdown> & { source?: Message }) {
+  const plain = useStore((s) => pairOnPostgres(s, source?.conversationId))
+  const props = plain ? { ...given, remarkPlugins: withoutMentions(given.remarkPlugins) } : given
   const text = props.children ?? ''
   if (source?.run?.status === 'working') return <StreamingMarkdown {...props} />
   if (!source || text.length > 8192) return <Markdown {...props} />
@@ -4090,7 +4103,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
   const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
   // Dropped, pasted or picked: nowhere to go where the server takes no files (served.ts).
-  const addFiles: typeof attach = (files) => (onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
+  // While a conversation is being made from this view (openMade, PostgreSQL), nothing is typed, sent or taken here.
+  const leaving = useStore(leavingView)
+  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -4102,6 +4117,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const people = useStore((s) => s.people)
   const calledOnly = useStore(mentionsOnly) && !isDm
   const pair = useStore((s) => !!s.conversations.find((c) => c.id === conversationId)?.pair)
+  // Between two people on PostgreSQL, an @handle calls no agent: none is offered or colored.
+  const plainPair = useStore((s) => pairOnPostgres(s, conversationId))
   const you = useStore((s) => s.you)
   // Replies at work and questions asked here: in this thread, or outside threads. Ids, not the
   // messages, so a reply's steps don't redraw the field.
@@ -4220,7 +4237,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     m.scrollTop = el.scrollTop
   }
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p ? agents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair ? agents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}
@@ -4230,13 +4247,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     )
   })
 
-  const agentOptions = mention
+  const agentOptions = mention && !plainPair
     ? members.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
-  const outsiders = mention ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const outsiders = mention && !plainPair ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -4276,7 +4293,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // A prompt starts its own reply beside what runs here, up to the replies at once the workspace allows;
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
-    if (uploading) return
+    if (uploading || leaving) return
     void draft.send((body, { images, files }) => sendMessage(conversationId, body, images, threadId, files))
     setMention(null)
   }
@@ -4378,6 +4395,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             rows={1}
             onScroll={followField}
             value={text}
+            // Nothing new is typed into this conversation's draft while another one is being opened from here: what
+            // is typed then was meant for that one. What was here stays, and the field keeps its focus.
+            readOnly={leaving}
+            aria-busy={leaving || undefined}
             placeholder={asker ? L('ui.conversation.replyToAsker', { asker }) : placeholder}
             onChange={(e) => {
               setText(e.target.value)
@@ -4423,7 +4444,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
               <Icon name="stop" size={12} /> {L('ui.conversation.stop')}
             </button>
           ) : null}
-          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
+          <button className="btn btn--primary btn--sm btn--icon composer__send" disabled={uploading || leaving || (!text.trim() && images.length === 0)} onClick={() => submit()} title={L('ui.conversation.sendEnter')}>
             <Icon name={plain ? 'up' : 'send'} size={plain ? 16 : 14} />
           </button>
         </div>

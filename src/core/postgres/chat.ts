@@ -41,8 +41,9 @@
 // after `gate` checked again that it may still go there. Agents' messages never reach `agents`: no agent calls
 // another.
 //
-// Not here yet, and refused or left out rather than guessed: pictures and files, routines, archived channels,
-// pairs and the inbox.
+// Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
+// (announce). Not here yet, and refused or left out rather than guessed: pictures and files, routines, archived
+// channels and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
@@ -237,7 +238,7 @@ export class PostgresChat {
         const at = await place(c, who.id, p.conversationId, 'FOR NO KEY UPDATE')
         const [person, conv] = reach(at)
         if (!typed) return undefined
-        if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', 'You may not write here.')
+        if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
         const limit = await historyLimit(c)
         // As People.visibleAt: before the history limit, a channel's messages are the owner's.
         const reads = (q: Person, when: number): boolean => q.role === 'owner' || !limit || when >= limit || conv.kind !== 'channel'

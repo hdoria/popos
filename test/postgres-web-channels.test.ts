@@ -1,0 +1,306 @@
+// Channels and conversations between two people through the web server on PostgreSQL: pages make them over /rpc
+// and hear of them on /events, after the commit and only where they read; the database decides who may create and
+// write, whatever a page offers; a pair is the same one from both sides at once and its text reaches no one else,
+// not the owner or an admin; someone removed is refused; and after a restart everything is where it was. The server
+// runs with tsx against real PostgreSQL servers in Docker, so these run only with POSTGRES_PROOF=1. No AI service is
+// configured: nothing here reaches OpenAI.
+import { type ChildProcess, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { hashSecret } from '../src/core/people'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, freePort, loadProof, prepareProof, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const SERVER = join(REPO, 'src', 'server', 'index.ts')
+
+const url = (installation: ProofInstallation, role: 'admin' | 'app'): string => {
+  const c = connection(installation, role)
+  return `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`
+}
+
+const waitFor = async (what: string, ok: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> => {
+  for (const end = Date.now() + ms; !(await ok()); await new Promise((r) => setTimeout(r, 25))) if (Date.now() > end) throw new Error(`${what} never happened`)
+}
+
+interface Started {
+  port: number
+  output: () => string
+  stop: () => Promise<void>
+}
+
+async function serve(dir: string, settings: Record<string, string>): Promise<Started> {
+  const port = await freePort()
+  // Nothing of the machine's own configuration: no TUCANO_*, no AI keys.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/OPENAI|GEMINI/.test(name)))
+  const child: ChildProcess = spawn('npx', ['-y', 'tsx@4.23.16', SERVER], {
+    cwd: REPO,
+    env: { ...env, TUCANO_DATA: dir, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), TUCANO_LOCALE: 'en', ...settings },
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  let out = ''
+  child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+  child.stderr!.on('data', (d: Buffer) => (out += d.toString()))
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  for (const end = Date.now() + 90_000; !/Tucano server: http/.test(out); await new Promise((r) => setTimeout(r, 100))) {
+    if (child.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${out}`)
+  }
+  return {
+    port,
+    output: () => out,
+    stop: async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      process.kill(-child.pid!, 'SIGTERM')
+      await exited
+    }
+  }
+}
+
+interface Page {
+  events: () => CoreEvent[]
+  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  close: () => void
+}
+
+// One page as the bridge drives it: its line, its opening first, then calls answered on the line. `hear` runs
+// as each event arrives.
+async function openPage(server: Started, key: string, hear: (e: CoreEvent) => void = () => undefined): Promise<Page> {
+  const base = `http://127.0.0.1:${server.port}`
+  const headers = { cookie: `tucano=${key}`, origin: base }
+  const ac = new AbortController()
+  const r = await fetch(`${base}/events`, { headers, signal: ac.signal })
+  if (r.status !== 200) throw new Error(`/events answered ${r.status}`)
+  const wires: Wire[] = []
+  let hello = ''
+  void (async () => {
+    const reader = r.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return
+        buffer += decoder.decode(value, { stream: true })
+        for (let cut = buffer.indexOf('\n\n'); cut >= 0; cut = buffer.indexOf('\n\n')) {
+          const block = buffer.slice(0, cut)
+          buffer = buffer.slice(cut + 2)
+          const event = /^event: (.*)$/m.exec(block)?.[1]
+          const data = /^data: (.*)$/m.exec(block)?.[1] ?? ''
+          if (event === 'hello') hello = data
+          else if (!event) {
+            const wire = JSON.parse(data) as Wire
+            wires.push(wire)
+            if ('event' in wire) hear(wire.event)
+          }
+        }
+      }
+    } catch {
+      // Aborted: the page closed.
+    }
+  })()
+  await waitFor('hello', () => !!hello)
+  let seq = 0
+  const page: Page = {
+    events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
+    call: async <T,>(method: string, params?: unknown): Promise<T> => {
+      const id = ++seq
+      const sent = await fetch(`${base}/rpc?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, method, params }) })
+      if (sent.status !== 204) throw new Error(`/rpc answered ${sent.status}`)
+      let answer: Wire | undefined
+      await waitFor(`the answer to ${method}`, () => !!(answer = wires.find((w) => 'id' in w && w.id === id)), 20_000)
+      const a = answer as { result?: unknown; error?: string }
+      if (a.error !== undefined) throw new Error(a.error)
+      return a.result as T
+    },
+    close: () => ac.abort()
+  }
+  await page.call('snapshot', {})
+  return page
+}
+
+const refused = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'ok',
+    (e: Error) => e.message
+  )
+
+describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL', () => {
+  let root = ''
+  let registries = ''
+  let alpha: ProofInstallation
+  let sql: pg.Pool
+  let dir = ''
+  const running: Started[] = []
+
+  const settings = (): Record<string, string> => ({
+    TUCANO_DATABASE_URL: url(alpha, 'app'),
+    TUCANO_DATABASE_MIGRATION_URL: url(alpha, 'admin'),
+    TUCANO_INSTALLATION_ID: alpha.identity.id,
+    TUCANO_INSTALLATION_NAME: alpha.identity.name,
+    TUCANO_REVOCATIONS: registries
+  })
+  const start = async (): Promise<Started> => {
+    const s = await serve(dir, settings())
+    running.push(s)
+    return s
+  }
+  const keyFor = async (person: string): Promise<string> => {
+    const key = `p_${randomBytes(32).toString('base64url')}`
+    await sql.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person, 'test', Date.now()])
+    return key
+  }
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-web-channels-')), 'proof')
+    mkdirSync(root)
+    registries = defaultRevocations(root)
+    await prepareProof(root, registries)
+    ;[alpha] = loadProof(root) as [ProofInstallation]
+    sql = new pg.Pool(connection(alpha, 'admin'))
+    sql.on('error', () => undefined)
+    dir = mkdtempSync(join(tmpdir(), 'pg-web-channels-data-'))
+    writeFileSync(join(dir, 'server.key'), alpha.secrets.serverKey, { mode: 0o600 })
+  }, 300_000)
+
+  afterAll(async () => {
+    for (const s of running) await s.stop()
+    await sql?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (root) discardRevocations(registries)
+  }, 120_000)
+
+  it('makes channels and pairs over /rpc, tells only who reads them after the commit, and checks permissions in the database', async () => {
+    // Two more people, one of them an admin, through the installation's own rules.
+    const admin = new PostgresAdministration(sql)
+    const people = new PostgresPeople(sql)
+    const join_ = async (name: string): Promise<string> => {
+      const out = await people.join((await admin.createInvite(FIXTURE.owner, { role: 'member' })).code, name)
+      if ('error' in out) throw new Error(out.error)
+      return out.person.id
+    }
+    const rita = await join_('Rita Ficticia')
+    const sam = await join_('Sam Ficticio')
+    await admin.setBaseRole(FIXTURE.owner, sam, 'admin')
+    const keys = { owner: await keyFor(FIXTURE.owner), member: await keyFor(FIXTURE.member), rita: await keyFor(rita), sam: await keyFor(sam) }
+
+    let server = await start()
+    // Every conversation a page hears of is in the database by then.
+    const early: string[] = []
+    const check = (e: CoreEvent): void => {
+      if (e.type === 'conversation') void sql.query('SELECT 1 FROM conversations WHERE id = $1', [e.conversation.id]).then((r) => r.rowCount || early.push(e.conversation.id))
+    }
+    const pages = { owner: await openPage(server, keys.owner, check), member: await openPage(server, keys.member, check), rita: await openPage(server, keys.rita, check), sam: await openPage(server, keys.sam, check) }
+    const snap = await pages.member.call<Snapshot>('snapshot', {})
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair']))
+    expect(snap.postgres?.methods).not.toContain('renameChannel')
+
+    const heardOf = (p: Page, id: string): boolean => p.events().some((e) => e.type === 'conversation' && e.conversation.id === id)
+    const heardText = (p: Page, text: string): boolean => p.events().some((e) => e.type === 'message' && e.message.text === text)
+    // A note in the general channel everyone reads: once each page heard it, what came before has had its turn.
+    let beat = 0
+    const settled = async (): Promise<void> => {
+      const text = `marca ${++beat}`
+      await pages.owner.call('sendMessage', { conversationId: FIXTURE.general, text })
+      for (const p of Object.values(pages)) await waitFor(text, () => heardText(p, text))
+      await new Promise((r) => setTimeout(r, 150))
+    }
+
+    // An open channel: everyone hears of it.
+    const open = await pages.member.call<string>('createChannel', { name: 'Feira de Dezembro' })
+    for (const p of Object.values(pages)) await waitFor('the open channel', () => heardOf(p, open))
+    expect((await pages.owner.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === open)).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro' })
+
+    // A closed one: the member and Rita; not the owner, not the admin.
+    const closed = await pages.member.call<string>('createChannel', { name: 'projeto-x', people: [rita] })
+    await waitFor('the closed channel', () => heardOf(pages.member, closed) && heardOf(pages.rita, closed))
+    await pages.rita.call('sendMessage', { conversationId: closed, text: 'Orcamento do projeto x' })
+    await waitFor('the note in the closed channel', () => heardText(pages.member, 'Orcamento do projeto x'))
+    await settled()
+    for (const who of ['owner', 'sam'] as const) {
+      const p = pages[who]
+      expect(heardOf(p, closed), who).toBe(false)
+      expect(heardText(p, 'Orcamento do projeto x'), who).toBe(false)
+      const s = await p.call<Snapshot>('snapshot', {})
+      expect(JSON.stringify(s), who).not.toMatch(/projeto-x|Orcamento/)
+      expect(await p.call('searchMessages', { q: 'Orcamento' }), who).toEqual([])
+      expect(await refused(p.call('sendMessage', { conversationId: closed, text: 'entrando' })), who).not.toBe('ok')
+    }
+    // A #name the member reads: refused, in words a page may show. One she doesn't: numbered, without a word.
+    expect(await refused(pages.rita.call('createChannel', { name: 'projeto-x' }))).toBe("There's already a #projeto-x channel.")
+    const other = await pages.owner.call<string>('createChannel', { name: 'projeto-x' })
+    expect((await pages.owner.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === other)?.name).toBe('projeto-x-2')
+    expect(await refused(pages.owner.call('createChannel', { name: 5 }))).toMatch(/name/)
+
+    // A pair, asked for from both sides at once: one conversation, the two of them, no one else.
+    const [a, b] = await Promise.all([pages.member.call<string>('openPair', { personId: rita }), pages.rita.call<string>('openPair', { personId: FIXTURE.member })])
+    expect(a).toBe(b)
+    await waitFor('the pair', () => heardOf(pages.member, a) && heardOf(pages.rita, a))
+    const pairOf = (p: Page): unknown => p.events().find((e) => e.type === 'conversation' && e.conversation.id === a)
+    expect(pairOf(pages.member)).toMatchObject({ conversation: { pair: true, name: 'Rita Ficticia' } })
+    expect(pairOf(pages.rita)).toMatchObject({ conversation: { pair: true, name: `Member of ${alpha.name.charAt(0).toUpperCase()}${alpha.name.slice(1)}` } })
+    await pages.member.call('sendMessage', { conversationId: a, text: 'Conversa so nossa @lia' })
+    await waitFor('the note in the pair', () => heardText(pages.rita, 'Conversa so nossa @lia'))
+    // Who reads it doesn't change, whoever asks.
+    await pages.member.call('setChannelPeople', { id: a, people: [FIXTURE.member, rita, FIXTURE.owner] })
+    await pages.owner.call('setChannelPeople', { id: a, people: [FIXTURE.member, rita, FIXTURE.owner] }).catch(() => undefined)
+    expect((await sql.query('SELECT person_id FROM conversation_people WHERE conversation_id = $1 ORDER BY person_id', [a])).rows.map((r) => r.person_id)).toEqual([FIXTURE.member, rita].sort())
+    await settled()
+    for (const who of ['owner', 'sam'] as const) {
+      const p = pages[who]
+      expect(heardOf(p, a), who).toBe(false)
+      expect(heardText(p, 'Conversa so nossa @lia'), who).toBe(false)
+      expect((await p.call<Snapshot>('snapshot', {})).conversations.map((c) => c.id), who).not.toContain(a)
+      expect(await p.call('searchMessages', { q: 'nossa' }), who).toEqual([])
+      expect(await refused(p.call('olderMessages', { conversationId: a, before: Date.now() + 1 })), who).not.toBe('ok')
+    }
+    // The text stays a person's text: no agent wrote anything there.
+    expect((await sql.query(`SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1 AND author_kind <> 'person'`, [a])).rows[0].n).toBe(0)
+
+    // The database decides, whatever the page offers: without create_channels and post, a page that calls anyway is
+    // told why, and still reads what it read.
+    try {
+      await admin.setMemberPermissions(FIXTURE.owner, MEMBER_DEFAULTS.filter((p) => p !== 'create_channels' && p !== 'post'))
+      expect(await refused(pages.rita.call('createChannel', { name: 'sem-permissao' }))).toBe("You can't create channels. Ask whoever runs this installation.")
+      expect(await refused(pages.rita.call('sendMessage', { conversationId: closed, text: 'sem post' }))).toBe("You can't send messages. Ask whoever runs this installation.")
+      expect(await refused(pages.rita.call('openPair', { personId: FIXTURE.owner }))).toBe("You can't send messages. Ask whoever runs this installation.")
+      expect(await pages.rita.call('openPair', { personId: FIXTURE.member })).toBe(a)
+      const s = await pages.rita.call<Snapshot>('snapshot', {})
+      expect(s.messages.map((m) => m.text)).toEqual(expect.arrayContaining(['Orcamento do projeto x', 'Conversa so nossa @lia']))
+      expect((await sql.query(`SELECT count(*)::int AS n FROM conversations WHERE name = 'sem-permissao'`)).rows[0].n).toBe(0)
+      // The admin has every permission.
+      expect(await refused(pages.sam.call('createChannel', { name: 'do-admin' }))).toBe('ok')
+    } finally {
+      await admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
+    }
+
+    // Rita removed: no one opens a conversation with her, and her page is closed.
+    await admin.removePerson(FIXTURE.owner, rita)
+    expect(await refused(pages.member.call('openPair', { personId: rita }))).toBe("That person isn't here any more.")
+    expect(await refused(pages.member.call('createChannel', { name: 'com-a-rita', people: [rita] }))).toBe('ok')
+    expect(early).toEqual([])
+    for (const p of Object.values(pages)) p.close()
+    await server.stop()
+
+    // Started again: the same channels and pair, and opening the pair again is the same one.
+    server = await start()
+    const back = await openPage(server, keys.member)
+    const after = await back.call<Snapshot>('snapshot', {})
+    expect(after.conversations.map((c) => c.id)).toEqual(expect.arrayContaining([open, closed, a]))
+    expect(after.messages.map((m) => m.text)).toEqual(expect.arrayContaining(['Orcamento do projeto x', 'Conversa so nossa @lia']))
+    expect(await refused(back.call('openPair', { personId: rita }))).toBe("That person isn't here any more.")
+    const owner = await openPage(server, keys.owner)
+    expect(await owner.call('openPair', { personId: FIXTURE.member })).toBe(await back.call('openPair', { personId: FIXTURE.owner }))
+    back.close()
+    owner.close()
+    expect(server.output()).not.toContain(alpha.secrets.adminPassword)
+  }, 300_000)
+})

@@ -288,7 +288,7 @@ export function JoinedNotice(): ReactNode {
         </button>
       </div>
       <div className="joined-card__actions">
-        <button className="btn btn--primary btn--sm" onClick={() => (dismiss(), void openPair(person.id))}>
+        <button className="btn btn--primary btn--sm" onClick={() => (dismiss(), void openPair(person.id).catch((e: unknown) => toast(message(e))))}>
           {L('ui.invite.sayHi')}
         </button>
         {admin && person.role === 'member' && (
