@@ -1,6 +1,6 @@
 # Piloto empresarial sobre o Tucano
 
-Plano de implementação de 17/12/2026, revisado em 18/12/2026. **PopOS é um nome provisório.**
+Plano de implementação de 17/12/2026, revisado em 20/12/2026. **PopOS é um nome provisório.**
 
 Uma pessoa sai de Vendas no meio de uma reunião restrita a essa equipe. Ela deve perder o áudio, o vídeo e o acesso ao agente de propostas. Se também trabalha em Operações, precisa continuar nos canais que essa equipe liberou. A tela de pessoas deve mostrar ao administrador a origem de cada acesso.
 
@@ -57,7 +57,9 @@ A prova de recuperação de acessos foi concluída em instalações descartávei
 ### 2. Servidor, marca do produto e white label
 
 - [x] **Recuperação de acessos (6a).** Em duas instalações descartáveis, verificamos a invalidação das credenciais recuperadas, as remoções anteriores e posteriores à cópia, o reinício e o isolamento. Ver [resultados e limites](postgres-decision.md#ensaio-adicional-de-restauração).
-- [ ] Migrar configurações, agentes e execuções. Incluir aprovações, rotinas e auditoria. Versionar o esquema em `db/migrations/`. Converter transações síncronas, SQL específico e busca sem acentos. Comparar a resposta de cada domínio com dados de teste equivalentes. Evitar gravar o mesmo dado nos dois bancos.
+- [x] **Decisão do mantenedor em 20/12/2026.** [Seguir com o Tucano](postgres-decision.md#resultado-do-servidor-web). A validação continua local.
+- [ ] Priorizar os [módulos da migração](postgres-decision.md#esforço-restante-depois-dos-módulos-1-e-6a) de conversas e anexos (2), pessoas e acesso (3) e configurações de uso diário (5). Versionar o esquema em `db/migrations/`. Converter transações síncronas, SQL específico e busca sem acentos. Comparar a resposta de cada domínio com dados de teste equivalentes. Evitar gravar o mesmo dado nos dois bancos.
+- [ ] Depois das conversas, completar o suporte a agentes e execuções (módulo 4). Incluir aprovações, rotinas e auditoria.
 - [ ] Instalações novas iniciam direto no PostgreSQL. Antes de importar uma base do Tucano, suspender gravações e preservar o original. Conferir contagens, vínculos e permissões. Ensaiar a volta antes de liberar o novo banco. Manter [documentos](https://github.com/eduwxyz/tucano/blob/a0f01739dba9530f9521e52edf3140db554cee04/src/core/docs-db.ts#L94-L108), [wiki](https://github.com/eduwxyz/tucano/blob/a0f01739dba9530f9521e52edf3140db554cee04/src/core/wiki.ts#L330-L347) e [WhatsApp](https://github.com/eduwxyz/tucano/blob/a0f01739dba9530f9521e52edf3140db554cee04/src/core/whatsapp/store.ts#L90-L101) desativados até migrar ou isolar a persistência de cada um. São módulos com dados próprios.
 - [ ] No modo servidor, substituir a [abertura automática do SQLite](https://github.com/eduwxyz/tucano/blob/a0f01739dba9530f9521e52edf3140db554cee04/src/core/index.ts#L138-L147) e desativar o carregamento de módulos legados. Substituir `backupNow`. Adaptar [as 4 operações de restauração de backup](../../src/shared/rpc.ts#L276-L279) para recusar o formato SQLite. Bloquear [a restauração automática](https://github.com/eduwxyz/tucano/blob/a0f01739dba9530f9521e52edf3140db554cee04/src/server/index.ts#L924-L925) dos arquivos antigos. Validar inicialização limpa sem `.db`, recusa do formato antigo fora do importador e falha explícita se o PostgreSQL estiver indisponível.
 

@@ -14,7 +14,7 @@ O módulo 6a foi validado sem HTTP ou SSE, em duas instalações descartáveis. 
 
 O módulo 1 passou nos testes HTTP e SSE com PostgreSQL. Os [resultados do servidor web](#resultado-do-servidor-web) se referem a instalações novas com dados fictícios.
 
-Na etapa 2, implementar também os convites com acesso restrito e os de retorno de pessoas removidas. Comparar as permissões com as do SQLite antes de liberar o piloto. Se a integração web exigir reescrever as sessões e os eventos além do que `ChatSessions` já faz, reavaliar o Tucano antes de investir nos aplicativos.
+Na etapa 2, implementar também os convites com acesso restrito e os de retorno de pessoas removidas. Comparar as permissões com as do SQLite antes de liberar o piloto.
 
 ## Critérios da decisão
 
@@ -52,7 +52,9 @@ Um teste automatizado com Vitest, executado à parte na base `e8958a57`, verific
 
 **Recomendação.** Seguir com os módulos 2, 3 e 5. O [servidor](../../src/server/postgres-chat.ts) passou a ligar a página ao PostgreSQL. Mantivemos [ChatSessions](../../src/core/postgres/sessions.ts) e o [transporte SSE](../../src/server/event-stream.ts) da base `d43cb06c`. A camada web passou a ordenar eventos durante a abertura, descartar dados desatualizados e encerrar as conexões de quem foi removido. Isso preservou o contrato do chat sem exigir a reescrita que justificaria reavaliar o Tucano.
 
-**Decisão do mantenedor sobre a ampliação.** Pendente. A recomendação acima se limita à continuidade do desenvolvimento.
+**Decisão do mantenedor em 20/12/2026.** Seguir com o Tucano e ampliar o suporte a PostgreSQL nos [módulos 2, 3 e 5](#esforço-restante-depois-dos-módulos-1-e-6a). A integração preservou as sessões e a entrega de eventos. A prioridade é completar as conversas e o acesso das pessoas. No módulo 5, as configurações necessárias ao uso diário vêm antes da loja e dos miniapps.
+
+O piloto continua local, com dados fictícios. Antes de convidar usuários reais, precisamos validar as permissões, a restauração e a operação na VPS. A implantação depende de uma decisão separada.
 
 O [teste HTTP](../../test/postgres-web-chat.test.ts) usou duas instalações com os mesmos IDs. As chaves e as conexões ficaram separadas. Ao remover uma pessoa do canal fechado, as duas abas dela perderam as mensagens, o histórico, a busca, o envio e a leitura. A outra pessoa continuou recebendo mensagens. Depois da remoção da instalação, as duas conexões terminaram e a chave antiga continuou recusada após o reinício.
 
