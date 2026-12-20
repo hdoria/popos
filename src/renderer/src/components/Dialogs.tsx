@@ -7,6 +7,7 @@ import { conversationTitle, agentById, amAdmin, mentionsOnly, archiveAgent, canE
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
+import { AgentEditor, talkTo } from './PostgresAgents'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
@@ -102,6 +103,7 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
   if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} /> : null
+  if (dialog?.kind === 'agent-editor') return serves('createAgent', 'updateAgent') ? <AgentEditor key={dialog.agentId ?? 'new'} {...(dialog.agentId ? { id: dialog.agentId } : {})} onClose={close} /> : null
   if (!dialog || !conv) return null
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
@@ -521,7 +523,7 @@ function hits(s: State): Hit[] {
   const agents = serves('openDm') ? s.agents.filter(isTeam) : []
   return [
     ...s.conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived).map((c): Hit => ({ key: c.id, label: `#${c.name}`, detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id }) })),
-    ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => void openDm(a.id) })),
+    ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => talkTo(a.id) })),
     ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
     ...PAGES(amAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
     ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(getState().platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),

@@ -1,0 +1,162 @@
+// Agents on an installation whose data is in PostgreSQL (src/server/postgres-agents.ts): making and editing one
+// (name, @handle, instructions) for whoever may manage agents, and what a conversation says of the replies its
+// person asked for: waiting, being written, failed or cancelled, and when this server has no AI service. The server
+// decides each of these; the page only says what it heard.
+import { useEffect, useState, type ReactNode } from 'react'
+import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
+import { L } from '../../../shared/lang'
+import type { Agent } from '../../../shared/types'
+import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
+import { call } from '../rpc'
+import { agentById, openDm, toast, useStore } from '../store'
+import { message } from './Invite'
+import { Modal } from './Modal'
+import { Icon } from './ui'
+import '../postgres-agents.css'
+
+// An agent's DM, from a click: opened, or a refusal said (an agent no longer there, a permission taken away), with
+// nothing typed anywhere touched.
+export const talkTo = (agentId: string): void =>
+  void Promise.resolve(openDm(agentId)).catch((e: unknown) => toast(`${L('ui.store.iCouldntOpenTheConversation')} ${message(e)}`.trim()))
+
+// The new agent's page, or an agent's: its name, the @handle it is called by and its instructions. Shown only to
+// whoever manages agents; the server checks again on save.
+export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void }): ReactNode {
+  const agent = useStore((s) => (id ? agentById(s, id) : undefined))
+  const access = useAgentAccess()
+  const [name, setName] = useState(agent?.name ?? '')
+  const [handle, setHandle] = useState(agent?.handle ?? '')
+  const [instructions, setInstructions] = useState(agent?.instructions ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  // No longer allowed while open (a change of role): nothing more to show or save here.
+  useEffect(() => {
+    if (access && !access.manage) onClose()
+  }, [access, onClose])
+  if (id && !agent) return null
+  const save = (): void => {
+    if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
+    setSaving(true)
+    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions }
+    const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
+    done.then(
+      () => onClose(),
+      (e: unknown) => {
+        setSaving(false)
+        setError(message(e))
+      }
+    )
+  }
+  return (
+    <Modal title={id ? L('ui.postgresAgents.editTitle', { name: agent?.name ?? '' }) : L('ui.postgresAgents.newTitle')} onClose={onClose} className="agent-editor">
+      <label className="field">
+        <span className="field__label">{L('ui.postgresAgents.name')}</span>
+        <input autoFocus value={name} maxLength={40} onChange={(e) => (setName(e.target.value), setError(null))} />
+      </label>
+      <label className="field">
+        <span className="field__label">{L('ui.postgresAgents.handle')}</span>
+        <span className="row row--center modal__input">
+          <span className="muted">@</span>
+          <input className="grow" value={handle} maxLength={32} placeholder={L('ui.postgresAgents.handlePlaceholder')} onChange={(e) => (setHandle(e.target.value), setError(null))} />
+        </span>
+        <span className="hint">{L('ui.postgresAgents.handleHint')}</span>
+      </label>
+      <label className="field">
+        <span className="field__label">{L('ui.postgresAgents.instructions')}</span>
+        <textarea rows={6} value={instructions} maxLength={4000} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />
+        <span className="hint">{L('ui.postgresAgents.instructionsHint')}</span>
+      </label>
+      {access?.service === 'unavailable' && <p className="hint">{L('ui.postgresAgents.serviceOffEditor')}</p>}
+      {error && (
+        <p className="field__error" role="alert">
+          {error}
+        </p>
+      )}
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" onClick={onClose}>
+          {L('ui.dialogs.cancel')}
+        </button>
+        <button className="btn btn--primary btn--sm" disabled={saving || !name.trim()} onClick={save}>
+          {id ? L('ui.dialogs.save') : L('ui.postgresAgents.create')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
+  'not-configured': 'ui.postgresAgents.failNotConfigured',
+  timeout: 'ui.postgresAgents.failTimeout',
+  'rate-limited': 'ui.postgresAgents.failBusy',
+  unavailable: 'ui.postgresAgents.failUnavailable',
+  rejected: 'ui.postgresAgents.failRejected',
+  refusal: 'ui.postgresAgents.failRefusal',
+  incomplete: 'ui.postgresAgents.failIncomplete',
+  empty: 'ui.postgresAgents.failEmpty',
+  network: 'ui.postgresAgents.failNetwork',
+  interrupted: 'ui.postgresAgents.failInterrupted'
+}
+
+// What the line over the field says of one reply, and how it reads.
+function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
+  if (r.status === 'pending') return { text: L('ui.postgresAgents.queued', { name }), tone: 'wait' }
+  if (r.status === 'running') return { text: L('ui.postgresAgents.writing', { name }), tone: 'work' }
+  if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
+  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name }), tone: 'fail' }
+  return undefined
+}
+
+// Over the field of a conversation on PostgreSQL: the replies its person is waiting for, and the last one that
+// ended without an answer (until they close it or ask again). In an agent's DM with no AI service here: that the
+// message is kept and no answer will come.
+export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
+  const access = useAgentAccess()
+  const replies = useAgentReplies(conversationId)
+  const names = useStore((s) => s.agents)
+  const [closed, setClosed] = useState<string | null>(null)
+  // Only where an agent could have answered: with an AI service, never between two people, and with agents here.
+  // A page that comes back with the service on reads them then.
+  const answers = useStore((s) => {
+    const c = s.conversations.find((x) => x.id === conversationId)
+    return !!c && !c.pair && (c.kind === 'dm' || s.agents.length > 0)
+  })
+  const on = access?.service === 'available' && answers
+  useEffect(() => {
+    if (on) loadAgentReplies(conversationId)
+  }, [conversationId, on])
+  if (!access) return null
+  if (access.service === 'unavailable') {
+    if (!dmAgent) return null
+    return (
+      <div className="agent-status is-off" role="status">
+        <Icon name="bell" size={13} />
+        <span>{L('ui.postgresAgents.serviceOffDm', { name: dmAgent.name })}</span>
+      </div>
+    )
+  }
+  const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
+  const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
+  const last = replies[0]
+  const ended = last && last.id !== closed && (last.status === 'failed' || last.status === 'refused') ? last : undefined
+  const lines = [...open, ...(ended ? [ended] : [])].flatMap((r) => {
+    const s = said(r, nameOf(r))
+    return s ? [{ id: r.id, ...s }] : []
+  })
+  if (!lines.length) return null
+  return (
+    <div className="agent-status" role="status" aria-live="polite">
+      {lines.map((l) => (
+        <div key={l.id} className={`agent-status__line is-${l.tone}`}>
+          {l.tone === 'work' ? <span className="agent-status__dots" aria-hidden /> : <Icon name={l.tone === 'fail' ? 'stop' : 'clock'} size={13} />}
+          <span className="grow">{l.text}</span>
+          {l.tone === 'fail' && (
+            <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(l.id)}>
+              <Icon name="x" size={12} />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}

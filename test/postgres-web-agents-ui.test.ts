@@ -1,0 +1,291 @@
+// Agents in the app's real page on the built server (out/), on PostgreSQL, in Chromium (#35): the owner makes an
+// agent in a dialog, a member on a phone-sized screen sees it live without its instructions, opens their private
+// conversation with it from the sidebar, watches the answer being written and finds the same conversation after a
+// reload, and the owner calls it by @handle in the channel. Without an AI service the page says agents don't answer
+// and promises nothing. The server's AI service is answered inside the server process by test/helpers/
+// fake-openai.mjs, which refuses anything leaving the machine: nothing reaches OpenAI.
+// Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import pg from 'pg'
+import { chromium, type Browser, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const BUILT = join(REPO, 'out', 'main', 'server.js')
+const FAKE = join(REPO, 'test', 'helpers', 'fake-openai.mjs')
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
+const FIELD = '.composer__field textarea'
+const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
+// Where the screenshots go, when asked (POSTGRES_UI_SHOTS): one per screen this test opens, wide and on a phone.
+const SHOTS = process.env['POSTGRES_UI_SHOTS']
+
+interface Watch {
+  methods: Set<string>
+  failed: string[]
+  errors: string[]
+}
+
+function watch(page: Page): Watch {
+  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname !== '/rpc') return
+    const method = (r.postDataJSON() as { method?: string } | null)?.method
+    if (method) w.methods.add(method)
+  })
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+  })
+  page.on('pageerror', (e) => w.errors.push(e.message))
+  return w
+}
+
+describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
+  let root = ''
+  let db: ProofInstallation
+  let admin: pg.Pool
+  let browser: Browser
+  let server: ChildProcess | undefined
+  let data = ''
+  let revocations = ''
+  let port = 0
+  let output = ''
+  const url = (): string => `http://127.0.0.1:${port}`
+
+  // The server's environment: nothing of this machine's settings or keys; the fixture key only when asked.
+  const env = (keyed: boolean): NodeJS.ProcessEnv => {
+    const c = connection(db, 'admin')
+    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/^(OPENAI|GEMINI)_API_KEY$/.test(name)))
+    return {
+      ...base,
+      TUCANO_DATA: data,
+      TUCANO_REVOCATIONS: revocations,
+      TUCANO_HOST: '127.0.0.1',
+      TUCANO_PORT: String(port),
+      TUCANO_LOCALE: 'pt',
+      TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      ...(keyed ? { TUCANO_OPENAI_API_KEY: 'fixture-only-not-a-key' } : {})
+    }
+  }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(false), encoding: 'utf8', timeout: 60_000 })
+  const start = async (keyed: boolean): Promise<void> => {
+    output = ''
+    // The simulated service goes in first, whatever the server does after.
+    server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(keyed), stdio: ['ignore', 'pipe', 'pipe'] })
+    server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
+    server.stderr!.on('data', (d: Buffer) => (output += d.toString()))
+    for (const end = Date.now() + 60_000; !/Tucano server: http/.test(output); await new Promise((r) => setTimeout(r, 100))) {
+      if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${output}`)
+    }
+    expect(output).toContain('[test] simulated AI service: nothing leaves this machine')
+  }
+  const stop = async (): Promise<void> => {
+    if (!server || server.exitCode !== null) return
+    const exited = new Promise((r) => server!.once('exit', r))
+    server.kill('SIGTERM')
+    await exited
+  }
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-agents-ui-')), 'proof')
+    mkdirSync(root)
+    const { path, id } = ensureRoot(root)
+    db = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    admin = new pg.Pool(connection(db, 'admin'))
+    admin.on('error', () => undefined)
+    data = mkdtempSync(join(tmpdir(), 'pg-agents-ui-data-'))
+    revocations = mkdtempSync(join(tmpdir(), 'pg-agents-ui-registry-'))
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    port = await freePort()
+    browser = await chromium.launch({ headless: true })
+  }, 300_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await stop()
+    await admin?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (revocations) discardRevocations(revocations)
+  }, 120_000)
+
+  it('lets the owner make an agent that a member talks to privately and both call in the channel, wide and on a phone', async () => {
+    cli('owner', 'Ana Ficticia')
+    await start(true)
+    const context = async (width: number, height: number): Promise<Page> => {
+      const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width, height }, serviceWorkers: 'block' })
+      await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(20_000)
+      return page
+    }
+    const shot = async (page: Page, name: string): Promise<void> => {
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
+    }
+    // Nothing wider than the screen: no sideways scroll.
+    const fits = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+    const say = async (page: Page, text: string): Promise<void> => {
+      const field = page.locator(FIELD)
+      await field.fill(text)
+      await field.press('Enter')
+    }
+    // On a phone the sidebar is a drawer behind the menu button.
+    const drawer = async (page: Page): Promise<void> => {
+      if ((page.viewportSize()?.width ?? 1280) > 760) return
+      await page.locator('.mobile-nav').click()
+      await page.locator('.app.is-nav-open .sidebar').waitFor()
+    }
+
+    const owner = await context(1280, 800)
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+
+    const people = new PostgresPeople(admin)
+    const ownerPerson = (await people.people()).find((p) => p.role === 'owner')!
+    const invite = await people.createInvite(ownerPerson, { role: 'member' })
+    const member = await context(390, 844)
+    const memberWatch = watch(member)
+    await member.goto(`${url()}/?invite=${invite.code}`)
+    await member.locator('#name').fill('Bruno Ficticio')
+    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
+    await member.locator(FIELD).waitFor()
+
+    // The owner makes the agent in its dialog.
+    await owner.getByRole('button', { name: 'Novo agente' }).click()
+    const editor = owner.locator('.agent-editor')
+    await editor.waitFor()
+    await editor.locator('input').first().fill('Lia')
+    await editor.locator('.modal__input input').fill('lia')
+    await editor.locator('textarea').fill(SECRET)
+    await shot(owner, 'owner-new-agent-1280')
+    await editor.getByRole('button', { name: 'Criar agente' }).click()
+    await editor.waitFor({ state: 'detached' })
+    await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('Lia')
+
+    // The member, on a phone, hears of it live: no way to edit it, and never its instructions.
+    await drawer(member)
+    await expect.poll(() => member.locator('.sidebar').innerText()).toContain('Lia')
+    expect(await member.locator('.agent-row__gear').count()).toBe(0)
+    expect(await member.getByRole('button', { name: 'Novo agente' }).count()).toBe(0)
+    await member.locator('.agent-row', { hasText: 'Lia' }).click({ button: 'right' })
+    await member.locator('.menu').waitFor()
+    expect(await member.locator('.menu').innerText()).not.toContain('Editar')
+    await member.keyboard.press('Escape')
+    expect(await member.content()).not.toContain(SECRET)
+
+    // Their private conversation, from the sidebar, once it opened: the answer is written while they watch. No
+    // way to its settings for a member.
+    const before = new URL(member.url()).hash
+    await member.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
+    await member.waitForFunction((was) => location.hash.startsWith('#/c/') && location.hash !== was, before)
+    const dm = new URL(member.url()).hash
+    await member.locator(`${FIELD}[placeholder="Mensagem pra Lia"]`).waitFor()
+    for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)
+    await say(member, 'Oi Lia, me responde devagar')
+    await member.getByText('Lia está escrevendo a resposta.').waitFor()
+    await shot(member, 'member-dm-writing-390')
+    await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
+    await member.locator('.agent-status').waitFor({ state: 'detached' })
+    expect(await fits(member)).toBe(true)
+    await shot(member, 'member-dm-answered-390')
+
+    // Back after a reload: the same conversation, as it was. No one else reads it.
+    await member.reload()
+    await member.locator(FIELD).waitFor()
+    expect(new URL(member.url()).hash).toBe(dm)
+    await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
+    await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
+    expect(await owner.content()).not.toContain('me responde devagar')
+
+    // In the channel, by @handle: the menu offers it, and both see the answer.
+    await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await owner.locator(FIELD).fill('@li')
+    await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
+    await say(owner, '@lia qual o resumo de hoje?')
+    // The answer quotes the question, its @lia drawn as a chip.
+    const answered = (page: Page) => expect.poll(() => page.locator('.conversation').innerText()).toMatch(/Resposta simulada para: Ana Ficticia:[\s\S]{0,20}@lia\s*qual o resumo de hoje\?/)
+    await answered(owner)
+    await drawer(member)
+    await member.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await answered(member)
+    expect(await fits(member)).toBe(true)
+    await shot(owner, 'owner-channel-1280')
+    await shot(member, 'member-channel-390')
+
+    // The owner renames it, from its gear: the member's page follows.
+    await owner.locator('.agent-row', { hasText: 'Lia' }).hover()
+    await owner.locator('.agent-row', { hasText: 'Lia' }).locator('.agent-row__gear').click()
+    await editor.waitFor()
+    expect(await editor.locator('textarea').inputValue()).toBe(SECRET)
+    await editor.locator('input').first().fill('Lia Nova')
+    await editor.getByRole('button', { name: 'Salvar' }).click()
+    await editor.waitFor({ state: 'detached' })
+    await drawer(member)
+    await expect.poll(() => member.locator('.sidebar').innerText()).toContain('Lia Nova')
+    await member.keyboard.press('Escape')
+
+    // On a phone the owner reaches the editor from the DM's top bar, and it fits the screen.
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await drawer(owner)
+    const was = new URL(owner.url()).hash
+    await owner.locator('.agent-row', { hasText: 'Lia Nova' }).locator('.nav-item').first().click()
+    await owner.waitForFunction((h) => location.hash.startsWith('#/c/') && location.hash !== h, was)
+    await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
+    await owner.getByRole('button', { name: 'Configurações de Lia Nova' }).click()
+    await editor.waitFor()
+    expect(await fits(owner)).toBe(true)
+    await shot(owner, 'owner-edit-agent-390')
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await owner.setViewportSize({ width: 1280, height: 800 })
+
+    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
+    for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
+      expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
+      expect(w.failed, who).toEqual([])
+      expect(w.errors, who).toEqual([])
+    }
+    const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
+    expect(stored).toEqual(['done', 'done'])
+
+    // Without an AI service: the page says so, people still talk, and no answer is promised or comes.
+    await stop()
+    await start(false)
+    await member.goto(`${url()}/${dm}`)
+    await member.locator(FIELD).waitFor()
+    await member.getByText('Agentes não respondem neste servidor agora. Suas mensagens para Lia Nova ficam salvas, mas não vai ter resposta.').waitFor()
+    await say(member, 'Alguém aí?')
+    await expect.poll(() => member.locator(FIELD).inputValue()).toBe('')
+    await member.getByText('Alguém aí?', { exact: true }).waitFor()
+    expect(await fits(member)).toBe(true)
+    await shot(member, 'member-dm-off-390')
+    await owner.goto(`${url()}/`)
+    await owner.locator(FIELD).waitFor()
+    await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await owner.locator(FIELD).fill('@li')
+    await owner.locator('.mention-menu').getByText('Agentes não respondem neste servidor agora.').waitFor()
+    await shot(owner, 'owner-mention-off-1280')
+    await owner.locator(FIELD).fill('')
+    await say(owner, 'Seguimos sem agentes hoje.')
+    await member.goto(`${url()}/`)
+    await drawer(member)
+    await member.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await member.getByText('Seguimos sem agentes hoje.', { exact: true }).waitFor()
+    await new Promise((r) => setTimeout(r, 500))
+    expect((await admin.query('SELECT 1 FROM agent_replies')).rows).toHaveLength(2)
+    expect(memberWatch.errors).toEqual([])
+    expect(ownerWatch.errors).toEqual([])
+    expect(output).not.toContain(SECRET)
+  }, 300_000)
+})

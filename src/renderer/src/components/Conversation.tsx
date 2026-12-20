@@ -32,7 +32,8 @@ import { WorkDrawer } from './WorkDrawer'
 import { useDesktopLayout } from './DesktopBar'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
-import { canEditChannel,
+import {
+  canEditChannel,
   agentById,
   approvalsIn,
   askerIn,
@@ -147,6 +148,8 @@ import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { toolName } from '../../../shared/tool-aliases'
 import { onPostgres, serves } from '../served'
+import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { managesAgents, useAgentAccess } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -197,6 +200,8 @@ function until(at: number): string {
 
 export function ConversationView({ id }: { id: string }): ReactNode {
   const conv = useStore((s) => s.conversations.find((c) => c.id === id))
+  // On PostgreSQL (postgres-agents.ts): an agent's settings are its editor, for whoever manages agents.
+  const agentAccess = useAgentAccess()
   const editsChannel = useStore((s) => !!conv && canEditChannel(s, conv))
   const title = useStore((s) => (conv ? conversationTitle(s, conv) : ''))
   // An archived agent stays in the channel for when it comes back, but it isn't in
@@ -369,8 +374,8 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="book" size={14} /> {L('ui.conversation.summary')}
               </button>
             )}
-            {dmAgent && (
-              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => navigate({ kind: 'agent', id: dmAgent.id })}>
+            {dmAgent && (!agentAccess || managesAgents(false)) && (
+              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openDialog({ kind: 'agent-editor', agentId: dmAgent.id }) : navigate({ kind: 'agent', id: dmAgent.id }))}>
                 <Icon name="gear" size={16} />
               </button>
             )}
@@ -415,12 +420,15 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             {studyOpen && createPortal(<StudyScreen agentId={dmAgent.id} onClose={() => setStudyOpen(false)} />, document.body)}
           </div>
         ) : (
+          <>
+          <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
           <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
               <TeamWorkStrip agent={dmAgent} />
               <ComputerOff agent={dmAgent} />
             </>
           )} />
+          </>
         )}
       </section>
       {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
@@ -4230,13 +4238,18 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     )
   })
 
+  // On PostgreSQL a channel has no members of its own: any agent its person sees is called by @handle, never in a
+  // conversation between two people (src/core/postgres/agent-replies.ts).
+  const pgChannel = onPostgres() && !isDm
+  const mentionable = pgChannel ? (pair ? [] : allAgents) : members
   const agentOptions = mention
-    ? members.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
+    ? mentionable.filter((a) => a.handle.startsWith(mention.query.toLowerCase()) || a.name.toLowerCase().startsWith(mention.query.toLowerCase()))
     : []
   // With a team, the people too (not in a DM: no one else reads it), by the handle the core knows them by.
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
-  const outsiders = mention ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
+  const agentsOff = useAgentAccess()?.service === 'unavailable'
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -4324,6 +4337,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {dragging && !inThread && <DropOverlay who={L('ui.conversation.agentsSeeTheContentAlong')} />}
       {mention && (options.length > 0 || outsiders.length > 0) && (
         <div className="mention-menu" role="listbox">
+          {agentsOff && agentOptions.length > 0 && <div className="mention-menu__hint">{L('ui.postgresAgents.serviceOffMention')}</div>}
           {options.map((o, i) => (
             <button
               key={o.key}
@@ -4353,7 +4367,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
                     <span className="mention-menu__who">
                       <strong>{a.name}</strong> <span className="muted">@{a.handle}</span>
                     </span>
-                    <button className="link" onMouseDown={(e) => e.preventDefault()} onClick={() => void openDm(a.id)}>
+                    <button className="link" onMouseDown={(e) => e.preventDefault()} onClick={() => talkTo(a.id)}>
                       {L('ui.conversation.openDm')}
                     </button>
                   </div>

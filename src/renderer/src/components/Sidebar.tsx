@@ -71,6 +71,8 @@ import { MiniAppMark } from './MiniApp'
 import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { serves } from '../served'
+import { managesAgents, useAgentAccess, useAgentReplies } from '../postgres-agents'
+import { talkTo } from './PostgresAgents'
 
 // The wiki stays lit on any of its pages, and the Loja on any of its own.
 const same = (a: View | null, b: View): boolean => (b.kind === 'wiki' || b.kind === 'store' ? a?.kind === b.kind : JSON.stringify(a) === JSON.stringify(b))
@@ -333,6 +335,11 @@ export function Sidebar(): ReactNode {
   const team = teamMode({ people })
   const admin = amAdmin({ people, you })
   const owner = amOwner({ people, you })
+  // On PostgreSQL agents are made and edited in a dialog of their own, by whoever the server says manages them
+  // (postgres-agents.ts); elsewhere, on their page, by an admin.
+  const agentAccess = useAgentAccess()
+  const makesAgents = agentAccess ? managesAgents(admin) : admin && serves('saveAgent')
+  const newAgent = (): void => (agentAccess ? openDialog({ kind: 'agent-editor' }) : makeAgent())
   const me = youPerson({ people, you })
   // A new install's sidebar starts short and grows with the missions (Missions.tsx).
   const parts = useSidebarParts()
@@ -515,7 +522,11 @@ export function Sidebar(): ReactNode {
     }
   ]
   // One menu for an agent's row: what the DM's menu had and what the agent's had.
-  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : [
+  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agentAccess ? [
+    { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => talkTo(agent.id) },
+    ...(makesAgents ? [{ label: L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openDialog({ kind: 'agent-editor', agentId: agent.id }) }] : []),
+    ...(dm ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(dm.id) }] : [])
+  ] : agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : [
     { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => void openDm(agent.id) },
     admin && !agent.archived
       ? { label: L('ui.sidebar.edit'), icon: 'edit', onClick: () => navigate({ kind: 'agent', id: agent.id }) }
@@ -764,15 +775,15 @@ export function Sidebar(): ReactNode {
 
         {/* One list: an agent's row opens its DM; its page is behind the gear (or the right click). Not there
             while there are no agents and no way to make one here (served.ts). */}
-        {(agents.length > 0 || serves('saveAgent')) && <Section
+        {(agents.length > 0 || serves('saveAgent') || makesAgents) && <Section
           id="agents"
           label={L('ui.sidebar.agents')}
           unread={unreadIn([...dmOf.values()])}
           waiting={dmsWaiting}
           action={
             <span className="section__actions">
-              {admin && serves('saveAgent') && (
-                <button className="icon-btn icon-btn--sm" title={L('ui.sidebar.newAgent')} aria-label={L('ui.sidebar.newAgent')} onClick={makeAgent}>
+              {makesAgents && (
+                <button className="icon-btn icon-btn--sm" title={L('ui.sidebar.newAgent')} aria-label={L('ui.sidebar.newAgent')} onClick={newAgent}>
                   <Icon name="plus" size={14} />
                 </button>
               )}
@@ -802,7 +813,7 @@ export function Sidebar(): ReactNode {
               <DropZone sort={agentSort} id="end:agents" className="agent-sector__drop" />
             </>
           )}
-          {teamAgents.length > 0 && <OrgItem />}
+          {teamAgents.length > 0 && !agentAccess && <OrgItem />}
           {archived.length > 0 && (
             <SectorGroup id="archived" label={L('ui.sidebar.archived')} startFolded count={archived.length} unread={unreadIn(archived.map((a) => dmOf.get(a.id) ?? {}))} dms={archived.map((a) => dmOf.get(a.id)?.id ?? '').join(' ')}>
               {archived.map((a) => agentRow(a))}
@@ -959,17 +970,21 @@ function RoleMeta({ role, owner }: { role: string; owner?: string }): ReactNode 
 const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string; dm?: string; unread?: number; owner?: string }): ReactNode {
   const agent = useStore((s) => agentById(s, id))
   const active = useStore((s) => (s.view?.kind === 'conversation' && !!dm && s.view.id === dm) || (s.view?.kind === 'agent' && s.view.id === id))
-  const working = useStore((s) => !!dm && isWorking(s, dm))
+  // On PostgreSQL a reply has no message until it's written: the person's own replies waiting there say it.
+  const pgBusy = useAgentReplies(dm ?? '').some((r) => r.status === 'pending' || r.status === 'running')
+  const working = useStore((s) => !!dm && isWorking(s, dm)) || pgBusy
   const waiting = useWaitingTitle(dm)
   const waits = useStore((s) => (dm ? waitingCount(s, dm) : 0))
   const attention = !!dm && waits > 0
+  const pgAccess = useAgentAccess()
+  const pgManages = !!pgAccess && managesAgents(false)
   if (!agent) return null
   // No monthly limit, no dot: undefined share, so nothing here can read as spent.
   const pct = usedShare(agent.used, agent.limit)
   const settingsLabel = L('ui.sidebar.nameSSettings', { name: agent.name })
   return (
     <>
-      <button {...(dm && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => (dm ? navigate({ kind: 'conversation', id: dm }) : agent.archived ? navigate({ kind: 'agent', id }) : void openDm(id))}>
+      <button {...(dm && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => (dm ? navigate({ kind: 'conversation', id: dm }) : agent.archived ? navigate({ kind: 'agent', id }) : talkTo(id))}>
         <AgentAvatar agent={agent} size={18} busy={working} />
         <span className="nav-item__label">{agent.name}</span>
         <RoleMeta role={agent.role} owner={owner} />
@@ -988,8 +1003,8 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
           </span>
         )}
       </button>
-      {!agent.deleted && (
-        <button className="icon-btn icon-btn--sm agent-row__gear" title={settingsLabel} aria-label={settingsLabel} onClick={() => navigate({ kind: 'agent', id })}>
+      {!agent.deleted && (!pgAccess || pgManages) && (
+        <button className="icon-btn icon-btn--sm agent-row__gear" title={settingsLabel} aria-label={settingsLabel} onClick={() => (pgAccess ? openDialog({ kind: 'agent-editor', agentId: id }) : navigate({ kind: 'agent', id }))}>
           <Glyph name="sliders" size={14} />
         </button>
       )}
