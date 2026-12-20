@@ -34,6 +34,7 @@ import { vault } from './vault'
 import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { PostgresChatPages } from './postgres-chat'
 import { serveChannels } from './postgres-channels'
+import { servePeople } from './postgres-people'
 import { applyRestore } from '../core/restore'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -1075,6 +1076,8 @@ if (database.kind === 'postgres') {
     postgresChat = new PostgresChatPages(postgresPool, registry, { installation: { name: workspaceName } })
     // Making channels and opening a conversation with someone (src/core/postgres/channels.ts).
     serveChannels(postgresChat, postgresPool)
+    // People, roles, invites and each person's theme (postgres-people.ts), on the same pages.
+    servePeople(postgresChat, postgresPool)
   } catch (error) {
     refuseToStart(error)
   }

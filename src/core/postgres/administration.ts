@@ -110,7 +110,8 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   invalid: () => 'That request is not valid.',
   'name-taken': nameTakenError,
   'name-long': nameLongError,
-  limit: () => 'There are too many already.'
+  limit: () => 'There are too many already.',
+  changed: () => 'That changed while you were editing it.'
 }
 
 function refuse(code: RefusalCode, message = MESSAGES[code]()): never {
@@ -126,6 +127,21 @@ function permissionList(v: unknown): Permission[] {
 }
 
 const union = (a: readonly Permission[], b: readonly Permission[]): Permission[] => PERMISSIONS.filter((p) => a.includes(p) || b.includes(p))
+
+// What a change turns on and off, by id, each once: nothing both added and taken away.
+export interface Change<T extends string> {
+  add: T[]
+  remove: T[]
+}
+function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x is T): Change<T> {
+  const list = (l: unknown): T[] => (Array.isArray(l) && l.length <= MAX_ROLES * 2 && l.every(each) ? [...new Set(l)] : refuse('invalid'))
+  const add = list(v?.add)
+  const remove = list(v?.remove)
+  if (add.some((x) => remove.includes(x))) refuse('invalid')
+  return { add, remove }
+}
+const isId = (x: unknown): x is string => typeof x === 'string' && x.length > 0
+const applied = <T extends string>(current: readonly T[], c: Change<T>): T[] => [...current.filter((x) => !c.remove.includes(x)), ...c.add.filter((x) => !current.includes(x))]
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x))
 
 function roleName(v: unknown): string {
@@ -352,12 +368,14 @@ export class PostgresAdministration {
   }
 
   // A role's new name or permissions. Whoever holds it can do what it now gives from the commit on, and no more.
-  updateRole(actorId: string, roleId: string, p: { name?: string; permissions?: Permission[] }, now = Date.now()): Promise<{ role: RoleView } & Effects> {
+  // `seen`: the role as whoever edits it read it; if it changed since, nothing is written ('changed').
+  updateRole(actorId: string, roleId: string, p: { name?: string; permissions?: Permission[]; seen?: { name: string; permissions: Permission[] } }, now = Date.now()): Promise<{ role: RoleView } & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'manage_roles')
       const old = (await c.query<RoleRow>('SELECT id, name, permissions, created_at, updated_at FROM roles WHERE id = $1', [roleId])).rows[0] ?? refuse('not-found')
       const was = permissionList(old.permissions)
+      if (p.seen && (p.seen.name !== old.name || !same(permissionList(p.seen.permissions), was))) refuse('changed')
       const permissions = p.permissions === undefined ? was : permissionList(p.permissions)
       const name = p.name === undefined ? old.name : roleName(p.name)
       check(grantRefusal(actor, union(was, permissions)))
@@ -391,19 +409,30 @@ export class PostgresAdministration {
 
   // What every member holds without a role: the owner's to change, never to a sensitive permission.
   setMemberPermissions(actorId: string, permissions: Permission[], now = Date.now()): Promise<Effects> {
-    return this.change(async (c) => {
-      const actor = await actorOf(c, actorId)
-      if (actor.role !== 'owner') refuse('owner-only')
-      const next = permissionList(permissions)
-      if (next.some(isSensitive)) refuse('invalid', 'What every member holds never includes managing members or roles.')
-      const was = permissionList((await c.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]?.permissions ?? [])
-      const before = await holders(c)
-      await c.query('INSERT INTO member_permissions (singleton, permissions, updated_at) VALUES (true, $1, $2) ON CONFLICT (singleton) DO UPDATE SET permissions = $1, updated_at = $2', [next, now])
-      const after = await holders(c)
-      const invitesRevoked = await sweepInvites(c, actor.id, after, now)
-      await audit(c, { actor: actor.id, kind: 'members.permissions', target: 'members', detail: { from: was, to: next }, at: now })
-      return { notices: changedBetween(before, after), invitesRevoked }
+    return this.change((c) => this.memberPermissions(c, actorId, () => permissions, now))
+  }
+
+  // What every member holds, changed by what is turned on and off, read under the lock: a change made meanwhile by
+  // someone else stays.
+  changeMemberPermissions(actorId: string, change: Change<Permission>, now = Date.now()): Promise<Effects> {
+    return this.change((c) => {
+      const asked = changeOf(change, isPermission)
+      return this.memberPermissions(c, actorId, (was) => applied(was, asked), now)
     })
+  }
+
+  private async memberPermissions(c: PoolClient, actorId: string, wanted: (was: Permission[]) => Permission[], now: number): Promise<Effects> {
+    const actor = await actorOf(c, actorId)
+    if (actor.role !== 'owner') refuse('owner-only')
+    const was = permissionList((await c.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]?.permissions ?? [])
+    const next = permissionList(wanted(was))
+    if (next.some(isSensitive)) refuse('invalid', 'What every member holds never includes managing members or roles.')
+    const before = await holders(c)
+    await c.query('INSERT INTO member_permissions (singleton, permissions, updated_at) VALUES (true, $1, $2) ON CONFLICT (singleton) DO UPDATE SET permissions = $1, updated_at = $2', [next, now])
+    const after = await holders(c)
+    const invitesRevoked = await sweepInvites(c, actor.id, after, now)
+    await audit(c, { actor: actor.id, kind: 'members.permissions', target: 'members', detail: { from: was, to: next }, at: now })
+    return { notices: changedBetween(before, after), invitesRevoked }
   }
 
   // ---------- people ----------
@@ -411,28 +440,42 @@ export class PostgresAdministration {
   // A member's custom roles, all at once: whoever manages roles gives and takes only what they may give, never their
   // own, never an admin's (who holds everything already).
   setPersonRoles(actorId: string, personId: string, roleIds: string[], now = Date.now()): Promise<Effects> {
-    return this.change(async (c) => {
-      const before = await holders(c)
-      const actor = before.get(actorId) ?? refuse('not-allowed')
-      const target = before.get(personId)
-      check(targetRefusal(actor, target, 'manage_roles'))
-      if (target!.role !== 'member') refuse('invalid', 'Admins already hold every permission.')
+    return this.change((c) => {
       if (!Array.isArray(roleIds) || !roleIds.every((id) => typeof id === 'string') || roleIds.length > MAX_ROLES) refuse('invalid')
-      const wanted = [...new Set(roleIds)]
-      const found = (await c.query<RoleRow>('SELECT id, name, permissions FROM roles WHERE id = ANY($1)', [wanted])).rows
-      if (found.length !== wanted.length) refuse('not-found')
-      const current = (await c.query<{ role_id: string; permissions: string[] }>('SELECT pr.role_id, r.permissions FROM person_roles pr JOIN roles r ON r.id = pr.role_id WHERE pr.person_id = $1', [personId])).rows
-      const added = found.filter((r) => !current.some((x) => x.role_id === r.id))
-      const removed = current.filter((x) => !wanted.includes(x.role_id))
-      if (!added.length && !removed.length) return NONE
-      check(grantRefusal(actor, permissionList([...added, ...removed].flatMap((r) => r.permissions))))
-      if (removed.length) await c.query('DELETE FROM person_roles WHERE person_id = $1 AND role_id = ANY($2)', [personId, removed.map((r) => r.role_id)])
-      for (const r of added) await c.query('INSERT INTO person_roles (person_id, role_id, granted_by, granted_at) VALUES ($1, $2, $3, $4)', [personId, r.id, actor.id, now])
-      const after = await holders(c)
-      const invitesRevoked = await sweepInvites(c, actor.id, after, now)
-      await audit(c, { actor: actor.id, kind: 'person.roles', target: personId, detail: { added: added.map((r) => r.id), removed: removed.map((r) => r.role_id) }, at: now })
-      return { notices: changedBetween(before, after, [personId]), invitesRevoked }
+      return this.personRoles(c, actorId, personId, () => roleIds, now)
     })
+  }
+
+  // A member's roles changed by those given and taken away, against the ones they hold under the lock: a role taken
+  // from them meanwhile by someone else is never given back by a page that still showed it.
+  changePersonRoles(actorId: string, personId: string, change: Change<string>, now = Date.now()): Promise<Effects> {
+    return this.change((c) => {
+      const asked = changeOf(change, isId)
+      return this.personRoles(c, actorId, personId, (current) => applied(current, asked), now)
+    })
+  }
+
+  private async personRoles(c: PoolClient, actorId: string, personId: string, roleIds: (current: string[]) => string[], now: number): Promise<Effects> {
+    const before = await holders(c)
+    const actor = before.get(actorId) ?? refuse('not-allowed')
+    const target = before.get(personId)
+    check(targetRefusal(actor, target, 'manage_roles'))
+    if (target!.role !== 'member') refuse('invalid', 'Admins already hold every permission.')
+    const current = (await c.query<{ role_id: string; permissions: string[] }>('SELECT pr.role_id, r.permissions FROM person_roles pr JOIN roles r ON r.id = pr.role_id WHERE pr.person_id = $1', [personId])).rows
+    const wanted = [...new Set(roleIds(current.map((x) => x.role_id)))]
+    if (wanted.length > MAX_ROLES) refuse('invalid')
+    const found = (await c.query<RoleRow>('SELECT id, name, permissions FROM roles WHERE id = ANY($1)', [wanted])).rows
+    if (found.length !== wanted.length) refuse('not-found')
+    const added = found.filter((r) => !current.some((x) => x.role_id === r.id))
+    const removed = current.filter((x) => !wanted.includes(x.role_id))
+    if (!added.length && !removed.length) return NONE
+    check(grantRefusal(actor, permissionList([...added, ...removed].flatMap((r) => r.permissions))))
+    if (removed.length) await c.query('DELETE FROM person_roles WHERE person_id = $1 AND role_id = ANY($2)', [personId, removed.map((r) => r.role_id)])
+    for (const r of added) await c.query('INSERT INTO person_roles (person_id, role_id, granted_by, granted_at) VALUES ($1, $2, $3, $4)', [personId, r.id, actor.id, now])
+    const after = await holders(c)
+    const invitesRevoked = await sweepInvites(c, actor.id, after, now)
+    await audit(c, { actor: actor.id, kind: 'person.roles', target: personId, detail: { added: added.map((r) => r.id), removed: removed.map((r) => r.role_id) }, at: now })
+    return { notices: changedBetween(before, after, [personId]), invitesRevoked }
   }
 
   // Member ⇄ admin, the owner's alone. Either way the person starts with no custom role: nothing they held before

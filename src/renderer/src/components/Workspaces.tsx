@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import type { DesktopPlaces } from '../../../shared/servers'
-import { amAdmin, amOwner, getState, navigate, openDialog, shortcut, teamMode, updateSettings, useStore, windowless, type State } from '../store'
+import { amAdmin, amOwner, getState, navigate, openDialog, peoplePageServed, shortcut, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
 import { useServers } from './Servers'
 import { useSidebarParts } from './Missions'
@@ -278,6 +278,7 @@ export function SidebarFoot(): ReactNode {
   const onConnectors = useStore((s) => s.view?.kind === 'connectors')
   const onVault = useStore((s) => s.view?.kind === 'vault')
   const onSettings = useStore((s) => s.view?.kind === 'settings')
+  const onPeople = useStore((s) => s.view?.kind === 'people')
   const parts = useSidebarParts()
   const fresh = parts.fresh('connectors')
   const onFeedback = useStore((s) => s.dialog?.kind === 'feedback')
@@ -305,10 +306,17 @@ export function SidebarFoot(): ReactNode {
           <span className="grow">{L('ui.workspaces.vault')}</span>
         </button>
       )}
-      {serves('updateSettings') && (
+      {serves('updateSettings') ? (
         <button className={`icon-btn sidebar__gear ${onSettings ? 'is-active' : ''}`} title={L('ui.workspaces.settingsShortcut', { shortcut: shortcut(platform, ',') })} aria-label={L('ui.workspaces.settings')} onClick={() => navigate({ kind: 'settings' })}>
           <Icon name="gear" size={16} />
         </button>
+      ) : (
+        // On PostgreSQL, where the whole settings aren't served: the people, their roles and my theme.
+        peoplePageServed() && (
+          <button className={`icon-btn sidebar__gear ${onPeople ? 'is-active' : ''}`} title={L('ui.peopleRoles.title')} aria-label={L('ui.peopleRoles.title')} onClick={() => navigate({ kind: 'people' })}>
+            <Icon name="gear" size={16} />
+          </button>
+        )
       )}
     </div>
     </div>
