@@ -1,3 +1,5 @@
+> **PopOS sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki indirmeler ve özellikler özgün Tucano sürümüne aittir.
+
 <div align="center">
 
 <img src="build/icon.png" width="112" alt="Tucano">

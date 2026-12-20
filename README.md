@@ -1,3 +1,5 @@
+> **PopOS fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The downloads and feature list below describe upstream Tucano.
+
 <div align="center">
 
 <img src="build/icon.png" width="112" alt="Tucano">
