@@ -1,6 +1,8 @@
-# Usar PostgreSQL na VPS de cada empresa
+# PostgreSQL por instalação
 
-O [piloto empresarial](../plans/enterprise-pilot.md) precisa permitir que a equipe restaure os dados de uma empresa sem afetar outra. Cada instalação terá seu próprio PostgreSQL na mesma VPS do servidor, com volume persistente e acesso pela rede interna. Isso permite atualizar e recuperar as instalações separadamente, com o custo de operar backups e migrações por empresa.
+**Decisão de 19/12/2026.** A instalação é a unidade de isolamento do [piloto empresarial](../plans/enterprise-pilot.md). Seguimos o padrão do agentes.chat com um PostgreSQL por instalação. Cada instalação tem servidor, banco, credenciais, volumes, registro de revogações e cópias próprios. Só o servidor e as ferramentas de operação acessam o banco pela rede interna.
+
+Uma VPS pode hospedar várias instalações, cada uma com limites de CPU e memória. Isso permite atualizar e restaurar cada empresa separadamente. Uma falha na VPS ainda pode afetar todas elas. Antes de compartilhar a máquina, medir o uso simultâneo e confirmar os limites sob carga.
 
 ## Consequências
 
