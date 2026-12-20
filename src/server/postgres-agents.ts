@@ -101,7 +101,7 @@ export class PostgresAgentPages {
           events = await this.news(person)
         } catch (error) {
           if (!(error instanceof AgentRefusal)) this.o.log('agents', error)
-          return
+          events = [{ type: 'agent_access', access: { service: this.o.replies.service(), manage: false } }]
         }
         // A newer permission change can already have committed while its reads are still pending.
         if (!current()) return

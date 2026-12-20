@@ -509,7 +509,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       expect(await ownerPage.call('threadMessages', { rootId: note.id })).toContainEqual(expect.objectContaining({ id: note.id }))
       expect(await ownerPage.call('searchMessages', { conversationId: ROOM, q: 'first note' })).toContainEqual(expect.objectContaining({ messageId: note.id }))
 
-      // The bridge's first answer is the opening, read as the line opened; what commits before the page asks for it
+      // The bridge's first answer is the opening. What commits before the page asks for it
       // is in it or follows it, never lost and never before it.
       const fresh = await openPage(server, memberKey, undefined, true)
       await ownerPage.call('sendMessage', { conversationId: ROOM, text: 'between the line and the opening' })

@@ -326,6 +326,54 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await s.staff.deleteRole(FIXTURE.owner, role.role.id)
   }, 120_000)
 
+  it('checks agent access when the first snapshot is requested, even before the notice of a role change', async () => {
+    const s = await serve(alpha)
+    const owner = await s.page(FIXTURE.owner)
+    const bot = await owner.call<Agent>('createAgent', { name: 'Iris', handle: 'iris', instructions: SECRET })
+    const role = await s.staff.createRole(FIXTURE.owner, { name: 'Editors', permissions: ['manage_agents'] })
+    const gaining = await s.page(FIXTURE.member, true)
+    await owner.call('updateAgent', { id: bot.id, name: 'Iris A' })
+    await s.settle()
+    await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id])
+    const allowed = await gaining.call<Snapshot>('snapshot', {})
+    await caughtUp(gaining)
+    expect.soft(allowed.agents.find((a) => a.id === bot.id)?.instructions).toBe(SECRET)
+    expect.soft(agentEvents(gaining, bot.id).some((a) => !a.instructions)).toBe(false)
+
+    const losing = await s.page(FIXTURE.member, true)
+    await owner.call('updateAgent', { id: bot.id, instructions: SECRET + ' revised' })
+    await s.settle()
+    await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [])
+    const denied = await losing.call<Snapshot>('snapshot', {})
+    await caughtUp(losing)
+    expect.soft(denied.postgres?.agents?.manage).toBe(false)
+    expect.soft(JSON.stringify(denied.agents).includes(SECRET)).toBe(false)
+    expect.soft(JSON.stringify(losing.events()).includes(SECRET)).toBe(false)
+    await s.staff.deleteRole(FIXTURE.owner, role.role.id)
+  }, 120_000)
+
+  it('withdraws management if refreshing permissions fails, then recovers on the next refresh', async () => {
+    let broken = false
+    const s = await serve(alpha, {
+      wrap: (pool) => new Proxy(pool, {
+        get(target, key) {
+          if (broken && key === 'query') return () => Promise.reject(new Error('refresh unavailable'))
+          return Reflect.get(target, key, target) as unknown
+        }
+      })
+    })
+    const owner = await s.page(FIXTURE.owner)
+    broken = true
+    await s.pages.peopleChanged()
+    broken = false
+    await caughtUp(owner)
+    expect(owner.events().filter((e) => e.type === 'agent_access').at(-1)).toMatchObject({ access: { manage: false } })
+    await s.pages.peopleChanged()
+    await s.settle()
+    await caughtUp(owner)
+    expect(owner.events().filter((e) => e.type === 'agent_access').at(-1)).toMatchObject({ access: { manage: true } })
+  }, 120_000)
+
   it('never lets a slow read from before manage_agents was taken away bring the instructions or the right back, in two tabs', async () => {
     // The member's read of the agents, inside the server's transaction, held at the test's word once its snapshot
     // was taken: the read of a round of news that started before the permission was taken away.

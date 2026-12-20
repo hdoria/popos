@@ -744,6 +744,9 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (state.tasks && loadTasks())
+  if (e.type === 'agent_access' && !e.access.manage) {
+    set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
+  }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))

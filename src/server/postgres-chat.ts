@@ -5,9 +5,8 @@
 // - /events: the page's line. It opens with `hello` and the line's id, then carries each answer to the page's
 //   calls and each event for its person, as `data: <Wire>`. It connects the page to ChatSessions
 //   (src/core/postgres/sessions.ts), so the chat's events, handed over only once their change committed, reach
-//   every page of their person connected before them. The opening is read as the line opens and is the answer
-//   to the page's first `snapshot` (the bridge's first call), so the page's first answer is its opening, read
-//   once. The events of changes committed meanwhile wait on the line and follow the opening, in order: none is
+//   every page of their person connected before them. Read the opening when the bridge asks for its first
+//   snapshot: permissions may have changed since hello. Events wait on the line and follow it in order: none is
 //   lost between the connection and the opening, and none arrives before an opening that would undo it. An
 //   opening never goes out with a conversation its person lost before it was sent: taken out of a channel (at
 //   the commit), the opening is read again and what the line held of that channel goes; the removal follows.
@@ -43,7 +42,6 @@ import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
-import { paramsError } from '../shared/rpc-shapes'
 import type { AgentAccess, CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type PersonAccess, type Role, type Settings } from '../shared/types'
 import { peopleFor } from '../core/access-policy'
@@ -56,8 +54,7 @@ import { BASE_HEADERS, body, sameOrigin } from './guard'
 export const RPC_MAX_BODY = 8 * 1024 * 1024
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
-// How long the opening read at connection waits for the page's first `snapshot` before it is let go, and the
-// events held for it go out.
+// How long to hold events for a page that never asks for the first snapshot.
 const OPENING_WAIT_MS = 20_000
 
 // One method a page may call: its answer for this person (signed in, as the database has them now), or a Refusal.
@@ -68,8 +65,7 @@ interface Line {
   session: ChatSession
   send: (wire: Wire) => void
   end: () => void
-  // The opening read as the line opened, until the page's first `snapshot` takes it (or it is let go).
-  opening?: Promise<Read>
+  waiting: boolean
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
   // opening read before the latest of them is read again before it goes out.
   access: number
@@ -179,8 +175,8 @@ export class PostgresChatPages {
 
   // Someone joined, or who may do what changed (PostgresPeople's notify, a role's change, after the commit): every
   // open page hears the people as its person may see them, and the agents as they may now see them (their
-  // instructions only for whoever still manages agents), after the events it already had. A failure of the
-  // database leaves the pages as they were.
+  // instructions only for whoever still manages agents). If the refresh fails, withdraw management until
+  // a fresh opening or another refresh confirms access.
   async peopleChanged(): Promise<void> {
     const revision = ++this.accessRevision
     const current = () => revision === this.accessRevision
@@ -202,6 +198,7 @@ export class PostgresChatPages {
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
+      if (current()) this.tell({ type: 'agent_access', access: { service: this.replies.service(), manage: false } })
       this.log('people', error)
     }
   }
@@ -245,15 +242,13 @@ export class PostgresChatPages {
       // What it had open stops counting as read; its person looks at what their latest page left has open.
       this.sessions.close(session).catch((e: unknown) => this.log('viewing', e))
     }
-    const line: Line = { person: person.id, session, send, end: close, access: 0, holding: 1, held: [] }
-    line.opening = this.read(line, person, {})
-    line.opening.catch(() => undefined)
+    const line: Line = { person: person.id, session, send, end: close, access: 0, waiting: true, holding: 1, held: [] }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
     const letGo = setTimeout(() => {
-      if (!line.opening) return
-      line.opening = undefined
+      if (!line.waiting) return
+      line.waiting = false
       release(line)
     }, OPENING_WAIT_MS)
     // A beat the page can hear: it tells a dead line from a quiet one.
@@ -283,14 +278,10 @@ export class PostgresChatPages {
         const id = call.id
         const method = call.method
         if (method === 'snapshot') {
-          // The opening read as the line opened, when it's the first and asks for nothing else; another opening
-          // holds the line's events until it was sent.
-          const first = line.opening
-          const read = first && !paramsError('snapshot', call.params) ? first : undefined
-          line.opening = undefined
           // The connection already holds one slot for its first reply, even if the params were invalid.
-          if (!first) line.holding++
-          return void this.sendOpening(line, person, id, call.params, read)
+          if (!line.waiting) line.holding++
+          line.waiting = false
+          return void this.sendOpening(line, person, id, call.params)
         }
         void this.answer(person, method, call.params).then(
           (result) => line.send({ id, result }),
@@ -339,18 +330,14 @@ export class PostgresChatPages {
     return { access, value: await this.answer(person, 'snapshot', params) }
   }
 
-  // Sends the page an opening read after the last change that took anything away from its person: one read before
-  // (the line's, read as it opened, or one overtaken during its read) is read again. Checked as it is sent, in the
-  // same step, so no change can come between. Then the events held for it follow.
-  private async sendOpening(line: Line, person: Person, id: number, params: unknown, read?: Promise<Read>): Promise<void> {
+  // A change of access during the read invalidates it. Check and send in the same step, then release events.
+  private async sendOpening(line: Line, person: Person, id: number, params: unknown): Promise<void> {
     try {
-      // One that failed (the database was down a moment) is read again now.
-      let got = read ? await read.catch(() => undefined) : undefined
-      for (let tries = 0; ; tries++) {
-        if (got && got.access === line.access) return line.send({ id, result: got.value })
-        if (tries >= OPENING_TRIES) throw new Error('The opening kept changing while it was read')
-        got = await this.read(line, person, params)
+      for (let tries = 0; tries < OPENING_TRIES; tries++) {
+        const got = await this.read(line, person, params)
+        if (got.access === line.access) return line.send({ id, result: got.value })
       }
+      throw new Error('The opening kept changing while it was read')
     } catch (error) {
       line.send({ id, error: this.said('snapshot', error) })
     } finally {
@@ -389,6 +376,7 @@ export class PostgresChatPages {
     const prefs = (await this.pool.query<{ prefs: Record<string, unknown> | null }>('SELECT prefs FROM people WHERE id = $1', [person.id])).rows[0]?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = await this.agentPages.access(person, opening.agentService)
+    if (!agents.manage) opening.agents = opening.agents.map((agent) => ({ ...agent, instructions: '' }))
     return postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
   }
 }
@@ -400,6 +388,8 @@ const about = (e: CoreEvent, conversationId: string): boolean =>
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
 function tell(line: Line, event: CoreEvent): void {
+  // The first snapshot reads both fields together. Older details could reveal or erase instructions.
+  if (line.waiting && (event.type === 'agent' || event.type === 'agent_access')) return
   if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
   if (line.holding) line.held.push(event)
   else line.send({ event })
@@ -408,7 +398,7 @@ function tell(line: Line, event: CoreEvent): void {
 // Held events that say what an agent's instructions are, or whether the person manages agents: an opening read
 // again, or the news that follows, says it as it is now.
 function forgetAgentAccess(line: Line): void {
-  if (line.held.length) line.held = line.held.filter((e) => !(e.type === 'agent' && e.agent.instructions) && e.type !== 'agent_access')
+  if (line.held.length) line.held = line.held.filter((e) => e.type !== 'agent' && e.type !== 'agent_access')
 }
 
 // An opening went out (or was let go): once none is on its way, the events held for them follow, in order.
