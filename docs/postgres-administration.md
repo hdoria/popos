@@ -1,6 +1,14 @@
 # Administering people, roles and invites on PostgreSQL
 
-This page is part of the [PostgreSQL proof](postgres-proof.md). It describes custom roles, what every member holds, and how people and invites are administered when an installation's data lives in PostgreSQL. `PostgresAdministration` in `src/core/postgres/administration.ts` holds the rules. The web server and the pages don't call it yet: routes and screens come in a later delivery.
+This page is part of the [PostgreSQL proof](postgres-proof.md). It describes custom roles, what every member holds, and how people and invites are administered when an installation's data lives in PostgreSQL. `PostgresAdministration` in `src/core/postgres/administration.ts` holds the rules.
+
+The web server calls `PostgresAdministration` through `src/server/postgres-people.ts`. For `peopleAndRoles`, the server identifies the reader from the session. The page sends no person id.
+
+One read-only `REPEATABLE READ` transaction on one connection covers the reader's permissions, people, roles and member defaults. An unknown or removed reader gets a refusal. The next request reads the current access again.
+
+- Everyone sees the member defaults and each current person's name and base role.
+- Readers with `manage_members` or `manage_roles` also see all custom roles, their holders and each person's roles and permissions.
+- Other readers see only their own custom roles and permissions. Each role lists the reader as its only holder, even when others share it.
 
 ## Permissions
 
@@ -84,7 +92,5 @@ The first file needs no database. It checks the rules and that the migration's l
 
 ## Not here yet
 
-- Routes, events and screens for any of this.
-- Checking `post`, `talk_to_agents`, `dm_agents`, `create_channels` and `manage_agents` in the chat and agent operations. Those call `PostgresAdministration.can`, or `permissionsIn` inside their own transaction.
 - Moving the owner role to someone else, reversible suspension, and invites that carry custom roles.
 - Handing a removed person's agents and routines to the owner, as SQLite's `People.remove` does.

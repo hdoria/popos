@@ -12,7 +12,7 @@ import { type Effects, PostgresAdministration } from '../core/postgres/administr
 import { Refusal } from '../core/postgres/refusal'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L } from '../shared/lang'
-import { isTheme, readableBy } from '../shared/people-view'
+import { isTheme } from '../shared/people-view'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
 import type { Person } from '../shared/types'
@@ -60,11 +60,8 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   const accessOf = async (person: Person): Promise<AccessView> => (await admin.access(person.id)) ?? refuse('not-allowed')
 
   on('myAccess', (person) => accessOf(person))
-  on('peopleAndRoles', async (person) => {
-    const reader = await accessOf(person)
-    const [people, { roles, members }] = await Promise.all([admin.people(person.id), admin.roles(person.id)])
-    return readableBy(reader, { people, roles, members })
-  })
+  // One snapshot: the reader's access and what it filters are the same version (PostgresAdministration.peopleAndRoles).
+  on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
     const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}) }, now)

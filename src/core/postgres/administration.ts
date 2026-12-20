@@ -36,6 +36,7 @@ import {
   targetRefusal
 } from '../../shared/administration'
 import { L } from '../../shared/lang'
+import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import type { Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people'
 import { ownerError } from '../policy-people'
@@ -219,6 +220,28 @@ const toRole = (r: RoleRow, holderIds: string[]): RoleView => ({
   updatedAt: Number(r.updated_at)
 })
 
+// The custom roles, each with who holds it, and what every member holds, in the transaction of `c`.
+async function rolesIn(c: PoolClient): Promise<{ members: Permission[]; roles: RoleView[] }> {
+  const members = (await c.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]?.permissions ?? []
+  const { rows } = await c.query<RoleRow & { holders: string[] }>(
+    `SELECT r.id, r.name, r.permissions, r.created_at, r.updated_at,
+       coalesce(array_agg(p.id ORDER BY p.created_at, p.name) FILTER (WHERE p.id IS NOT NULL), '{}') AS holders
+     FROM roles r LEFT JOIN person_roles pr ON pr.role_id = r.id LEFT JOIN people p ON p.id = pr.person_id AND p.removed_at IS NULL
+     GROUP BY r.id ORDER BY lower(r.name)`
+  )
+  return { members: PERMISSIONS.filter((p) => members.includes(p)), roles: rows.map((r) => toRole(r, r.holders)) }
+}
+
+// Role rows are already sorted by name. Walk each membership once to keep that order for each person.
+function withRoles(all: Map<string, Named>, roles: RoleView[]): PersonAdmin[] {
+  const people = new Map<string, PersonAdmin>()
+  for (const h of all.values()) people.set(h.id, { id: h.id, name: h.name, role: h.role, permissions: [...h.permissions], roles: [] })
+  for (const role of roles) {
+    for (const id of role.holders) people.get(id)?.roles.push(role.id)
+  }
+  return [...people.values()]
+}
+
 async function roleHolders(db: Db, roleId: string): Promise<string[]> {
   const { rows } = await db.query<{ id: string }>(
     'SELECT p.id FROM person_roles pr JOIN people p ON p.id = pr.person_id WHERE pr.role_id = $1 AND p.removed_at IS NULL ORDER BY p.created_at, p.name',
@@ -275,34 +298,15 @@ export class PostgresAdministration {
     )
   }
 
-  // The custom roles and what every member holds, for anyone here.
-  roles(actorId: string): Promise<{ members: Permission[]; roles: RoleView[] }> {
+  // Read and filter the people screen in the same snapshot as the reader's permissions.
+  peopleAndRoles(actorId: string): Promise<PeopleAndRoles> {
     return transaction(
       this.pool,
       async (c) => {
-        await actorOf(c, actorId)
-        const members = (await c.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]?.permissions ?? []
-        const { rows } = await c.query<RoleRow & { holders: string[] }>(
-          `SELECT r.id, r.name, r.permissions, r.created_at, r.updated_at,
-             coalesce(array_agg(p.id ORDER BY p.created_at, p.name) FILTER (WHERE p.id IS NOT NULL), '{}') AS holders
-           FROM roles r LEFT JOIN person_roles pr ON pr.role_id = r.id LEFT JOIN people p ON p.id = pr.person_id AND p.removed_at IS NULL
-           GROUP BY r.id ORDER BY lower(r.name)`
-        )
-        return { members: PERMISSIONS.filter((p) => members.includes(p)), roles: rows.map((r) => toRole(r, r.holders)) }
-      },
-      READ
-    )
-  }
-
-  // Everyone here, with their base role, custom roles and what they may do, for anyone here.
-  people(actorId: string): Promise<PersonAdmin[]> {
-    return transaction(
-      this.pool,
-      async (c) => {
-        await actorOf(c, actorId)
         const all = await holders(c)
-        const { rows } = await c.query<{ person_id: string; role_id: string }>('SELECT pr.person_id, pr.role_id FROM person_roles pr JOIN roles r ON r.id = pr.role_id ORDER BY lower(r.name)')
-        return [...all.values()].map((h) => ({ id: h.id, name: h.name, role: h.role, roles: rows.filter((r) => r.person_id === h.id).map((r) => r.role_id), permissions: [...h.permissions] }))
+        const reader = all.get(actorId) ?? refuse('not-allowed')
+        const { roles, members } = await rolesIn(c)
+        return readableBy(reader, { people: withRoles(all, roles), roles, members })
       },
       READ
     )

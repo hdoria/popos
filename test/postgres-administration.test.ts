@@ -102,10 +102,10 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     expect(gone.notices).toEqual(changed(rita.id))
     expect(await elsewhere.admin.can(rita.id, 'invite_members')).toBe(false)
     expect((await sql.query('SELECT 1 FROM person_roles WHERE role_id = $1', [hiring.role.id])).rowCount).toBe(0)
-    expect((await elsewhere.admin.roles(rita.id)).roles.map((r) => r.name)).not.toContain('Hiring')
+    expect((await elsewhere.admin.peopleAndRoles(FIXTURE.owner)).roles.map((r) => r.name)).not.toContain('Hiring')
 
     // Every member's share: what everyone gets, changed for all of them at once.
-    const before = await here.admin.roles(FIXTURE.owner)
+    const before = await here.admin.peopleAndRoles(FIXTURE.owner)
     expect(before.members).toEqual(['post', 'talk_to_agents', 'dm_agents', 'create_channels'])
     const all = await here.admin.setMemberPermissions(FIXTURE.owner, [])
     expect(all.notices.map((x) => x.id)).toEqual(expect.arrayContaining([FIXTURE.member, rita.id]))
@@ -155,7 +155,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     const other = await newcomer('admin')
     const member = await newcomer()
     expect((await here.admin.renamePerson(admin.id, member.id, `${member.name} Renamed`)).notices).toEqual(changed(member.id))
-    expect((await here.admin.people(member.id)).find((p) => p.id === member.id)?.name).toBe(`${member.name} Renamed`)
+    expect((await here.admin.peopleAndRoles(member.id)).people.find((p) => p.id === member.id)?.name).toBe(`${member.name} Renamed`)
     expect(await refused(here.admin.renamePerson(admin.id, member.id, 'Owner of Alpha'))).toBe('name-taken')
     expect(await refused(here.admin.renamePerson(admin.id, member.id, 'x'.repeat(61)))).toBe('name-long')
     expect(await refused(here.admin.renamePerson(admin.id, other.id, 'Other'))).toBe('owner-only')
@@ -192,7 +192,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
 
     expect(await refused(here.admin.removePerson(FIXTURE.owner, leaving.id))).toBe('not-found')
     expect(await refused(here.admin.createInvite(leaving.id, { role: 'member' }))).toBe('not-allowed')
-    expect(await refused(here.admin.roles(leaving.id))).toBe('not-allowed')
+    expect(await refused(here.admin.peopleAndRoles(leaving.id))).toBe('not-allowed')
     // Their name stays theirs, in case they come back.
     const someone = await newcomer()
     expect(await refused(here.admin.renamePerson(FIXTURE.owner, someone.id, leaving.name))).toBe('name-taken')
@@ -338,7 +338,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     await here.admin.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id])
     expect(await here.admin.can(FIXTURE.member, 'manage_agents')).toBe(true)
     expect(await there.admin.can(FIXTURE.member, 'manage_agents')).toBe(false)
-    expect((await there.admin.roles(FIXTURE.owner)).roles).toEqual([])
+    expect((await there.admin.peopleAndRoles(FIXTURE.owner)).roles).toEqual([])
     expect(await refused(there.admin.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id]))).toBe('not-found')
 
     const invite = await here.admin.createInvite(FIXTURE.owner, { role: 'member' })
