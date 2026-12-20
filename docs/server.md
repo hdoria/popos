@@ -2,9 +2,9 @@
 
 The browser and [desktop client](desktop-client.md) connect to the same server. Each installation has its own PostgreSQL database ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). Use a new database and fresh volumes for this [pilot](plans/enterprise-pilot.md). Test with fictional data.
 
-The server supports sign-in, invitations, roles, themes and chat. People can create channels, choose readers, search messages and talk with [agents](postgres-agents.md). A configured agent can send conversation text to OpenAI.
+The server supports sign-in, invitations, roles, themes and chat. People can create channels, choose readers, search messages and talk with [agents](postgres-agents.md). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
 
-Local agent tools, routines, connectors, uploads, documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
+Local agent tools, routines, connectors, workspace uploads, documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
 The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
 
@@ -181,7 +181,8 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
-| Everything else | `503`: uploads, files, documents, the server's folders and agents' pages need the original local core. |
+| `GET /artifact/<id>/<name>` | A message attachment for a current reader of its message. Add `?download=1` to save it. |
+| Everything else | `503`: workspace uploads, local files, documents, the server's folders and agents' pages need the original local core. |
 
 When the database fails while answering, the request gets `503`, never a refusal of the key or the invite, and the server keeps running.
 
@@ -190,12 +191,22 @@ When the database fails while answering, the request gets `503`, never a refusal
 `src/server/postgres-chat.ts` answers the page's line on the pool the server opened at start, with `PostgresChat`, `ChatSessions` and `answerRpc` (`src/core/postgres/`).
 
 - `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
-- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` past 8 MiB) and answers it on the line. It serves the chat, channels, team management and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
+- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [the request limit](../src/server/postgres-chat.ts)) and answers it on the line. It serves the chat, channels, team management and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
 - `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
 
 The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
+
+### Sending files and retrying a message
+
+Use the paperclip, paste an image or drop files into the chat. A file can go on its own or with text. The [server limits](../src/shared/message-attachments.ts) are six attachments, 5 MiB per file and 10 MiB total per message. The app sends the files in the same request as the text. Allow for base64 expansion when setting a proxy's request limit.
+
+The server keeps file bytes in a separate PostgreSQL table. Conversation history and live updates carry the file details. Opening or downloading a file checks the person's current access to the message, including the history limit. Losing access stops future downloads. Someone who already saved a file keeps their copy. Files increase the size of the database and its backups. The server sends only conversation text and agent instructions to the model. An attachment alone never starts an agent reply.
+
+If a confirmation goes missing, press Send again with the draft unchanged. After a reload, select the same files again. The tab keeps the draft text and a fingerprint of the pending upload. Once a send succeeds, sending the same text again creates another message.
+
+The client gives each send a `clientId`. The server records a receipt for that person, conversation and id together with the message, files, unread counts and agent requests. A retry checks current access and compares the content with the receipt. Changed content under the same id is refused. A matching retry has no new effects. Older clients that omit the id get a new message on each request.
 
 ## Settings
 
