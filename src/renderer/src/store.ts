@@ -1372,6 +1372,7 @@ export const undoProposals = (messageId: string): Promise<ProposalsResult> => ca
 export const settleDraft = (messageId: string, agentId?: string): void => void fire(L('ui.store.iCouldntSaveTheCard'), 'settleDraft', { messageId, agentId })
 
 export async function openDm(agentId: string): Promise<void> {
+  if (onPostgres()) return void (await openMade(() => call('openDm', { agentId })))
   const id = await call('openDm', { agentId })
   navigate({ kind: 'conversation', id })
 }

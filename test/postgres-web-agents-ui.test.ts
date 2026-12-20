@@ -188,9 +188,29 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // Their private conversation, from the sidebar, once it opened: the answer is written while they watch. No
     // way to its settings for a member.
     const before = new URL(member.url()).hash
-    await member.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
+    // The old field stays read-only until the private conversation is ready. Hold the request so the
+    // assertion does not depend on how quickly this machine answers it.
+    let releaseDm!: () => void
+    const openingDm = new Promise<void>((resolve) => { releaseDm = resolve })
+    await member.route('**/rpc?*', async (route) => {
+      if ((route.request().postDataJSON() as { method?: string } | null)?.method === 'openDm') await openingDm
+      await route.continue()
+    })
+    try {
+      await member.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
+      const previous = member.locator(FIELD)
+      await expect.poll(() => previous.getAttribute('readonly')).not.toBeNull()
+      await previous.focus()
+      await member.keyboard.type('Only for Lia')
+      await member.keyboard.press('Enter')
+      expect(await previous.inputValue()).toBe('')
+    } finally {
+      releaseDm()
+    }
     await member.waitForFunction((was) => location.hash.startsWith('#/c/') && location.hash !== was, before)
     const dm = new URL(member.url()).hash
+    await member.unroute('**/rpc?*')
+    expect((await admin.query("SELECT 1 FROM messages WHERE text = 'Only for Lia'")).rows).toEqual([])
     await member.locator(`${FIELD}[placeholder="Mensagem pra Lia"]`).waitFor()
     for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)
     await say(member, 'Oi Lia, me responde devagar')
