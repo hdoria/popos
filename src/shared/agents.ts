@@ -68,9 +68,9 @@ export const refuseAgent = (code: AgentRefusalCode): never => {
   throw new AgentRefusal(code, REFUSALS[code])
 }
 
-// Where a reply is: waiting for a slot, with the AI service, answered, ended without an answer, or dropped because
-// whoever asked may no longer have it.
-export type ReplyStatus = 'pending' | 'running' | 'done' | 'failed' | 'refused'
+// Where a reply is: waiting for a slot, with the AI service, answered, ended without an answer, dropped because
+// whoever asked may no longer have it, or stopped by whoever asked (cancelAgentReply), which carries no reason.
+export type ReplyStatus = 'pending' | 'running' | 'done' | 'failed' | 'refused' | 'cancelled'
 
 // Why a reply ended without an answer. Never the service's own words, which may hold what was sent.
 export type ReplyFailure =
@@ -112,6 +112,7 @@ export interface AgentReplyView {
   status: ReplyStatus
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
+  finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   createdAt: number
 }

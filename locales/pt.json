@@ -8362,6 +8362,7 @@
   "ui.postgresAgents.serviceOffMention": "Agentes não respondem neste servidor agora.",
   "ui.postgresAgents.theAgent": "O agente",
   "ui.postgresAgents.queued": "{name} vai responder em instantes: está na fila.",
+  "ui.postgresAgents.cancelReply": "Parar resposta",
   "ui.postgresAgents.writing": "{name} está escrevendo a resposta.",
   "ui.postgresAgents.failNotConfigured": "{name} não conseguiu responder: este servidor não tem serviço de IA.",
   "ui.postgresAgents.failNetwork": "{name} não alcançou o serviço de IA. Pergunte de novo daqui a pouco.",

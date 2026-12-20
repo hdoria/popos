@@ -121,6 +121,7 @@ export interface Api {
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
   createAgent(p: { name: string; handle?: string; instructions?: string }): Agent
   updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string }): Agent
+  cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)

@@ -47,6 +47,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   openDm: { agentId: 's' },
   createAgent: { name: 's', handle: 's?', instructions: 's?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', instructions: 's?' },
+  cancelAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },
   tasks: {},
   saveTask: { task: 'o' },

@@ -30,6 +30,11 @@
 // again from that message alone, under the dispatch's own checks, when the call starts. Never a file of an earlier
 // message, of anyone else, or of another conversation.
 //
+// Stopping (cancelAgentReply): whoever asked, while they still read the conversation, ends their own reply that is
+// waiting or with the service, as cancelled, in one guarded update; anyone else's id reads as not found. A reply
+// still waiting is never sent; one with the service has its call ended here, and whatever comes back later writes
+// nothing, since every write checks the reply is still running. A reply that already ended stays as it is.
+//
 // One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
@@ -86,10 +91,11 @@ interface ReplyRow {
   reason: ReplyFailure | null
   answer_id: string | null
   shares_files: boolean
+  finished_at: string | null
   created_at: string
 }
 
-const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, shares_files, created_at'
+const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, shares_files, finished_at, created_at'
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'dm-only': 'core.postgresAgentFiles.dmOnly',
@@ -113,6 +119,7 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   ...(r.thread_id ? { threadId: r.thread_id } : {}),
   status: r.status,
   ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.finished_at ? { finishedAt: Number(r.finished_at) } : {}),
   ...(r.answer_id ? { answerId: r.answer_id } : {}),
   createdAt: Number(r.created_at)
 })
@@ -126,6 +133,8 @@ export class AgentReplies implements ChatAgents {
   private readonly running = new Map<string, AbortController>()
   private readonly jobs = new Set<Promise<void>>()
   private readonly interrupted = new Set<string>()
+  // Replies whose person stopped them while with the service here: what comes back is dropped unread.
+  private readonly cancelled = new Set<string>()
   private filling: Promise<void> | undefined
   private again = false
   // A person's message that queued replies, until it committed: then whoever asked hears of them.
@@ -237,6 +246,37 @@ export class AgentReplies implements ChatAgents {
     )
   }
 
+  // ---------- stopping ----------
+
+  // Whoever asked stops their own reply, while it waits or is with the service, as long as they still read the
+  // conversation: cancelled at once, with no note in the conversation. Idempotent: a reply that already ended, or
+  // was cancelled, stays as it is. Any reply not theirs, or in a conversation they no longer read, is not found.
+  async cancel(actorId: string, replyId: string, now = Date.now()): Promise<void> {
+    const ended = await transaction(this.pool, async (c) => {
+      await shareAdministration(c)
+      const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
+      // Use the dispatch order: administration, then the conversation, then the reply.
+      // A pending removal must finish before this decision reads who sees the conversation.
+      const row = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 AND requested_by = $2`, [replyId, person.id])).rows[0]
+      const conv = row && (await conversationAt(c, row.conversation_id, 'FOR SHARE'))
+      if (!row || !conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
+      // Waits for a claim or a dispatch holding the row, then reads its status again.
+      const { rows } = await c.query<ReplyRow>(
+        `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $3 WHERE id = $1 AND requested_by = $2 AND status IN ('pending', 'running') RETURNING ${COLUMNS}`,
+        [replyId, person.id, now]
+      )
+      return rows[0]
+    })
+    if (!ended) return
+    // Committed: the call in flight here ends, and only whoever asked hears of it.
+    const call = this.running.get(ended.id)
+    if (call) {
+      this.cancelled.add(ended.id)
+      call.abort()
+    }
+    this.tell(ended.requested_by, ended.conversation_id)
+  }
+
   // ---------- running ----------
 
   // At a server's start, once its migrations ran: a reply that was with the service when the server stopped ends
@@ -294,6 +334,7 @@ export class AgentReplies implements ChatAgents {
               })
               .finally(() => {
                 this.running.delete(row.id)
+                this.cancelled.delete(row.id)
                 this.jobs.delete(job)
                 this.kick()
               })
@@ -335,6 +376,10 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const a = await stillAsked(c, row)
       if (!a) return undefined
+      // Still running: a cancel that came after the claim sends nothing. Held until the call started, so a cancel
+      // after this ends a call this process has.
+      const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
+      if (open?.status !== 'running') return 'ended' as const
       const service = this.options.service
       if (!service) return { response: undefined, offered: [] as ToolName[] }
       const request = await this.request(c, row, a)
@@ -346,12 +391,13 @@ export class AgentReplies implements ChatAgents {
       // the transaction returns the connection, so a slow provider never holds these locks.
       return { response: this.ask(service, { ...request, tools: offered.map((t) => TOOL_SPECS[t]) }, call), offered, dm: a.conversation.kind === 'dm' }
     })
-    if (this.stopped) return
+    if (this.stopped || dispatched === 'ended') return
     if (!dispatched) return this.end(row, 'refused', 'revoked')
     if (!dispatched.response) return this.fail(row, 'not-configured')
     const outcome = await dispatched.response
-    // Stopped: left running, for the next start.
+    // Stopped: left running, for the next start. Cancelled: already ended, nothing it said is written.
     if (this.stopped && call.signal.aborted) return
+    if (this.cancelled.has(row.id)) return
     if (!outcome.ok) return this.fail(row, outcome.reason)
     // One structured call of a tool offered in this call, or none: the answer is then a fixed note, never the
     // service's words, which could claim it already ran. Calls that make no proposal leave only the text.

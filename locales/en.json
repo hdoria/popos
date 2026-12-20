@@ -8362,6 +8362,7 @@
   "ui.postgresAgents.serviceOffMention": "Agents don't answer on this server right now.",
   "ui.postgresAgents.theAgent": "The agent",
   "ui.postgresAgents.queued": "{name} will answer soon: waiting in line.",
+  "ui.postgresAgents.cancelReply": "Stop reply",
   "ui.postgresAgents.writing": "{name} is writing an answer.",
   "ui.postgresAgents.failNotConfigured": "{name} couldn't answer: this server has no AI service set up.",
   "ui.postgresAgents.failNetwork": "{name} couldn't reach the AI service. Ask again in a moment.",

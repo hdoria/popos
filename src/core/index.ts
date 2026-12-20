@@ -3510,6 +3510,7 @@ const api: Handlers = {
   // PostgreSQL's (src/server/postgres-agents.ts): here agents are made and changed with saveAgent.
   createAgent: () => postgresOnly(),
   updateAgent: () => postgresOnly(),
+  cancelAgentReply: () => postgresOnly(),
   agentReplies: () => postgresOnly(),
 
   // ---------- the board's to-dos (Quadro) ----------
