@@ -117,11 +117,12 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   // One read for both the pending replies and decisions, including decisions made before
   // the service went offline. Between two people an agent can never be called.
   const pair = useStore((s) => s.conversations.some((c) => c.id === conversationId && c.pair))
-  const enabled = !!access && !pair
+  const hasAgents = useStore((s) => s.agents.length > 0)
+  const enabled = !!access && !pair && hasAgents
   useEffect(() => {
     if (enabled) loadAgentReplies(conversationId)
   }, [conversationId, enabled])
-  if (!access || pair) return null
+  if (!access || pair || !hasAgents) return null
   return (
     <>
       <ToolProposals replies={replies} />

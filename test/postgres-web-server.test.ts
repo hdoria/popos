@@ -439,7 +439,10 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     line.abort()
     // What needs the desktop's core is not served, signed in or not.
     const NONE = '00000000-0000-0000-0000-000000000000'
-    for (const path of ['/folders', '/upload', `/doc/${NONE}/x`, `/artifact/${NONE}/x`, `/app/${NONE}/`, '/local/x', '/node/link', '/preview/5173/', '/mcp', '/oauth/callback?state=x', '/whatsapp/webhook', `/hook/${NONE}`]) {
+    const attachment = at(server, `/artifact/${NONE}/x`)
+    expect((await fetch(attachment)).status).toBe(401)
+    expect((await fetch(attachment, { headers: withKey(browser) })).status).toBe(404)
+    for (const path of ['/folders', '/upload', `/doc/${NONE}/x`, `/app/${NONE}/`, '/local/x', '/node/link', '/preview/5173/', '/mcp', '/oauth/callback?state=x', '/whatsapp/webhook', `/hook/${NONE}`]) {
       for (const headers of [withKey(browser), {}]) {
         const r = await fetch(at(server, path), { method: path === '/upload' || path === '/mcp' ? 'POST' : 'GET', headers, ...(path === '/mcp' ? { body: '{}' } : {}) })
         expect(r.status, path).toBe(503)
