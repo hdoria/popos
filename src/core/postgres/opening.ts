@@ -28,6 +28,7 @@ import type { Agent, ChannelPerson, Conversation, Message, Person, PersonAccess,
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
 import { permissionsIn } from './administration'
+import { withAttachments } from './attachment-store'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 
@@ -108,7 +109,8 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const pages = await firstPages(db, ids, page, limit)
   const picked = await pagedMessages(db, pages, page, limited, limit)
   const cut = [...new Set(picked.filter((m) => m.hidden).map((m) => m.conversation_id))]
-  const messages = picked.filter((m) => !m.hidden).map(toMessage)
+  // Each with the details of its pictures and files, never their bytes (attachment-store.ts).
+  const messages = await withAttachments(db, picked.filter((m) => !m.hidden).map(toMessage))
   const since: Record<string, number> = {}
   const shown = new Set(cut)
   for (const p of pages) {

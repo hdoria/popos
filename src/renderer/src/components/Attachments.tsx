@@ -2,6 +2,8 @@
 // conversation's composer and the Team page's ask box share it, so both take the same things.
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
+import { decodedLength, MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
+import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IMAGE_MIMES, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, MAX_IMAGES_PER_MESSAGE, type FileUpload, type ImageUpload } from '../../../shared/types'
@@ -85,13 +87,46 @@ export function uploadsOf(items: Attached[]): { images: ImageUpload[]; files: Fi
   }
 }
 
+const itemBytes = (item: Attached): number => item.size ?? decodedLength(item.data)
+const totalBytes = (items: Attached[]): number => items.reduce((sum, item) => sum + itemBytes(item), 0)
+
+// Picker, paste, drop and "send to prompt" all reserve space in the same draft.
+function appendAttachment(items: Attached[], item: Attached, limits?: typeof MESSAGE_ATTACHMENTS): string | undefined {
+  if (limits) {
+    if (items.length >= limits.count) return L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count })
+    const size = itemBytes(item)
+    if (size > limits.bytes || totalBytes(items) + size > limits.total) return L('ui.attachments.nameIsTooBig', { name: item.name })
+  } else {
+    const count = items.filter((a) => isFile(a) === isFile(item)).length
+    if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) return L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE })
+    if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) return L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE })
+  }
+  items.push(item)
+}
+
 // A draft owns outstanding reads, uploads and the send acknowledgement. Keeping these together
 // lets a completion update its original conversation even after the field has been unmounted.
 type DraftState = { text: string; items: Attached[]; pending: number; note: string; sending: boolean }
 const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', sending: false })
+// Remember a send across a reconnect without persisting the names or bytes of the files.
+// Reselecting the same files may produce new objects and blob URLs.
+export type KeptDraft = { text: string; clientId?: string; uploadHash?: string }
+type Attempt = KeptDraft & { clientId: string }
+
+async function uploadHash(uploads: ReturnType<typeof uploadsOf>): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(uploads))
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
+}
+
 export class MessageDraft {
   private state = empty()
   private listeners = new Set<() => void>()
+  // Pressing send again on what didn't go (the same text and the same attachments) is the same send asked again,
+  // with the same id: if the first one was written and only its answer was lost, the server writes it once. Anything
+  // else, or anything after a send that went, is a new send with a new id, even with the same words. Nothing here
+  // sends again by itself.
+  private attempt: Attempt | undefined
   read = (): DraftState => this.state
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -105,12 +140,20 @@ export class MessageDraft {
   setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
   setNote = (note: string): void => this.update({ note })
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>) => Promise<boolean>): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })
     try {
-      if (!(await deliver(text, uploadsOf(items)))) return false
+      const uploads = uploadsOf(items)
+      const hash = items.length ? await uploadHash(uploads) : undefined
+      const previous = this.attempt
+      const attempt = previous && previous.text === text && previous.uploadHash === hash
+        ? previous
+        : { clientId: crypto.randomUUID(), text, ...(hash ? { uploadHash: hash } : {}) }
+      this.attempt = attempt
+      if (!(await deliver(text, uploads, attempt.clientId))) return false
+      if (this.attempt === attempt) this.attempt = undefined
       // Preserve edits made while the acknowledgement was in flight.
       this.update({
         text: this.state.text === text ? '' : this.state.text,
@@ -123,33 +166,61 @@ export class MessageDraft {
     }
   }
 
-  async add(files: File[], upload?: Window['tucano']['upload']): Promise<void> {
+  kept(): KeptDraft {
+    const { text } = this.state
+    return this.attempt?.text === text ? { ...this.attempt } : { text }
+  }
+
+  restore(kept: KeptDraft): void {
+    this.attempt = kept.clientId ? { ...kept, clientId: kept.clientId } : undefined
+    this.setText(kept.text)
+  }
+
+  // The picker, paste and a drop on a channel use the same limits and destination.
+  attach(files: File[]): Promise<void> {
+    return onPostgres() ? this.add(files, undefined, MESSAGE_ATTACHMENTS) : this.add(files, window.tucano?.upload)
+  }
+
+  // Pictures copied from a reply have already been read.
+  addImages(images: Attached[]): number {
+    const items = [...this.state.items]
+    const before = items.length
+    const limits = onPostgres() ? MESSAGE_ATTACHMENTS : undefined
+    const errors = images.map((image) => appendAttachment(items, image, limits)).filter(Boolean)
+    this.update({ items, note: [...new Set(errors)].join(' ') })
+    return items.length - before
+  }
+
+  // `upload`: where a file that doesn't fit goes instead (a server's disk). `limits`: what one message may carry at
+  // all (PostgreSQL keeps them in the database: src/shared/message-attachments.ts); what is over them is said, not sent.
+  async add(files: File[], upload?: Window['tucano']['upload'], limits?: typeof MESSAGE_ATTACHMENTS): Promise<void> {
     if (!files.length) return
     this.update({ pending: this.state.pending + 1, ...(this.state.pending ? {} : { note: '' }) })
     const errors: string[] = []
     try {
       // Avoid reading an entire multi-file drop into memory when only a few can fit.
+      if (limits && files.length > limits.count) {
+        errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count }))
+        return
+      }
       const fits = upload ? withMessage(files.map((f) => ({ size: f.type.startsWith('image/') ? 0 : f.size, type: f.type }))) : undefined
       const prepared = await Promise.all(files.map(async (file, i) => {
         if (file.type.startsWith('image/')) return prepareImage(file)
         if (fits && !fits[i]) return null
+        if (limits && file.size > limits.bytes) return L('ui.attachments.nameIsOverMaxfilebytesMb', { name: file.name, maxFileBytes: limits.bytes / 1024 / 1024 })
         return prepareFile(file)
       }))
       // Commit the reservation before awaiting any upload. Another batch sees the new total.
       const items = [...this.state.items]
-      let bytes = items.reduce((sum, item) => sum + (item.size ?? Math.ceil(item.data.length * 3 / 4)), 0)
       const remote: File[] = []
       for (const [i, item] of prepared.entries()) {
         if (typeof item === 'string') { errors.push(item); continue }
-        const size = item?.size ?? files[i]!.size
-        if (!item || (upload && !withMessage([{ size, type: files[i]!.type }], bytes)[0])) {
+        if (!item || (upload && !withMessage([{ size: itemBytes(item), type: files[i]!.type }], totalBytes(items))[0])) {
           remote.push(files[i]!)
           continue
         }
-        const count = items.filter((a) => isFile(a) === isFile(item)).length
-        if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }))
-        else if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
-        else { items.push(item); bytes += size }
+        const error = appendAttachment(items, item, limits)
+        if (error) errors.push(error)
       }
       this.setItems(items)
       if (upload && remote.length) {
@@ -172,7 +243,8 @@ export function useAttachments(focus: () => void, draft: MessageDraft) {
   const active = useRef(draft)
   active.current = draft
   const add = useCallback(async (files: File[]): Promise<void> => {
-    await draft.add(files, window.tucano?.upload)
+    // On PostgreSQL every file goes with the message, within its limits: there is no server disk to send one to.
+    await draft.attach(files)
     if (active.current === draft) focus()
   }, [draft, focus])
   return {

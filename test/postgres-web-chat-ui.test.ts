@@ -197,7 +197,8 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Conhecimento', 'Operação', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
       for (const word of absent) expect(sidebar, `${who}: ${word}`).not.toContain(word)
       expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
-      expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: no attachments`).toBe(0)
+      // Pictures and files go with messages on PostgreSQL (test/postgres-message-attachments-web.test.ts).
+      expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: the clip`).toBe(1)
     }
 
     // Restarted: both come back to the conversation as it was.
@@ -210,6 +211,47 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       await page.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
       expect(await page.locator('.workspace__name').first().innerText()).toBe('Lume')
     }
+    // Drop just the first successful send acknowledgement at the browser bridge. The real server
+    // committed the message, and the other browser saw it, before the sender presses Enter again.
+    await owner.evaluate(() => {
+      const post = MessagePort.prototype.postMessage
+      let next: number | undefined
+      MessagePort.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
+        if (message?.method === 'sendMessage') next = message.id
+        else if (next !== undefined && message?.id === next) {
+          MessagePort.prototype.postMessage = post
+          document.body.dataset.lostAck = '1'
+          return post.call(this, { id: next, transport: 0 })
+        }
+        return Reflect.apply(post, this, [message, options])
+      }
+    })
+    const retry = 'Confirmação perdida.'
+    const file = { name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('anexo') }
+    const pick = async (): Promise<void> => {
+      await owner.locator('.composer input[type="file"]').setInputFiles(file)
+      await owner.locator('.composer__file').waitFor()
+    }
+    await pick()
+    await say(owner, retry)
+    await member.getByText(retry, { exact: true }).waitFor()
+    await owner.locator('body[data-lost-ack]').waitFor()
+    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
+    await owner.reload()
+    await owner.locator(FIELD).waitFor()
+    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
+    expect(await owner.locator('.composer__file').count()).toBe(0)
+    await pick()
+    await owner.locator(FIELD).press('Enter')
+    await expect.poll(() => owner.locator(FIELD).inputValue()).toBe('')
+    const copies = async () => (await admin.query('SELECT id FROM messages WHERE text = $1', [retry])).rowCount
+    expect(await copies()).toBe(1)
+    expect((await admin.query('SELECT id FROM message_attachments WHERE name = $1', [file.name])).rowCount).toBe(1)
+    await pick()
+    await say(owner, retry)
+    await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
+    expect(await copies()).toBe(2)
+
     expect(ownerWatch.errors).toEqual([])
     expect(memberWatch.errors).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])

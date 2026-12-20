@@ -1,0 +1,93 @@
+// What an agent's answer proposed, over the field on PostgreSQL (components/PostgresToolApprovals.tsx): a pending
+// proposal is a card with Approve and Refuse that calls decideApproval with its id, read again from the server's
+// replies after a reload; once decided it says how it ended, with the new channel to open when it was made. The page
+// shows only what the server sent, which is whoever asked's own replies.
+import { parseHTML } from 'linkedom'
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentReplyView } from '../src/shared/agents'
+import type { ToolProposalView } from '../src/shared/tool-approvals'
+import type { Agent } from '../src/shared/types'
+import type { State } from '../src/renderer/src/store'
+
+const calls: { method: string; params: unknown }[] = []
+let stored: AgentReplyView[] = []
+vi.mock('../src/renderer/src/rpc', async (original) => {
+  const real = await original<typeof import('../src/renderer/src/rpc')>()
+  return {
+    ...real,
+    call: async (method: string, params: unknown) => {
+      calls.push({ method, params })
+      return method === 'agentReplies' ? stored : undefined
+    }
+  }
+})
+const desk = { id: 'a1', name: 'Desk', handle: 'desk', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 0, used: 0, grants: {}, memory: 'read', computer: false, archived: false } as Agent
+vi.mock('../src/renderer/src/store', async (original) => {
+  const real = await original<typeof import('../src/renderer/src/store')>()
+  return { ...real, useStore: <T,>(select: (s: State) => T): T => select({ ...real.getState(), agents: [desk] } as State) }
+})
+const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
+Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+const { createRoot } = await import('react-dom/client')
+const { setServed } = await import('../src/renderer/src/served')
+const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
+const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
+
+const proposal = (more: Partial<ToolProposalView> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
+const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
+const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+
+describe('a proposal over the field on PostgreSQL', () => {
+  let root: ReturnType<typeof createRoot>
+  beforeEach(() => {
+    calls.length = 0
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentReplies', 'decideApproval'] } })
+    root = createRoot(document.getElementById('root')!)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+    setServed({})
+    setAgentAccess(undefined)
+  })
+
+  it('reads its pending proposal from the server on opening, as after a reload, and decides it by id', async () => {
+    stored = [reply(proposal())]
+    setAgentAccess({ service: 'unavailable', manage: false })
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await flush()
+    expect(calls.filter((c) => c.method === 'agentReplies')).toEqual([{ method: 'agentReplies', params: { conversationId: 'dm' } }])
+    const card = document.querySelector('[data-proposal="p1"]')!
+    expect(card.textContent).toContain('launch-plan')
+    expect(card.textContent).toContain('Desk')
+    const [approve, refuse] = [...card.querySelectorAll('button')]
+    expect([approve?.textContent, refuse?.textContent]).toHaveLength(2)
+
+    await act(async () => void approve!.dispatchEvent(new window.Event('click', { bubbles: true })))
+    expect(calls).toContainEqual({ method: 'decideApproval', params: { id: 'p1', decision: 'approved' } })
+
+    // The server's news after the commit: made, with the channel to open; no buttons left.
+    await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply(proposal({ status: 'done', state: 'approved', result: 'done', channelId: 'c-new' }))] }))
+    const done = document.querySelector('[data-proposal="p1"]')!
+    expect(done.querySelector('.approval__actions')).toBeNull()
+    expect(done.querySelector('.approval__decided')?.textContent).toContain('#launch-plan')
+  })
+
+  it('refuses by id, and shows nothing without a proposal or where the server does not decide them', async () => {
+    stored = [reply(proposal())]
+    setAgentAccess({ service: 'available', manage: false })
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await flush()
+    const refuse = [...document.querySelectorAll('[data-proposal="p1"] button')][1]!
+    await act(async () => void refuse.dispatchEvent(new window.Event('click', { bubbles: true })))
+    expect(calls).toContainEqual({ method: 'decideApproval', params: { id: 'p1', decision: 'refused' } })
+
+    await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply()] }))
+    expect(document.querySelector('[data-proposal]')).toBeNull()
+
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies'] } })
+    await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply(proposal())] }))
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" key="again" />))
+    expect(document.querySelector('[data-proposal]')).toBeNull()
+  })
+})

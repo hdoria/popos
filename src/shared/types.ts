@@ -671,6 +671,9 @@ export interface Message {
   // goes one at a time): 'queue' while it waits, unset once its reply goes. Kept in the database, so it
   // outlives a restart (runs.ts, resumeQueued).
   sendMode?: 'queue'
+  // A person's pictures and files kept with the message on PostgreSQL (src/core/postgres/attachments.ts): their details,
+  // never their bytes, which only the server's /artifact route gives, to whoever may read the message.
+  attachments?: Artifact[]
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it

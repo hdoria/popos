@@ -399,7 +399,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking }) }).catch(() => {})
   }
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
-  // the message field is kept first (Conversation.tsx listens), so a reload on its own never costs a draft.
+  // the message field is kept first (App.tsx listens), so a reload on its own never costs a draft.
   // Once: the old line is closed first, so a slow reload doesn't keep two streams pulling at once.
   let stream = null
   let restarting = false

@@ -9,7 +9,8 @@ export interface PromptImage {
   size?: number
 }
 
-type Listener = (images: PromptImage[]) => void
+// A full draft can decline the pictures. Return the number it accepted.
+type Listener = (images: PromptImage[]) => number
 const listeners = new Map<string, Set<Listener>>()
 
 // Every field showing that conversation listens; `key` is a conversation's id, or a thread's when a
@@ -28,8 +29,9 @@ export const onComposerImages = (key: string, cb: Listener): (() => void) => {
 export const attachToComposer = (key: string, images: PromptImage[]): number => {
   const set = listeners.get(key)
   if (!key || !set?.size || !images.length) return 0
-  set.forEach((cb) => cb(images))
-  return set.size
+  let accepted = 0
+  for (const cb of set) if (cb(images) > 0) accepted++
+  return accepted
 }
 
 export const composerListenerCount = (key: string): number => listeners.get(key)?.size ?? 0

@@ -22,12 +22,15 @@
 // (reissueKey).
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import { closeSync, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people'
+import { drizzleOn } from '../../src/core/postgres/drizzle'
+import { agentReplies, toolApprovals } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -118,7 +121,18 @@ function lstat(path: string): Stats | undefined {
 }
 
 function sha256(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
+  const hash = createHash('sha256')
+  const block = Buffer.allocUnsafe(64 * 1024)
+  const fd = openSync(path, 'r')
+  try {
+    for (;;) {
+      const n = readSync(fd, block)
+      if (!n) return hash.digest('hex')
+      hash.update(block.subarray(0, n))
+    }
+  } finally {
+    closeSync(fd)
+  }
 }
 
 // Only the proof's own installations: the names its containers, volumes and cleaning know.
@@ -142,15 +156,20 @@ function newDirectory(dir: string, what: string): string {
 export async function databaseState(db: Pool | PoolClient): Promise<DatabaseState> {
   const installation = (await db.query<{ id: string; name: string; key_fingerprint: string }>('SELECT id, name, key_fingerprint FROM meta.installation')).rows[0]
   const migrations = (await db.query<{ version: number; name: string; checksum: string }>('SELECT version, name, checksum FROM meta.schema_migrations ORDER BY version')).rows
-  const { rows: names } = await db.query<{ schema: string; name: string }>(
-    `SELECT n.nspname AS schema, c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  const { rows: names } = await db.query<{ schema: string; name: string; binary: boolean }>(
+    `SELECT n.nspname AS schema, c.relname AS name,
+            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.atttypid = 'bytea'::regtype AND NOT a.attisdropped) AS binary
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1) ORDER BY 1, 2`,
     [SCHEMAS]
   )
   const tables: Record<string, TableState> = {}
-  for (const { schema, name } of names) {
+  for (const { schema, name, binary } of names) {
+    // Aggregate short digests for tables with file bytes. Concatenating their hex strings can exceed
+    // the size of a PostgreSQL text value. Keep the original digest for pre-attachment copies.
+    const row = binary ? 'md5(t::text)' : 't::text'
     const table = `${pg.escapeIdentifier(schema)}.${pg.escapeIdentifier(name)}`
-    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(t::text, E'\\n' ORDER BY t::text)) AS digest FROM ${table} t`)
+    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(${row}, E'\\n' ORDER BY ${row})) AS digest FROM ${table} t`)
     tables[`${schema}.${name}`] = { rows: Number(rows[0]!.rows), digest: rows[0]!.digest ?? '' }
   }
   return {
@@ -355,6 +374,16 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
       reapplied.push(r.id)
     }
+    // The original server may have dispatched these calls since the recovery point. Only an ordinary
+    // restart may resume them. Keep the requests and completed replies in the restored history.
+    const db = drizzleOn(c)
+    await db.update(agentReplies)
+      .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
+      .where(inArray(agentReplies.status, ['pending', 'running']))
+    // A decision made after the snapshot must not become available for a second approval.
+    await db.update(toolApprovals)
+      .set({ status: 'expired', decidedAt: now })
+      .where(eq(toolApprovals.status, 'pending'))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])

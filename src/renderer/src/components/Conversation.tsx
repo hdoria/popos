@@ -22,7 +22,7 @@ import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
-import { MAX_IMAGES_PER_MESSAGE, asSaid, saidAt, type Run } from '../../../shared/types'
+import { asSaid, saidAt, type Run } from '../../../shared/types'
 import { CUT, WORKLESS_LABELS, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
 import { localLinkFor } from './LocalLink'
@@ -125,7 +125,8 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, MessageDraft, useAttachments, useFileDrop, type Attached } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -3806,32 +3807,13 @@ function ApprovalRoute({ approval, agent, requester, decider, you, account }: { 
 // The paste rule lives with the attachments now; the composer's tests still reach it from here.
 export { pastedFiles }
 
-// One draft per conversation (and per thread), kept while the app runs: leaving a
-// channel doesn't lose the message you were typing.
-const drafts = new Map<string, MessageDraft>()
-function draftFor(key: string): MessageDraft {
-  let draft = drafts.get(key)
-  if (!draft) {
-    draft = new MessageDraft()
-    drafts.set(key, draft)
-  }
-  return draft
-}
-// On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this
-// tab for that moment, and come back once. Images aren't: attach them again.
-const RELOAD_KEY = 'tucano-drafts'
-try {
-  const kept = JSON.parse(sessionStorage.getItem(RELOAD_KEY) ?? '{}') as Record<string, string>
-  for (const [k, text] of Object.entries(kept)) if (typeof text === 'string' && text.trim()) draftFor(k).setText(text)
-  sessionStorage.removeItem(RELOAD_KEY)
-} catch {}
-// What a conversation's field starts with next time it opens (the introduction leaves the first message there, unsent).
-export const setComposerDraft = (key: string, text: string): void => draftFor(key).setText(text)
+// One draft per conversation (and per thread) and account, kept while the app runs (src/renderer/src/composer-drafts.ts).
+export { composerDraft, setComposerDraft }
 export function dropOnChat(id: string, files: File[]): void {
   if (!files.length) return
   navigate({ kind: 'conversation', id })
   openPanel(null)
-  void draftFor(id).add(files, window.tucano?.upload)
+  void draftFor(id).attach(files)
 }
 export function chatDrop(id: string) {
   return {
@@ -3851,14 +3833,6 @@ export function chatDrop(id: string) {
       dropOnChat(id, [...e.dataTransfer.files])
     }
   }
-}
-export const composerDraft = (key: string): string => drafts.get(key)?.read().text ?? ''
-const keepForReload = (): void => {
-  const texts: Record<string, string> = {}
-  for (const [k, d] of drafts) if (d.read().text.trim()) texts[k] = d.read().text
-  try {
-    sessionStorage.setItem(RELOAD_KEY, JSON.stringify(texts))
-  } catch {}
 }
 
 type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing'
@@ -4110,10 +4084,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
   const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
-  // Dropped, pasted or picked: nowhere to go where the server takes no files (served.ts).
-  // While a conversation is being made from this view (openMade, PostgreSQL), nothing is typed, sent or taken here.
+  // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
+  // typed, sent or taken here.
   const leaving = useStore(leavingView)
-  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
+  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : attach(files))
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -4160,13 +4134,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const threadAsker = useStore((s) => (inThreads?.q.author.kind === 'agent' ? agentById(s, inThreads.q.author.id)?.name : undefined))
   const strip = asked ? { q: asked, who: asker, n: 1 } : inThreads && { q: inThreads.q, who: threadAsker, n: inThreads.n }
 
-  // What's typed but not sent, per conversation, so leaving a channel and coming
-  // back keeps it (like a draft). In memory: closing the app drops the drafts.
-  useEffect(() => {
-    const save = (): void => keepForReload()
-    window.addEventListener('tucano:reloading', save)
-    return () => window.removeEventListener('tucano:reloading', save)
-  }, [])
   // Opened: the agent that answers here gets its process up while the person reads.
   useEffect(() => typing(conversationId, threadId, true), [conversationId, threadId])
   // A picture right-clicked in a reply, "copy to prompt": it lands here as if it had been dropped,
@@ -4174,17 +4141,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   useEffect(
     () =>
       onComposerImages(key, (arrived) => {
-        setImages((cur) => {
-          // Pictures only, and the ceiling is the pictures': a document already in the field keeps its place.
-          const all = [...cur, ...(arrived as Attached[])]
-          const pics = all.filter((a) => !isFile(a))
-          if (pics.length > MAX_IMAGES_PER_MESSAGE) setNote(L('ui.conversation.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
-          const room = [...pics.slice(0, MAX_IMAGES_PER_MESSAGE), ...all.filter(isFile)]
-          return room
-        })
+        const added = draft.addImages(arrived)
         ref.current?.focus()
+        return added
       }),
-    [key]
+    [draft, key]
   )
   useEffect(() => {
     if (!touchScreen()) ref.current?.focus()
@@ -4308,7 +4269,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
     if (uploading || leaving) return
-    void draft.send((body, { images, files }) => sendMessage(conversationId, body, images, threadId, files))
+    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId))
     setMention(null)
   }
 
@@ -4449,7 +4410,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         <div className="composer__bar">
           <VoiceButton controls={voiceControls} state={voice} />
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
-          {!onPostgres() && <AttachButton add={(files) => void addFiles(files)} />}
+          <AttachButton add={(files) => void addFiles(files)} />
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
             {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}

@@ -61,3 +61,21 @@
     animation: none;
   }
 }
+/* What an agent's answer proposed (components/PostgresToolApprovals.tsx): approval cards over the field. */
+.tool-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: var(--chat-w);
+  width: calc(100% - 40px);
+  margin: 0 auto 8px;
+  box-sizing: border-box;
+}
+.tool-proposals__item {
+  position: relative;
+}
+.tool-proposals__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}

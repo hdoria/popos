@@ -28,7 +28,7 @@ Recovery compares revocation ids with the rows in `channel_revocations`. It reap
 
 ## One recovery point
 
-The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares MD5 digests of each table's rows in text order to check for accidental changes. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
+The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares MD5 digests of each table's rows in text order to check for accidental changes. For tables with binary columns, it sorts and combines the individual row digests to avoid concatenating file contents. It also checks the dump in 64 KiB chunks. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
 
 ## Protecting the copy
 
@@ -54,6 +54,8 @@ Restoring reads only the copy and the revocation registry. It never opens the or
 9. In one transaction, still with the migration credentials:
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
+   - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
+   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
@@ -71,7 +73,7 @@ After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-ba
 ### Limits
 
 - Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. Review access before granting it again.
-- The registry only covers channel removals. Removing a person from the installation and changing someone's role have no PostgreSQL flow yet, so the registry doesn't record them. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
+- The registry only covers channel removals. It omits changes to installation membership and roles. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
 - The checksum detects accidental damage and missing lines. It cannot establish that a complete file is current. An older file containing every id in the snapshot can omit later removals. Keep the registry separate from backups and restrict writes to the installation's server.
 - One process records to a registry at a time. The proof runs one server per installation.
 - Connected pages and their events are kept in memory by `PostgresChat` and `ChatSessions`. A restored server starts with none.

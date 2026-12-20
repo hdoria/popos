@@ -14,6 +14,8 @@
 // - /rpc?c=<line>: one call of the page, `{ id, method, params }`, answered on that line. Only the person's own
 //   line takes it (410 otherwise), only from this server's pages (403), up to RPC_MAX_BODY (413).
 // - /viewing?c=<line>: the conversation the page has open, for ChatSessions.viewing: its person's latest page wins.
+// - /artifact/<id>/<name>: a picture or a file a person attached, for whoever reads its message now
+//   (postgres-attachments.ts).
 //
 // A call is answered by the method registered for it: the chat's (answerRpc, src/core/postgres/server-messages.ts)
 // unless another module registers more (`register`). The opening (`snapshot`) is the whole Snapshot the app reads,
@@ -48,10 +50,13 @@ import { peopleFor } from '../core/access-policy'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
+import { isAttachmentPath, serveAttachment } from './postgres-attachments'
+import { base64Length, MESSAGE_ATTACHMENTS } from '../shared/message-attachments'
 
-// A call's body: a message's text is at most 1 MB of characters (src/shared/rpc-shapes.ts), and nothing else
-// the methods here take comes near it. Pictures and files are refused on PostgreSQL.
-export const RPC_MAX_BODY = 8 * 1024 * 1024
+// A call's body: a message's text is at most 1 MB of characters (src/shared/rpc-shapes.ts), up to 8 MB as JSON,
+// and its pictures and files at most MESSAGE_ATTACHMENTS.total as base64 (src/shared/message-attachments.ts).
+// Nothing else the methods here take comes near it. Past it, the rest isn't read.
+export const RPC_MAX_BODY = 8 * 1024 * 1024 + base64Length(MESSAGE_ATTACHMENTS.total) + 64 * 1024
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
 // How long to hold events for a page that never asks for the first snapshot.
@@ -159,7 +164,7 @@ export class PostgresChatPages {
   }
 
   handles(path: string): boolean {
-    return path === '/events' || path === '/rpc' || path === '/viewing'
+    return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path)
   }
 
   // A signed-in person's request to one of the paths `handles` says yes to.
@@ -170,6 +175,7 @@ export class PostgresChatPages {
     if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person)
+    if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
   }
 

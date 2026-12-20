@@ -11,6 +11,7 @@ import { call } from '../rpc'
 import { agentById, openDm, toast, useStore } from '../store'
 import { message } from './Invite'
 import { Modal } from './Modal'
+import { ToolProposals } from './PostgresToolApprovals'
 import { Icon } from './ui'
 import '../postgres-agents.css'
 
@@ -113,20 +114,27 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
 export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
   const access = useAgentAccess()
   const replies = useAgentReplies(conversationId)
+  // One read for both the pending replies and decisions, including decisions made before
+  // the service went offline. Between two people an agent can never be called.
+  const pair = useStore((s) => s.conversations.some((c) => c.id === conversationId && c.pair))
+  const hasAgents = useStore((s) => s.agents.length > 0)
+  const enabled = !!access && !pair && hasAgents
+  useEffect(() => {
+    if (enabled) loadAgentReplies(conversationId)
+  }, [conversationId, enabled])
+  if (!access || pair || !hasAgents) return null
+  return (
+    <>
+      <ToolProposals replies={replies} />
+      <ReplyLines replies={replies} offline={access.service === 'unavailable'} dmAgent={dmAgent} />
+    </>
+  )
+}
+
+function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; offline: boolean; dmAgent?: Agent }): ReactNode {
   const names = useStore((s) => s.agents)
   const [closed, setClosed] = useState<string | null>(null)
-  // Only where an agent could have answered: with an AI service, never between two people, and with agents here.
-  // A page that comes back with the service on reads them then.
-  const answers = useStore((s) => {
-    const c = s.conversations.find((x) => x.id === conversationId)
-    return !!c && !c.pair && (c.kind === 'dm' || s.agents.length > 0)
-  })
-  const on = access?.service === 'available' && answers
-  useEffect(() => {
-    if (on) loadAgentReplies(conversationId)
-  }, [conversationId, on])
-  if (!access) return null
-  if (access.service === 'unavailable') {
+  if (offline) {
     if (!dmAgent) return null
     return (
       <div className="agent-status is-off" role="status">

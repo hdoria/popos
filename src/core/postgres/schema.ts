@@ -7,7 +7,7 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // A bigint column read as a JavaScript number: times in milliseconds and sequence numbers stay far below 2^53.
 const int8 = (name: string) => bigint(name, { mode: 'number' })
@@ -313,5 +313,85 @@ export const agentReplies = pgTable(
     check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),
     index('agent_replies_open').on(t.createdAt, t.id).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`)),
     index('agent_replies_open_by_person').on(t.requestedBy).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`))
+  ]
+)
+
+// 0007: a person's message sent with an id of the page's own, by person, conversation and that id: which message it
+// wrote and a digest of what was sent (message-receipts.ts), never the text or the bytes.
+export const messageReceipts = pgTable(
+  'message_receipts',
+  {
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
+    contentHash: text('content_hash').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.conversationId, t.clientId] }),
+    check('message_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
+    check('message_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)')),
+    uniqueIndex('message_receipts_by_message').on(t.messageId)
+  ]
+)
+
+// Bytes as PostgreSQL's bytea, read as a Buffer (pg's own reading).
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
+const ATTACHMENT_KINDS = ['image', 'pdf', 'text', 'csv', 'file'] as const
+
+// 0008: a picture or a file a person attached to their message, with its bytes. Only the download reads `data`.
+export const messageAttachments = pgTable(
+  'message_attachments',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    ordinal: integer('ordinal').notNull(),
+    kind: text('kind', { enum: ATTACHMENT_KINDS }).notNull(),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    size: integer('size').notNull(),
+    data: bytea('data').notNull(),
+    createdAt: int8('created_at').notNull()
+  },
+  (t) => [
+    check('message_attachments_ordinal_check', sql.raw('((ordinal >= 0) AND (ordinal <= 5))')),
+    check('message_attachments_kind_check', sql.raw(`(kind = ANY (${textArray(ATTACHMENT_KINDS)}))`)),
+    check('message_attachments_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
+    check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
+    check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
+    uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed'] as const
+
+// 0009: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+export const toolApprovals = pgTable(
+  'tool_approvals',
+  {
+    id: text('id').primaryKey(),
+    replyId: text('reply_id')
+      .notNull()
+      .references(() => agentReplies.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    requestedBy: text('requested_by').notNull().references(() => people.id),
+    tool: text('tool', { enum: ['create_channel'] }).notNull(),
+    args: jsonb('args').$type<{ name: string }>().notNull(),
+    status: text('status', { enum: PROPOSAL_STATUSES }).notNull().default('pending'),
+    channelId: text('channel_id').references(() => conversations.id, { onDelete: 'set null' }),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    decidedAt: int8('decided_at'),
+    decidedBy: text('decided_by').references(() => people.id)
+  },
+  (t) => [
+    unique('tool_approvals_reply_id_key').on(t.replyId),
+    check('tool_approvals_tool_check', sql.raw(`(tool = 'create_channel'::text)`)),
+    check('tool_approvals_status_check', sql.raw(`(status = ANY (${textArray(PROPOSAL_STATUSES)}))`)),
+    check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
+    check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),
+    index('tool_approvals_by_person').on(t.requestedBy, t.conversationId)
   ]
 )

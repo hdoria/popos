@@ -17,6 +17,7 @@ import type { ChatDelivery } from '../src/core/postgres/chat'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
 import { type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
 import type { CoreEvent } from '../src/shared/rpc'
@@ -197,7 +198,8 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(fake.calls).toHaveLength(1)
     const call = fake.calls[0]!
     expect(call.body).toMatchObject({ model: 'gpt-5.4-mini', store: false, max_output_tokens: 1024 })
-    expect(call.body).not.toHaveProperty('tools')
+    // The one tool she could run (create_channels), offered strict and at most one call at a time: nothing runs it.
+    expect(call.body).toMatchObject({ tools: [{ type: 'function', name: 'create_channel', strict: true }], tool_choice: 'auto', parallel_tool_calls: false })
     expect(call.body.instructions).toContain(SECRET_INSTRUCTIONS)
     expect(call.body.input).toEqual([{ role: 'user', content: 'my private question' }])
     expect(allSent(call)).not.toContain('general chatter')
@@ -327,6 +329,18 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await s.admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents'])
       expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: '@gatekeeper now?' }))).toBe('ok')
       expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'and here?' }))).toBe('not-allowed')
+      const attach = () => answerRpc(s.chat, { id: ana }, 'sendMessage', {
+        conversationId: dm.id, clientId: 'dm-file', text: '', files: [{ name: 'test.txt', data: 'b2s=' }]
+      })
+      expect(await refusal(attach())).toBe('not-allowed')
+      expect(await messagesIn(dm.id)).toHaveLength(0)
+      await s.settle()
+      const before = fake.calls.length
+      await s.admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
+      await attach()
+      await s.settle()
+      expect(fake.calls).toHaveLength(before)
+      expect(await messagesIn(dm.id)).toHaveLength(1)
 
       await s.admin.setMemberPermissions(FIXTURE.owner, [])
       expect(await refusal(s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: 'not even this' }))).toBe('not-allowed')
@@ -334,7 +348,6 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       expect(texts).toContain('plain words still go')
       expect(texts).not.toContain('@gatekeeper hi')
       expect(texts).not.toContain('not even this')
-      expect((await messagesIn(dm.id)).length).toBe(0)
     } finally {
       await s.admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
     }

@@ -1,3 +1,4 @@
+import { MESSAGE_ATTACHMENTS } from '../src/shared/message-attachments'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -53,4 +54,15 @@ it('keeps two pending batches in the original draft, retains partial errors and 
   expect(draft.read().text).toContain('hello')
   await draft.send(async () => true)
   expect(draft.read().text).toBe('')
+})
+
+it('rejects a drop over the combined limit before reading any file', async () => {
+  const draft = new MessageDraft()
+  const inspect = vi.fn(() => 'text/plain')
+  const file = { name: 'a.txt', get type() { return inspect() }, size: 5 } as File
+  await draft.add(Array(MESSAGE_ATTACHMENTS.count + 1).fill(file), undefined, MESSAGE_ATTACHMENTS)
+  expect(inspect).not.toHaveBeenCalled()
+  expect(draft.read().note).toContain(String(MESSAGE_ATTACHMENTS.count))
+  expect(draft.read().items).toEqual([])
+  expect(draft.read().pending).toBe(0)
 })

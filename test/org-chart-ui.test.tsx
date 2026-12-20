@@ -330,7 +330,14 @@ class BlobReader {
 it('sends a file along with the question, or alone, and clears the chips after', async () => {
   Object.assign(globalThis, { FileReader: BlobReader })
   const picker = (): HTMLInputElement => document.querySelector('.org-ask input[type="file"]')!
-  const submit = async (): Promise<void> => void (await act(async () => { document.querySelector('.org-ask')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })) }))
+  const submit = async (): Promise<void> => {
+    const before = asked.mock.calls.length
+    await act(async () => {
+      document.querySelector('.org-ask')!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+      // The draft fingerprints attachments asynchronously before calling askAgent.
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(before + 1))
+    })
+  }
   const attach = async (name: string, body: string): Promise<void> => {
     Object.defineProperty(picker(), 'files', { configurable: true, value: [new File([body], name, { type: 'text/plain' })] })
     await act(async () => { picker().dispatchEvent(new window.Event('change', { bubbles: true })) })

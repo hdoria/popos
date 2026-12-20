@@ -45,8 +45,9 @@
 // rules of messages.ts for the thread, the unread rows and who hears of it, and one insert (message-store.ts).
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
-// (announce). Not here yet, and refused or left out rather than guessed: pictures and files, routines, archived
-// channels and the inbox.
+// (announce). A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
+// its readers get their details on it; agents never get them. Not here yet, and refused or left out rather than
+// guessed: routines, archived channels and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
@@ -57,9 +58,12 @@ import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAc
 import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
 import { permissionsIn, shareAdministration } from './administration'
-import { olderMessages, searchMessages, threadMessages } from './history'
-import { insertMessage, storedMessage } from './message-store'
+import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
+import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
+import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, type NewMessage, threadOf } from './messages'
+import { insertAttachments, withAttachments } from './attachment-store'
+import { type NewAttachment, toArtifact } from './attachments'
 import { historyLimit, openingFor, pairLabel, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
@@ -124,8 +128,17 @@ interface Place {
 }
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
-// through its gate.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person } | { by: 'agent'; agentId: string; gate: AgentGate })
+// through its gate. A person's send with an id of the page's own leaves its receipt with it.
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+
+// A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
+interface SentBefore {
+  by: 'sent-before'
+  message: Message | undefined
+}
+
+// What a person's send carries.
+export type SendParams = SentContent & { conversationId: string; clientId?: string }
 
 type Lock = 'FOR NO KEY UPDATE' | 'FOR SHARE'
 
@@ -169,6 +182,16 @@ export class PostgresChat {
 
   searchMessages(who: Pick<Person, 'id'>, p: { q: string; conversationId?: string }, now = Date.now()): Promise<MessageHit[]> {
     return searchMessages(this.pool, who, p, now)
+  }
+
+  // One attachment's file, and a text attachment's text, for whoever reads its message now (history.ts): asked of
+  // the database each time, so taking someone out counts from its commit.
+  attachmentFile(who: Pick<Person, 'id'>, id: string): Promise<AttachmentFile | undefined> {
+    return attachmentFile(this.pool, who, id)
+  }
+
+  attachmentText(who: Pick<Person, 'id'>, id: string): Promise<string | null> {
+    return attachmentText(this.pool, who, id)
   }
 
   // Who reads a channel: exactly these people (whoever looks after it always stays), which closes it; null
@@ -236,17 +259,34 @@ export class PostgresChat {
     })
   }
 
-  // A person's message in a conversation they read. Blank text writes nothing. `threadId`: a reply in the
+  // A person's message in a conversation they read. Blank text without attachments writes nothing. `threadId`: a reply in the
   // thread that message started, when it is a message of this conversation the person reads. Returns the
   // message written.
-  sendMessage(who: Pick<Person, 'id'>, p: { conversationId: string; text: string; threadId?: string }, now = Date.now()): Promise<Message | undefined> {
+  //
+  // `clientId`, the page's own id for this send, makes asking again safe (message-receipts.ts): once the person's
+  // access to the conversation is confirmed again, a send of the same person, conversation and id answers with the
+  // message the first one wrote, and writes, tells and asks nothing more; with other content it is refused. Two of
+  // them at once take turns on the conversation's row, so only one writes. Without it, each send writes.
+  sendMessage(who: Pick<Person, 'id'>, p: SendParams, now = Date.now()): Promise<Message | undefined> {
+    if (p.clientId !== undefined && !isClientId(p.clientId)) return Promise.reject(new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' })))
+    const attachments = p.attachments ?? []
     const typed = withoutGoal(p.text.trim())
-    return this.write(p.conversationId, who.id, now, async (c, at, limit): Promise<Writing | undefined> => {
+    const hash = p.clientId !== undefined ? contentHash(p) : undefined
+    return this.write(p.conversationId, who.id, now, async (c, at, limit): Promise<Writing | SentBefore | undefined> => {
       const [person, conversation] = reach(at)
-      if (!typed) return undefined
+      const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
+      if (receipt) {
+        const before = resend(await messageReceipt(c, { personId: person.id, conversationId: conversation.id, clientId: receipt.clientId }), receipt.contentHash)
+        if (before.kind === 'conflict') throw new Refusal(L('core.postgresChat.sendConflict'))
+        if (before.kind === 'sent') {
+          const message = before.messageId ? await messageById(c, before.messageId) : undefined
+          return { by: 'sent-before', message: message ? (await withAttachments(c, [message]))[0] : undefined }
+        }
+      }
+      if (!typed && !attachments.length) return undefined
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
       const threadId = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
-      return { by: 'person', person, conversation, text: typed, ...(threadId ? { threadId } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -361,8 +401,9 @@ export class PostgresChat {
   // decides there what to write, or nothing. The message and its unread rows go in (message-store.ts), then what
   // its author's kind asks for in the same transaction: a person's is shown to `agents`, an agent's is recorded by
   // its gate; either may refuse it, and then nothing of it stays. Its events are queued once it committed, and
-  // only then are `agents` told of a person's.
-  private write(conversationId: string, callerId: string, now: number, admit: (c: PoolClient, at: Place, limit: number) => Promise<Writing | undefined>): Promise<Message | undefined> {
+  // only then are `agents` told of a person's. A person's send that was written before (SentBefore) changes
+  // nothing and tells no one: it only answers with that message.
+  private write(conversationId: string, callerId: string, now: number, admit: (c: PoolClient, at: Place, limit: number) => Promise<Writing | SentBefore | undefined>): Promise<Message | undefined> {
     return this.inTurn(conversationId, async () => {
       const out = await transaction(this.pool, async (c) => {
         await shareAdministration(c)
@@ -370,13 +411,19 @@ export class PostgresChat {
         const limit = await historyLimit(c)
         const w = await admit(c, at, limit)
         if (!w) return undefined
+        if (w.by === 'sent-before') return { message: w.message, events: [], by: w.by }
         const conv = w.conversation
         const author = w.by === 'person' ? { kind: 'person' as const, id: w.person.id } : { kind: 'agent' as const, id: w.agentId }
         const message: NewMessage = { id: randomUUID(), conversationId: conv.id, author, text: w.text, at: now, ...(w.threadId ? { threadId: w.threadId } : {}) }
         const to = addressees(message, conv, readers(at, conv), (id) => this.viewing.get(id) === conv.id, limit)
         await insertMessage(c, message, to.unread)
-        if (w.by === 'person') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId }, now)
-        else await w.gate.written(c, message)
+        if (w.by === 'person') {
+          if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
+          const kept = await insertAttachments(c, message, w.attachments)
+          if (kept.length) message.attachments = kept.map(toArtifact)
+          // File-only DMs still require permission to talk privately to that agent.
+          if (message.text || conv.kind === 'dm') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId }, now)
+        } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
         if (to.unread.length) events.push(...(await conversationEvents(c, conv, to.shown)))
@@ -384,7 +431,7 @@ export class PostgresChat {
       })
       if (!out) return undefined
       this.post(conversationId, out.events)
-      if (out.by === 'person') this.options.agents?.committed(out.message)
+      if (out.by === 'person' && out.message) this.options.agents?.committed(out.message)
       return out.message
     })
   }

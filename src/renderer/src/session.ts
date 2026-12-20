@@ -4,6 +4,9 @@ export function scopeSession(workspace: string | undefined, viewer: string): voi
   scope = workspace ? JSON.stringify([workspace, viewer]) : ''
 }
 
+// The workspace and viewer what is kept is scoped to ('' on a server's page, where the address is the workspace).
+export const sessionScope = (): string => scope
+
 export function readSession(key: string): string {
   try { return scope && (localStorage.getItem(scope + key) ?? '') } catch { return '' }
 }
