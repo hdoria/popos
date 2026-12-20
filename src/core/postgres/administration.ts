@@ -40,6 +40,7 @@ import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import type { Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people'
 import { ownerError } from '../policy-people'
+import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { transaction } from './transaction'
 
@@ -318,17 +319,7 @@ export class PostgresAdministration {
       this.pool,
       async (c) => {
         need(await actorOf(c, actorId), 'invite_members')
-        const { rows } = await c.query<InviteRow>('SELECT hash, role, name, about, created_by, created_at, expires_at FROM invites WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC, hash')
-        return rows.map((r) => ({
-          id: r.hash,
-          role: r.role,
-          ...(r.name ? { name: r.name } : {}),
-          about: r.about,
-          createdBy: r.created_by,
-          createdAt: Number(r.created_at),
-          expiresAt: Number(r.expires_at),
-          expired: Number(r.expires_at) <= now
-        }))
+        return pendingInvites(c, now)
       },
       READ
     )
