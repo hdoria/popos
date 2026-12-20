@@ -10,6 +10,7 @@ const { app, updater } = vi.hoisted(() => {
     app: Object.assign(new Emitter(), { isPackaged: true, getVersion: () => '1.0.0' }),
     updater: Object.assign(new Emitter(), {
       logger: undefined as unknown,
+      setFeedURL: vi.fn(),
       autoDownload: false,
       autoInstallOnAppQuit: false,
       checkForUpdates: undefined as unknown as ReturnType<typeof vi.fn>,
@@ -22,6 +23,19 @@ vi.mock('electron', () => ({ app }))
 vi.mock('electron-updater', () => ({ default: { autoUpdater: updater } }))
 
 import { Updates } from '../src/main/updates'
+
+it('never downloads the original local app over the server client', () => {
+  vi.stubEnv('TUCANO_UPDATE_URL', undefined)
+  try {
+    updater.checkForUpdates = vi.fn()
+    const updates = new Updates(() => {})
+    expect(updates.get().status).toBe('off')
+    updates.check()
+    expect(updater.checkForUpdates).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
 
 describe('installing an update from an AppImage', () => {
   let dir: string
@@ -38,11 +52,13 @@ describe('installing an update from an AppImage', () => {
     updater.removeAllListeners()
     updater.checkForUpdates = vi.fn(() => Promise.resolve(null))
     updater.quitAndInstall = vi.fn()
+    vi.stubEnv('TUCANO_UPDATE_URL', 'https://updates.example.com')
     updates = new Updates(() => {})
     updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: file })
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     if (appImageBefore === undefined) delete process.env['APPIMAGE']
     else process.env['APPIMAGE'] = appImageBefore
     rmSync(dir, { recursive: true, force: true })

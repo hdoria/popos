@@ -1,8 +1,5 @@
-// Updates (the installed app only): Tucano looks for a newer release on GitHub,
-// downloads it in the background and says so; the person restarts when it suits
-// them, or it goes in the next time the app quits. The release carries each system's
-// feed: latest-mac.yml next to the .zip (scripts/release.sh), latest-linux*.yml and
-// latest.yml, for Windows, from the workflows that build those installers.
+// This client cannot install the original desktop release. That would bring back a local
+// core and a separate history. Use an explicit feed until the fork has its own release channel.
 import { existsSync } from 'node:fs'
 import { app } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -25,11 +22,10 @@ export class Updates {
   }
 
   constructor(private readonly onChange: (s: UpdateState) => void) {
-    // A test points the app at a local server instead of GitHub.
-    const feed = process.env['TUCANO_UPDATE_URL']
-    this.state = { version: app.getVersion(), status: app.isPackaged || feed ? 'idle' : 'off' }
-    if (this.state.status === 'off') return
-    if (feed) this.updater.setFeedURL({ provider: 'generic', url: feed })
+    const feed = process.env['TUCANO_UPDATE_URL']?.trim()
+    this.state = { version: app.getVersion(), status: feed ? 'idle' : 'off' }
+    if (!feed) return
+    this.updater.setFeedURL({ provider: 'generic', url: feed })
     this.updater.logger = null
     this.updater.autoDownload = true
     this.updater.autoInstallOnAppQuit = true
