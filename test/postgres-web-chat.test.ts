@@ -584,7 +584,15 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       await foreignPage(right, b.key, alphaOwner)
       if (round === 'initial') await owner.call('setChannelPeople', { id: ROOM, people: [FIXTURE.member, otherReader] })
       const reader = await openPage(right, readerKey)
-      const member = [await openPage(right, memberKey), await openPage(right, memberKey)]
+      const reconnect = round === 'restart'
+      const member = [await openPage(right, memberKey, undefined, reconnect), await openPage(right, memberKey, undefined, reconnect)]
+      if (reconnect) {
+        for (const page of member) {
+          const first = await page.call<Snapshot>('snapshot', {})
+          expect(first.conversations.some((c) => c.id === ROOM)).toBe(false)
+          expect(first.messages.some((m) => m.conversationId === ROOM)).toBe(false)
+        }
+      }
       if (round === 'initial') {
         await owner.call('sendMessage', { conversationId: ROOM, text: q })
         for (const page of member) {
@@ -594,7 +602,8 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
         await owner.call('setChannelPeople', { id: ROOM, people: [otherReader] })
         for (const page of member) await waitFor('channel removal', () => page.events().some((e) => e.type === 'conversation_removed' && e.id === ROOM))
       }
-      const before = member.map((p) => p.events().length)
+      // Include events released alongside the first snapshot after reconnecting.
+      const before = member.map((p) => reconnect ? 0 : p.events().findIndex((e) => e.type === 'conversation_removed' && e.id === ROOM) + 1)
       const text = `${q} ${round}`
       await owner.call('sendMessage', { conversationId: ROOM, text })
       await waitFor('the remaining reader', () => reader.events().some((e) => e.type === 'message' && e.message.text === text))
