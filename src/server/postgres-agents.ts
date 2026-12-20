@@ -17,7 +17,7 @@
 // stands and nothing is queued. The service is the server's own (openAiService): no page picks its address, model
 // or key, and none of its errors reach a page.
 import type { Pool } from 'pg'
-import { permissionsIn, PostgresAdministration } from '../core/postgres/administration'
+import { permissionsIn } from '../core/postgres/administration'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import { type PostgresAgents, presentPerson } from '../core/postgres/agents'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -25,10 +25,10 @@ import { activeAgents } from '../core/postgres/opening'
 import { Refusal } from '../core/postgres/refusal'
 import { transaction } from '../core/postgres/transaction'
 import { seesAgent } from '../shared/access'
-import { AgentRefusal, type AgentRefusalCode, type AgentServiceState, refuseAgent, toAgent } from '../shared/agents'
+import { AgentRefusal, type AgentRefusalCode, refuseAgent, toAgent } from '../shared/agents'
 import { L } from '../shared/lang'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import type { AgentAccess, CoreEvent, Method, Params } from '../shared/rpc'
+import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
 export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies'] as const satisfies readonly Method[]
@@ -49,16 +49,13 @@ const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
 export const agentRefusalText = (error: AgentRefusal): string => L(REFUSAL_TEXT[error.code])
 
 export class PostgresAgentPages {
-  private readonly staff: PostgresAdministration
   // One read of a person's replies in a conversation at a time, so their pages hear them in the order they changed.
   private readonly reading = new Map<string, Promise<void>>()
 
   constructor(
     private readonly pool: Pool,
     private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; log: (what: string, error: unknown) => void }
-  ) {
-    this.staff = new PostgresAdministration(pool)
-  }
+  ) {}
 
   // The methods a page calls, each checked for its shape before the domain checks who may.
   methods(): [Method, Answer][] {
@@ -81,11 +78,6 @@ export class PostgresAgentPages {
       ],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)]
     ]
-  }
-
-  // What the opening and the `agent_access` event say of agents for this person, as the database has it now.
-  async access(person: Pick<Person, 'id'>, service: AgentServiceState = this.o.replies.service()): Promise<AgentAccess> {
-    return { service, manage: await this.staff.can(person.id, 'manage_agents') }
   }
 
   // After a change of who may do what (PostgresChatPages.peopleChanged): each of these people hears whether they

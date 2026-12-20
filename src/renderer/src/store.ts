@@ -922,7 +922,7 @@ export async function start(): Promise<void> {
   await connect(apply)
   const snap = await call('snapshot')
   setServed(snap)
-  setAgentAccess(snap.postgres?.agents)
+  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)

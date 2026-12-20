@@ -74,7 +74,7 @@ import { MiniAppMark } from './MiniApp'
 import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { serves } from '../served'
-import { managesAgents, useAgentAccess, useAgentReplies } from '../postgres-agents'
+import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
 import { talkTo } from './PostgresAgents'
 
 // The wiki stays lit on any of its pages, and the Loja on any of its own.
@@ -974,7 +974,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   const agent = useStore((s) => agentById(s, id))
   const active = useStore((s) => (s.view?.kind === 'conversation' && !!dm && s.view.id === dm) || (s.view?.kind === 'agent' && s.view.id === id))
   // On PostgreSQL a reply has no message until it's written: the person's own replies waiting there say it.
-  const pgBusy = useAgentReplies(dm ?? '').some((r) => r.status === 'pending' || r.status === 'running')
+  const pgBusy = useAgentBusy(dm ?? '')
   const working = useStore((s) => !!dm && isWorking(s, dm)) || pgBusy
   const waiting = useWaitingTitle(dm)
   const waits = useStore((s) => (dm ? waitingCount(s, dm) : 0))

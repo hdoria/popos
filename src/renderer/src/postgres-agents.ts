@@ -10,6 +10,7 @@ import { serves } from './served'
 
 let access: AgentAccess | null = null
 const replies = new Map<string, AgentReplyView[]>()
+let pendingAtOpen = new Set<string>()
 // How many times the server said something of a conversation's replies: a read that started before is older news.
 const said = new Map<string, number>()
 const listeners = new Set<() => void>()
@@ -20,9 +21,11 @@ const subscribe = (l: () => void): (() => void) => {
 }
 
 // From the opening: unset on SQLite.
-export function setAgentAccess(a: AgentAccess | undefined): void {
+export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] = []): void {
   access = a ?? null
+  pendingAtOpen = new Set(pendingDms)
   replies.clear()
+  said.clear()
   wake()
 }
 
@@ -43,6 +46,11 @@ export const useAgentAccess = (): AgentAccess | null => useSyncExternalStore(sub
 export const managesAgents = (admin: boolean): boolean => (access ? access.manage && serves('createAgent', 'updateAgent') : admin)
 
 const NONE: AgentReplyView[] = []
+export function useAgentBusy(id: string): boolean {
+  const read = () => replies.get(id)?.some((r) => r.status === 'pending' || r.status === 'running') ?? pendingAtOpen.has(id)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
   const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
   return useSyncExternalStore(subscribe, read, read)
@@ -52,9 +60,10 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
 export function loadAgentReplies(conversationId: string): void {
   if (!access || !serves('agentReplies')) return
   const before = said.get(conversationId) ?? 0
+  const opening = pendingAtOpen
   call('agentReplies', { conversationId }).then(
     (list) => {
-      if ((said.get(conversationId) ?? 0) !== before) return
+      if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before) return
       replies.set(conversationId, list)
       wake()
     },

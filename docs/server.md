@@ -155,7 +155,7 @@ The server restarts on confirmation. If you started it without a service supervi
 
 ## On PostgreSQL (enterprise pilot)
 
-For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices, and the app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. Agents, files, documents, settings and the other screens still need SQLite: the page doesn't offer them, and asking for them gets `503` or a refusal.
+For the [enterprise pilot](plans/enterprise-pilot.md), an installation can keep its data in a PostgreSQL database of its own instead of `tucano.db` ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). This mode is under construction. On PostgreSQL the server signs people in, shows invites, lets people join and pairs devices, and the app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. The page also supports team management, invitations, roles, themes and [agent conversations](postgres-agents.md). Uploads and documents still require SQLite.
 
 Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID` to turn it on. At each start, the server does the following before it listens:
 

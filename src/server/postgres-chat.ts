@@ -375,8 +375,7 @@ export class PostgresChatPages {
   private async snapshot(person: Person, opening: Opening): Promise<Snapshot> {
     const prefs = (await this.pool.query<{ prefs: Record<string, unknown> | null }>('SELECT prefs FROM people WHERE id = $1', [person.id])).rows[0]?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
-    const agents = await this.agentPages.access(person, opening.agentService)
-    if (!agents.manage) opening.agents = opening.agents.map((agent) => ({ ...agent, instructions: '' }))
+    const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
     return postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
   }
 }
@@ -462,6 +461,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents } : {}) }
+    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms } : {}) }
   }
 }

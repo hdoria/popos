@@ -378,6 +378,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     // The member's read of the agents, inside the server's transaction, held at the test's word once its snapshot
     // was taken: the read of a round of news that started before the permission was taken away.
     let armed = false
+    let grantDuringRead: (() => Promise<void>) | undefined
     let held: (() => void) | undefined
     const release = new Promise<void>((r) => (held = r))
     let reached = false
@@ -394,6 +395,11 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
               get(c, k) {
                 if (k !== 'query') return Reflect.get(c, k, c) as unknown
                 return async (text: unknown, values?: unknown[]) => {
+                  if (grantDuringRead && typeof text === 'string' && text.includes('FROM agents WHERE archived_at IS NULL ORDER BY')) {
+                    const grant = grantDuringRead
+                    grantDuringRead = undefined
+                    await grant()
+                  }
                   if (armed && typeof text === 'string' && text.includes('FROM people WHERE id = $1 AND removed_at IS NULL') && values?.[0] === FIXTURE.member) mine = true
                   if (armed && mine && typeof text === 'string' && text.includes('FROM agents WHERE archived_at IS NULL ORDER BY')) {
                     armed = false
@@ -412,7 +418,12 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     const tabs = [await s.page(FIXTURE.member), await s.page(FIXTURE.member)]
     const hana = await owner.call<Agent>('createAgent', { name: 'Hana', handle: 'hana', instructions: SECRET })
     const role = await s.staff.createRole(FIXTURE.owner, { name: 'Agentes', permissions: ['manage_agents'] })
-    await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id])
+    // A grant after the opening read permissions must not enable the editor with redacted instructions.
+    grantDuringRead = async () => { await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id]) }
+    const during = await tabs[0]!.call<Snapshot>('snapshot', {})
+    expect(grantDuringRead).toBeUndefined()
+    expect.soft(during.postgres?.agents?.manage).toBe(false)
+    expect(during.agents.find((a) => a.id === hana.id)?.instructions).toBe('')
     armed = true
     const slow = s.pages.peopleChanged()
     await waitFor('the slow read to start', () => reached)

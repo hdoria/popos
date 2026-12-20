@@ -218,8 +218,16 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await say(member, 'Oi Lia, me responde devagar')
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     await shot(member, 'member-dm-writing-390')
-    // The event that started this reply is gone. Reload while the service is waiting for the test.
+    // Reload on a different conversation. The sidebar should show the waiting agent without opening its DM.
+    await drawer(member)
+    await member.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await member.waitForFunction((url) => location.hash !== url, dm)
     await member.reload()
+    await member.locator(FIELD).waitFor()
+    await drawer(member)
+    const liaRow = member.locator('.agent-row', { hasText: 'Lia' })
+    await liaRow.locator('.working-dots:not(.is-done)').waitFor({ timeout: 5000 })
+    await liaRow.locator('.nav-item').first().click()
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
