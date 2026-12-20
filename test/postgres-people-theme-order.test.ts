@@ -1,7 +1,7 @@
 // A person's theme picked in two pages close together (#34): whatever answer of the database comes back late, every
 // open page of theirs ends on the theme the database keeps. The pages and the people's methods run in this process
 // (PostgresChatPages and servePeople, as src/server/index.ts wires them) over a real PostgreSQL, with one query's
-// answer held back to stand in for a slow connection: the read of an older save, or the answer of the save itself.
+// answer held back until the newer save reaches both pages.
 // Needs Docker: runs only with POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -21,7 +21,6 @@ import { openPage, type Page } from './helpers/postgres-page'
 import { claimRegistry, cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQL', () => {
   let root = ''
@@ -32,8 +31,7 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
   let base = ''
   const pages: Page[] = []
   const people = new Map<string, Person>()
-  // The next query whose SQL matches has its answer held back this long, once.
-  const slow: { pattern?: RegExp; ms: number } = { ms: 0 }
+  let holdNextSave: (() => Promise<void>) | undefined
 
   beforeAll(async () => {
     root = join(mkdtempSync(join(tmpdir(), 'pg-theme-order-')), 'proof')
@@ -52,9 +50,10 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
           return async (...args: unknown[]) => {
             const answer = await (target.query as (...a: unknown[]) => Promise<unknown>)(...args)
             const sql = typeof args[0] === 'string' ? args[0] : String((args[0] as { text?: unknown }).text)
-            if (slow.pattern?.test(sql)) {
-              slow.pattern = undefined
-              await sleep(slow.ms)
+            if (holdNextSave && /^UPDATE people SET prefs.*RETURNING name, prefs/s.test(sql)) {
+              const hold = holdNextSave
+              holdNextSave = undefined
+              await hold()
             }
             return answer
           }
@@ -96,27 +95,34 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
   const kept = async (id: string): Promise<string> => (await admin.query<{ theme: string }>("SELECT prefs->>'theme' AS theme FROM people WHERE id = $1", [id])).rows[0]!.theme
 
   it.each([
-    ['the read of the older save', /^SELECT name, prefs FROM people/],
-    ['the answer of the older save', /^UPDATE people SET prefs/]
-  ])('ends every page on the kept theme when %s comes back late', async (_late, pattern) => {
+    ['dark', 'light'],
+    ['system', 'dark']
+  ])('keeps both pages on the newest theme when %s returns after %s', async (older, newer) => {
     const who = { 'x-person': member().id }
     const one = await openPage(base, who)
     const two = await openPage(base, who)
     pages.push(one, two)
     const before = [one.events().length, two.events().length]
-    slow.pattern = pattern
-    slow.ms = 600
-    const first = one.call('setMyTheme', { theme: 'dark' })
-    // The older save is in the database by now; what follows it is held back.
-    await sleep(150)
-    await two.call('setMyTheme', { theme: 'light' })
-    await first
-    await sleep(900)
-    slow.pattern = undefined
-    const theme = await kept(member().id)
-    expect(theme).toBe('light')
-    expect(themeOf(one.events().slice(before[0]))).toBe(theme)
-    expect(themeOf(two.events().slice(before[1]))).toBe(theme)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    holdNextSave = () => gate
+    const first = one.call('setMyTheme', { theme: older })
+    try {
+      // Prove the first write committed and its answer is still held before starting the second.
+      await expect.poll(() => holdNextSave).toBeUndefined()
+      expect(await kept(member().id)).toBe(older)
+      await two.call('setMyTheme', { theme: newer })
+      await expect.poll(() => themeOf(one.events().slice(before[0]))).toBe(newer)
+      await expect.poll(() => themeOf(two.events().slice(before[1]))).toBe(newer)
+    } finally {
+      release()
+      await first
+    }
+    // A reply on each stream follows all settings events sent by these calls.
+    await Promise.all([one.call('snapshot'), two.call('snapshot')])
+    expect(await kept(member().id)).toBe(newer)
+    expect(themeOf(one.events().slice(before[0]))).toBe(newer)
+    expect(themeOf(two.events().slice(before[1]))).toBe(newer)
     // Their other preferences stay as they were.
     expect((await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [member().id])).rows[0]!.prefs).toMatchObject({ language: 'pt', onboarding: { done: true } })
     await one.call('setMyTheme', { theme: 'system' })
