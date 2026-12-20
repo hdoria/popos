@@ -210,7 +210,7 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
     await chat.idle()
     heard.length = 0
     const same = { conversationId: id, text: 'primeira', clientId: 'page-send-2' }
-    for (const other of [{ ...same, text: 'outra coisa' }, { ...same, threadId: first.id }, { ...same, mode: 'steer' }, { ...same, files: [upload('a.txt')] }]) {
+    for (const other of [{ ...same, text: 'outra coisa' }, { ...same, threadId: first.id }, { ...same, mode: 'steer' }, { ...same, files: [{ name: 'a.txt', data: 'AAAA' }] }]) {
       expect(await why(answerRpc(chat, { id: ana }, 'sendMessage', other)), JSON.stringify(other)).toBe('refusal: This message id was already used for another message: send it again as a new message')
     }
     await chat.idle()
