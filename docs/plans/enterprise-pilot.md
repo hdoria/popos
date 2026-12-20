@@ -1,6 +1,6 @@
 # Piloto empresarial sobre o Tucano
 
-Plano de implementação de 17/12/2026, revisado em 18/12/2026. **PopOS é um nome provisório.**
+Plano de implementação de 17/12/2026, revisado em 20/12/2026. **PopOS é um nome provisório.**
 
 Uma pessoa sai de Vendas no meio de uma reunião restrita a essa equipe. Ela deve perder o áudio, o vídeo e o acesso ao agente de propostas. Se também trabalha em Operações, precisa continuar nos canais que essa equipe liberou. A tela de pessoas deve mostrar ao administrador a origem de cada acesso.
 
@@ -45,6 +45,8 @@ Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação 
 ## Ordem de execução
 
 A prova de recuperação de acessos foi concluída em instalações descartáveis. A primeira versão web com PostgreSQL e marca por instalação foi validada localmente. Ver [resultado, limites e estimativas](postgres-decision.md#resultado-do-servidor-web). As equipes precisam da identidade e do PostgreSQL. As chamadas dependem da mesma política de acesso das conversas.
+
+**Próxima etapa.** O mantenedor [aprovou a continuidade no Tucano](postgres-decision.md#resultado-do-servidor-web). Priorizar conversas e anexos, pessoas e acesso e as configurações de uso diário. A validação continua local.
 
 ### 1. Prova de persistência em 5 dias úteis
 
