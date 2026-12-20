@@ -264,16 +264,28 @@ export async function ensureServer(installation: ProofInstallation): Promise<voi
   if (owner !== installation.proofId) throw new Error(`Volume ${installation.volume} is not this proof's; refusing to use it`)
   // The password goes through the environment, not the command line.
   const env = { ...process.env, POSTGRES_PASSWORD: installation.secrets.adminPassword }
-  await docker(
-    [
-      'run', '--detach', '--name', installation.container, ...labels,
-      '--env', 'POSTGRES_PASSWORD', '--env', `POSTGRES_DB=${DATABASE}`,
-      '--volume', `${installation.volume}:/var/lib/postgresql`,
-      '--publish', `127.0.0.1:${installation.port}:5432`,
-      POSTGRES_IMAGE
-    ],
-    env
-  )
+  // A local port probe cannot reserve a port in Docker's VM. Pick another only for an unpublished
+  // installation. Never change the address of an existing proof or remove the other port's owner.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await docker([
+        'run', '--detach', '--name', installation.container, ...labels,
+        '--env', 'POSTGRES_PASSWORD', '--env', `POSTGRES_DB=${DATABASE}`,
+        '--volume', `${installation.volume}:/var/lib/postgresql`,
+        '--publish', `127.0.0.1:${installation.port}:5432`,
+        POSTGRES_IMAGE
+      ], env)
+      break
+    } catch (error) {
+      const conflict = /address already in use|port is already allocated/i.test((error as Error).message)
+      if (!conflict || attempt >= 3 || lstat(join(installation.home, INSTALLATION_FILE))) throw error
+      // Some engines leave a stopped container after a failed publish. Check its labels first.
+      const left = await containerState(installation)
+      if (left === 'running') throw error
+      if (left === 'stopped') await docker(['rm', installation.container])
+      installation.port = await freePort()
+    }
+  }
   await waitReady(installation)
 }
 

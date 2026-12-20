@@ -2,7 +2,8 @@
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as proof from './helpers/postgres-proof'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import type { AgentService, ReplyOutcome } from '../src/core/postgres/openai-responses'
 import { answerRpc } from '../src/core/postgres/server-messages'
@@ -76,8 +77,15 @@ it.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeps the chat but never dispa
     }
     await stopServer(alpha)
 
-    const { installation } = await restoreBackup(copy, target, registry)
-    const restored = await startInstallation(installation)
+    // A port free in the host process may already belong to a different Docker server.
+    const beta = loadProof(original)[1]!
+    const picked = vi.spyOn(proof, 'freePort').mockResolvedValueOnce(beta.port)
+    const { installation } = await restoreBackup(copy, target, registry).finally(() => picked.mockRestore())
+    expect(installation.port).not.toBe(beta.port)
+    const [reopened] = loadProof(target, ['alpha'])
+    expect(reopened!.port).toBe(installation.port)
+    await (await startInstallation(beta)).end()
+    const restored = await startInstallation(reopened!)
     const back = agentChat(restored, { service, revocations: revocationsOf(installation, registry) })
     try {
       await back.replies.start()
