@@ -11,7 +11,7 @@ import { hashSecret } from '../src/core/people'
 import { type Effects, PostgresAdministration } from '../src/core/postgres/administration'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
-import { AdministrationRefusal, AUDIT_KINDS, type AuditEntry, MAX_PENDING_INVITES, MEMBER_DEFAULTS, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
+import { AdministrationRefusal, AUDIT_KINDS, type AuditEntry, MAX_PENDING_INVITES, MEMBER_DEFAULTS, type PendingInvite, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -227,6 +227,62 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     expect(await refused(here.admin.invites(FIXTURE.member))).toBe('not-allowed')
     expect(await refused(here.admin.revokeInvite(FIXTURE.member, forAdmin.id))).toBe('not-allowed')
     await here.admin.revokeInvite(FIXTURE.owner, forAdmin.id)
+  }, 60_000)
+
+  it('lists pending invites as the plain SQL reading does: newest first, ties by hash, lapsed ones marked, used and taken back ones gone', async () => {
+    // The reading the listing replaced, kept here to compare against on the same installation.
+    const plain = async (now: number): Promise<PendingInvite[]> =>
+      (await sql.query('SELECT hash, role, name, about, created_by, created_at, expires_at FROM invites WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC, hash')).rows.map((r) => ({
+        id: r.hash,
+        role: r.role,
+        ...(r.name ? { name: r.name } : {}),
+        about: r.about,
+        createdBy: r.created_by,
+        createdAt: Number(r.created_at),
+        expiresAt: Number(r.expires_at),
+        expired: Number(r.expires_at) <= now
+      }))
+    const at = Date.now()
+    const week = 7 * DAY
+    const older = await here.admin.createInvite(FIXTURE.owner, { role: 'member', about: 'Oldest' }, at - 2 * week)
+    const tied = [await here.admin.createInvite(FIXTURE.owner, { role: 'admin', name: 'Tia Tavares' }, at - week), await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, at - week)]
+    const newest = await here.admin.createInvite(FIXTURE.owner, { role: 'member', name: 'Nico Neves', about: 'Design' }, at)
+    const used = await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, at)
+    expect('error' in (await here.people.join(used.code, `Used ${at}`))).toBe(false)
+    const revoked = await here.admin.createInvite(FIXTURE.owner, { role: 'member' }, at)
+    await here.admin.revokeInvite(FIXTURE.owner, revoked.id, at)
+    await sql.query(`UPDATE invites SET access = '{"channels":["conversation-closed"]}' WHERE hash = $1`, [newest.id])
+    const mine = new Set([older, ...tied, newest, used, revoked].map((i) => i.id))
+
+    // At the moment the tied ones lapse: the oldest lapsed before, the tied ones lapse right now, the newest has a week.
+    const listed = await here.admin.invites(FIXTURE.owner, at)
+    expect(listed).toStrictEqual(await plain(at))
+    // The SQL comparison checks the tie in database order, which can differ from JavaScript string order.
+    const own = listed.filter((i) => mine.has(i.id))
+    expect(own.map((i) => i.expired)).toEqual([false, true, true, true])
+    expect(own[0]).toStrictEqual({ id: newest.id, role: 'member', name: 'Nico Neves', about: 'Design', createdBy: FIXTURE.owner, createdAt: at, expiresAt: at + week, expired: false })
+    expect(new Set(own.slice(1, 3).map((i) => i.id))).toEqual(new Set(tied.map((i) => i.id)))
+    expect(own[3]).toStrictEqual({ id: older.id, role: 'member', about: 'Oldest', createdBy: FIXTURE.owner, createdAt: at - 2 * week, expiresAt: at - week, expired: true })
+    // A millisecond earlier the tied ones still let people in.
+    expect((await here.admin.invites(FIXTURE.owner, at - 1)).filter((i) => tied.some((t) => t.id === i.id)).map((i) => i.expired)).toEqual([false, false])
+    const response = JSON.stringify(listed)
+    expect(response).not.toContain('conversation-closed')
+    for (const invite of [older, ...tied, newest]) expect(response).not.toContain(invite.code)
+
+    // Refused to whoever lost the permission to invite and to whoever left, as to whoever never had it.
+    const hiring = await here.admin.createRole(FIXTURE.owner, { name: 'Listing', permissions: ['invite_members'] })
+    const lost = await newcomer()
+    const gone = await newcomer()
+    await here.admin.setPersonRoles(FIXTURE.owner, lost.id, [hiring.role.id])
+    await here.admin.setPersonRoles(FIXTURE.owner, gone.id, [hiring.role.id])
+    expect((await elsewhere.admin.invites(lost.id, at)).map((i) => i.id)).toEqual(listed.map((i) => i.id))
+    await here.admin.setPersonRoles(FIXTURE.owner, lost.id, [])
+    await here.admin.removePerson(FIXTURE.owner, gone.id)
+    expect(await refused(elsewhere.admin.invites(lost.id, at))).toBe('not-allowed')
+    expect(await refused(elsewhere.admin.invites(gone.id, at))).toBe('not-allowed')
+
+    await here.admin.deleteRole(FIXTURE.owner, hiring.role.id)
+    for (const i of [older, ...tied, newest]) await here.admin.revokeInvite(FIXTURE.owner, i.id, at)
   }, 60_000)
 
   it('takes back the invites of whoever loses the permission to invite, whatever took it away', async () => {
