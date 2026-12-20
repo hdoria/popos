@@ -11,6 +11,7 @@ import type { Method, Params } from '../../shared/rpc'
 import type { InviteInfo, Person } from '../../shared/types'
 import type { PostgresChat } from './chat'
 import type { PostgresPeople } from './people'
+import { readAttachments } from './attachments'
 import { Refusal } from './refusal'
 
 export type CoreReply =
@@ -41,7 +42,7 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
 
 // The page's methods PostgreSQL answers. Any other is refused, so nothing reaches what this store doesn't
 // guard yet.
-export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead'] as const satisfies readonly Method[]
+export const CHAT_METHODS = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'artifactText'] as const satisfies readonly Method[]
 type ChatMethod = (typeof CHAT_METHODS)[number]
 const isChatMethod = (method: string): method is ChatMethod => (CHAT_METHODS as readonly string[]).includes(method)
 
@@ -71,12 +72,13 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
     case 'markRead':
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
-      // A steer with no reply running goes on as a message, as on SQLite; there are no replies here yet. Everything
-      // the page sent reaches the chat, which compares a send asked again (clientId) by all of it.
+      // Validate uploads before hashing the send or taking the conversation lock.
       const { conversationId, text, threadId, images, files, mode, steerTo, clientId } = params as Params<'sendMessage'>
-      const optional = { threadId, images, files, mode, steerTo, clientId }
-      const given = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null)) as Partial<typeof optional>
-      return void (await chat.sendMessage(person, { conversationId, text, ...given }, now))
+      const attachments = readAttachments(images ?? [], files ?? [])
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined }, now))
     }
+    case 'artifactText':
+      // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.
+      return chat.attachmentText(person, (params as Params<'artifactText'>).id)
   }
 }

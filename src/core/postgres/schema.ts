@@ -7,7 +7,7 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // A bigint column read as a JavaScript number: times in milliseconds and sequence numbers stay far below 2^53.
 const int8 = (name: string) => bigint(name, { mode: 'number' })
@@ -333,5 +333,33 @@ export const messageReceipts = pgTable(
     check('message_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
     check('message_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)')),
     uniqueIndex('message_receipts_by_message').on(t.messageId)
+  ]
+)
+
+// Bytes as PostgreSQL's bytea, read as a Buffer (pg's own reading).
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
+const ATTACHMENT_KINDS = ['image', 'pdf', 'text', 'csv', 'file'] as const
+
+// 0008: a picture or a file a person attached to their message, with its bytes. Only the download reads `data`.
+export const messageAttachments = pgTable(
+  'message_attachments',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    ordinal: integer('ordinal').notNull(),
+    kind: text('kind', { enum: ATTACHMENT_KINDS }).notNull(),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    size: integer('size').notNull(),
+    data: bytea('data').notNull(),
+    createdAt: int8('created_at').notNull()
+  },
+  (t) => [
+    check('message_attachments_ordinal_check', sql.raw('((ordinal >= 0) AND (ordinal <= 5))')),
+    check('message_attachments_kind_check', sql.raw(`(kind = ANY (${textArray(ATTACHMENT_KINDS)}))`)),
+    check('message_attachments_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
+    check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
+    check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
+    uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
   ]
 )

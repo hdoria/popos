@@ -5,6 +5,7 @@
 // receipt; a retry needs the access the person has now; the receipt keeps a digest, never the text; a send without an
 // id writes each time, as before. The rules run without a database; the rest starts real PostgreSQL servers in
 // Docker, so it runs only with POSTGRES_PROOF=1. No AI service is involved: the agents' hooks are the test's own.
+import { readAttachments } from '../src/core/postgres/attachments'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,13 +26,15 @@ import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 
 describe('the rule of a message sent again', () => {
+  const upload = (name: string, data = 'AAAA') => ({ name, data })
+  const files = (...uploads: ReturnType<typeof upload>[]) => readAttachments([], uploads)
   const base = { text: 'Reunião às 10h' }
 
   it('matches the same content however its line breaks, Unicode form and ends came', () => {
     expect(contentHash({ text: '  linha um\r\nlinha dois  ' })).toBe(contentHash({ text: 'linha um\nlinha dois' }))
     expect(contentHash({ text: 'Reunia\u0303o' })).toBe(contentHash({ text: 'Reunião' }))
     expect(contentHash(base)).toMatch(/^[0-9a-f]{64}$/)
-    expect(contentHash({ ...base, images: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }] })).toBe(contentHash({ ...base, images: [{ data: 'AAAA', mime: 'image/png', name: 'a.png' }] }))
+    expect(contentHash({ ...base, attachments: files(upload('a.txt')) })).toBe(contentHash({ ...base, attachments: files({ data: 'AAAA', name: 'a.txt' }) }))
   })
 
   it('tells apart the text, the thread, the mode, its target and each attachment', () => {
@@ -42,11 +45,11 @@ describe('the rule of a message sent again', () => {
       { ...base, threadId: 'root-2' },
       { ...base, mode: 'steer' },
       { ...base, mode: 'steer', steerTo: 'reply-1' },
-      { ...base, images: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }] },
-      { ...base, images: [{ name: 'a.png', mime: 'image/png', data: 'AAAB' }] },
-      { ...base, files: [{ name: 'a.png', data: 'AAAA' }] },
-      { ...base, files: [{ name: 'b.txt', data: 'AAAA' }, { name: 'a.txt', data: 'AAAA' }] },
-      { ...base, files: [{ name: 'a.txt', data: 'AAAA' }, { name: 'b.txt', data: 'AAAA' }] }
+      { ...base, attachments: files(upload('a.txt')) },
+      { ...base, attachments: files(upload('a.txt', 'AAAB')) },
+      { ...base, attachments: files(upload('b.txt')) },
+      { ...base, attachments: files(upload('a.txt'), upload('b.txt')) },
+      { ...base, attachments: files(upload('b.txt'), upload('a.txt')) }
     ]
     expect(new Set(all.map(contentHash)).size).toBe(all.length)
   })
@@ -207,14 +210,12 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
     await chat.idle()
     heard.length = 0
     const same = { conversationId: id, text: 'primeira', clientId: 'page-send-2' }
-    for (const other of [{ ...same, text: 'outra coisa' }, { ...same, threadId: first.id }, { ...same, mode: 'steer' }]) {
+    for (const other of [{ ...same, text: 'outra coisa' }, { ...same, threadId: first.id }, { ...same, mode: 'steer' }, { ...same, files: [upload('a.txt')] }]) {
       expect(await why(answerRpc(chat, { id: ana }, 'sendMessage', other)), JSON.stringify(other)).toBe('refusal: This message id was already used for another message: send it again as a new message')
     }
     await chat.idle()
     expect(await messagesIn(id)).toBe(1)
     expect(heard).toEqual([])
-    // Pictures and files still wait for their own work: refused before anything, with or without an id.
-    expect(await why(answerRpc(chat, { id: ana }, 'sendMessage', { ...same, images: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }] }))).toBe('refusal: Pictures and files in messages are not supported on PostgreSQL yet')
     expect(await why(answerRpc(chat, { id: ana }, 'sendMessage', { ...same, clientId: 'com espaço' }))).toMatch(/^refusal: .*clientId/)
     expect(await why(answerRpc(chat, { id: ana }, 'sendMessage', { ...same, clientId: 'x'.repeat(101) }))).toMatch(/^refusal: .*clientId/)
     expect(await messagesIn(id)).toBe(1)

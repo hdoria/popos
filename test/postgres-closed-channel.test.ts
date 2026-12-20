@@ -457,7 +457,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       await expect(chat.sendMessage({ id: guest.id }, { conversationId: room, text: 'from the past' })).rejects.toThrow()
       await expect(chat.markRead({ id: guest.id }, { conversationId: room })).rejects.toThrow()
       await expect(answerRpc(chat, { id: FIXTURE.owner }, 'sendMessage', { conversationId: room })).rejects.toThrow()
-      await expect(answerRpc(chat, { id: FIXTURE.owner }, 'sendMessage', { conversationId: room, text: 'x', files: [{ name: 'a.txt', data: 'eA==' }] })).rejects.toThrow(/not supported/)
+      // Files go with messages now (test/postgres-message-attachments.test.ts); one that isn't base64 is refused.
+      await expect(answerRpc(chat, { id: FIXTURE.owner }, 'sendMessage', { conversationId: room, text: 'x', files: [{ name: 'a.txt', data: 'not base64!' }] })).rejects.toThrow(/a\.txt/)
       for (const method of ['deleteConversation', 'leaveChannel']) await expect(answerRpc(chat, { id: FIXTURE.owner }, method, { id: room })).rejects.toThrow(/not available on PostgreSQL/)
       // Reading back is answered here now: a removed person gets nothing, and a malformed call is refused at the door.
       await expect(answerRpc(chat, { id: guest.id }, 'olderMessages', { conversationId: room, before: Date.now() })).rejects.toThrow(/no longer/)

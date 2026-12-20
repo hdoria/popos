@@ -9,12 +9,18 @@
 // nothing of it, from the moment the change that took them out committed. Each call runs a fixed number of
 // queries, however many conversations there are.
 //
+// A page and a thread carry each message's attachments' details (attachment-store.ts). One attachment's file, and a
+// text attachment's text, are read the same way, for whoever reads its message now (attachmentFile, attachmentText).
+//
 // Not here yet: agents (an agent's message is searched, but unnamed) and labels; the search's 'busy' pause.
 import type { Pool, PoolClient } from 'pg'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { snippetOf } from '../message-search'
+import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
+import type { AttachmentKind } from './attachments'
+import { visibleAt } from './messages'
 import { historyLimit, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -63,7 +69,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     const all = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page])).rows.map(toMessage)
     const shown = pageFor(r, conv, all)
     // Past the history limit, to a member, there's nothing more to read.
-    return { messages: shown, since: shown.length < all.length ? 0 : since }
+    return { messages: await withAttachments(c, shown), since: shown.length < all.length ? 0 : since }
   })
 }
 
@@ -76,7 +82,7 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
     if (!root) return []
     const conv = reach(r, await conversationAt(c, root.conversationId))
     const replies = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND thread_id = $2 ORDER BY at DESC, seq DESC LIMIT $3`, [conv.id, root.id, THREAD])).rows.map(toMessage).reverse()
-    return pageFor(r, conv, [root, ...replies])
+    return withAttachments(c, pageFor(r, conv, [root, ...replies]))
   })
 }
 
@@ -111,6 +117,38 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
       return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author, where: whereOf(r, conv, names.anyone), snippet: snippetOf(m.text, query) }
     })
   })
+}
+
+// One attachment and its bytes, when the person reads its message now: they are here, they read its conversation,
+// and its message is not from before the history limit for them. Otherwise nothing, the same for an attachment that
+// isn't there: asked again on every download, so a revocation counts from its commit.
+export interface AttachmentFile {
+  name: string
+  kind: AttachmentKind
+  mime: string
+  data: Buffer
+}
+
+export function attachmentFile(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<AttachmentFile | undefined> {
+  return read(pool, async (c) => {
+    const found = await attachmentAt(c, id)
+    if (!found) return undefined
+    const r = await reader(c, who.id).catch((error: unknown) => {
+      if (error instanceof Refusal) return undefined
+      throw error
+    })
+    if (!r) return undefined
+    const conv = await conversationAt(c, found.conversationId)
+    if (!conv || !sees(r.person, conv, r.ownerId) || !visibleAt(r.person, conv, found.at, r.limit)) return undefined
+    const data = await attachmentData(c, id)
+    return data && { name: found.name, kind: found.kind, mime: found.mime, data }
+  })
+}
+
+// A text attachment's text, for the side panel (artifactText), under the same rule. Null for anything else.
+export async function attachmentText(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<string | null> {
+  const file = await attachmentFile(pool, who, id)
+  return file && (file.kind === 'text' || file.kind === 'csv') ? file.data.toString('utf8') : null
 }
 
 function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {

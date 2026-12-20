@@ -73,7 +73,7 @@ export async function messageById(c: PoolClient, id: string): Promise<Message | 
 
 // A failed query as the database said it, as plain SQL fails: Drizzle's own error carries the query and its values,
 // which hold what was written and who reads it.
-async function database<T>(query: PromiseLike<T>): Promise<T> {
+export async function database<T>(query: PromiseLike<T>): Promise<T> {
   try {
     return await query
   } catch (error) {
