@@ -68,4 +68,3 @@ export async function openPage(base: string, who: Record<string, string>, late =
   if (!late) await page.call('snapshot', {})
   return page
 }
-
