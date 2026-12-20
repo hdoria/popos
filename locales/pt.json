@@ -4262,7 +4262,6 @@
   "ui.conversation.tucaPassesItToWhoeverOnThe": "O Tuca passa pra quem do time faz",
   "ui.conversation.tucanoIsClosedOnThisComputer": "Desligado: o app do {product} está fechado lá. Ao abrir, volta sozinho.",
   "ui.conversation.undo": "Desfazer",
-  "ui.conversation.upToMaximagespermessageImages": "Até {maxImagesPerMessage} imagens por mensagem.",
   "ui.conversation.updatedTime": "atualizado {time}",
   "ui.conversation.vaultKeyUsedInThisCommand": "Chave do Cofre usada neste comando",
   "ui.conversation.viewThread": "Ver thread",

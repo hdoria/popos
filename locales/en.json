@@ -4262,7 +4262,6 @@
   "ui.conversation.tucaPassesItToWhoeverOnThe": "Tuca passes it to whoever on the team does it",
   "ui.conversation.tucanoIsClosedOnThisComputer": "{product} is closed on this computer. Open it to reconnect.",
   "ui.conversation.undo": "Undo",
-  "ui.conversation.upToMaximagespermessageImages": "Up to {maxImagesPerMessage} images per message.",
   "ui.conversation.updatedTime": "updated {time}",
   "ui.conversation.vaultKeyUsedInThisCommand": "Vault key used in this command",
   "ui.conversation.viewThread": "View thread",
