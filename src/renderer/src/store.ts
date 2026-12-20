@@ -336,9 +336,10 @@ const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
 // The pictures and files that came on these messages (PostgreSQL: Message.attachments), among the artifacts the
 // page shows them from, as a person's attachments on SQLite come with their own events.
 const withAttached = (artifacts: Artifact[], list: Message[]): Artifact[] => {
-  let out = artifacts
-  for (const m of list) for (const a of m.attachments ?? []) out = upsert(out, a)
-  return out
+  if (!list.some((m) => m.attachments?.length)) return artifacts
+  const out = new Map(artifacts.map((a) => [a.id, a]))
+  for (const m of list) for (const a of m.attachments ?? []) out.set(a.id, a)
+  return [...out.values()]
 }
 
 // ---------- messages ----------

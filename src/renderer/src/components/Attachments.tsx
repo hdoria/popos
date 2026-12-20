@@ -167,6 +167,10 @@ export class MessageDraft {
     const errors: string[] = []
     try {
       // Avoid reading an entire multi-file drop into memory when only a few can fit.
+      if (limits && files.length > limits.count) {
+        errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count }))
+        return
+      }
       const fits = upload ? withMessage(files.map((f) => ({ size: f.type.startsWith('image/') ? 0 : f.size, type: f.type }))) : undefined
       const prepared = await Promise.all(files.map(async (file, i) => {
         if (file.type.startsWith('image/')) return prepareImage(file)

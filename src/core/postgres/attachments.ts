@@ -50,8 +50,8 @@ const IMAGES: { mime: string; ext: string; head: number[]; at?: number }[] = [
 // order. Refuses the whole message, with words the page shows, when any of them is over a limit, isn't base64, is
 // empty, or is in `images` without being a picture.
 export function readAttachments(images: readonly unknown[] = [], files: readonly unknown[] = []): NewAttachment[] {
+  if (images.length + files.length > MESSAGE_ATTACHMENTS.count) throw new Refusal(L('core.postgresAttachments.tooMany', { max: MESSAGE_ATTACHMENTS.count }))
   const all = [...images.map((u) => ({ u, image: true })), ...files.map((u) => ({ u, image: false }))]
-  if (all.length > MESSAGE_ATTACHMENTS.count) throw new Refusal(L('core.postgresAttachments.tooMany', { max: MESSAGE_ATTACHMENTS.count }))
   // Sizes first, on the text alone: nothing is decoded for a message that can't go.
   let total = 0
   const uploads = all.map(({ u, image }) => {
