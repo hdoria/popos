@@ -32,7 +32,7 @@ Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, N
 const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
-const { ToolProposals } = await import('../src/renderer/src/components/PostgresToolApprovals')
+const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
 
 const proposal = (more: Partial<ToolProposalView> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
@@ -54,9 +54,9 @@ describe('a proposal over the field on PostgreSQL', () => {
   it('reads its pending proposal from the server on opening, as after a reload, and decides it by id', async () => {
     stored = [reply(proposal())]
     setAgentAccess({ service: 'unavailable', manage: false })
-    await act(async () => root.render(<ToolProposals conversationId="dm" />))
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
     await flush()
-    expect(calls).toContainEqual({ method: 'agentReplies', params: { conversationId: 'dm' } })
+    expect(calls.filter((c) => c.method === 'agentReplies')).toEqual([{ method: 'agentReplies', params: { conversationId: 'dm' } }])
     const card = document.querySelector('[data-proposal="p1"]')!
     expect(card.textContent).toContain('launch-plan')
     expect(card.textContent).toContain('Desk')
@@ -76,7 +76,7 @@ describe('a proposal over the field on PostgreSQL', () => {
   it('refuses by id, and shows nothing without a proposal or where the server does not decide them', async () => {
     stored = [reply(proposal())]
     setAgentAccess({ service: 'available', manage: false })
-    await act(async () => root.render(<ToolProposals conversationId="dm" />))
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
     await flush()
     const refuse = [...document.querySelectorAll('[data-proposal="p1"] button')][1]!
     await act(async () => void refuse.dispatchEvent(new window.Event('click', { bubbles: true })))
@@ -87,7 +87,7 @@ describe('a proposal over the field on PostgreSQL', () => {
 
     setServed({ postgres: { methods: ['snapshot', 'agentReplies'] } })
     await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply(proposal())] }))
-    await act(async () => root.render(<ToolProposals conversationId="dm" key="again" />))
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" key="again" />))
     expect(document.querySelector('[data-proposal]')).toBeNull()
   })
 })

@@ -3,10 +3,10 @@
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
 // again, and the card says what it heard: done (with the new channel), refused, expired, not run or failed. Read
 // from the replies the server keeps, so a reload or a restart shows the same.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
-import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
+import type { AgentReplyView } from '../../../shared/agents'
 import { serves } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { Icon } from './ui'
@@ -84,15 +84,9 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
 }
 
 // Over the field: this person's pending proposals here, oldest first, and the last one that ended until they close it.
-export function ToolProposals({ conversationId }: { conversationId: string }): ReactNode {
-  const access = useAgentAccess()
-  const replies = useAgentReplies(conversationId)
+export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
   const [closed, setClosed] = useState<string | null>(null)
-  // Proposals wait whether or not the AI service answers now: read them on every PostgreSQL page.
-  useEffect(() => {
-    if (access) loadAgentReplies(conversationId)
-  }, [conversationId, access])
-  if (!access || !serves('decideApproval')) return null
+  if (!serves('decideApproval')) return null
   const withProposal = replies.filter((r) => r.proposal)
   const pending = withProposal.filter((r) => r.proposal!.status === 'pending').reverse()
   const last = withProposal.find((r) => r.proposal!.status !== 'pending' && r.proposal!.id !== closed)
