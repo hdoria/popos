@@ -321,9 +321,10 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.settings.workspaceName).toBe('Ana Ficticia')
     expect(snap.settings.workspaceLabel).toBe('Empresa Ficticia')
     expect(snap.settings.onboarding).toEqual({ done: true })
-    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['snapshot', 'sendMessage', 'markRead', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']))
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['snapshot', 'sendMessage', 'markRead', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']))
     // No AI key in this server's environment: agents don't answer, and the opening says so.
     expect(snap.postgres?.agents).toEqual({ service: 'unavailable', manage: true })
+    expect(snap.postgres?.methods).not.toContain('renameChannel')
     expect(snap.conversations).toEqual([expect.objectContaining({ kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), unread: 0 })])
     expect(snap.messages).toEqual([])
     for (const empty of ['agents', 'connectors', 'approvals', 'memories', 'artifacts', 'computers', 'browsers', 'routines', 'skills'] as const) expect(snap[empty], empty).toEqual([])
@@ -331,7 +332,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.needsName).toBeFalsy()
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
-    await expect(page.call('createChannel', { name: 'vendas' })).rejects.toThrow(/createChannel is not available on PostgreSQL yet/)
+    await expect(page.call('renameChannel', { id: snap.conversations[0]!.id, name: 'vendas' })).rejects.toThrow(/renameChannel is not available on PostgreSQL yet/)
     await expect(page.call('inbox')).rejects.toThrow(/not available on PostgreSQL yet/)
 
     // Talking there: the message reaches the page after its commit.

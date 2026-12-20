@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
-import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, setNav, useStore } from './store'
+import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
@@ -41,6 +41,7 @@ const ReportPage = lazy(() => import('./components/Report').then((m) => ({ defau
 const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ default: m.SkillsPage })))
 const MemoryPage = lazy(() => import('./components/Memory').then((m) => ({ default: m.MemoryPage })))
 const DocumentsView = lazy(() => import('./components/docs/Documents').then((m) => ({ default: m.DocumentsView })))
+const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
 
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
@@ -212,6 +213,7 @@ export function App(): ReactNode {
           {view.kind === 'org' && <OrgPage />}
           {view.kind === 'board' && <BoardPage />}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
+          {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
           {view.kind === 'missions' && <MissionsPage />}
           {view.kind === 'app' && <MiniAppPage key={view.id} id={view.id} />}
           {view.kind === 'apps' && <MiniAppsPage />}

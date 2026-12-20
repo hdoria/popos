@@ -402,6 +402,16 @@ export const NEEDS: Record<Method, Need> = {
   setPersonAccess: 'target', // the admins change members' (the owner, admins' too: always everything)
   activity: 'admin',
   purgePerson: 'owner',
+  // PostgreSQL's own (src/server/postgres-people.ts): the core refuses them.
+  myAccess: 'anyone',
+  peopleAndRoles: 'anyone',
+  openInvites: 'anyone',
+  invitePerson: 'anyone',
+  saveRole: 'anyone',
+  deleteRole: 'anyone',
+  setPersonRoles: 'anyone',
+  setMemberPermissions: 'anyone',
+  setMyTheme: 'anyone',
   leave: 'anyone', // one's own access (the owner is refused in the core)
   setTelegramToken: 'owner', // the phone is the owner's
   unpairTelegram: 'owner',

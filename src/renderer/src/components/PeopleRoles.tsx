@@ -1,0 +1,501 @@
+// People and roles on PostgreSQL (#34): my theme, what I may do now, who is here with their base and custom roles,
+// invites, custom roles and what every member holds. The whole settings screen stays off there: this page asks only
+// for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action only while the
+// reader's own permissions, as the server last said them, allow it. Their base role alone decides nothing here: a
+// member whose role gives invite_members invites. Every change is decided again by the server, and every page it
+// touches reads its part again when the people or the invites change (the 'people' and 'invites' events), without
+// reloading.
+import { useEffect, useState, type ReactNode } from 'react'
+import { L } from '../../../shared/lang'
+import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
+import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
+import { call } from '../rpc'
+import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore } from '../store'
+import { productName } from '../brand'
+import { confirmDialog } from './Dialogs'
+import { message } from './Invite'
+import { inviteDates } from './InviteFlow'
+import { Modal } from './Modal'
+import { Card, Page } from './Pages'
+import { Icon, MeAvatar } from './ui'
+import '../people-roles.css'
+
+const PERMISSION_LABEL: Record<Permission, () => string> = {
+  post: () => L('ui.peopleRoles.permPost'),
+  talk_to_agents: () => L('ui.peopleRoles.permTalkToAgents'),
+  dm_agents: () => L('ui.peopleRoles.permDmAgents'),
+  create_channels: () => L('ui.peopleRoles.permCreateChannels'),
+  invite_members: () => L('ui.peopleRoles.permInviteMembers'),
+  manage_agents: () => L('ui.peopleRoles.permManageAgents'),
+  manage_members: () => L('ui.peopleRoles.permManageMembers'),
+  manage_roles: () => L('ui.peopleRoles.permManageRoles')
+}
+const permissionLabel = (p: Permission): string => PERMISSION_LABEL[p]()
+
+const failed = (e: unknown): void => toast(message(e))
+
+export function PeopleRolesPage(): ReactNode {
+  // Both change with the events a committed change sends: this page reads its part again then.
+  const people = useStore((s) => s.people)
+  const invitesRev = useStore((s) => s.invitesRev)
+  const [access, setAccess] = useState<AccessView | null>(null)
+  const [view, setView] = useState<PeopleAndRoles | null>(null)
+  const [invites, setInvites] = useState<PendingInvite[] | null>(null)
+  const [error, setError] = useState(false)
+  const [tries, setTries] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    void Promise.all([call('myAccess'), call('peopleAndRoles')]).then(
+      ([a, v]) => live && (setAccess(a), setView(v), setError(false)),
+      () => live && setError(true)
+    )
+    return () => {
+      live = false
+    }
+  }, [people, tries])
+
+  const mayInvite = !!access && abilities(access).invite
+  useEffect(() => {
+    if (!mayInvite) return void setInvites(null)
+    let live = true
+    void call('openInvites').then(
+      (list) => live && setInvites(list),
+      () => live && setInvites(null)
+    )
+    return () => {
+      live = false
+    }
+  }, [mayInvite, invitesRev, people])
+
+  return (
+    <Page title={L('ui.peopleRoles.title')}>
+      <div className="people-roles">
+        <AppearanceCard />
+        {error && !access && (
+          <p className="note note--error">
+            {L('ui.peopleRoles.couldntLoad')}{' '}
+            <button className="text-btn" onClick={() => setTries((n) => n + 1)}>
+              {L('ui.peopleRoles.tryAgain')}
+            </button>
+          </p>
+        )}
+        {access && view && (
+          <>
+            <YouCard access={access} />
+            <PeopleCard access={access} view={view} />
+            {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} />}
+            {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
+            {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
+          </>
+        )}
+      </div>
+    </Page>
+  )
+}
+
+// ---------- my theme ----------
+
+function AppearanceCard(): ReactNode {
+  const theme = useStore((s) => s.settings.theme ?? 'system')
+  return (
+    <Card title={L('ui.pages.appearance')} lead={L('ui.pages.tucanosAppearanceForYouOnly', { product: productName() })}>
+      <div className="key-row people-roles__theme">
+        <Icon name="sun" />
+        <div className="grow">
+          <strong>{L('ui.pages.theme')}</strong>
+          <p className="muted small">{L('ui.pages.systemFollowsTheComputers')}</p>
+        </div>
+        <div className="segmented" role="radiogroup" aria-label={L('ui.pages.theme')}>
+          {(['system', 'light', 'dark'] as const).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? 'is-active' : ''} onClick={() => setMyTheme(t)}>
+              {t === 'system' ? L('ui.pages.system') : t === 'light' ? L('ui.pages.light') : L('ui.pages.dark')}
+            </button>
+          ))}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+// ---------- what I may do ----------
+
+function YouCard({ access }: { access: AccessView }): ReactNode {
+  return (
+    <Card title={L('ui.peopleRoles.yourAccess')} lead={L('ui.peopleRoles.whatYouCanDoHereNow')}>
+      <div className="people-roles__you" data-testid="my-access">
+        <p className="people-roles__line">
+          <span className="muted small">{L('ui.peopleRoles.baseRole')}</span>
+          <span className={`tag ${access.role === 'owner' ? 'tag--agent' : ''}`}>{roleLabel(access.role)}</span>
+          {access.roles.map((r) => (
+            <span key={r.id} className="tag people-roles__role">
+              {r.name}
+            </span>
+          ))}
+        </p>
+        <Permissions list={access.permissions} />
+      </div>
+    </Card>
+  )
+}
+
+function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
+  if (!list.length) return <p className="muted small">{L('ui.peopleRoles.noPermissions')}</p>
+  return (
+    <ul className="people-roles__perms" aria-label={L('ui.peopleRoles.permissions')}>
+      {list.map((p) => (
+        <li key={p} data-permission={p}>
+          {permissionLabel(p)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// ---------- people ----------
+
+function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles }): ReactNode {
+  const [editing, setEditing] = useState<string | null>(null)
+  const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
+  const target = view.people.find((p) => p.id === editing)
+  const remove = (p: PersonView): void =>
+    void confirmDialog({ title: L('ui.people.removeName', { name: p.name }), body: L('ui.peopleRoles.removeBody'), confirm: L('ui.people.removeName2', { name: p.name }), danger: true }).then((ok) => {
+      if (ok) void call('removePerson', { id: p.id }).catch(failed)
+    })
+  return (
+    <Card title={L('ui.peopleRoles.people')} lead={L('ui.peopleRoles.whoHasAccessNow')}>
+      <div className="table people-roles__people">
+        {view.people.map((p) => {
+          const roles = (p.roles ?? []).map(roleName).filter((n): n is string => !!n)
+          const editRoles = p.role === 'member' && mayAct(access, p, 'manage_roles') && view.roles.length > 0
+          return (
+            <div key={p.id} className="table__row people-roles__person" data-person={p.name}>
+              <MeAvatar initials={initials(p.name)} size={30} />
+              <div className="grow person-row__who">
+                <span>
+                  <strong>{p.name}</strong>
+                  {p.id === access.id && <span className="muted"> {L('ui.people.you')}</span>}
+                </span>
+                {roles.length > 0 && <span className="muted small">{roles.join(' · ')}</span>}
+                {p.permissions && p.id !== access.id && <span className="muted small people-roles__effective">{p.permissions.length ? p.permissions.map(permissionLabel).join(' · ') : L('ui.peopleRoles.noPermissions')}</span>}
+              </div>
+              <div className="people-roles__actions">
+                {mayChangeBaseRole(access, p) ? (
+                  <select className="person-row__role" aria-label={L('ui.people.nameSRole', { name: p.name })} value={p.role} onChange={(e) => void call('setRole', { id: p.id, role: e.target.value as 'admin' | 'member' }).catch(failed)}>
+                    <option value="member">{roleLabel('member')}</option>
+                    <option value="admin">{roleLabel('admin')}</option>
+                  </select>
+                ) : (
+                  <span className={`tag ${p.role === 'owner' ? 'tag--agent' : ''}`}>{roleLabel(p.role)}</span>
+                )}
+                {editRoles && (
+                  <button className="btn btn--sm" onClick={() => setEditing(p.id)}>
+                    {L('ui.peopleRoles.editRoles')}
+                  </button>
+                )}
+                {mayAct(access, p, 'manage_members') && (
+                  <button className="btn btn--ghost btn--sm" onClick={() => remove(p)}>
+                    {L('ui.people.remove')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {target && <PersonRolesDialog key={target.id} access={access} person={target} roles={view.roles} onClose={() => setEditing(null)} />}
+    </Card>
+  )
+}
+
+// A member's custom roles. A role holding what the reader may not give can't be given or taken here. Saving sends
+// only the roles ticked or unticked here: one given or taken elsewhere while this stayed open stays as it is now.
+function PersonRolesDialog({ access, person, roles, onClose }: { access: AccessView; person: PersonView; roles: RoleView[]; onClose: () => void }): ReactNode {
+  const [shown] = useState<string[]>(person.roles ?? [])
+  const [picked, setPicked] = useState<string[]>(shown)
+  const [busy, setBusy] = useState(false)
+  const grantable = abilities(access).grantable
+  const mine = (r: RoleView): boolean => r.permissions.every((p) => grantable.includes(p))
+  const save = (): void => {
+    const add = picked.filter((id) => !shown.includes(id))
+    const remove = shown.filter((id) => !picked.includes(id))
+    if (!add.length && !remove.length) return onClose()
+    setBusy(true)
+    void call('setPersonRoles', { id: person.id, add, remove }).then(onClose, (e: unknown) => (failed(e), setBusy(false)))
+  }
+  return (
+    <Modal title={L('ui.peopleRoles.nameSRoles', { name: person.name })} onClose={onClose}>
+      <p className="small modal__lead">{L('ui.peopleRoles.pickTheRoles')}</p>
+      <div className="people-roles__picks">
+        {roles.map((r) => (
+          <label key={r.id} className={`check ${mine(r) ? '' : 'is-disabled'}`}>
+            <input type="checkbox" checked={picked.includes(r.id)} disabled={!mine(r)} onChange={(e) => setPicked((now) => (e.target.checked ? [...now, r.id] : now.filter((x) => x !== r.id)))} />
+            <span>
+              <strong>{r.name}</strong>
+              <span className="muted small"> · {r.permissions.map(permissionLabel).join(', ') || L('ui.peopleRoles.noPermissions')}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" onClick={onClose}>
+          {L('ui.invite.cancel')}
+        </button>
+        <button className="btn btn--primary btn--sm" disabled={busy} onClick={save}>
+          {L('ui.people.save')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+// ---------- invites ----------
+
+function InvitesCard({ access, invites, people }: { access: AccessView; invites: PendingInvite[]; people: PersonView[] }): ReactNode {
+  const [making, setMaking] = useState(false)
+  const now = Date.now()
+  const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
+  const renew = (i: PendingInvite): void =>
+    void call('renewInvite', { id: i.id }).then((r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(i.name ? { name: i.name } : {}), summary: summary(i.role, i.about) }), failed)
+  const revoke = (i: PendingInvite): void => {
+    const who = i.name?.trim() || i.about.trim()
+    void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
+      if (ok) void call('revokeInvite', { id: i.id }).catch(failed)
+    })
+  }
+  return (
+    <Card
+      title={L('ui.peopleRoles.invites')}
+      lead={L('ui.peopleRoles.eachLinkWorksFor7Days')}
+      action={
+        <button className="btn btn--primary btn--sm" onClick={() => setMaking(true)}>
+          <Icon name="plus" size={14} /> {L('ui.people.invite')}
+        </button>
+      }
+    >
+      {invites.length === 0 ? (
+        <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>
+      ) : (
+        <div className="table">
+          {invites.map((i) => {
+            const by = people.find((p) => p.id === i.createdBy)?.name
+            return (
+              <div key={i.id} className="table__row people-roles__invite">
+                <div className="grow person-row__who">
+                  <span>
+                    <strong>{i.name?.trim() || (i.role === 'admin' ? L('ui.people.adminInvite') : L('ui.people.memberInvite'))}</strong>
+                    {i.about && <span className="muted"> · {i.about}</span>}
+                  </span>
+                  <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : ''].filter(Boolean).join(' · ')}</span>
+                </div>
+                <div className="people-roles__actions">
+                  {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
+                  <span className="tag">{roleLabel(i.role)}</span>
+                  {mayHandle(i) && (
+                    <>
+                      <button className="btn btn--sm" onClick={() => renew(i)}>
+                        {L('ui.invite.makeAnotherLink')}
+                      </button>
+                      <button className="btn btn--ghost btn--sm" onClick={() => revoke(i)}>
+                        {L('ui.invite.cancelInvite')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {making && <InviteDialog admins={abilities(access).inviteAdmins} onClose={() => setMaking(false)} />}
+    </Card>
+  )
+}
+
+const summary = (role: 'admin' | 'member', about: string): string => [roleLabel(role), about.trim()].filter(Boolean).join(' · ')
+
+// A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
+// once, ready to copy or send.
+function InviteDialog({ admins, onClose }: { admins: boolean; onClose: () => void }): ReactNode {
+  const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
+  const [name, setName] = useState('')
+  const [about, setAbout] = useState('')
+  const [role, setRole] = useState<'member' | 'admin'>('member')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const make = (): void => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    void call('invitePerson', { role, ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}) }).then(
+      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about) })),
+      (e: unknown) => (setError(message(e)), setBusy(false))
+    )
+  }
+  const roles = admins ? (['member', 'admin'] as const) : (['member'] as const)
+  return (
+    <Modal title={L('ui.invite.inviteTo', { team, hasTeam: !!team })} onClose={onClose} className="invite-dialog">
+      <div className="grid2">
+        <label className="field">
+          <span className="field__label">{L('ui.invite.name')}</span>
+          <input autoFocus value={name} maxLength={60} placeholder={L('ui.invite.eGJulia')} onChange={(e) => (setName(e.target.value), setError(''))} />
+          <span className="hint">{L('ui.invite.theyConfirmItWhenTheyJoin')}</span>
+        </label>
+        <label className="field">
+          <span className="field__label">{L('ui.invite.whatTheyDo')}</span>
+          <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
+        </label>
+      </div>
+      <div className="field">
+        <span className="field__label" id="people-roles-invite-role">
+          {L('ui.invite.role')}
+        </span>
+        <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" aria-labelledby="people-roles-invite-role">
+          {roles.map((r) => (
+            <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
+              <b>{roleLabel(r)}</b>
+              <small>{r === 'admin' ? L('ui.peopleRoles.adminManagesMembersAndRoles') : L('ui.peopleRoles.memberDoesWhatTheirRolesAllow')}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      {error && <p className="note note--error">{error}</p>}
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" onClick={onClose}>
+          {L('ui.invite.cancel')}
+        </button>
+        <button className="btn btn--primary btn--sm" disabled={busy} onClick={make}>
+          {L('ui.invite.createInvite')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+// ---------- custom roles ----------
+
+function RolesCard({ access, view }: { access: AccessView; view: PeopleAndRoles }): ReactNode {
+  const { editRoles, grantable } = abilities(access)
+  const [editing, setEditing] = useState<RoleView | 'new' | null>(null)
+  // A role that gives what this reader may not give is the owner's to change.
+  const mine = (r: RoleView): boolean => editRoles && r.permissions.every((p) => grantable.includes(p))
+  const remove = (r: RoleView): void =>
+    void confirmDialog({ title: L('ui.peopleRoles.deleteTheRole', { name: r.name }), body: L('ui.peopleRoles.peopleLoseWhatItGave', { n: r.holders.length }), confirm: L('ui.peopleRoles.delete'), danger: true }).then((ok) => {
+      if (ok) void call('deleteRole', { id: r.id }).catch(failed)
+    })
+  return (
+    <Card
+      title={L('ui.peopleRoles.customRoles')}
+      lead={L('ui.peopleRoles.eachRoleAddsPermissions')}
+      action={
+        editRoles ? (
+          <button className="btn btn--primary btn--sm" onClick={() => setEditing('new')}>
+            <Icon name="plus" size={14} /> {L('ui.peopleRoles.newRole')}
+          </button>
+        ) : undefined
+      }
+    >
+      {view.roles.length === 0 ? (
+        <p className="muted small">{L('ui.peopleRoles.noRolesYet')}</p>
+      ) : (
+        <div className="table">
+          {view.roles.map((r) => (
+            <div key={r.id} className="table__row people-roles__role-row" data-role={r.name}>
+              <div className="grow person-row__who">
+                <strong>{r.name}</strong>
+                <span className="muted small">{r.permissions.length ? r.permissions.map(permissionLabel).join(' · ') : L('ui.peopleRoles.noPermissions')}</span>
+              </div>
+              <div className="people-roles__actions">
+                {oversees(access) && <span className="muted small">{L('ui.peopleRoles.holders', { n: r.holders.length })}</span>}
+                {mine(r) && (
+                  <>
+                    <button className="btn btn--sm" onClick={() => setEditing(r)}>
+                      {L('ui.peopleRoles.edit')}
+                    </button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => remove(r)}>
+                      {L('ui.peopleRoles.delete')}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {editing && <RoleDialog key={editing === 'new' ? 'new' : editing.id} role={editing === 'new' ? undefined : editing} grantable={grantable} onClose={() => setEditing(null)} />}
+    </Card>
+  )
+}
+
+function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: Permission[]; onClose: () => void }): ReactNode {
+  const [name, setName] = useState(role?.name ?? '')
+  const [picked, setPicked] = useState<Permission[]>(role?.permissions ?? [])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = (): void => {
+    if (!name.trim() || busy) return
+    setBusy(true)
+    setError('')
+    // A change names the role as this dialog read it: if it changed since, the server refuses and says so.
+    const seen = role ? { id: role.id, wasName: role.name, wasPermissions: role.permissions } : {}
+    void call('saveRole', { ...seen, name: name.trim(), permissions: PERMISSIONS.filter((p) => picked.includes(p)) }).then(onClose, (e: unknown) => (setError(message(e)), setBusy(false)))
+  }
+  return (
+    <Modal title={role ? L('ui.peopleRoles.editTheRole', { name: role.name }) : L('ui.peopleRoles.newRole')} onClose={onClose}>
+      <label className="field">
+        <span className="field__label">{L('ui.peopleRoles.roleName')}</span>
+        <input autoFocus value={name} maxLength={MAX_ROLE_NAME} placeholder={L('ui.peopleRoles.eGRecruiting')} onChange={(e) => (setName(e.target.value), setError(''))} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </label>
+      <div className="field" role="group" aria-label={L('ui.peopleRoles.permissions')}>
+        <span className="field__label">{L('ui.peopleRoles.permissions')}</span>
+        <div className="people-roles__picks">
+          {PERMISSIONS.map((p) => (
+            <label key={p} className={`check ${grantable.includes(p) ? '' : 'is-disabled'}`}>
+              <input type="checkbox" checked={picked.includes(p)} disabled={!grantable.includes(p)} onChange={(e) => setPicked((now) => (e.target.checked ? [...now, p] : now.filter((x) => x !== p)))} />
+              <span>{permissionLabel(p)}</span>
+            </label>
+          ))}
+        </div>
+        {SENSITIVE.some((p) => !grantable.includes(p)) && <span className="hint">{L('ui.peopleRoles.onlyTheOwnerGivesManaging')}</span>}
+      </div>
+      {error && <p className="note note--error">{error}</p>}
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" onClick={onClose}>
+          {L('ui.invite.cancel')}
+        </button>
+        <button className="btn btn--primary btn--sm" disabled={busy || !name.trim()} onClick={save}>
+          {L('ui.people.save')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
+
+// ---------- what every member holds ----------
+
+function DefaultsCard({ access, members }: { access: AccessView; members: Permission[] }): ReactNode {
+  const owner = abilities(access).editDefaults
+  // Shown at once; what the server keeps comes back with the people's event (or the list as it was, if refused).
+  // Each click sends only the permission it turns on or off, so one changed elsewhere meanwhile stays.
+  const [shown, setShown] = useState(members)
+  useEffect(() => setShown(members), [members])
+  const toggle = (p: Permission, on: boolean): void => {
+    setShown((now) => PERMISSIONS.filter((x) => (x === p ? on : now.includes(x))))
+    void call('setMemberPermissions', on ? { add: [p], remove: [] } : { add: [], remove: [p] }).catch((e: unknown) => (setShown(members), failed(e)))
+  }
+  return (
+    <Card title={L('ui.peopleRoles.memberDefaults')} lead={owner ? L('ui.peopleRoles.whatEveryMemberCanDo') : L('ui.peopleRoles.whatEveryMemberCanDoOwnerChanges')}>
+      <div className="people-roles__picks" role="group" aria-label={L('ui.peopleRoles.memberDefaults')}>
+        {PERMISSIONS.filter((p) => !SENSITIVE.includes(p)).map((p) => (
+          <label key={p} className={`check ${owner ? '' : 'is-disabled'}`}>
+            <input type="checkbox" checked={shown.includes(p)} disabled={!owner} onChange={(e) => toggle(p, e.target.checked)} />
+            <span>{permissionLabel(p)}</span>
+          </label>
+        ))}
+      </div>
+    </Card>
+  )
+}

@@ -41,6 +41,7 @@ import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
+import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { paramsError } from '../shared/rpc-shapes'
 import type { AgentAccess, CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
@@ -93,6 +94,9 @@ export class PostgresChatPages {
   private readonly agentPages: PostgresAgentPages
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
+  // People removed while this server ran (closePerson): a request whose sign-in was checked just before the removal
+  // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
+  private readonly gone = new Set<string>()
   private accessRevision = 0
   private staleAgentsThrough = 0
 
@@ -166,6 +170,7 @@ export class PostgresChatPages {
   handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
     // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
+    if (this.gone.has(person.id)) return void res.writeHead(401, BASE_HEADERS).end()
     if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person)
@@ -193,10 +198,7 @@ export class PostgresChatPages {
       const everyone = rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (!viewer) continue
-        const event: CoreEvent = { type: 'people', people: peopleFor(viewer, everyone) }
-        if (line.holding) line.held.push(event)
-        else line.send({ event })
+        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, everyone) })
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
@@ -204,8 +206,22 @@ export class PostgresChatPages {
     }
   }
 
-  // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them.
+  // An event for every open page, or only for one person's, after the events they already had: a change another
+  // module committed (an invite made or taken back, a person's own settings).
+  tell(event: CoreEvent, personId?: string): void {
+    for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
+  }
+
+  // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
+  // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
+  sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
+    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
+  }
+
+  // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
+  // whose sign-in was checked before the removal committed opens nothing after this either.
   closePerson(personId: string): void {
+    this.gone.add(personId)
     for (const line of [...this.lines.values()]) if (line.person === personId) line.end()
   }
 
@@ -214,10 +230,11 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' })
     const id = randomUUID()
-    const send = (wire: Wire): void => stream.write(`data: ${JSON.stringify(wire)}\n\n`)
-    // Connected first, then the opening read: what commits from here on is either in it or follows it.
-    const session = this.sessions.connect(person, (event: CoreEvent) => hear(line, event))
     let closed = false
+    // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
+    const send = (wire: Wire): void => void (closed || stream.write(`data: ${JSON.stringify(wire)}\n\n`))
+    // Connected first, then the opening read: what commits from here on is either in it or follows it.
+    const session = this.sessions.connect(person, (event: CoreEvent) => tell(line, event))
     const close = (): void => {
       if (closed) return
       closed = true
@@ -350,7 +367,8 @@ export class PostgresChatPages {
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
   private said(method: string, error: unknown): string {
-    if (error instanceof Refusal) return error.message
+    // A permission the database refused (post, create_channels) is said too: its words are the catalog's.
+    if (error instanceof Refusal || error instanceof AdministrationRefusal) return error.message
     if (error instanceof AgentRefusal) return agentRefusalText(error)
     this.log(method, error)
     return L('server.postgresChat.couldntAnswerTryAgain')
@@ -381,7 +399,7 @@ const about = (e: CoreEvent, conversationId: string): boolean =>
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
-function hear(line: Line, event: CoreEvent): void {
+function tell(line: Line, event: CoreEvent): void {
   if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
   if (line.holding) line.held.push(event)
   else line.send({ event })
@@ -404,13 +422,12 @@ function release(line: Line): void {
 // No harness runs on PostgreSQL yet: each one, as off and not there, never as signed in.
 const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGINE_IDS.map((e) => [e, { installed: false, loggedIn: false, off: true }])) as Record<EngineId, EngineStatus>
 
-// The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
-// settings open the chat at once (Completo, the introduction done), named after the person and the installation,
-// in the person's own language and theme when they chose one.
-export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[]; agents?: AgentAccess }): Snapshot {
+// The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
+// the installation, in the person's own language and theme when they chose one.
+export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
   const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
-  const settings: Settings = {
+  return {
     workspaceName: o.name,
     workspaceLabel: o.installation,
     context: '',
@@ -425,8 +442,14 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     viewMode: 'completo',
     onboarding: { done: true }
   }
+}
+
+// The opening as the app's Snapshot: the chat's parts as PostgreSQL has them, and every other part empty. The
+// settings open the chat at once (Completo, the introduction done), named after the person and the installation,
+// in the person's own language and theme when they chose one.
+export function postgresSnapshot(opening: Opening, o: { name: string; installation: string; prefs: Record<string, unknown>; methods: Method[]; agents?: AgentAccess }): Snapshot {
   return {
-    settings,
+    settings: postgresSettings(o),
     // The agents this person sees, as the chat read them: their instructions only for whoever manages agents.
     agents: opening.agents,
     conversations: opening.conversations,

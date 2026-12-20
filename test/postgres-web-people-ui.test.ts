@@ -1,0 +1,379 @@
+// The people page on PostgreSQL in Chromium (#34), on the built server (out/): the owner invites a member and an
+// admin from the page and copies each link, makes a custom role and gives it, takes it back and changes what every
+// member holds, and the member's open page gains and loses the action without reloading. Each person picks their own
+// theme, kept after a reload and a restart. The admin is offered only what an admin may do. Removing the member
+// closes both of their pages at once. The page calls only what the server answers, fits a 390 px phone and a wide
+// screen, and shows no error.
+// Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const BUILT = join(REPO, 'out', 'main', 'server.js')
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
+const FIELD = '.composer__field textarea'
+// Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
+const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
+const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']
+
+interface Watch {
+  methods: Set<string>
+  failed: string[]
+  errors: string[]
+}
+
+function watch(page: Page): Watch {
+  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname !== '/rpc') return
+    const method = (r.postDataJSON() as { method?: string } | null)?.method
+    if (method) w.methods.add(method)
+  })
+  page.on('response', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+  })
+  page.on('pageerror', (e) => w.errors.push(e.message))
+  return w
+}
+
+describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
+  let root = ''
+  let db: ProofInstallation
+  let admin: pg.Pool
+  let browser: Browser
+  let server: ChildProcess | undefined
+  let data = ''
+  let revocations = ''
+  let port = 0
+  const url = (): string => `http://127.0.0.1:${port}`
+
+  const env = (): NodeJS.ProcessEnv => {
+    const c = connection(db, 'admin')
+    const kept = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/OPENAI|GEMINI/.test(name)))
+    return {
+      ...kept,
+      TUCANO_DATA: data,
+      TUCANO_REVOCATIONS: revocations,
+      TUCANO_HOST: '127.0.0.1',
+      TUCANO_PORT: String(port),
+      TUCANO_LOCALE: 'pt',
+      TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      TUCANO_INSTALLATION_NAME: 'Pomar'
+    }
+  }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000 })
+  const start = async (): Promise<void> => {
+    let out = ''
+    server = spawn(process.execPath, [BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
+    server.stdout!.on('data', (d: Buffer) => (out += d.toString()))
+    server.stderr!.on('data', (d: Buffer) => (out += d.toString()))
+    for (const end = Date.now() + 60_000; !/Tucano server: http/.test(out); await new Promise((r) => setTimeout(r, 100))) {
+      if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${out}`)
+    }
+  }
+  const stop = async (): Promise<void> => {
+    if (!server || server.exitCode !== null) return
+    const exited = new Promise((r) => server!.once('exit', r))
+    server.kill('SIGTERM')
+    await exited
+  }
+
+  beforeAll(async () => {
+    for (const name of ['OPENAI_API_KEY', 'TUCANO_OPENAI_API_KEY', 'GEMINI_API_KEY']) delete process.env[name]
+    root = join(mkdtempSync(join(tmpdir(), 'pg-people-ui-')), 'proof')
+    mkdirSync(root)
+    const { path, id } = ensureRoot(root)
+    db = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    admin = new pg.Pool(connection(db, 'admin'))
+    admin.on('error', () => undefined)
+    data = mkdtempSync(join(tmpdir(), 'pg-people-ui-data-'))
+    revocations = mkdtempSync(join(tmpdir(), 'pg-people-ui-registry-'))
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    port = await freePort()
+    browser = await chromium.launch({ headless: true })
+  }, 300_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await stop()
+    await admin?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (revocations) discardRevocations(revocations)
+  }, 120_000)
+
+  it('administers people, roles and invites from the page, live, by permission, with each person’s own theme', async () => {
+    cli('owner', 'Ana Ficticia')
+    await start()
+    const contexts: BrowserContext[] = []
+    const context = async (width = 1280): Promise<Page> => {
+      const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width, height: 860 }, serviceWorkers: 'block', colorScheme: 'light' })
+      await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url() })
+      // Nothing leaves for another site.
+      await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+      contexts.push(ctx)
+      const page = await ctx.newPage()
+      page.setDefaultTimeout(20_000)
+      return page
+    }
+    const theme = (page: Page): Promise<string> => page.evaluate(() => document.documentElement.dataset['theme'] ?? 'system')
+    const card = (page: Page, title: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    const openPeople = async (page: Page): Promise<void> => {
+      await page.getByRole('button', { name: 'Pessoas e papéis' }).click()
+      await card(page, 'Seu acesso').waitFor()
+    }
+    const permissionsOf = (page: Page): Promise<string[]> => page.locator('[data-testid="my-access"] li').allTextContents()
+    const shoot = async (page: Page, name: string): Promise<void> => {
+      // The sidebar's slide after a resize ends first (the season's lights keep going, so only transitions count).
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)))
+      // Nothing pushes the page sideways, at any width.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), name).toBe(true)
+      expect(await page.evaluate(() => [...document.querySelectorAll('.people-roles .table__row')].every((row) => row.getBoundingClientRect().right <= window.innerWidth + 1)), name).toBe(true)
+      if (!SHOTS) return
+      await page.screenshot({ path: join(SHOTS, `${name}.png`) })
+      // The page scrolls inside itself: its people and roles too.
+      await page.locator('.people-roles__people').scrollIntoViewIfNeeded()
+      await page.screenshot({ path: join(SHOTS, `${name}-people.png`) })
+    }
+    // Takes the link the page copied: the invite is made from the page, its link only ever on the clipboard.
+    const copiedInvite = async (page: Page): Promise<string> => {
+      const dialog = page.locator('.invite-ready')
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: 'copiar só o link' }).click()
+      const link = await page.evaluate(() => navigator.clipboard.readText())
+      expect(link).toMatch(new RegExp(`^${url()}/\\?invite=[\\w-]+$`))
+      await dialog.getByRole('button', { name: 'Pronto' }).click()
+      return link
+    }
+    const invite = async (page: Page, name: string, role: 'Membro' | 'Admin'): Promise<string> => {
+      await card(page, 'Convites').getByRole('button', { name: 'Convidar' }).click()
+      const form = page.locator('.modal')
+      await form.getByLabel('Nome').fill(name)
+      if (role === 'Admin') await form.getByRole('radio', { name: /^Admin/ }).click()
+      await form.getByRole('button', { name: 'Criar convite' }).click()
+      return copiedInvite(page)
+    }
+    const joinAs = async (link: string, name: string, width = 1280): Promise<Page> => {
+      const page = await context(width)
+      await page.goto(link)
+      await page.locator('#name').fill(name)
+      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await page.locator(FIELD).waitFor()
+      return page
+    }
+
+    // The owner pairs a browser, opens the page from the sidebar and picks the dark theme.
+    const owner = await context()
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+    await openPeople(owner)
+    expect(await card(owner, 'Seu acesso').innerText()).toContain('Dono')
+    await card(owner, 'Aparência').getByRole('radio', { name: 'Escuro' }).click()
+    await expect.poll(() => theme(owner)).toBe('dark')
+
+    // A member and an admin come in with the links the owner copied.
+    const memberLink = await invite(owner, 'Bruno Ficticio', 'Membro')
+    const adminLink = await invite(owner, 'Carla Ficticia', 'Admin')
+    const member = await joinAs(memberLink, 'Bruno Ficticio')
+    const memberWatch = watch(member)
+    const adminPage = await joinAs(adminLink, 'Carla Ficticia')
+    const adminWatch = watch(adminPage)
+    await expect.poll(() => card(owner, 'Pessoas').innerText()).toContain('Carla Ficticia')
+    await expect.poll(() => card(owner, 'Convites').innerText()).toContain('Nenhum convite pendente')
+
+    // An invite renewed and then taken back, from its row.
+    await invite(owner, 'Davi Ficticio', 'Membro')
+    const row = card(owner, 'Convites').locator('.table__row').filter({ hasText: 'Davi Ficticio' })
+    await row.getByRole('button', { name: 'Gerar outro link' }).click()
+    await copiedInvite(owner)
+    await row.getByRole('button', { name: 'Cancelar convite' }).click()
+    await owner.locator('.modal').getByRole('button', { name: 'Cancelar convite' }).click()
+    await expect.poll(() => card(owner, 'Convites').innerText()).not.toContain('Davi Ficticio')
+
+    // The member's page: their own access, the people, and nothing to administer.
+    await openPeople(member)
+    expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
+    expect(await card(member, 'Convites').count()).toBe(0)
+    expect(await member.getByRole('button', { name: 'Remover' }).count()).toBe(0)
+    expect(await card(member, 'Pessoas').innerText()).not.toContain('Gerenciar')
+
+    // A custom role, given to the member: their open page gains the invites at once, and loses them when it goes.
+    await card(owner, 'Papéis personalizados').getByRole('button', { name: 'Novo papel' }).click()
+    await owner.locator('.modal').getByLabel('Nome do papel').fill('Recrutamento')
+    await owner.locator('.modal').getByLabel('Convidar membros').check()
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await card(owner, 'Papéis personalizados').locator('[data-role="Recrutamento"]').waitFor()
+    const bruno = card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]')
+    await bruno.getByRole('button', { name: 'Papéis' }).click()
+    await owner.locator('.modal').getByLabel(/Recrutamento/).check()
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await card(member, 'Convites').getByRole('button', { name: 'Convidar' }).waitFor()
+    expect(await card(member, 'Seu acesso').innerText()).toContain('Recrutamento')
+    // Only member invites for them.
+    await card(member, 'Convites').getByRole('button', { name: 'Convidar' }).click()
+    expect(await member.locator('.modal').getByRole('radio').count()).toBe(1)
+    await member.locator('.modal').getByRole('button', { name: 'Cancelar' }).click()
+    await shoot(member, 'member-with-role-1280')
+
+    await bruno.getByRole('button', { name: 'Papéis' }).click()
+    await owner.locator('.modal').getByLabel(/Recrutamento/).uncheck()
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await expect.poll(() => card(member, 'Convites').count()).toBe(0)
+    expect(await permissionsOf(member)).not.toContain('Convidar membros')
+
+    // What every member holds, the owner's to change: the member's page follows.
+    await card(owner, 'Padrão dos membros').getByLabel('Criar canais').uncheck()
+    await expect.poll(() => permissionsOf(member)).not.toContain('Criar canais')
+    await card(owner, 'Padrão dos membros').getByLabel('Criar canais').check()
+    await expect.poll(() => permissionsOf(member)).toContain('Criar canais')
+
+    // The base role, the owner's alone; the member's page says it at once.
+    await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('admin')
+    await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Admin')
+    await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('member')
+    await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Membro')
+
+    // The admin: invites for members only, no base roles to change, what every member holds to read only.
+    await openPeople(adminPage)
+    await card(adminPage, 'Convites').getByRole('button', { name: 'Convidar' }).click()
+    expect(await adminPage.locator('.modal').getByRole('radio').count()).toBe(1)
+    await adminPage.locator('.modal').getByRole('button', { name: 'Cancelar' }).click()
+    expect(await adminPage.locator('select.person-row__role').count()).toBe(0)
+    expect(await card(adminPage, 'Padrão dos membros').getByLabel('Criar canais').isDisabled()).toBe(true)
+    expect(await card(adminPage, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).count()).toBe(1)
+    expect(await card(adminPage, 'Pessoas').locator('[data-person="Ana Ficticia"]').getByRole('button').count()).toBe(0)
+
+    // Each person's own theme: the member picks light, the owner stays dark, after a reload too.
+    await card(member, 'Aparência').getByRole('radio', { name: 'Claro' }).click()
+    await expect.poll(() => theme(member)).toBe('light')
+    expect(await theme(owner)).toBe('dark')
+    // Kept in the member's own preferences, with the rest of them; the owner's stay theirs.
+    const prefsOf = async (name: string): Promise<Record<string, unknown>> => (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE name = $1', [name])).rows[0]!.prefs
+    await expect.poll(async () => (await prefsOf('Bruno Ficticio'))['theme']).toBe('light')
+    expect(await prefsOf('Bruno Ficticio')).toMatchObject({ language: 'pt', onboarding: { done: true } })
+    expect((await prefsOf('Ana Ficticia'))['theme']).toBe('dark')
+    // The address keeps the page: a reload opens on it again.
+    await member.reload()
+    await card(member, 'Seu acesso').waitFor()
+    expect(await theme(member)).toBe('light')
+
+    // The page on a phone and on a wide screen.
+    await shoot(owner, 'owner-1280')
+    const phone = await context(390)
+    const phoneWatch = watch(phone)
+    const phoneCode = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await phone.goto(`${url()}/?code=${phoneCode}`)
+    await Promise.all([phone.waitForURL(`${url()}/`), phone.locator('form[action="./pair"] button').click()])
+    await phone.locator(FIELD).waitFor()
+    await phone.locator('.mobile-nav').click()
+    await openPeople(phone)
+    expect(await theme(phone)).toBe('dark')
+    await shoot(phone, 'owner-390')
+    await openPeople(member)
+    await member.setViewportSize({ width: 390, height: 860 })
+    await shoot(member, 'member-390')
+    await member.setViewportSize({ width: 1280, height: 860 })
+
+    // After a restart, both come back with their own theme.
+    await stop()
+    await start()
+    for (const page of [owner, member]) {
+      await page.reload()
+      await card(page, 'Seu acesso').waitFor()
+    }
+    expect(await theme(owner)).toBe('dark')
+    expect(await theme(member)).toBe('light')
+
+    // Only what the server answers, and no error, before anyone is removed.
+    for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
+      expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
+      expect(w.errors, who).toEqual([])
+      expect(w.failed.filter((f) => !/^(502|503) /.test(f)), who).toEqual([])
+    }
+
+    // The member removed with two pages open: both say their access ended, at once, without a reload.
+    const second = await member.context().newPage()
+    await second.goto(`${url()}/`)
+    await second.locator(FIELD).waitFor()
+    await openPeople(owner)
+    await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).click()
+    await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()
+    for (const page of [member, second]) await page.getByText(/^Você não tem mais acesso a este /).waitFor()
+    await expect.poll(() => card(owner, 'Pessoas').innerText()).not.toContain('Bruno Ficticio')
+    const gone = await member.context().request.get(`${url()}/session`)
+    expect(gone.status()).toBe(401)
+    for (const ctx of contexts) await ctx.close()
+  }, 300_000)
+
+  it('keeps a change made elsewhere while a dialog stayed open and the page never heard of it', async () => {
+    const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' })
+    await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+    const owner = await ctx.newPage()
+    owner.setDefaultTimeout(20_000)
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+
+    // Made in the database by another server: this page hears nothing of these.
+    const elsewhere = new PostgresAdministration(admin)
+    const store = new PostgresPeople(admin)
+    const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
+    const joined = await store.join((await store.createInvite({ id: ownerId }, { role: 'member' })).code, 'Lia Ficticia')
+    if ('error' in joined) throw new Error(joined.error)
+    const lia = joined.person.id
+    const sales = (await elsewhere.createRole(ownerId, { name: 'Vendas', permissions: ['invite_members'] })).role
+    const bots = (await elsewhere.createRole(ownerId, { name: 'Robôs', permissions: ['manage_agents'] })).role
+    await elsewhere.setPersonRoles(ownerId, lia, [sales.id])
+    await elsewhere.setMemberPermissions(ownerId, ['post', 'talk_to_agents', 'dm_agents', 'create_channels'])
+
+    await owner.getByRole('button', { name: 'Pessoas e papéis' }).click()
+    const card = (title: string) => owner.locator('.card').filter({ has: owner.getByRole('heading', { name: title, exact: true }) })
+    await card('Pessoas').locator('[data-person="Lia Ficticia"]').waitFor()
+
+    // Her roles: the dialog opens with Vendas; Vendas is taken from her elsewhere; adding Robôs gives Vendas back to no one.
+    await card('Pessoas').locator('[data-person="Lia Ficticia"]').getByRole('button', { name: 'Papéis' }).click()
+    await elsewhere.setPersonRoles(ownerId, lia, [])
+    await owner.locator('.modal').getByLabel(/Robôs/).check()
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await owner.locator('.modal').waitFor({ state: 'detached' })
+    const liaRoles = async (): Promise<string[]> => (await admin.query<{ role_id: string }>('SELECT role_id FROM person_roles WHERE person_id = $1', [lia])).rows.map((r) => r.role_id)
+    await expect.poll(liaRoles).toEqual([bots.id])
+
+    // A role: its dialog opens; the role changes elsewhere; saving the name from the old one is refused, said so,
+    // and what changed elsewhere stays.
+    await card('Papéis personalizados').locator('[data-role="Robôs"]').getByRole('button', { name: 'Editar' }).click()
+    await elsewhere.updateRole(ownerId, bots.id, { permissions: ['manage_agents', 'invite_members'] })
+    await owner.locator('.modal').getByLabel('Nome do papel').fill('Robôs e agentes')
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await owner.locator('.modal .note--error').getByText(/mudou/).waitFor()
+    await owner.locator('.modal').getByRole('button', { name: 'Cancelar' }).click()
+    expect((await admin.query<{ name: string; permissions: string[] }>('SELECT name, permissions FROM roles WHERE id = $1', [bots.id])).rows[0]).toEqual({ name: 'Robôs', permissions: ['invite_members', 'manage_agents'] })
+
+    // What every member holds: creating channels is taken away elsewhere; turning off DMs here leaves it off.
+    await elsewhere.setMemberPermissions(ownerId, ['post', 'talk_to_agents', 'dm_agents'])
+    await card('Padrão dos membros').getByLabel('Conversar com agentes em DM').uncheck()
+    const members = async (): Promise<string[]> => (await admin.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]!.permissions
+    await expect.poll(members).toEqual(['post', 'talk_to_agents'])
+
+    expect(ownerWatch.errors).toEqual([])
+    expect(ownerWatch.failed).toEqual([])
+    await ctx.close()
+  }, 120_000)
+})

@@ -163,9 +163,14 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.keyboard.press(mod + '+k')
     await owner.locator('.search input').waitFor()
     const choices = await owner.locator('.search__hit .grow').allTextContents()
-    expect(choices.some((label) => /Tuca|Vault|Cofre|New channel|Novo canal|Settings|Configurações|Connectors|Conectores/.test(label))).toBe(false)
+    expect(choices.some((label) => /Tuca|Vault|Cofre|Settings|Configurações|Connectors|Conectores/.test(label))).toBe(false)
+    // Making a channel answers on PostgreSQL: the command and the shortcut open its dialog, and Escape closes it.
+    expect(choices.some((label) => /Novo canal/.test(label))).toBe(true)
     await owner.keyboard.press('Escape')
     await owner.keyboard.press(mod + '+n')
+    await owner.locator('.modal').getByText('Novo canal').first().waitFor()
+    await owner.keyboard.press('Escape')
+    await expect.poll(() => owner.locator('.modal').count()).toBe(0)
     await owner.keyboard.press(mod + '+,')
     await owner.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     expect(await owner.locator('.modal').count()).toBe(0)
@@ -182,7 +187,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
+    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

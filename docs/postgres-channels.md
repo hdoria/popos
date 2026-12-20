@@ -1,0 +1,53 @@
+# Channels and conversations between two people on PostgreSQL
+
+On an installation whose data lives in PostgreSQL, a signed-in page can make a channel and open a conversation with one colleague. `PostgresChannels` in `src/core/postgres/channels.ts` holds the rules. `serveChannels` in `src/server/postgres-channels.ts` registers `createChannel` and `openPair` on the chat's pages, so the opening lists them and the app shows the new-channel button and lets people click a name.
+
+## Making a channel
+
+`createChannel({ name, label?, people? })` makes a channel and returns its id.
+
+- Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
+- The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
+- Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
+- Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
+- Agents, the threads choice, a typed label and a topic are not stored. On PostgreSQL an agent answers in a channel when someone mentions it by handle (`docs/postgres-agents.md`). That depends on the web integration of the agents service (#35), which this branch doesn't have yet: here the server runs no agents, and an `@handle` in a channel stays text too.
+
+In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
+
+## A conversation between two people
+
+`openPair({ personId })` returns the conversation of the caller and that person, and makes it the first time.
+
+- One conversation per two people. Pages opening it at once, from either side and from more than one server, get the same id. The conversation is a closed channel marked `pair`, with the two of them as its people.
+- Only the two read it. The owner and the admins don't see its name, messages, search hits or events unless they are one of the two.
+- Starting a new conversation requires `post`. Opening one that exists requires nothing more than being here, so someone who lost `post` still reads it.
+- Someone removed, someone never here and the caller themself are refused alike: "That person isn't here any more."
+- `setChannelPeople` leaves a pair as it is.
+- No agent answers in a pair. An `@handle` written there is text, in the database and on screen, and an empty pair says so.
+- In the browser, clicking a name waits for the server's answer. Meanwhile the field on screen is read-only and sends or attaches nothing, and its draft stays as it was. The pair opens only if the person is still on the same view and didn't click elsewhere. A refusal shows as a message. SQLite opens pairs as before.
+
+## Permissions and locks
+
+Both methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them.
+
+`createChannel` then locks channel names before reading the caller's access and permissions. If a restricted member requests the same open channel name twice at once, the second request sees the first grant and refuses the duplicate.
+
+`openPair` looks up the two people and takes a lock keyed by the pair name. Requests from either side return the same conversation.
+
+`sendMessage` keeps its own `post` check. Without `post` a page now hears "You can't send messages. Ask whoever runs this installation." instead of a generic failure.
+
+## Events
+
+Events go out only after the commit, through `PostgresChat.announce` on the queue of the new conversation. Each person who reads the conversation gets one `conversation` event. A pair is named after the other person, as the opening names it. A transaction that fails sends nothing.
+
+## Tests
+
+With Node.js 24, Docker and disposable installations, from the repository root:
+
+```sh
+npx --no-install vitest run test/postgres-pair-mentions-ui.test.tsx
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-channels.test.ts test/postgres-web-channels.test.ts
+npm run build && POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-web-channels-ui.test.ts
+```
+
+`postgres-channels.test.ts` covers the rules against two installations that share ids. `postgres-web-channels.test.ts` runs the server and talks to it over `/events` and `/rpc`. `postgres-web-channels-ui.test.ts` drives the built app in Chromium at 1280 and 390 pixels wide.

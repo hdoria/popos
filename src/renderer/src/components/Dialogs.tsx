@@ -123,13 +123,22 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const [topic, setTopicText] = useState(conv?.topic ?? '')
   const [threads, setThreadsOn] = useState(!!conv?.threads)
   const [error, setError] = useState<string | null>(null)
+  // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news; its
+  // agents answer where they are called by name, so there is nothing to pick about them.
+  const whoReads = !conv && onPostgres()
+  const everyonePresent = useStore((s) => s.people)
+  const you = useStore((s) => s.you)
+  const others = whoReads ? everyonePresent.filter((p) => p.id !== you) : []
+  const [everyone, setEveryone] = useState(true)
+  const [picked, setPicked] = useState<string[]>([])
+  const toggle = (id: string): void => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
   // Saving with no name: the field shakes and goes red, instead of nothing happening.
   const [invalid, setInvalid] = useState(false)
   const [shaking, setShaking] = useState(false)
   const save = (): void => {
     if (channel && !name.trim()) return void (setInvalid(true), setShaking(true))
     const done = !conv
-      ? createChannel(name, threads)
+      ? createChannel(name, whoReads ? { ...(everyone ? {} : { people: picked }) } : { threads })
       : Promise.all([
           channel && editable && name.trim() !== conv.name ? renameChannel(conv.id, name) : undefined,
           channel && editable && topic.trim() !== (conv.topic ?? '') ? setTopic(conv.id, topic) : undefined,
@@ -155,7 +164,9 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           <span className="hint">
             {conv
               ? L('ui.dialogs.lowercaseAndHyphensAppLaunch')
-              : L('ui.dialogs.lowercaseAndHyphensPayments')}
+              : whoReads
+                ? L('ui.dialogs.lowercaseAndHyphensNameOnly')
+                : L('ui.dialogs.lowercaseAndHyphensPayments')}
           </span>
         </label>
       )}
@@ -172,13 +183,43 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           </span>
         </label>
       )}
-      {editable && calledOnly && (
+      {whoReads && (
+        <div className="field">
+          <span className="field__label" id="who-reads">
+            {L('ui.dialogs.whoReadsIt')}
+          </span>
+          <span className="hint">{everyone ? L('ui.dialogs.wholeTeamReadsItUncheckToPick') : L('ui.dialogs.onlyYouAndThePeoplePicked')}</span>
+          <div className="member-list" role="group" aria-labelledby="who-reads">
+            <button type="button" className={`member ${everyone ? 'is-on' : ''}`} aria-pressed={everyone} onClick={() => setEveryone(!everyone)}>
+              <Icon name="users" size={18} />
+              <span className="member__text grow">
+                <strong>{L('ui.dialogs.wholeTeam')}</strong>
+              </span>
+              <span className="member__check">{everyone && <Icon name="check" size={13} />}</span>
+            </button>
+            {others.map((p) => {
+              const on = everyone || picked.includes(p.id)
+              return (
+                <button type="button" key={p.id} className={`member ${on ? 'is-on' : ''}`} aria-pressed={on} disabled={everyone} onClick={() => toggle(p.id)}>
+                  <MeAvatar initials={initials(p.name)} picture={p.picture} size={28} />
+                  <span className="member__text grow">
+                    <strong>{p.name}</strong>
+                    <span className="muted small">{roleLabel(p.role)}</span>
+                  </span>
+                  <span className="member__check">{on && <Icon name="check" size={13} />}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {!whoReads && editable && calledOnly && (
         <div className="field">
           <span className="field__label">{L('ui.dialogs.whereTheAgentsAnswer')}</span>
           <span className="hint">{L('ui.dialogs.withMoreThanOnePersonInThe')}</span>
         </div>
       )}
-      {editable && !calledOnly && <div className="field">
+      {!whoReads && editable && !calledOnly && <div className="field">
         <span className="field__label" id="answers-where">
           {L('ui.dialogs.whereTheAgentsAnswer')}
         </span>
