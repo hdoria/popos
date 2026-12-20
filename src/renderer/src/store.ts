@@ -104,6 +104,7 @@ export type View =
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
   | { kind: 'board' } // every agent's work as cards (components/Board.tsx)
   | { kind: 'settings' }
+  | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   | { kind: 'store'; item?: string; tab?: 'agents' | 'teams' | 'mine' } // the Loja (components/store): its home on one kind (agents when unset), the person's own publications, or an item's page
   | { kind: 'app'; id: string } // a mini-app on its own (components/MiniApp.tsx)
@@ -865,6 +866,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (!view) return undefined
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
+  if (view.kind === 'people') return peoplePageServed() ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
   return view
 }
@@ -1225,6 +1227,14 @@ export const goForward = (): void =>
         next.kind === 'conversation' ? s.conversations.map((c) => (c.id === next.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// On PostgreSQL, where the whole settings aren't served: the people page (who is here, roles, invites) and my theme.
+export const peoplePageServed = (): boolean => onPostgres() && serves('myAccess', 'peopleAndRoles', 'setMyTheme')
+// My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
+export function setMyTheme(theme: Settings['theme']): void {
+  set((s) => withSettings(s, { ...s.settings, theme }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
+}
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {
   // optimistic, so typing stays instant; the owner's name given here (the introduction) is the name asked once

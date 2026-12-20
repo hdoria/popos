@@ -56,6 +56,7 @@ export type RefusalCode =
   | 'name-taken'
   | 'name-long'
   | 'limit'
+  | 'changed' // what was edited changed since whoever edits it read it
 
 export class AdministrationRefusal extends Error {
   override name = 'AdministrationRefusal'

@@ -2720,6 +2720,9 @@ const PAGE = 100 // messages outside threads per conversation, per page sent to 
 
 // Each method gets who is asking: every human action is that person's.
 type Handlers = { [M in Method]: (p: Params<M>, ctx: Ctx) => ReturnType<Api[M]> }
+const postgresOnly = (): never => {
+  throw new Error(L('core.index.onlyOnPostgres'))
+}
 
 // Someone else's DM is out of reach (and says so, no more); one that's gone, gone.
 function reach(ctx: Ctx, conversationId: string | undefined): void {
@@ -4760,6 +4763,16 @@ const api: Handlers = {
     setTimeout(() => hub.closeFor(id), 200)
   },
   purgePerson: ({ id }, ctx) => purged([people.purge(ctx.person, id)]),
+  // Custom roles, what every member holds and each person's own theme live on PostgreSQL only.
+  myAccess: postgresOnly,
+  peopleAndRoles: postgresOnly,
+  openInvites: postgresOnly,
+  invitePerson: postgresOnly,
+  saveRole: postgresOnly,
+  deleteRole: postgresOnly,
+  setPersonRoles: postgresOnly,
+  setMemberPermissions: postgresOnly,
+  setMyTheme: postgresOnly,
   // Leaving on one's own: gone now, with what was theirs alone. Their own line closes a moment after
   // the answer, so the app hears that it worked.
   leave: (_, ctx) => {
