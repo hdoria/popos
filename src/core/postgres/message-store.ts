@@ -1,10 +1,14 @@
 // A new message and its unread rows written with Drizzle in the caller's transaction (drizzle.ts): the one place a
-// message of a person or an agent is inserted. What to write is decided by messages.ts.
-import { DrizzleQueryError, eq, sql } from 'drizzle-orm'
+// message of a person or an agent is inserted. What to write is decided by messages.ts; whether a send was already
+// written, by message-receipts.ts.
+import { and, DrizzleQueryError, eq, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
+import type { Message } from '../../shared/types'
 import { drizzleOn } from './drizzle'
+import type { Receipt } from './message-receipts'
 import type { NewMessage, StoredMessage } from './messages'
-import { messages, unread } from './schema'
+import { toMessage } from './opening'
+import { messageReceipts, messages, unread } from './schema'
 
 // The message `id`, where a reply to it would go.
 export async function storedMessage(c: PoolClient, id: string): Promise<StoredMessage | undefined> {
@@ -28,6 +32,43 @@ export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy
     })
   )
   if (unreadBy.length) await database(db.insert(unread).select(sql`SELECT unnest(${sql.param(unreadBy)}::text[]), ${message.id}`))
+}
+
+// Where a person's send names it: who sent it, where, and the page's id for it.
+export interface ReceiptKey {
+  personId: string
+  conversationId: string
+  clientId: string
+}
+
+// The receipt a send with this id left, if any. Read after the conversation's row was locked, so a send of the same
+// id in progress has committed or failed by then.
+export async function messageReceipt(c: PoolClient, key: ReceiptKey): Promise<Receipt | undefined> {
+  const [row] = await database(
+    drizzleOn(c)
+      .select({ messageId: messageReceipts.messageId, contentHash: messageReceipts.contentHash })
+      .from(messageReceipts)
+      .where(and(eq(messageReceipts.personId, key.personId), eq(messageReceipts.conversationId, key.conversationId), eq(messageReceipts.clientId, key.clientId)))
+      .limit(1)
+  )
+  return row
+}
+
+// The receipt of a message just inserted, in its transaction: both commit or neither.
+export async function insertReceipt(c: PoolClient, key: ReceiptKey, messageId: string, contentHash: string, at: number): Promise<void> {
+  await database(drizzleOn(c).insert(messageReceipts).values({ ...key, messageId, contentHash, at }))
+}
+
+// A message as a page reads it.
+export async function messageById(c: PoolClient, id: string): Promise<Message | undefined> {
+  const [row] = await database(
+    drizzleOn(c)
+      .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId })
+      .from(messages)
+      .where(eq(messages.id, id))
+      .limit(1)
+  )
+  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId })
 }
 
 // A failed query as the database said it, as plain SQL fails: Drizzle's own error carries the query and its values,

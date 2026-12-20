@@ -315,3 +315,23 @@ export const agentReplies = pgTable(
     index('agent_replies_open_by_person').on(t.requestedBy).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`))
   ]
 )
+
+// 0007: a person's message sent with an id of the page's own, by person, conversation and that id: which message it
+// wrote and a digest of what was sent (message-receipts.ts), never the text or the bytes.
+export const messageReceipts = pgTable(
+  'message_receipts',
+  {
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
+    contentHash: text('content_hash').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.conversationId, t.clientId] }),
+    check('message_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
+    check('message_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)')),
+    uniqueIndex('message_receipts_by_message').on(t.messageId)
+  ]
+)

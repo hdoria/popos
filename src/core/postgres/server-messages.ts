@@ -71,10 +71,12 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
     case 'markRead':
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
-      // A steer with no reply running goes on as a message, as on SQLite; there are no replies here yet.
-      const { conversationId, text, threadId, images, files } = params as Params<'sendMessage'>
-      if (images?.length || files?.length) throw new Refusal('Pictures and files in messages are not supported on PostgreSQL yet')
-      return void (await chat.sendMessage(person, { conversationId, text, ...(threadId ? { threadId } : {}) }, now))
+      // A steer with no reply running goes on as a message, as on SQLite; there are no replies here yet. Everything
+      // the page sent reaches the chat, which compares a send asked again (clientId) by all of it.
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId } = params as Params<'sendMessage'>
+      const optional = { threadId, images, files, mode, steerTo, clientId }
+      const given = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null)) as Partial<typeof optional>
+      return void (await chat.sendMessage(person, { conversationId, text, ...given }, now))
     }
   }
 }
