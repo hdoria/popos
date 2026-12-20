@@ -238,6 +238,9 @@ export async function scratchDatabase(installation: ProofInstallation, admin: Po
   const name = `scratch_${randomBytes(12).toString('hex')}`
   await admin.query(`CREATE DATABASE ${name}`)
   const pool = new pg.Pool({ ...connection(installation, 'admin'), database: name })
+  // pg removes a lost idle connection before emitting this event. Keep its client
+  // out of the test runner's error report. Queries in progress still reject normally.
+  pool.on('error', () => undefined)
   const drop = async (): Promise<void> => {
     await pool.end()
     // pg-pool can finish draining before PostgreSQL sees the last disconnect. Check
