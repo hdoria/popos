@@ -125,7 +125,8 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, MessageDraft, useAttachments, useFileDrop, type Attached } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop, type Attached } from './Attachments'
+import { composerDraft, draftFor, keepForReload, setComposerDraft } from '../composer-drafts'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -3806,27 +3807,8 @@ function ApprovalRoute({ approval, agent, requester, decider, you, account }: { 
 // The paste rule lives with the attachments now; the composer's tests still reach it from here.
 export { pastedFiles }
 
-// One draft per conversation (and per thread), kept while the app runs: leaving a
-// channel doesn't lose the message you were typing.
-const drafts = new Map<string, MessageDraft>()
-function draftFor(key: string): MessageDraft {
-  let draft = drafts.get(key)
-  if (!draft) {
-    draft = new MessageDraft()
-    drafts.set(key, draft)
-  }
-  return draft
-}
-// On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this
-// tab for that moment, and come back once. Images aren't: attach them again.
-const RELOAD_KEY = 'tucano-drafts'
-try {
-  const kept = JSON.parse(sessionStorage.getItem(RELOAD_KEY) ?? '{}') as Record<string, string>
-  for (const [k, text] of Object.entries(kept)) if (typeof text === 'string' && text.trim()) draftFor(k).setText(text)
-  sessionStorage.removeItem(RELOAD_KEY)
-} catch {}
-// What a conversation's field starts with next time it opens (the introduction leaves the first message there, unsent).
-export const setComposerDraft = (key: string, text: string): void => draftFor(key).setText(text)
+// One draft per conversation (and per thread) and account, kept while the app runs (src/renderer/src/composer-drafts.ts).
+export { composerDraft, setComposerDraft }
 export function dropOnChat(id: string, files: File[]): void {
   if (!files.length) return
   navigate({ kind: 'conversation', id })
@@ -3851,14 +3833,6 @@ export function chatDrop(id: string) {
       dropOnChat(id, [...e.dataTransfer.files])
     }
   }
-}
-export const composerDraft = (key: string): string => drafts.get(key)?.read().text ?? ''
-const keepForReload = (): void => {
-  const texts: Record<string, string> = {}
-  for (const [k, d] of drafts) if (d.read().text.trim()) texts[k] = d.read().text
-  try {
-    sessionStorage.setItem(RELOAD_KEY, JSON.stringify(texts))
-  } catch {}
 }
 
 type DictationState = 'idle' | 'starting' | 'recording' | 'transcribing'
@@ -4308,7 +4282,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
     if (uploading || leaving) return
-    void draft.send((body, { images, files }) => sendMessage(conversationId, body, images, threadId, files))
+    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId))
     setMention(null)
   }
 
