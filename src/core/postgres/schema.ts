@@ -7,7 +7,7 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, customType, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, doublePrecision, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // A bigint column read as a JavaScript number: times in milliseconds and sequence numbers stay far below 2^53.
 const int8 = (name: string) => bigint(name, { mode: 'number' })
@@ -53,12 +53,14 @@ export const people = pgTable(
     name: text('name').notNull(),
     role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
     about: text('about').notNull().default(''),
+    picture: text('picture'),
     prefs: jsonb('prefs').$type<Record<string, unknown>>().notNull().default({}),
     access: jsonb('access'),
     createdAt: int8('created_at').notNull(),
     removedAt: int8('removed_at')
   },
   (t) => [
+    check('people_picture_check', sql.raw('((length(picture) >= 1) AND (length(picture) <= 40000))')),
     check('people_role_check', sql.raw(`(role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))`)),
     uniqueIndex('people_one_owner').on(t.role).where(sql.raw(`(role = 'owner'::text)`))
   ]
@@ -291,7 +293,7 @@ export const agents = pgTable(
   ]
 )
 
-const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused'] as const
+const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
 const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked'] as const
 
 // 0006: one reply asked of an agent by a person's message.
@@ -339,7 +341,8 @@ export const messageReceipts = pgTable(
     primaryKey({ columns: [t.personId, t.conversationId, t.clientId] }),
     check('message_receipts_client_id_check', sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 100))')),
     check('message_receipts_content_hash_check', sql.raw('(length(content_hash) = 64)')),
-    uniqueIndex('message_receipts_by_message').on(t.messageId)
+    uniqueIndex('message_receipts_by_message').on(t.messageId),
+    uniqueIndex('message_receipts_by_task').on(t.personId, t.clientId).where(sql.raw("(client_id ~~ 'task %'::text)"))
   ]
 )
 
@@ -400,5 +403,28 @@ export const toolApprovals = pgTable(
     check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
     check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),
     index('tool_approvals_by_person').on(t.requestedBy, t.conversationId)
+  ]
+)
+
+// 0013: the personal to-do list on the board.
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: text('id').primaryKey(),
+    owner: text('owner').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    notes: text('notes'),
+    agentId: text('agent_id').references(() => agents.id),
+    conversationId: text('conversation_id').references(() => conversations.id),
+    dueAt: int8('due_at'),
+    position: doublePrecision('position').notNull(),
+    createdAt: int8('created_at').notNull()
+  },
+  (t) => [
+    check('tasks_title_check', sql.raw('((length(title) >= 1) AND (length(title) <= 300))')),
+    check('tasks_notes_check', sql.raw('(length(notes) <= 8000)')),
+    check('tasks_due_at_check', sql.raw("((due_at > 0) AND (due_at <= '8640000000000000'::bigint))")),
+    check('tasks_position_check', sql.raw("((\"position\" > '-Infinity'::double precision) AND (\"position\" < 'Infinity'::double precision))")),
+    index('tasks_by_owner').on(t.owner, sql`${sql.identifier(t.position.name)}`, t.createdAt, t.id)
   ]
 )
