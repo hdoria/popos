@@ -1,4 +1,4 @@
-// Concurrent changes to roles and themes through the web server (#34). Hold a database reply while a second
+// Concurrent changes to roles, invites and themes through the web server (#34). Hold a database reply while a second
 // connection commits, then check what the page sees. Only runs with Docker and POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import type { PendingInvite } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -54,9 +55,10 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
             return new Proxy(client, {
               get(connection, name) {
                 if (name !== 'query') return Reflect.get(connection, name, connection)
-                return async (sql: string, params?: unknown[]) => {
-                  const result = await connection.query(sql, params)
-                  log.push(sql.trim().split(/\s+/)[0]!)
+                return async (query: string | pg.QueryConfig, params?: unknown[]) => {
+                  const result = await connection.query(query, params)
+                  const sql = typeof query === 'string' ? query : query.text
+                  log.push(sql.trim().split(/\s+/)[0]!.toUpperCase())
                   if (duringRead && /^\s*SELECT/i.test(sql)) {
                     const change = duringRead
                     duringRead = undefined
@@ -150,6 +152,22 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     await one.call('setMyTheme', { theme: 'system' })
   }, 60_000)
 
+  // Commit a change on another connection after the first SELECT has fixed this request's snapshot.
+  async function readAcrossChange<T>(read: () => Promise<T>, selects: number, change: () => Promise<void>): Promise<T> {
+    const commands: string[] = []
+    reading = commands
+    duringRead = change
+    try {
+      const result = await read()
+      expect(duringRead).toBeUndefined()
+      expect(commands).toEqual(['BEGIN', ...Array(selects).fill('SELECT'), 'COMMIT'])
+      return result
+    } finally {
+      reading = undefined
+      duringRead = undefined
+    }
+  }
+
   it.each(['gain', 'loss', 'removal'] as const)('reads one version across a concurrent %s of access', async (change) => {
     const owner = [...people.values()].find((p) => p.role === 'owner')!
     const store = new PostgresPeople(admin)
@@ -170,25 +188,15 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const ownerDetails = (v: PeopleAndRoles) => v.people.find((p) => p.id === owner.id)?.permissions
     expect(!!ownerDetails(before)).toBe(change !== 'gain')
 
-    // Use a separate connection after the first SELECT has fixed the snapshot. No sleeps or timing assumptions.
-    duringRead = async () => {
+    const during = await readAcrossChange(view, 3, async () => {
       if (change === 'gain') await grant()
       if (change === 'removal') await writer.removePerson(owner.id, reader.id)
       if (change === 'loss') {
         await writer.changePersonRoles(owner.id, reader.id, { add: [], remove: [role.id] })
         await writer.createRole(owner.id, { name: 'Later', permissions: ['invite_members'] })
       }
-    }
-    const commands: string[] = []
-    reading = commands
-    try {
-      expect(await view()).toEqual(before)
-      expect(duringRead).toBeUndefined()
-      expect(commands).toEqual(['BEGIN', 'SELECT', 'SELECT', 'SELECT', 'COMMIT'])
-    } finally {
-      reading = undefined
-      duringRead = undefined
-    }
+    })
+    expect(during).toStrictEqual(before)
 
     if (change === 'removal') {
       await expect(view()).rejects.toThrow(/permissão|permission/i)
@@ -203,5 +211,27 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
       expect(after.roles).toEqual([])
       expect(after.people.find((p) => p.id === reader.id)?.roles).toEqual([])
     }
+  }, 60_000)
+
+  it('lists invites in the same snapshot that allowed the reader to invite', async () => {
+    const owner = [...people.values()].find((p) => p.role === 'owner')!
+    const reader = member()
+    const writer = new PostgresAdministration(admin)
+    const { role } = await writer.createRole(owner.id, { name: 'Recruiting', permissions: ['invite_members'] })
+    await writer.changePersonRoles(owner.id, reader.id, { add: [role.id], remove: [] })
+    const first = await writer.createInvite(owner.id, { role: 'member' })
+    const page = await openPage(base, { 'x-person': reader.id })
+    pages.push(page)
+    const list = () => page.call<PendingInvite[]>('openInvites')
+    const before = await list()
+    expect(before.map((i) => i.id)).toContain(first.id)
+
+    const during = await readAcrossChange(list, 2, async () => {
+      await writer.deleteRole(owner.id, role.id)
+      await writer.revokeInvite(owner.id, first.id)
+      await writer.createInvite(owner.id, { role: 'admin' })
+    })
+    expect(during).toStrictEqual(before)
+    await expect(list()).rejects.toThrow(/permissão|permission/i)
   }, 60_000)
 })

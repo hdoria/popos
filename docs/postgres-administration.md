@@ -35,6 +35,14 @@ Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` i
 
 **No permission opens a conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The module never reads or writes `conversations` or `conversation_people`.
 
+## Pending invites
+
+`PostgresAdministration.invites` checks `invite_members` and passes the same PostgreSQL client to `pendingInvites` in `src/core/postgres/pending-invites.ts`. Both reads share one read-only `REPEATABLE READ` transaction. The list includes expired invites until they are used or revoked. It sorts by creation time, newest first, then by hash. The hash is the id. Neither the code nor the access scope goes to the page.
+
+This is the only query using Drizzle. Its local table definition describes the columns this read needs. SQL files in `db/migrations` still define the database. The rest of PostgreSQL administration uses `pg` directly. The server build bundles Drizzle alongside `pg`.
+
+The administration test compares the result with the previous SQL on the same installation, including two invites with the same creation time.
+
 ## Who may change what
 
 Every method takes the id of the person acting, as the server's sign-in found it. The module reads that person again inside the transaction. A role or permission sent by a page never counts.
