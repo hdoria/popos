@@ -1,13 +1,15 @@
 // Agents on an installation whose data is in PostgreSQL (src/server/postgres-agents.ts): making and editing one
 // (name, @handle, instructions) for whoever may manage agents, and what a conversation says of the replies its
 // person asked for: waiting, being written, failed or cancelled, and when this server has no AI service. The server
-// decides each of these; the page only says what it heard.
+// decides each of these; the page only says what it heard. A reply still waiting or being written has a stop button
+// for its person (cancelAgentReply); once the server says it is cancelled, its line goes, since they did it.
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
 import { call } from '../rpc'
+import { serves } from '../served'
 import { agentById, openDm, toast, useStore } from '../store'
 import { message } from './Invite'
 import { Modal } from './Modal'
@@ -134,6 +136,21 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
 function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; offline: boolean; dmAgent?: Agent }): ReactNode {
   const names = useStore((s) => s.agents)
   const [closed, setClosed] = useState<string | null>(null)
+  // Stops asked of the server and not yet answered: the button waits, and the line stays until the server's news.
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  const canStop = serves('cancelAgentReply')
+  const stop = (id: string): void => {
+    setStopping((s) => new Set(s).add(id))
+    call('cancelAgentReply', { id })
+      .catch((e: unknown) => toast(message(e)))
+      .finally(() =>
+        setStopping((s) => {
+          const next = new Set(s)
+          next.delete(id)
+          return next
+        })
+      )
+  }
   if (offline) {
     if (!dmAgent) return null
     return (
@@ -158,6 +175,17 @@ function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; 
         <div key={l.id} className={`agent-status__line is-${l.tone}`}>
           {l.tone === 'work' ? <span className="agent-status__dots" aria-hidden /> : <Icon name={l.tone === 'fail' ? 'stop' : 'clock'} size={13} />}
           <span className="grow">{l.text}</span>
+          {l.tone !== 'fail' && canStop && (
+            <button
+              className="icon-btn icon-btn--sm"
+              aria-label={L('ui.postgresAgents.cancelReply')}
+              title={L('ui.postgresAgents.cancelReply')}
+              disabled={stopping.has(l.id)}
+              onClick={() => stop(l.id)}
+            >
+              <Icon name="stop" size={12} />
+            </button>
+          )}
           {l.tone === 'fail' && (
             <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(l.id)}>
               <Icon name="x" size={12} />

@@ -146,20 +146,10 @@ export class PostgresAgents {
     const { conversation, out, made } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
-      if (missingFor('dm', await permissionsIn(c, actor.id)).some((p) => p !== 'post')) refuseAgent('not-allowed')
-      const agent = await activeAgent(c, agentId)
-      if (!agent || !seesAgent(actor, [], agent.id)) refuseAgent('not-found')
-      const made = (
-        await c.query<{ id: string }>(
-          `INSERT INTO conversations (id, kind, name, owner, created_by, created_at) VALUES ($1, 'dm', $2, $3, $3, $4)
-           ON CONFLICT (owner, name) WHERE kind = 'dm' DO NOTHING RETURNING id`,
-          [randomUUID(), agent!.id, actor.id, now]
-        )
-      ).rows[0]
-      const id = made?.id ?? (await c.query<{ id: string }>(`SELECT id FROM conversations WHERE kind = 'dm' AND owner = $1 AND name = $2`, [actor.id, agent!.id])).rows[0]!.id
+      const { id, made } = await reserveDm(c, actor, agentId, randomUUID(), now)
       const conversation = (await conversationAt(c, id))!
       const [told] = await conversationEvents(c, conversation, [actor])
-      return { conversation: (told!.event as { conversation: Conversation }).conversation, out: made ? [told!] : [], made: !!made }
+      return { conversation: (told!.event as { conversation: Conversation }).conversation, out: made ? [told!] : [], made }
     })
     if (made) this.chat.announce(out, conversation.id)
     return conversation
@@ -184,4 +174,26 @@ export class PostgresAgents {
   private async audit(c: PoolClient, actor: string, kind: string, target: string, at: number, fields: string[]): Promise<void> {
     await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), at, actor, kind, target, JSON.stringify({ fields })])
   }
+}
+
+// Use the same DM for an explicit open and a task's first message. The caller holds shareAdministration
+// and publishes any new conversation only once the surrounding transaction commits.
+export async function reserveDm(c: PoolClient, actor: Person, agentId: string, target: string | Conversation, now: number, action: 'open' | 'post' = 'open') {
+  if (missingFor('dm', await permissionsIn(c, actor.id)).some((p) => action === 'post' || p !== 'post')) refuseAgent('not-allowed')
+  const agent = await activeAgent(c, agentId)
+  if (!agent || !seesAgent(actor, [], agent.id)) refuseAgent('not-found')
+  // The caller may already hold this DM's turn and row lock.
+  if (typeof target !== 'string') {
+    if (target.kind !== 'dm' || target.owner !== actor.id || target.name !== agentId) return refuseAgent('not-found')
+    return { id: target.id, made: false }
+  }
+  const made = (
+    await c.query<{ id: string }>(
+      `INSERT INTO conversations (id, kind, name, owner, created_by, created_at) VALUES ($1, 'dm', $2, $3, $3, $4)
+       ON CONFLICT (owner, name) WHERE kind = 'dm' DO NOTHING RETURNING id`,
+      [target, agentId, actor.id, now]
+    )
+  ).rows[0]
+  const id = made?.id ?? (await c.query<{ id: string }>(`SELECT id FROM conversations WHERE kind = 'dm' AND owner = $1 AND name = $2`, [actor.id, agentId])).rows[0]!.id
+  return { id, made: !!made }
 }

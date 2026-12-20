@@ -9,6 +9,8 @@
 //   manage agents.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
 //   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
+// - cancelAgentReply: whoever asked stops their own reply while it waits or is with the service, in a conversation
+//   they still read; anyone else's id is not found. Only their pages hear it, after the commit.
 // - decideApproval: whoever asked approves or refuses what an agent's answer proposed (a closed channel with only
 //   them in it, src/core/postgres/tool-approvals.ts), as it rides on their reply. Nothing is approved for good
 //   (`always`, `askEach`): each proposal is decided once, by that person alone. Their pages hear it after the commit.
@@ -35,7 +37,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'decideApproval'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'decideApproval'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -81,6 +83,7 @@ export class PostgresAgentPages {
         }
       ],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
+      ['cancelAgentReply', async ({ person, params, now }) => replies.cancel(person.id, checked('cancelAgentReply', params).id, now)],
       [
         'decideApproval',
         async ({ person, params, now }) => {

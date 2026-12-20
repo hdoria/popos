@@ -5,6 +5,7 @@ import type { Conversation, Message } from '../src/shared/types'
 
 type Store = typeof import('../src/renderer/src/store')
 let store: Store
+const taskReads: ((result: unknown[]) => void)[] = []
 let emit: (e: CoreEvent) => void
 const asked: { method: string; params: unknown }[] = []
 
@@ -21,6 +22,7 @@ beforeAll(async () => {
     onmessage: null as ((m: { data: unknown }) => void) | null,
     postMessage(req: { id: number; method: string; params: unknown }) {
       asked.push({ method: req.method, params: req.params })
+      if (req.method === 'tasks') return void taskReads.push((result) => port.onmessage!({ data: { id: req.id, result } }))
       const result =
         req.method === 'snapshot'
           ? { settings: { workspaceName: 'Edu', language: 'pt', engines: {} }, agents: [], conversations: [conv('c1'), conv('c2')], messages: opening, since: { c1: 10 }, connectors: [], approvals: [], memories: [], artifacts: [], computers: [], browsers: [], routines: [], skills: [], platform: 'mac', packaged: false, isolatedComputers: true, people: [], you: '' }
@@ -280,4 +282,21 @@ describe('questions asked in threads', () => {
     emit({ type: 'message', message: ask('q-x2', 18, 'x2', 'done') })
     expect(store.threadAsksIn(store.getState(), 'c2')).toEqual([])
   })
+})
+
+it('ignores a delayed task list and updates only the picture of a current person', async () => {
+  const old = store.loadTasks()
+  const fresh = store.loadTasks()
+  taskReads[1]!([{ id: 'new' }])
+  await fresh
+  taskReads[0]!([{ id: 'old' }])
+  await old
+  expect(store.getState().tasks).toEqual([{ id: 'new' }])
+  const person = { id: 'p1', name: 'One', role: 'member' as const, about: '', createdAt: 1 }
+  emit({ type: 'people', people: [person] })
+  emit({ type: 'person_picture', id: 'p1', picture: 'one' })
+  expect(store.getState().people).toEqual([{ ...person, picture: 'one' }])
+  emit({ type: 'person_picture', id: 'p1', picture: null })
+  emit({ type: 'person_picture', id: 'former', picture: 'removed' })
+  expect(store.getState().people).toEqual([person])
 })

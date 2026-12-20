@@ -9,7 +9,7 @@ export type MiniAppDataOp = { op: 'list' } | { op: 'put'; id: string; value: unk
 export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: string; at: number } | { op: 'remove'; id: string; at: number }
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
-import type { AgentReplyView, AgentServiceState } from './agents'
+import type { AgentReplyView, AgentServiceState, DmReplyProgress } from './agents'
 import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
@@ -56,7 +56,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; agents?: AgentAccess; pendingDms?: string[] }
+  postgres?: { methods: Method[]; agents?: AgentAccess; pendingDms?: string[]; dmReplies?: DmReplyProgress[] }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -121,6 +121,7 @@ export interface Api {
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
   createAgent(p: { name: string; handle?: string; instructions?: string }): Agent
   updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string }): Agent
+  cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
@@ -492,6 +493,7 @@ export type CoreEvent =
   | { type: 'skill_removed'; id: string }
   | { type: 'wiki' } // a page changed: here, by an agent or in another app
   | { type: 'docs' } // a folder or a document changed: each page reads docs() again (it gets only what it may see)
+  | { type: 'person_picture'; id: string; picture: string | null } // one changed picture, never a roster refresh
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
@@ -500,7 +502,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

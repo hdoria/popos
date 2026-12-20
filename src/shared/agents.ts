@@ -68,9 +68,9 @@ export const refuseAgent = (code: AgentRefusalCode): never => {
   throw new AgentRefusal(code, REFUSALS[code])
 }
 
-// Where a reply is: waiting for a slot, with the AI service, answered, ended without an answer, or dropped because
-// whoever asked may no longer have it.
-export type ReplyStatus = 'pending' | 'running' | 'done' | 'failed' | 'refused'
+// Where a reply is: waiting for a slot, with the AI service, answered, ended without an answer, dropped because
+// whoever asked may no longer have it, or stopped by whoever asked (cancelAgentReply), which carries no reason.
+export type ReplyStatus = 'pending' | 'running' | 'done' | 'failed' | 'refused' | 'cancelled'
 
 // Why a reply ended without an answer. Never the service's own words, which may hold what was sent.
 export type ReplyFailure =
@@ -102,6 +102,18 @@ export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   interrupted: 'The server could not finish this reply. Ask again if you still need it.'
 }
 
+// The board uses only the progress of requests the person can already read in their DMs.
+// Approval details stay in the conversation.
+export interface DmReplyProgress {
+  conversationId: string
+  requestId: string
+  agentId: string
+  status: ReplyStatus
+  answerId: string | null
+  finishedAt: number | null
+  approvalUntil: number | null
+}
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string
@@ -112,6 +124,7 @@ export interface AgentReplyView {
   status: ReplyStatus
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
+  finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   createdAt: number
 }

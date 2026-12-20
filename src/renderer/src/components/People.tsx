@@ -41,10 +41,11 @@ import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { Card } from './Pages'
-import { PersonAvatar, useMyPicture } from './PersonPicture'
+import { PersonAvatar } from './PersonPicture'
 import { message } from './Invite'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { MyNameForm } from './MyNameForm'
+import { MyPictureRow } from './MyPictureRow'
 import { PersonAccessDialog } from './PersonAccess'
 import { ago, Icon, MeAvatar, time } from './ui'
 
@@ -467,7 +468,6 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
 // My own: the name the agents call me, what I do, and who covers for me while I'm away.
 function MeCard(): ReactNode {
   const me = useStore(youPerson)
-  const photo = useMyPicture()
   const people = useStore((s) => s.people)
   const others = people.filter((p) => p.id !== me?.id && !restricted(p)) // someone restricted covers for no one (see covers)
   const left = people.some((p) => p.id !== me?.id && restricted(p))
@@ -481,22 +481,7 @@ function MeCard(): ReactNode {
   }
   return (
     <Card title={L('ui.people.you2')}>
-      <div className="row row--center me-photo">
-        <MeAvatar initials={initials(me.name)} picture={me.picture} size={52} />
-        <div className="grow">
-          <strong>{L('ui.people.yourPicture')}</strong>
-          <p className="muted small">{L('ui.people.showsInPlaceOfYourInitials')}</p>
-        </div>
-        <button className="btn btn--sm" onClick={photo.pick}>
-          {me.picture ? L('ui.people.change') : L('ui.people.pickAPicture')}
-        </button>
-        {me.picture && (
-          <button className="btn btn--sm btn--ghost" onClick={photo.clear}>
-            {L('ui.people.remove2')}
-          </button>
-        )}
-        {photo.field}
-      </div>
+      <MyPictureRow name={me.name} />
       <MyNameForm me={me} />
       {others.length > 0 && (
         <div className="key-row">

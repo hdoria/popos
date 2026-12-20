@@ -139,6 +139,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       message: { event: { type: 'message', message }, is: 'hidden' },
       delta: { event: { type: 'delta', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       // PostgreSQL's own, addressed there to one person: the SQLite core passes them to no one.
+      person_picture: { event: { type: 'person_picture', id: 'ana', picture: null }, is: 'none' },
       agent_replies: { event: { type: 'agent_replies', conversationId: 'dm-ana', replies: [] }, is: 'none' },
       agent_access: { event: { type: 'agent_access', access: { service: 'available', manage: true } }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },

@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName']
+const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -199,8 +199,21 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // An invite renewed and then taken back, from its row.
     await invite(owner, 'Davi Ficticio', 'Membro')
     const row = card(owner, 'Convites').locator('.table__row').filter({ hasText: 'Davi Ficticio' })
-    await row.getByRole('button', { name: 'Gerar outro link' }).click()
-    await copiedInvite(owner)
+    // The renewed link has a new id. Even if the list is slow, the old row must not cancel the spent id.
+    let releaseInvites!: () => void
+    const refresh = new Promise<void>((resolve) => { releaseInvites = resolve })
+    await owner.context().route('**/rpc?*', async (route) => {
+      if (route.request().postDataJSON()?.method === 'openInvites') await refresh
+      await route.fallback()
+    })
+    try {
+      await row.getByRole('button', { name: 'Gerar outro link' }).click()
+      await copiedInvite(owner)
+      expect(await row.getByRole('button', { name: 'Cancelar convite' }).isEnabled()).toBe(false)
+    } finally {
+      releaseInvites()
+      await owner.context().unroute('**/rpc?*')
+    }
     await row.getByRole('button', { name: 'Cancelar convite' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Cancelar convite' }).click()
     await expect.poll(() => card(owner, 'Convites').innerText()).not.toContain('Davi Ficticio')
@@ -291,11 +304,23 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
 
     // The owner's second page and another person hear the edit without a reload.
     const profile = card(owner, 'Você')
-    await profile.locator('input').first().fill('Ana Lopes')
+    const nameField = (page: Page) => card(page, 'Você').getByLabel('Como os agentes te chamam')
+    await nameField(owner).fill('Ana Lopes')
     await profile.getByPlaceholder('Ex.: cuida do financeiro').fill('Projetos')
     await profile.getByRole('button', { name: 'Salvar' }).click()
-    await expect.poll(() => card(phone, 'Você').locator('input').first().inputValue()).toBe('Ana Lopes')
+    await expect.poll(() => nameField(phone).inputValue()).toBe('Ana Lopes')
     await expect.poll(() => card(member, 'Pessoas').innerText()).toContain('Ana Lopes')
+
+    // Pick a synthetic image on the wide screen and clear it on the phone. The member sees both changes live.
+    const memberPhoto = card(member, 'Pessoas').locator('[data-person="Ana Lopes"] img.avatar__photo')
+    const phonePhoto = card(phone, 'Você').locator('img.avatar__photo')
+    const image = await owner.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]!)
+    await profile.locator('input[type=file]').setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') })
+    await memberPhoto.waitFor()
+    await phonePhoto.waitFor()
+    await card(phone, 'Você').getByRole('button', { name: 'Tirar', exact: true }).click()
+    await memberPhoto.waitFor({ state: 'detached' })
+    await profile.getByRole('button', { name: 'Escolher uma foto' }).waitFor()
 
     // After a restart, both come back with their own theme.
     await stop()
@@ -308,7 +333,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await theme(member)).toBe('light')
 
     expect(await card(owner, 'Você').getByPlaceholder('Ex.: cuida do financeiro').inputValue()).toBe('Projetos')
-    expect(await card(owner, 'Você').locator('input').first().inputValue()).toBe('Ana Lopes')
+    expect(await nameField(owner).inputValue()).toBe('Ana Lopes')
 
     // Only what the server answers, and no error, before anyone is removed.
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {

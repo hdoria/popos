@@ -53,6 +53,20 @@ Current limits:
 - Expiry is checked on read and on decision. No job sweeps stale proposals.
 - The SQLite approval cards, inbox and history do not list these proposals. They appear only over the composer of the conversation where they were asked.
 
+## Stopping a reply
+
+The person whose message called an agent can stop that reply while it waits or runs, through `cancelAgentReply({ id })` with the id from `agentReplies`. The code is in `src/core/postgres/agent-replies.ts` (`AgentReplies.cancel`).
+
+- The server reads the person from its sign-in. The reply must be theirs and in a conversation they still read. Any other id, including another person's reply in a shared channel, is refused as not found. Nothing about it reaches the caller.
+- One guarded update ends the reply as `cancelled`, with no reason and no note in the conversation. It applies only while the reply is `pending` or `running`. Cancelling an ended or already cancelled reply changes nothing and succeeds.
+- A cancelled reply no longer counts against the person's three open replies.
+- A pending reply is never sent. The claim skips a row the cancel holds, and the dispatch transaction reads the status again under a row lock before it starts the request.
+- A running reply has its request aborted in this process. Text, a failure note or a tool proposal that comes back later is not written, because every write checks that the reply is still `running`. The provider may already have received, and billed, the request.
+- After the commit, only the person's pages hear an `agent_replies` event. Other members of the conversation see nothing, since no message is written.
+- A restart does not resend a cancelled reply. Only `pending` replies run again.
+
+The desktop's `stopRun` stops any run its viewer can see and marks the agent's message as stopped. This server has no agent message until the answer, and keeps a reply to its requester. Only the requester can stop it. Managers and administrators cannot stop someone else's reply here.
+
 ## Queue and restart
 
 One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. On restart the worker resumes pending replies and marks interrupted requests without sending them again. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
@@ -61,7 +75,7 @@ If dispatch or saving the answer fails in the database, the worker checks access
 
 ## In the browser
 
-The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and adds five methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
+The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and adds six methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
 
 | Method | What it does | Who |
 |---|---|---|
@@ -69,6 +83,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, instructions? })` | Makes an agent | `manage_agents` |
 | `updateAgent({ id, name?, handle?, instructions? })` | Changes its name, handle or instructions | `manage_agents` |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed | anyone who reads it |
+| `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
 
 Talking to an agent needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
@@ -85,8 +100,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts --maxWorkers=1
-npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts --maxWorkers=1
+npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

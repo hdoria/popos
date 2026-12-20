@@ -8,12 +8,14 @@
 // permissions only for whoever oversees people or roles. A theme is the person's own, merged into their preferences
 // without touching the rest, and so are their name and what they do (setMyName): everyone's list hears the name, their
 // own pages their settings, which carry it. The installation's name stays the brand's, whoever renames themselves.
+// A picture is the person's own too (setMyPicture). Other pages hear only the updated picture.
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import { Refusal } from '../core/postgres/refusal'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L } from '../shared/lang'
 import { isTheme } from '../shared/people-view'
+import { isPersonPictureContent } from '../shared/person-picture'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
 import type { Person } from '../shared/types'
@@ -108,6 +110,16 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
     const { name, prefs, ...effects } = await admin.renameSelf(person.id, { name: p.name, ...(p.about !== undefined ? { about: p.about } : {}) }, now)
     after(effects)
     settingsOf(person.id, { name, prefs })
+  })
+
+  // My own picture, or none to take it off: never anyone else's, by the id the sign-in found. A picture that isn't a
+  // small inline PNG, JPEG or WebP of what it says is refused in the words SQLite's core uses; once it committed,
+  // update that one picture without changing anyone's access.
+  on('setMyPicture', async (person, p) => {
+    const picture = p.picture?.trim() || null
+    if (picture !== null && !isPersonPictureContent(picture)) throw new Refusal(L('core.index.thatImageWontDoUseAPngJpeg'))
+    await admin.setOwnPicture(person.id, picture)
+    await pages.pictureChanged(person.id)
   })
 
   // Merged into the person's preferences in one statement: their language, view and the rest stay as they are. No

@@ -1,5 +1,5 @@
-// People and roles on PostgreSQL (#34): my name and what I do, my theme, what I may do now, who is here with their
-// base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
+// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, what I may do now, who is here with
+// their base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
 // this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
 // only while the reader's own permissions, as the server last said them, allow it. Their base role alone decides
 // nothing here: a member whose role gives invite_members invites. Every change is decided again by the server, and
@@ -18,8 +18,10 @@ import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
 import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
+import { MyPictureRow } from './MyPictureRow'
 import { Card, Page } from './Pages'
-import { Icon, MeAvatar } from './ui'
+import { PersonAvatar } from './PersonPicture'
+import { Icon } from './ui'
 import '../people-roles.css'
 
 const PERMISSION_LABEL: Record<Permission, () => string> = {
@@ -99,13 +101,16 @@ export function PeopleRolesPage(): ReactNode {
 
 // ---------- my name ----------
 
-// The profile's own form (MyNameForm), while this server answers setMyName.
+// The profile's own picture and form (MyPictureRow, MyNameForm), each while this server answers it.
 function ProfileCard(): ReactNode {
   const me = useStore(youPerson)
-  if (!me || !serves('setMyName')) return null
+  const picture = serves('setMyPicture')
+  const name = serves('setMyName')
+  if (!me || (!picture && !name)) return null
   return (
     <Card title={L('ui.people.you2')}>
-      <MyNameForm me={me} />
+      {picture && <MyPictureRow name={me.name} />}
+      {name && <MyNameForm me={me} />}
     </Card>
   )
 }
@@ -186,7 +191,7 @@ function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles
           const editRoles = p.role === 'member' && mayAct(access, p, 'manage_roles') && view.roles.length > 0
           return (
             <div key={p.id} className="table__row people-roles__person" data-person={p.name}>
-              <MeAvatar initials={initials(p.name)} size={30} />
+              <PersonAvatar id={p.id} initials={initials(p.name)} size={30} />
               <div className="grow person-row__who">
                 <span>
                   <strong>{p.name}</strong>
@@ -272,14 +277,6 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
   const [making, setMaking] = useState(false)
   const now = Date.now()
   const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
-  const renew = (i: PendingInvite): void =>
-    void call('renewInvite', { id: i.id }).then((r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(i.name ? { name: i.name } : {}), summary: summary(i.role, i.about) }), failed)
-  const revoke = (i: PendingInvite): void => {
-    const who = i.name?.trim() || i.about.trim()
-    void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
-      if (ok) void call('revokeInvite', { id: i.id }).catch(failed)
-    })
-  }
   return (
     <Card
       title={L('ui.peopleRoles.invites')}
@@ -308,16 +305,7 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {mayHandle(i) && (
-                    <>
-                      <button className="btn btn--sm" onClick={() => renew(i)}>
-                        {L('ui.invite.makeAnotherLink')}
-                      </button>
-                      <button className="btn btn--ghost btn--sm" onClick={() => revoke(i)}>
-                        {L('ui.invite.cancelInvite')}
-                      </button>
-                    </>
-                  )}
+                  {mayHandle(i) && <InviteActions invite={i} />}
                 </div>
               </div>
             )
@@ -326,6 +314,41 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
       )}
       {making && <InviteDialog admins={abilities(access).inviteAdmins} onClose={() => setMaking(false)} />}
     </Card>
+  )
+}
+
+// The row is keyed by invite id. A successful renewal replaces it, so keep this row disabled
+// until the list catches up. Otherwise Cancel can target the old link and leave the new one live.
+function InviteActions({ invite }: { invite: PendingInvite }): ReactNode {
+  const [busy, setBusy] = useState(false)
+  const retry = (e: unknown): void => {
+    setBusy(false)
+    failed(e)
+  }
+  const renew = (): void => {
+    setBusy(true)
+    void call('renewInvite', { id: invite.id }).then(
+      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about) }),
+      retry
+    )
+  }
+  const revoke = (): void => {
+    const who = invite.name?.trim() || invite.about.trim()
+    void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
+      if (!ok) return
+      setBusy(true)
+      void call('revokeInvite', { id: invite.id }).catch(retry)
+    })
+  }
+  return (
+    <>
+      <button className="btn btn--sm" disabled={busy} onClick={renew}>
+        {L('ui.invite.makeAnotherLink')}
+      </button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={revoke}>
+        {L('ui.invite.cancelInvite')}
+      </button>
+    </>
   )
 }
 

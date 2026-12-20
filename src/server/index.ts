@@ -20,6 +20,7 @@ import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startP
 import { PostgresChatPages } from './postgres-chat'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
+import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
@@ -658,6 +659,7 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool)
+  serveTasks(postgresChat, pool)
 } catch (error) {
   refuseToStart(error)
 }

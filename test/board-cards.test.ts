@@ -20,6 +20,23 @@ const input = (messages: Message[], o: Partial<BoardInput> = {}): BoardInput => 
 }
 
 describe('the board’s cards', () => {
+  it('uses the progress of visible private requests, including approvals and cancellations', () => {
+    const ask = me('dm', 'Look at the brief', NOW - MIN)
+    const row = { conversationId: ask.conversationId, requestId: ask.id, agentId: 'lia', answerId: null, approvalUntil: null, finishedAt: NOW, status: 'done' as const }
+    const card = (status: NonNullable<BoardInput['dmReplies']>[number]['status'], approvalUntil: number | null = null) =>
+      boardCards(input([ask], { dmReplies: [{ ...row, status, approvalUntil }] }), NOW)[0]
+    expect(card('pending')).toMatchObject({ column: 'doing', state: 'working' })
+    expect(card('running')).toMatchObject({ column: 'doing', state: 'working' })
+    expect(card('done', NOW + MIN)).toMatchObject({ column: 'you', state: 'approval' })
+    expect(card('done', NOW)).toMatchObject({ column: 'done', state: 'done' })
+    expect(card('failed')).toMatchObject({ column: 'stuck', state: 'failed' })
+    expect(card('cancelled')).toMatchObject({ column: 'done', state: 'stopped' })
+    expect(boardCards(input([ask], { you: 'bia', dmReplies: [row] }), NOW)).toEqual([])
+    expect(boardCards(input([ask], { agents: [], dmReplies: [row] }), NOW)).toEqual([])
+    expect(boardCards(input([], { dmReplies: [row] }), NOW)).toEqual([])
+    expect(boardCards(input([ask], { dmReplies: [{ ...row, finishedAt: NOW - 24 * 60 * MIN }] }), NOW)).toEqual([])
+  })
+
   it('a request and its reply are one card, titled by what was asked; where it stands comes from the reply', () => {
     const ask = me('dm', '@lia Corrigir o **bug** do checkout\nno Safari', NOW - 9 * MIN)
     const working = reply('dm', 'lia', NOW - 8 * MIN, { status: 'working', replyTo: ask.id, steps: [{ id: 's', label: 'Rodando os testes', status: 'running' }] })

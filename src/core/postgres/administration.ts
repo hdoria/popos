@@ -11,6 +11,7 @@
 //
 // No role opens a conversation: nothing here touches conversations or who is in them.
 import { randomUUID } from 'node:crypto'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import {
   type AccessView,
@@ -36,12 +37,15 @@ import {
   targetRefusal
 } from '../../shared/administration'
 import { L } from '../../shared/lang'
+import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import type { Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people'
 import { ownerError } from '../policy-people'
+import { drizzleOn } from './drizzle'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
+import { people as peopleTable, tasks } from './schema'
 import { transaction } from './transaction'
 
 // Any fixed number, not the migrations' or the names' (src/core/postgres/migrations.ts, person-names.ts).
@@ -536,13 +540,32 @@ export class PostgresAdministration {
     })
   }
 
+  // A person's own picture (setMyPicture), or none to take it off: anyone with access, only on themselves, as the
+  // sign-in found them; never anyone else's. Only a small inline PNG, JPEG or WebP whose bytes are what it says
+  // (src/shared/person-picture.ts). Under the administration's lock, as renameSelf, so a removal in progress finishes
+  // first and a removed person sets nothing. Not audited, as on SQLite: a picture says nothing of who may do what.
+  async setOwnPicture(actorId: string, picture: string | null): Promise<Effects> {
+    if (picture !== null && !isPersonPictureContent(picture)) refuse('invalid', L('core.index.thatImageWontDoUseAPngJpeg'))
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      const done = await drizzleOn(c)
+        .update(peopleTable)
+        .set({ picture })
+        .where(and(eq(peopleTable.id, actor.id), isNull(peopleTable.removedAt)))
+        .returning({ id: peopleTable.id })
+      if (!done.length) refuse('not-allowed')
+      return { notices: [{ type: 'person-changed', id: actor.id }], invitesRevoked: [] }
+    })
+  }
+
   // Someone's access ends now, by whoever manages members: their keys open nothing from the commit on (the sign-in
   // reads removed_at), their custom roles go, and so do the invites they made that no one used yet.
   removePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       check(targetRefusal(actor, await holder(c, personId), 'manage_members'))
-      await c.query("UPDATE people SET removed_at = $2 WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
+      await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
+      await drizzleOn(c).delete(tasks).where(eq(tasks.owner, personId))
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
       const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
       // Last: if it fails, so does the removal.

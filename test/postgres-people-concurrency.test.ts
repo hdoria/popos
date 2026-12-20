@@ -33,6 +33,7 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   const people = new Map<string, Person>()
   let duringRead: (() => Promise<void>) | undefined
   let reading: string[] | undefined
+  let holdNextPhoto: (() => Promise<void>) | undefined
   let holdNextSave: (() => Promise<void>) | undefined
 
   beforeAll(async () => {
@@ -74,6 +75,11 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
           return async (...args: unknown[]) => {
             const answer = await (target.query as (...a: unknown[]) => Promise<unknown>)(...args)
             const sql = typeof args[0] === 'string' ? args[0] : String((args[0] as { text?: unknown }).text)
+            if (holdNextPhoto && /^SELECT picture FROM people/.test(sql)) {
+              const hold = holdNextPhoto
+              holdNextPhoto = undefined
+              await hold()
+            }
             if (holdNextSave && /^UPDATE people SET prefs.*RETURNING name, prefs/s.test(sql)) {
               const hold = holdNextSave
               holdNextSave = undefined
@@ -117,6 +123,31 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   const member = (): Person => [...people.values()].find((p) => p.role === 'member')!
   const themeOf = (events: CoreEvent[]): string | undefined => events.flatMap((e) => (e.type === 'settings' ? [e.settings.theme] : [])).at(-1)
   const kept = async (id: string): Promise<string> => (await admin.query<{ theme: string }>("SELECT prefs->>'theme' AS theme FROM people WHERE id = $1", [id])).rows[0]!.theme
+
+  it('does not resend an earlier picture when its read finishes after removal', async () => {
+    const who = { 'x-person': member().id }
+    const one = await openPage(base, who)
+    const two = await openPage(base, who)
+    pages.push(one, two)
+    const picture = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
+    const before = [one, two].map((page) => page.events().length)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    holdNextPhoto = () => gate
+    const first = one.call('setMyPicture', { picture })
+    try {
+      await expect.poll(() => !!holdNextPhoto).toBe(false)
+      await two.call('setMyPicture', {})
+    } finally {
+      release()
+      await first
+    }
+    await Promise.all([one.call('snapshot'), two.call('snapshot')])
+    for (const [i, page] of [one, two].entries()) {
+      expect(page.events().slice(before[i]).filter((e) => e.type === 'people' || e.type === 'person_picture'))
+        .toEqual([{ type: 'person_picture', id: member().id, picture: null }])
+    }
+  }, 60_000)
 
   it.each([
     ['dark', 'light'],

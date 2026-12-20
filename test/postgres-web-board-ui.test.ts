@@ -1,0 +1,203 @@
+// The board (Quadro) in the app's real page on the built server (out/), on PostgreSQL, in Chromium: the owner opens it
+// from the sidebar, writes a to-do for an agent with @, starts it (startTask), and it leaves the list for good: it is
+// posted once, as their own message in the agent's DM, and asks the agent for exactly one reply. That reply is slow,
+// and the stop button over the field ("Parar resposta") ends it: cancelled, nothing written after. The server's AI
+// service is answered inside the server process by test/helpers/fake-openai.mjs, which refuses anything leaving the
+// machine and holds a reply whose request says "devagar" until the test releases it after cancellation.
+// Same harness as test/postgres-web-agents-ui.test.ts. Needs `npm run build`, Chromium (Playwright) and Docker: runs
+// only with POSTGRES_PROOF=1.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import pg from 'pg'
+import { chromium, type Browser, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
+const REPO = join(import.meta.dirname, '..')
+const BUILT = join(REPO, 'out', 'main', 'server.js')
+const FAKE = join(REPO, 'test', 'helpers', 'fake-openai.mjs')
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
+const FIELD = '.composer__field textarea'
+// "devagar": the simulated service holds this reply (test/helpers/fake-openai.mjs).
+const TITLE = 'Revisar devagar o contrato de exemplo'
+const SHOTS = process.env['POSTGRES_UI_SHOTS']
+
+describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
+  let root = ''
+  let db: ProofInstallation
+  let admin: pg.Pool
+  let browser: Browser
+  let server: ChildProcess | undefined
+  let data = ''
+  let revocations = ''
+  let port = 0
+  let output = ''
+  const url = (): string => `http://127.0.0.1:${port}`
+
+  // Nothing of this machine's settings or keys; the fixture key, which only the simulated service answers.
+  const env = (): NodeJS.ProcessEnv => {
+    const c = connection(db, 'admin')
+    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/^(OPENAI|GEMINI)_API_KEY$/.test(name)))
+    return {
+      ...base,
+      TUCANO_DATA: data,
+      TUCANO_REVOCATIONS: revocations,
+      TUCANO_HOST: '127.0.0.1',
+      TUCANO_PORT: String(port),
+      TUCANO_LOCALE: 'pt',
+      TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`,
+      TUCANO_INSTALLATION_ID: db.identity.id,
+      TUCANO_OPENAI_API_KEY: 'fixture-only-not-a-key'
+    }
+  }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000 })
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-board-ui-')), 'proof')
+    mkdirSync(root)
+    const { path, id } = ensureRoot(root)
+    db = proofInstallation(path, id, 'empty', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    admin = new pg.Pool(connection(db, 'admin'))
+    admin.on('error', () => undefined)
+    data = mkdtempSync(join(tmpdir(), 'pg-board-ui-data-'))
+    revocations = mkdtempSync(join(tmpdir(), 'pg-board-ui-registry-'))
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    port = await freePort()
+    browser = await chromium.launch({ headless: true })
+  }, 300_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    if (server && server.exitCode === null) {
+      const exited = new Promise((r) => server!.once('exit', r))
+      server.kill('SIGTERM')
+      await exited
+    }
+    await admin?.end()
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (revocations) discardRevocations(revocations)
+  }, 120_000)
+
+  it('starts a to-do in the agent DM once, shows its progress after a reload, and stops its slow reply', async () => {
+    cli('owner', 'Ana Ficticia')
+    server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
+    server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
+    server.stderr!.on('data', (d: Buffer) => (output += d.toString()))
+    for (const end = Date.now() + 60_000; !/Tucano server: http/.test(output); await new Promise((r) => setTimeout(r, 100))) {
+      if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${output}`)
+    }
+    expect(output).toContain('[test] simulated AI service: nothing leaves this machine')
+
+    const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' })
+    await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+    const page: Page = await ctx.newPage()
+    page.setDefaultTimeout(20_000)
+    const errors: string[] = []
+    const failed: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('response', (r) => {
+      const path = new URL(r.url()).pathname
+      if (r.status() >= 400 && path !== '/favicon.ico') failed.push(`${r.status()} ${path}`)
+    })
+    const shot = async (name: string): Promise<void> => {
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
+    }
+
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await page.goto(`${url()}/?code=${code}`)
+    await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
+    await page.locator(FIELD).waitFor()
+    const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
+
+    // An agent, from its dialog, as the agents' own test makes one.
+    await page.getByRole('button', { name: 'Novo agente' }).click()
+    const editor = page.locator('.agent-editor')
+    await editor.waitFor()
+    await editor.locator('input').first().fill('Lia')
+    await editor.locator('.modal__input input').fill('lia')
+    await editor.getByRole('button', { name: 'Criar agente' }).click()
+    await editor.waitFor({ state: 'detached' })
+    const agentId = (await admin.query<{ id: string }>("SELECT id FROM agents WHERE handle = 'lia'")).rows[0]!.id
+
+    // The board, from the sidebar: a to-do written with @ goes to Lia.
+    const openBoard = async (): Promise<void> => {
+      await page.locator('.sidebar .nav-item', { hasText: 'Quadro' }).click()
+      await page.getByRole('textbox', { name: 'Nova tarefa' }).waitFor()
+    }
+    await openBoard()
+    const add = page.getByRole('textbox', { name: 'Nova tarefa' })
+    await add.fill(`${TITLE} @li`)
+    await page.locator('.bd-mention button', { hasText: 'Lia' }).waitFor()
+    await add.press('Enter')
+    await expect.poll(() => add.inputValue()).toBe(`${TITLE} @Lia `)
+    await add.press('Enter')
+    const card = page.locator('.bd-card.task', { hasText: TITLE })
+    await card.waitFor()
+    await expect.poll(() => add.inputValue()).toBe('')
+    const saved = (await admin.query<{ id: string; title: string; agent_id: string | null; owner: string }>('SELECT id, title, agent_id, owner FROM tasks')).rows
+    expect(saved).toEqual([{ id: expect.any(String), title: TITLE, agent_id: agentId, owner: ownerId }])
+    await shot('board-todo-1280')
+
+    // The DM opens with exactly the to-do that left the board.
+    await card.locator('.bd-go').click()
+    await page.locator(FIELD).waitFor()
+    await card.waitFor({ state: 'detached' })
+    await page.getByText(TITLE, { exact: true }).waitFor()
+    expect((await admin.query('SELECT 1 FROM tasks')).rows).toEqual([])
+
+    // Posted once, as the owner's own message, in Lia's DM, and one reply asked of Lia for it.
+    const posted = (await admin.query<{ id: string; conversation_id: string; author_kind: string; author_id: string; thread_id: string | null }>('SELECT id, conversation_id, author_kind, author_id, thread_id FROM messages WHERE text = $1', [TITLE])).rows
+    expect(posted).toHaveLength(1)
+    const message = posted[0]!
+    expect(message).toMatchObject({ author_kind: 'person', author_id: ownerId, thread_id: null })
+    const dm = (await admin.query<{ kind: string; owner: string | null }>('SELECT kind, owner FROM conversations WHERE id = $1', [message.conversation_id])).rows[0]
+    expect(dm).toEqual({ kind: 'dm', owner: ownerId })
+    await expect.poll(async () => (await admin.query<{ agent_id: string; conversation_id: string; request_id: string; requested_by: string; status: string }>('SELECT agent_id, conversation_id, request_id, requested_by, status FROM agent_replies')).rows).toEqual([
+      { agent_id: agentId, conversation_id: message.conversation_id, request_id: message.id, requested_by: ownerId, status: 'running' }
+    ])
+
+    // Gone for good: after a reload the board has no to-do, and the server keeps none.
+    await page.reload()
+    await page.locator('.sidebar').waitFor()
+    await openBoard()
+    expect(await page.locator('.bd-card.task').count()).toBe(0)
+    const progress = page.locator('[data-col=doing] .bd-card', { hasText: 'Revisar devagar' })
+    await progress.waitFor({ timeout: 5000 })
+    expect(await page.locator('.bd-now b').innerText()).toBe('1')
+    await shot('board-started-1280')
+
+    // In Lia's DM: the to-do as the owner's message, the reply being written, and the stop button that ends it.
+    await progress.click()
+    await page.locator(`${FIELD}[placeholder="Mensagem pra Lia"]`).waitFor()
+    await page.getByText(TITLE, { exact: true }).waitFor()
+    await page.getByText('Lia está escrevendo a resposta.').waitFor()
+    await shot('dm-writing-1280')
+    await page.getByRole('button', { name: 'Parar resposta' }).click()
+    await page.locator('.agent-status').waitFor({ state: 'detached' })
+    await expect.poll(async () => (await admin.query<{ status: string; answer_id: string | null; reason: string | null }>('SELECT status, answer_id, reason FROM agent_replies')).rows).toEqual([{ status: 'cancelled', answer_id: null, reason: null }])
+
+    // Nothing comes after the stop, not even once the service would answer, and a reload shows no line.
+    writeFileSync(join(data, 'allow-reply'), '')
+    await page.waitForTimeout(1000)
+    expect((await admin.query("SELECT 1 FROM messages WHERE text LIKE 'Resposta simulada%'")).rows).toEqual([])
+    expect((await admin.query("SELECT 1 FROM messages WHERE author_kind = 'agent'")).rows).toEqual([])
+    await page.reload()
+    await page.locator(FIELD).waitFor()
+    await page.getByText(TITLE, { exact: true }).waitFor()
+    expect(await page.locator('.agent-status').count()).toBe(0)
+    expect(await page.getByText(/Resposta simulada/).count()).toBe(0)
+    await shot('dm-stopped-1280')
+    await openBoard()
+    await page.locator('[data-col=done] .bd-card', { hasText: 'Revisar devagar' }).waitFor()
+    expect(await progress.count()).toBe(0)
+
+    expect(errors).toEqual([])
+    expect(failed).toEqual([])
+  }, 300_000)
+})

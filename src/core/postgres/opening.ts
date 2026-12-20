@@ -21,9 +21,12 @@
 // Not here yet: the routines themselves, and what a message carries beyond its author, text, time and thread
 // (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
 import type { Pool, PoolClient } from 'pg'
+import { and, eq, sql } from 'drizzle-orm'
+import { drizzleOn } from './drizzle'
+import { agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import { type AgentRecord, type AgentServiceState, toAgent } from '../../shared/agents'
+import { type AgentRecord, type AgentServiceState, type DmReplyProgress, toAgent } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
@@ -48,6 +51,7 @@ export interface Opening {
   // Read in the same snapshot that decides whether the instructions above are visible.
   managesAgents: boolean
   pendingDms: string[]
+  dmReplies: DmReplyProgress[]
   // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
   agentService?: AgentServiceState
 }
@@ -81,18 +85,28 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
   return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
+// The roster in an opening and in a people event. Only pair labels need former members' names.
+// Keep pictures off the hot path: sending a message reads access, never the team's image data.
+export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
+  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; removed: boolean }>(
+    `SELECT id, name, role, about, access, CASE WHEN removed_at IS NULL THEN picture END AS picture,
+            removed_at IS NOT NULL AS removed
+       FROM people WHERE removed_at IS NULL OR $1 ORDER BY created_at, name`,
+    [includeFormerNames]
+  )
+  const everyone = rows.filter((r) => !r.removed).map((r): Person => ({
+    id: r.id, name: r.name, role: r.role, about: r.about,
+    ...(r.picture ? { picture: r.picture } : {}),
+    ...(r.access ? { access: r.access } : {})
+  }))
+  return { everyone, names: new Map(rows.map((p) => [p.id, p.name])) }
+}
+
 async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  // Removed people too: a conversation between two people is named after the other one, as on SQLite.
-  const all = (
-    await db.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null; removed: boolean }>(
-      'SELECT id, name, role, about, access, removed_at IS NOT NULL AS removed FROM people ORDER BY created_at, name'
-    )
-  ).rows
-  const everyone = all.filter((r) => !r.removed).map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
+  const { everyone, names } = await readProfiles(db, true)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
-  const names = new Map(all.map((p) => [p.id, p.name]))
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
@@ -137,7 +151,26 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
        AND status IN ('pending', 'running') AND conversation_id = ANY($2::text[])`,
     [person.id, dms]
   )).rows.map((r) => r.conversation_id) : []
-  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  const visible = new Set(dms)
+  const requests = messages.filter((m) => visible.has(m.conversationId) && m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
+  const dmReplies = await dmProgress(db, person.id, requests)
+  return { dmReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+}
+
+// One bounded read for the whole board, on the opening's connection. Pass the ids as
+// one array parameter so even a large installation stays under the bind parameter limit.
+async function dmProgress(c: PoolClient, personId: string, requests: string[]): Promise<DmReplyProgress[]> {
+  if (!requests.length) return []
+  const r = agentReplies
+  const p = toolApprovals
+  return drizzleOn(c)
+    .select({
+      conversationId: r.conversationId, requestId: r.requestId, agentId: r.agentId,
+      status: r.status, answerId: r.answerId, finishedAt: r.finishedAt, approvalUntil: p.expiresAt
+    })
+    .from(r)
+    .leftJoin(p, and(eq(p.replyId, r.id), eq(p.requestedBy, personId), eq(p.status, 'pending')))
+    .where(and(eq(r.requestedBy, personId), sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`))
 }
 
 // Every agent not set aside, oldest first.

@@ -3,6 +3,9 @@
 // the team's rings on top. A card opens at the side with everything about it: the decision first, the
 // result, the parts it was split into, each step, and the conversation, where one more word goes.
 // The cards are read off the conversations (../board.ts); only the to-dos are kept for the board.
+// On PostgreSQL (served.ts) the page offers only what the server answers: the to-dos are kept there, a to-do goes
+// to its agent's DM alone, and it starts only while agents answer on that server. A started to-do opens its DM
+// when the answer comes, if the person is still on the board.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_NOTES, MAX_TASK_TITLE, type Approval, type Inbox, type Task } from '../../../shared/types'
@@ -10,7 +13,9 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type BoardCard, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { answerDecision, cancelQuestion, continueRun, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { onPostgres, serves } from '../served'
+import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
@@ -80,7 +85,19 @@ interface Ctx {
   cards: Map<string, BoardCard>
   tasks: Map<string, BoardTask>
   inbox: ReturnType<typeof useInbox>
+  can: Can
 }
+// What this server answers, so the board offers nothing it would refuse for lack of the method.
+interface Can {
+  decide: boolean
+  answer: boolean
+  cancelQuestion: boolean
+  stop: boolean
+  retry: boolean
+  continue: boolean
+  cancelRequest: boolean
+}
+const useCan = (): Can => ({ decide: !onPostgres() && serves('decideApproval'), answer: serves('submitDecisions'), cancelQuestion: serves('cancelQuestion'), stop: serves('stopRun'), retry: serves('retryRun'), continue: serves('continueRun'), cancelRequest: serves('cancelRequest') })
 const useInbox = (): { approvals: Map<string, Approval>; questions: Map<string, Inbox['questions'][number]> } => {
   const inbox = useStore((s) => s.inbox)
   const all = useStore((s) => s.approvals)
@@ -100,6 +117,9 @@ export function BoardPage(): ReactNode {
   const routines = useStore((s) => s.routines)
   const tasks = useStore((s) => s.tasks) ?? NO_TASKS
   const inbox = useInbox()
+  const can = useCan()
+  const pg = onPostgres()
+  const service = useAgentAccess()?.service
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000))
   useEffect(() => {
     void loadTasks()
@@ -110,15 +130,22 @@ export function BoardPage(): ReactNode {
   const team = useMemo(() => agentsAll.filter(isTeam).sort((a, b) => a.name.localeCompare(b.name, locale())), [agentsAll])
   const agents = useMemo(() => new Map(agentsAll.map((a) => [a.id, a])), [agentsAll])
   const convs = useMemo(() => new Map(conversations.map((c) => [c.id, c])), [conversations])
+  const progress = useBoardReplies()
+  const dmReplies = useMemo(() => conversations.flatMap((c) => c.kind === 'dm' ? progress.get(c.id) ?? [] : []), [conversations, progress])
   const cards = useMemo(
-    () => boardCards({ you, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000),
-    [you, agentsAll, messages, delegations, inboxRaw, people, me, former, minute]
+    () => boardCards({ you, dmReplies, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000),
+    [you, dmReplies, agentsAll, messages, delegations, inboxRaw, people, me, former, minute]
   )
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   // One task, one card: a request split among agents shows once, in every view.
   const tasksAll = useMemo(() => tasksOf(cards), [cards])
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
-  const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox }
+  const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can }
+  // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
+  const canStart = serves('startTask') && team.length > 0 && (!pg || service === 'available')
+  const canSave = serves('saveTask')
+  // Channels as a to-do's place: PostgreSQL sends a to-do to its agent's DM only.
+  const channels = !pg
 
   const [group, setGroup] = useState<Group>('none')
   const [allDone, setAllDone] = useState(false)
@@ -218,6 +245,7 @@ export function BoardPage(): ReactNode {
 
   // ---------- to-dos ----------
   const save = async (task: Partial<Task> & { title: string }): Promise<Task | undefined> => {
+    if (!canSave) return undefined
     try {
       return await call('saveTask', { task })
     } catch (e) {
@@ -225,18 +253,33 @@ export function BoardPage(): ReactNode {
       return undefined
     }
   }
+  // One start per to-do at a time: a second click, key or drop while the first is on its way does nothing.
+  const startingRef = useRef(new Set<string>())
+  const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
   const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
-    if (!t.agentId) {
+    if (!canStart || startingRef.current.has(t.id)) return
+    if (!t.agentId || !agents.has(t.agentId)) {
       const r = (anchor ?? root.current!.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
       setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
       return
     }
+    // Never a channel here on PostgreSQL: the server takes the agent's DM alone.
+    if (!channels && t.conversationId) return void toast(L('ui.board.couldntStartTheTask'))
+    startingRef.current.add(t.id)
+    setStarting(new Set(startingRef.current))
     try {
-      await call('startTask', { id: t.id })
-      if (open === `t:${t.id}`) setOpen(null)
-      toast(L('ui.board.agentStarted', { name: agents.get(t.agentId)?.name, hasName: agents.get(t.agentId)?.name != null }))
+      const r = await call('startTask', { id: t.id })
+      setOpen((o) => (o === `t:${t.id}` ? null : o))
+      const name = agents.get(t.agentId)?.name
+      toast(L('ui.board.agentStarted', { name, hasName: name != null }))
+      // To its DM, if the person is still on the board (a start doesn't take them away from where they went since).
+      const s = getState()
+      if (pg && r?.conversationId && s.view?.kind === 'board' && s.conversations.some((c) => c.id === r.conversationId)) navigate({ kind: 'conversation', id: r.conversationId })
     } catch (e) {
-      toast(e instanceof Error ? e.message : L('ui.board.couldntStartTheTask'))
+      toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntStartTheTask'))
+    } finally {
+      startingRef.current.delete(t.id)
+      setStarting(new Set(startingRef.current))
     }
   }
   const create = async (text: string): Promise<boolean> => {
@@ -289,7 +332,7 @@ export function BoardPage(): ReactNode {
       d.clone!.style.left = `${e.clientX - d.dx}px`
       d.clone!.style.top = `${e.clientY - d.dy}px`
       const { who, col, el } = target(e.clientX, e.clientY)
-      setOver(who ? `who:${who}` : col === 'doing' || col === 'todo' ? col : null)
+      setOver(who && canSave ? `who:${who}` : (col === 'doing' && canStart) || col === 'todo' ? col : null)
       if (col === 'todo' && !who) {
         const others = [...(el?.closest('[data-col]')?.querySelectorAll<HTMLElement>('[data-card^="t:"]') ?? [])].filter((x) => x.dataset.card !== `t:${d.id}`)
         const after = others.find((o) => {
@@ -320,12 +363,12 @@ export function BoardPage(): ReactNode {
         setPreview(null)
       }
       if (!t) return land()
-      if (who) {
+      if (who && canSave) {
         land()
         void save({ id: t.id, title: t.title, agentId: who }).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
         return
       }
-      if (col === 'doing') {
+      if (col === 'doing' && canStart) {
         land()
         void start(t)
         return
@@ -338,7 +381,7 @@ export function BoardPage(): ReactNode {
         const before = pos(list[i - 1])
         const after = pos(list[i + 1])
         const position = before !== undefined && after !== undefined ? (before + after) / 2 : before !== undefined ? before + 1 : after !== undefined ? after - 1 : t.position
-        if (position !== t.position) {
+        if (position !== t.position && canSave) {
           setMoved((m) => ({ ...m, [t.id]: position }))
           void save({ id: t.id, title: t.title, position })
         }
@@ -358,22 +401,34 @@ export function BoardPage(): ReactNode {
   })
 
   // ---------- keys ----------
+  // An open to-do keeps what was written in it: it closes (or gives way to another card) once its words are saved,
+  // and stays open, with them, when they couldn't be.
+  const leaveTask = useRef<(() => Promise<boolean>) | null>(null)
+  const away = (then: () => void): void => {
+    const leave = open?.startsWith('t:') ? leaveTask.current : null
+    if (!leave) return then()
+    void leave().then((ok) => ok && then())
+  }
+  const closeOpen = (): void => away(() => setOpen(null))
   const openCard = (id: string): void => {
     setFocus(id)
-    setOpen(id)
+    const card = taskById.get(id)
+    if (pg && card) return away(() => navigate({ kind: 'conversation', id: card.conversationId }))
+    if (id === open) return
+    away(() => setOpen(id))
   }
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         if (pop) return setPop(null)
-        if (open) return setOpen(null)
+        if (open) return closeOpen()
         return
       }
       const el = e.target as HTMLElement | null
       if (el?.closest?.('input,textarea,select,[contenteditable="true"]') || e.metaKey || e.ctrlKey || e.altKey) return
       if (document.querySelector('.modal, .dialog, [role="dialog"]:not(.bd-side)')) return
       if (e.key === '/') return void (e.preventDefault(), searchRef.current?.focus())
-      if (e.key.toLowerCase() === 'n') return void (e.preventDefault(), addRef.current?.focus())
+      if (e.key.toLowerCase() === 'n' && canSave) return void (e.preventDefault(), addRef.current?.focus())
       if (e.key === '?') {
         const r = root.current?.querySelector('.bd-help-btn')?.getBoundingClientRect()
         return setPop(pop?.kind === 'help' ? null : { x: (r?.right ?? 600) - 300, y: r?.bottom ?? 80, kind: 'help' })
@@ -407,16 +462,16 @@ export function BoardPage(): ReactNode {
       if (e.key === 'Enter') return openCard(focus)
       if (focus.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === focus)
-        if (t && e.key.toLowerCase() === 's') void start(t)
+        if (t && e.key.toLowerCase() === 's' && canStart) void start(t)
         return
       }
       const t = taskById.get(focus)
       const c = t?.asking ?? t ?? byId.get(focus)
       if (!c?.last) return
-      if (e.key.toLowerCase() === 'a' && c.state === 'approval') {
+      if (e.key.toLowerCase() === 'a' && c.state === 'approval' && can.decide) {
         const a = inbox.approvals.get(c.last.run?.approvalId ?? '')
         if (a && a.tool !== CONNECT_ACCOUNT) decide(a.id, 'approved') // an account is connected in its card, never approved
-      } else if (/^[1-4]$/.test(e.key) && c.state === 'question') {
+      } else if (/^[1-4]$/.test(e.key) && c.state === 'question' && can.answer) {
         const one = single(inbox.questions.get(c.last.id))
         if (one?.options?.[+e.key - 1]) answerOne(c.last.id, +e.key - 1)
       }
@@ -444,7 +499,8 @@ export function BoardPage(): ReactNode {
     )
   })
   // The team in one line: who's on something now, who waits on me, how many are free.
-  const busyIds = new Set(cards.filter((c) => c.column === 'doing' && c.state === 'working' && c.replies.length).map((c) => c.agentId))
+  // Only a hand-off waits for a first reply to count as work. A DM records its answer once the work ends.
+  const busyIds = new Set(cards.filter((c) => c.column === 'doing' && c.state === 'working' && (!c.delegation || c.replies.length > 0)).map((c) => c.agentId))
   const askingIds = new Set(tasksAll.flatMap((t) => (t.asking ? [t.asking.agentId] : [])))
   const busyTeam = team.filter((a) => busyIds.has(a.id) && !askingIds.has(a.id))
   const askingTeam = team.filter((a) => askingIds.has(a.id))
@@ -473,7 +529,7 @@ export function BoardPage(): ReactNode {
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
-        <button className="bd-go" onClick={(e) => void start(t, e.currentTarget)}>{L('ui.board.start')} <kbd>S</kbd></button>
+        {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => void start(t, e.currentTarget)}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -488,7 +544,7 @@ export function BoardPage(): ReactNode {
     const empty = !list.length && !ts.length && !rs.length
     return (
       <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && list.length ? 'wait-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
-        {col === 'todo' && first && <QuickAdd team={team} inputRef={addRef} onCreate={create} />}
+        {col === 'todo' && first && canSave && <QuickAdd team={team} inputRef={addRef} onCreate={create} />}
         {ts.map(renderTask)}
         {rs.map((r) => {
           const a = agents.get(r.agentId)
@@ -505,7 +561,7 @@ export function BoardPage(): ReactNode {
         {col === 'done' && allDone && group === 'none' && all.length > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('ui.board.showFewer')}</button>}
         {empty && col !== 'todo' && group === 'none' && (
           <div className="bd-empty">
-            {col === 'you' ? <><Glyph col="done" />{L('ui.board.nothingWaitingForYou')}</> : col === 'doing' ? (over === 'doing' ? L('ui.board.dropHereToStart') : L('ui.board.nobodyWorkingRightNow')) : L('ui.board.nothingYetToday')}
+            {col === 'you' ? <><Glyph col="done" />{L('ui.board.nothingWaitingForYou')}</> : col === 'doing' ? (over === 'doing' && canStart ? L('ui.board.dropHereToStart') : L('ui.board.nobodyWorkingRightNow')) : L('ui.board.nothingYetToday')}
           </div>
         )}
       </div>
@@ -518,6 +574,9 @@ export function BoardPage(): ReactNode {
   useEffect(() => {
     if (open && !openTask && !openC) setOpen(null)
   }, [open, openTask, openC])
+  useEffect(() => {
+    if (!openTask) leaveTask.current = null
+  }, [openTask])
 
   return (
     <div className={`bd ${group === 'none' ? 'flat' : ''}`} ref={root}>
@@ -543,7 +602,7 @@ export function BoardPage(): ReactNode {
               const r = e.currentTarget.getBoundingClientRect()
               setPop(pop?.kind === 'help' ? null : { x: r.right - 300, y: r.bottom + 8, kind: 'help' })
             }}>?</button>
-            <button className="bd-btn ink" onClick={() => addRef.current?.focus()}>{L('ui.board.newTask')} <kbd>N</kbd></button>
+            {canSave && <button className="bd-btn ink" onClick={() => addRef.current?.focus()}>{L('ui.board.newTask')} <kbd>N</kbd></button>}
           </div>
         </header>
         {team.length > 0 && (
@@ -576,7 +635,7 @@ export function BoardPage(): ReactNode {
                   <span className="bd-stuck-msg"><b>{a?.name}</b> {paused ? L('ui.board.pausedOn') : L('ui.board.stoppedOn')} “{c.title}” {c.last?.run?.error && <em>· {firstLine(c.last.run.error)}</em>}</span>
                   <span className="bd-grow" />
                   <button className="bd-btn quiet sm" onClick={() => openCard(c.id)}>{L('ui.board.see')}</button>
-                  {c.last && (paused || canContinue(c.last.run!) ? <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('ui.board.continue')}</button> : RETRYABLE.has(c.last.run!.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('ui.board.tryAgain')}</button>)}
+                  {c.last?.run && (paused || canContinue(c.last.run) ? can.continue && <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('ui.board.continue')}</button> : can.retry && RETRYABLE.has(c.last.run.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('ui.board.tryAgain')}</button>)}
                 </div>
               )
             })}
@@ -588,7 +647,7 @@ export function BoardPage(): ReactNode {
           </div>
         )}
       </div>
-      <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && setOpen(null)}>
+      <div className="bd-wrap" onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && closeOpen()}>
         <div className="bd-cols" ref={colsRef}>
           {COLS.map((col) => {
             const n = col.id === 'todo' ? shownTasks.length + shownRoutines.length : shownCards.filter((c) => c.column === col.id).length
@@ -620,27 +679,27 @@ export function BoardPage(): ReactNode {
         </div>
       </div>
 
-      {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={async (c) => {
-        const t = await save({ title: c.title, agentId: c.agentId, ...(convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
+      {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={canSave && canStart && agents.has(openC.agentId) && (channels || convs.get(openC.conversationId)?.kind !== 'channel') ? async (c) => {
+        const t = await save({ title: c.title, agentId: c.agentId, ...(channels && convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
         if (t) {
           setOpen(null)
           void start(t)
         }
-      }} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={async (t) => {
+      } : undefined} />}
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} channels={channels} leave={leaveTask} canSave={canSave} canStart={canStart} serviceOff={pg && service !== 'available'} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
-        await call('removeTask', { id: t.id }).catch(() => toast(L('ui.board.couldntDeleteTheTask')))
-      }} />}
+        await call('removeTask', { id: t.id }).catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask')))
+      } : undefined} />}
 
       {pop && (
         <Pop x={pop.x} y={pop.y} onClose={() => setPop(null)}>
           {pop.kind === 'help' ? (
             <div className="bd-help">
               <h4>{L('ui.board.shortcuts')}</h4>
-              {([[L('ui.board.move'), ['←', '↑', '↓', '→']], [L('ui.board.openTheCard'), ['Enter']], [L('ui.board.approve'), ['A']], [L('ui.board.answer2'), ['1', '2', '3']], [L('ui.board.start'), ['S']], [L('ui.board.newTask'), ['N']], [L('ui.board.search'), ['/']], [L('ui.board.close'), ['Esc']]] as [string, string[]][]).map(([what, keys]) => (
+              {([[L('ui.board.move'), ['←', '↑', '↓', '→'], true], [L('ui.board.openTheCard'), ['Enter'], true], [L('ui.board.approve'), ['A'], can.decide], [L('ui.board.answer2'), ['1', '2', '3'], can.answer], [L('ui.board.start'), ['S'], canStart], [L('ui.board.newTask'), ['N'], canSave], [L('ui.board.search'), ['/'], true], [L('ui.board.close'), ['Esc'], true]] as [string, string[], boolean][]).filter(([, , on]) => on).map(([what, keys]) => (
                 <div key={what}><span>{what}</span><span>{keys.map((k) => <kbd key={k}>{k}</kbd>)}</span></div>
               ))}
-              <p style={{ margin: '10px 0 0' }}>{L('ui.board.dragATaskFromToDoToDoing')}</p>
+              {canStart && canSave && <p style={{ margin: '10px 0 0' }}>{L('ui.board.dragATaskFromToDoToDoing')}</p>}
             </div>
           ) : (
             <>
@@ -649,7 +708,7 @@ export function BoardPage(): ReactNode {
                 <button key={a.id} onClick={async () => {
                   const t = tasks.find((x) => x.id === pop.task)
                   setPop(null)
-                  if (!t) return
+                  if (!t || startingRef.current.has(t.id)) return
                   const saved = await save({ id: t.id, title: t.title, agentId: a.id })
                   if (saved) void start(saved)
                 }}><AgentAvatar agent={a} size={26} /><span>{a.name} <span style={{ color: 'var(--text-3)' }}>· {a.role}</span></span></button>
@@ -818,28 +877,33 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
     const asker = ctx.agents.get(q.agentId)
     const approval = q.state === 'approval' ? ctx.inbox.approvals.get(q.last?.run?.approvalId ?? '') : undefined
     const question = q.state === 'question' ? ctx.inbox.questions.get(q.last?.id ?? '') : undefined
-    const text = approval ? approval.why || `${approval.connectorName} · ${approval.tool}` : (question?.decisions?.[0]?.question ?? question?.text ?? q.last?.run?.question ?? '')
+    const inChat = q.state === 'approval' && !approval
+    const text = inChat ? firstLine(q.last?.text ?? '') : approval ? approval.why || `${approval.connectorName} · ${approval.tool}` : (question?.decisions?.[0]?.question ?? question?.text ?? q.last?.run?.question ?? '')
     body = (
       <>
-        <div className="bd-c-top"><Face agent={asker} /><span className="nm">{asker?.name ?? L('ui.board.agent')}</span><span className="st">{approval ? L('ui.board.wantsApproval') : L('ui.board.asked')}</span></div>
+        <div className="bd-c-top"><Face agent={asker} /><span className="nm">{asker?.name ?? L('ui.board.agent')}</span><span className="st">{q.state === 'approval' ? L('ui.board.wantsApproval') : L('ui.board.asked')}</span></div>
         <div className="bd-c-title">{c.title}</div>
-        <div className="bd-ask"><b>{asker?.name}:</b> {text}</div>
+        {text && <div className="bd-ask"><b>{asker?.name}:</b> {text}</div>}
         <div className="bd-acts" onClick={stop}>
-          {approval?.tool === CONNECT_ACCOUNT ? (
+          {inChat ? (
+            <button className="bd-btn ink sm" onClick={onOpen}>{L('ui.board.openInTheConversation')}</button>
+          ) : approval?.tool === CONNECT_ACCOUNT ? (
             // Asked to connect my own account: done in its card, which the task opens.
             <>
               <button className="bd-btn go sm" onClick={onOpen}>{L('ui.board.connectMyAccount')}</button>
-              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.notNow')}</button>
+              {ctx.can.decide && <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.notNow')}</button>}
             </>
           ) : approval ? (
-            <>
-              <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('ui.board.approve')}</button>
-              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.refuse')}</button>
-            </>
+            ctx.can.decide && (
+              <>
+                <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('ui.board.approve')}</button>
+                <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.refuse')}</button>
+              </>
+            )
           ) : (
             <>
               <button className="bd-btn ink sm" onClick={onOpen}>{L('ui.board.answer2')}</button>
-              {question?.decisions?.length ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('ui.board.cancel')}</button> : null}
+              {question?.decisions?.length && ctx.can.cancelQuestion ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('ui.board.cancel')}</button> : null}
             </>
           )}
           {parts > 0 && <span className="bd-of">{L('ui.board.askedOfNameReadyOfPartsDone', { name: a?.name ?? '', ready, parts })}</span>}
@@ -874,7 +938,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
   return (
     <div data-card={c.id} tabIndex={0} className={cls} onClick={onOpen} aria-label={`${c.title}, ${a?.name ?? ''}`} onKeyDown={(e) => e.key === ' ' && (e.preventDefault(), onOpen())}>
       {body}
-      {openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
+      {ctx.can.cancelRequest && openRequests.map((part) => <DelegationActions key={part.id} delegation={part.delegation} board label={openRequests.length > 1 ? part.delegation?.text : undefined} />)}
     </div>
   )
 }
@@ -919,7 +983,7 @@ function Story({ task, ctx, onNav }: { task: BoardTask; ctx: Ctx; onNav: (id: st
   )
 }
 
-function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx; onNav: (id: string) => void; onClose: () => void; onAgain: (c: BoardCard) => void }): ReactNode {
+function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx; onNav: (id: string) => void; onClose: () => void; onAgain?: (c: BoardCard) => void }): ReactNode {
   const task = ctx.tasks.get(c.id)
   const team = task && task.family.length > 1 ? task : undefined
   // What waits on me may be a part of it: the decision is that part's.
@@ -1080,10 +1144,10 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
       </div>
       <div className="bd-side-foot">
         <span className="cost">{span(cost.ms)}{cost.tokens ? ` · ${tokenWords(cost.tokens)} tokens` : ''}</span>
-        <DelegationActions delegation={c.delegation} board />
-        {working && last && <button className="bd-btn quiet danger" onClick={() => stopRun(last.id)}>{L('ui.board.stop')}</button>}
-        {c.column === 'stuck' && last && (c.state === 'paused' || canContinue(run!) ? <button className="bd-btn soft" onClick={() => continueRun(last.id)}>{L('ui.board.continue')}</button> : RETRYABLE.has(run!.status) && <button className="bd-btn soft" onClick={() => retryRun(last.id)}>{L('ui.board.tryAgain')}</button>)}
-        {c.column === 'done' && !c.parent && <button className="bd-btn soft" onClick={() => onAgain(c)}>{L('ui.board.doItAgain')}</button>}
+        {ctx.can.cancelRequest && <DelegationActions delegation={c.delegation} board />}
+        {working && last && ctx.can.stop && <button className="bd-btn quiet danger" onClick={() => stopRun(last.id)}>{L('ui.board.stop')}</button>}
+        {c.column === 'stuck' && last && run && (c.state === 'paused' || canContinue(run) ? ctx.can.continue && <button className="bd-btn soft" onClick={() => continueRun(last.id)}>{L('ui.board.continue')}</button> : ctx.can.retry && RETRYABLE.has(run.status) && <button className="bd-btn soft" onClick={() => retryRun(last.id)}>{L('ui.board.tryAgain')}</button>)}
+        {c.column === 'done' && !c.parent && onAgain && <button className="bd-btn soft" onClick={() => onAgain(c)}>{L('ui.board.doItAgain')}</button>}
         <button className="bd-btn ink" onClick={goConversation}>{L('ui.board.openInTheConversation')}</button>
       </div>
     </aside>
@@ -1092,19 +1156,33 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove: (t: Task) => void }): ReactNode {
+function TaskPanel({ t, team, conversations, channels, leave, canSave, canStart, serviceOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; channels: boolean; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; serviceOff: boolean; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
   const places = conversations.filter((c) => c.kind === 'channel' && (!t.agentId || c.members.includes(t.agentId)))
   const due = t.dueAt ? new Date(t.dueAt) : undefined
   const dueValue = due ? `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}` : ''
+  // The words as last saved, and the save on its way: a blur and a close right after it save them once.
+  const kept = useRef({ title: t.title, notes: t.notes ?? '' })
+  const saving = useRef<{ title: string; notes: string; done: Promise<Task | undefined> } | null>(null)
   const words = async (): Promise<Task | undefined> => {
     const tt = title.trim()
     if (!tt) return t
-    if (tt === t.title && notes === (t.notes ?? '')) return t
-    return save({ id: t.id, title: tt, notes })
+    if (tt === kept.current.title && notes === kept.current.notes) return t
+    if (!canSave) return undefined
+    if (saving.current && saving.current.title === tt && saving.current.notes === notes) return saving.current.done
+    const done = save({ id: t.id, title: tt, notes }).then((x) => {
+      if (x) kept.current = { title: tt, notes }
+      if (saving.current?.done === done) saving.current = null
+      return x
+    })
+    saving.current = { title: tt, notes, done }
+    return done
   }
+  // How the board leaves this to-do: only with its words saved (an empty title keeps the saved one).
+  leave.current = async () => !!(await words())
+  const close = (): void => void words().then((x) => x && onClose())
   return (
     <aside className="bd-side" role="dialog" aria-label={t.title}>
       <div className="bd-side-body">
@@ -1113,35 +1191,36 @@ function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }:
           <div><b>{a?.name ?? L('ui.board.noAgent')}</b><small>{a?.role ?? L('ui.board.pickWhoDoesIt')}</small></div>
           <span className="bd-grow" />
           <span className="bd-pill todo">{L('ui.board.toDo')}</span>
-          <button className="bd-icon-btn" onClick={() => void words().then(onClose)} aria-label={L('ui.board.close')}>✕</button>
+          <button className="bd-icon-btn" onClick={close} aria-label={L('ui.board.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
+          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} readOnly={!canSave} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.board.title')} />
           <label>
             {L('ui.board.detailsForTheAgent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
+            <textarea value={notes} maxLength={MAX_TASK_NOTES} readOnly={!canSave} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={L('ui.board.includeContextCompletion')} />
           </label>
           <label>
             {L('ui.board.whoDoesIt2')}
             <span className="bd-pick">
               {team.map((x) => (
-                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} onClick={() => void save({ id: t.id, title: title.trim() || t.title, agentId: x.id, ...(t.conversationId && !conversations.find((c) => c.id === t.conversationId)?.members.includes(x.id) ? { conversationId: '' } : {}) })}>
+                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={!canSave} onClick={() => void save({ id: t.id, title: title.trim() || t.title, agentId: x.id, ...(t.conversationId && !conversations.find((c) => c.id === t.conversationId)?.members.includes(x.id) ? { conversationId: '' } : {}) })}>
                   <AgentAvatar agent={x} size={22} />{x.name}
                 </button>
               ))}
             </span>
           </label>
           <div className="bd-row2">
-            <label>
+            {/* Where it goes: a channel the agent is in, or its DM. On PostgreSQL its DM alone, so nothing to pick. */}
+            {channels && <label>
               {L('ui.board.where')}
               <select value={t.conversationId ?? ''} onChange={(e) => void save({ id: t.id, title: title.trim() || t.title, conversationId: e.target.value })}>
                 <option value="">{a ? L('ui.board.dmWithName', { name: a.name }) : 'DM'}</option>
                 {places.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
               </select>
-            </label>
+            </label>}
             <label>
               {L('ui.board.due')}
-              <input type="date" value={dueValue} onChange={(e) => {
+              <input type="date" value={dueValue} disabled={!canSave} onChange={(e) => {
                 const [y, m, d] = e.target.value.split('-').map(Number)
                 void save({ id: t.id, title: title.trim() || t.title, dueAt: y && m && d ? new Date(y, m - 1, d, 12).getTime() : 0 })
               }} />
@@ -1150,9 +1229,9 @@ function TaskPanel({ t, team, conversations, onClose, save, onStart, onRemove }:
         </div>
       </div>
       <div className="bd-side-foot">
-        <span className="cost">{L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
-        <button className="bd-btn quiet danger" onClick={() => onRemove(t)}>{L('ui.board.delete')}</button>
-        <button className="bd-btn ink" onClick={() => void words().then((x) => x && onStart(x))}>{L('ui.board.start')}</button>
+        <span className="cost">{serviceOff ? L('ui.postgresAgents.serviceOffMention') : L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
+        {onRemove && <button className="bd-btn quiet danger" onClick={() => onRemove(t)}>{L('ui.board.delete')}</button>}
+        {canStart && <button className="bd-btn ink" disabled={starting} onClick={() => void words().then((x) => x && onStart(x))}>{L('ui.board.start')}</button>}
       </div>
     </aside>
   )
