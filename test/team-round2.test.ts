@@ -167,38 +167,37 @@ describe('8. signing in on a server', () => {
   const KEY = `p_${'a'.repeat(43)}`
   const DEAD = `p_${'d'.repeat(43)}`
   const lookup = async (key: string): Promise<{ person?: Person; removed?: boolean } | undefined> => (key === KEY ? { person: bia } : key === DEAD ? { removed: true } : undefined)
-  const owner = (t?: string): boolean => t === 'the-owner-token-of-32-characters'
 
   it("a removed person's dead key is signed out, never a guess: it can't lock anyone out", async () => {
     const { Doors } = await import('../src/server/guard')
     const { signIn } = await import('../src/server/guard')
     const doors = new Doors()
-    for (let i = 0; i < 50; i++) expect((await signIn({ cookie: DEAD, ip: '1.1.1.1', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })).status).toBe('removed')
+    for (let i = 0; i < 50; i++) expect((await signIn({ cookie: DEAD, ip: '1.1.1.1', doors, lookup })).status).toBe('removed')
     expect(doors.blocked('signin', '1.1.1.1')).toBe(false)
-    expect((await signIn({ cookie: 'the-owner-token-of-32-characters', ip: '1.1.1.1', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })).status).toBe('owner')
+    expect((await signIn({ cookie: KEY, ip: '1.1.1.1', doors, lookup })).status).toBe('person')
   })
 
-  it('after many wrong guesses the address waits, but a valid key or (server-made) token still opens; a weak chosen token waits too', async () => {
+  it('after many wrong guesses the address waits, but a valid key still opens', async () => {
     const { Doors, signIn } = await import('../src/server/guard')
     const doors = new Doors()
-    for (let i = 0; i < 25; i++) await signIn({ cookie: `p_${String(i).padStart(43, 'x')}`, ip: '2.2.2.2', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })
+    for (let i = 0; i < 25; i++) await signIn({ cookie: `p_${String(i).padStart(43, 'x')}`, ip: '2.2.2.2', doors, lookup })
     expect(doors.blocked('signin', '2.2.2.2')).toBe(true)
-    const at = (o: Partial<Parameters<typeof signIn>[0]>) => signIn({ ip: '2.2.2.2', doors, isOwnerToken: owner, strongOwnerToken: true, lookup, ...o })
+    const at = (o: Partial<Parameters<typeof signIn>[0]>) => signIn({ ip: '2.2.2.2', doors, lookup, ...o })
     expect((await at({ cookie: KEY })).status).toBe('person')
-    expect((await at({ cookie: 'the-owner-token-of-32-characters' })).status).toBe('owner')
-    expect((await at({ offered: 'the-owner-token-of-32-characters' })).status).toBe('link')
-    // Every wrong one, of any kind, gets the same "wait": nothing says which were close.
-    for (const o of [{ cookie: `p_${'z'.repeat(43)}` }, { cookie: 'garbage' }, { offered: 'nope' }, {}]) expect((await at(o)).status).toBe('blocked')
-    // A token the operator chose (TUCANO_TOKEN) may be guessable: it waits like any guess.
-    expect((await at({ cookie: 'the-owner-token-of-32-characters', strongOwnerToken: false })).status).toBe('blocked')
+    // Every wrong one, of any kind, gets the same "wait": nothing says which were close. A ?token= link signs no
+    // one in: the server has no token.
+    for (const o of [{ cookie: `p_${'z'.repeat(43)}` }, { cookie: 'garbage' }, { offered: 'nope' }, { offered: 'the-owner-token-of-32-characters' }, {}]) expect((await at(o)).status).toBe('blocked')
   })
 
-  it('without a block, a wrong key is a guess and answers as any other unknown one', async () => {
+  it('without a block, a wrong key or an offered token is a guess and answers as any other unknown one', async () => {
     const { Doors, signIn } = await import('../src/server/guard')
     const doors = new Doors()
-    expect((await signIn({ cookie: 'garbage', ip: '3.3.3.3', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })).status).toBe('unauthorized')
-    expect((await signIn({ cookie: `p_${'z'.repeat(43)}`, ip: '3.3.3.3', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })).status).toBe('unauthorized')
-    expect((await signIn({ ip: '3.3.3.3', doors, isOwnerToken: owner, strongOwnerToken: true, lookup })).status).toBe('unauthorized')
+    expect((await signIn({ cookie: 'garbage', ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
+    expect((await signIn({ cookie: `p_${'z'.repeat(43)}`, ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
+    expect((await signIn({ ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
+    expect((await signIn({ offered: 'the-owner-token-of-32-characters', ip: '4.4.4.4', doors, lookup })).status).toBe('unauthorized')
+    // An offered token beside a valid key: counted as a guess, and the key still opens.
+    expect((await signIn({ offered: 'anything', cookie: KEY, ip: '5.5.5.5', doors, lookup })).status).toBe('person')
   })
 
   it("the core tells a removed person's key from an unknown one", () => {

@@ -115,11 +115,10 @@ describe('an artifact, downloaded from a server', () => {
     const grants = new Grants(async (person, what) => (asked.push(`${person}:${'artifact' in what ? what.artifact : ''}`), true))
     expect(await grants.may(undefined, { artifact: ID })).toBe(false)
     expect(asked).toEqual([])
-    // The route sits behind sign-in: it's reached only from signedIn, which only authed calls.
+    // The server on PostgreSQL mounts neither route: an artifact or a mini-app answers 503 there, signed in or not
+    // (test/postgres-web-server.test.ts). Mounted again, it goes behind sign-in, with a grant like this one.
     const src = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
-    const signedIn = src.slice(src.indexOf('function signedIn('))
-    expect(signedIn).toMatch(/serveArtifact\(res, url, \{ dataDir, may: \(id\) => grants\.may\(who\.person \?\? ownerId, \{ artifact: id \}\)/)
-    expect(src.slice(0, src.indexOf('function signedIn('))).not.toMatch(/serveArtifact\(/)
+    expect(src).not.toMatch(/serveArtifact\(|serveMiniApp\(/)
   })
 })
 

@@ -6,13 +6,10 @@ import { claimIdentity, keyFingerprint, openInstallation, PostgresStartupError }
 import { migrate, type Migration } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { claimRegistry, INSTALLATION_ID, type RevocationLog } from '../core/postgres/revocations'
-import { restorePending } from '../core/restore'
+import { restorePending } from '../core/restore-pending'
 import type { Person } from '../shared/types'
 
-export type ServerDatabase = { kind: 'sqlite' } | PostgresDatabase
-
 export interface PostgresDatabase {
-  kind: 'postgres'
   connection: PoolConfig
   migrationConnection: PoolConfig
   installation: { id: string; name: string }
@@ -21,22 +18,23 @@ export interface PostgresDatabase {
 const URL_SETTING = 'TUCANO_DATABASE_URL'
 const POSTGRES_SETTINGS = ['TUCANO_DATABASE_MIGRATION_URL', 'TUCANO_INSTALLATION_ID', 'TUCANO_INSTALLATION_NAME', 'TUCANO_REVOCATIONS']
 
-export function serverDatabase(env: NodeJS.ProcessEnv): ServerDatabase {
+// The database the server keeps its installation in, from its settings: PostgreSQL, always. Without a URL, or
+// with a setting it can't take, it says what is wrong and nothing starts.
+export function serverDatabase(env: NodeJS.ProcessEnv): PostgresDatabase {
   const url = env[URL_SETTING]
   if (!url) {
     const stray = POSTGRES_SETTINGS.filter((name) => env[name])
-    if (stray.length) throw new Error(`${stray.join(', ')} set without ${URL_SETTING}: set ${URL_SETTING} to start on PostgreSQL, or unset them to start on SQLite`)
-    return { kind: 'sqlite' }
+    if (stray.length) throw new Error(`${stray.join(', ')} set without ${URL_SETTING}: set ${URL_SETTING} to the installation's PostgreSQL database to start`)
+    throw new Error(`${URL_SETTING} is not set: the server keeps its installation in PostgreSQL only. Set ${URL_SETTING} (postgres://user:password@host:5432/database) and TUCANO_INSTALLATION_ID to start (docs/server.md)`)
   }
-  // On SQLite the token is the owner. On PostgreSQL the owner is a person, with a key of their own: a token
-  // there would open nothing, so one set for it is a mistake to say, not to ignore.
-  if (env['TUCANO_TOKEN']) throw new Error(`TUCANO_TOKEN set with ${URL_SETTING}: on PostgreSQL no token signs anyone in, the owner is a person with a key of their own (server.js owner, then server.js pair). Unset TUCANO_TOKEN`)
+  // The owner is a person, with a key of their own: a token would open nothing, so one set is a mistake to say,
+  // not to ignore.
+  if (env['TUCANO_TOKEN']) throw new Error(`TUCANO_TOKEN set with ${URL_SETTING}: no token signs anyone in, the owner is a person with a key of their own (server.js owner, then server.js pair). Unset TUCANO_TOKEN`)
   const id = env['TUCANO_INSTALLATION_ID'] ?? ''
   if (!INSTALLATION_ID.test(id)) throw new Error('TUCANO_INSTALLATION_ID must be 1 to 64 letters, digits or hyphens to start on PostgreSQL')
   const connection = postgresUrl(URL_SETTING, url)
   const migrationUrl = env['TUCANO_DATABASE_MIGRATION_URL']
   return {
-    kind: 'postgres',
     connection,
     migrationConnection: migrationUrl ? postgresUrl('TUCANO_DATABASE_MIGRATION_URL', migrationUrl) : connection,
     installation: { id, name: env['TUCANO_INSTALLATION_NAME']?.trim() || id }
@@ -53,7 +51,7 @@ function postgresUrl(setting: string, value: string): PoolConfig {
 const where = (connection: PoolConfig): string => `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
 
 export async function startPostgres(database: PostgresDatabase, { dataDir, key, migrations }: { dataDir: string; key: Uint8Array; migrations: Migration[] }): Promise<Pool> {
-  if (restorePending(dataDir)) throw new Error(`A confirmed restore is waiting in ${dataDir}/restore. It restores SQLite files, which an installation on PostgreSQL does not read: move that folder out of the data directory to start`)
+  if (restorePending(dataDir)) throw new Error(`A confirmed restore is waiting in ${dataDir}/restore. It restores SQLite files, which this server does not read: move that folder out of the data directory to start`)
   const identity = { ...database.installation, keyFingerprint: keyFingerprint(key) }
   const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
   admin.on('error', () => undefined)

@@ -132,7 +132,8 @@ describe('what each person is looking at, from the browser', () => {
   it('is told by the bridge, which no longer drops it', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     expect(server).not.toMatch(/viewing: \(\) => \{\}/)
-    expect(server).toMatch(/'\/viewing'/)
+    // The server's route for it is the chat's (src/server/postgres-chat.ts).
+    expect(readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'postgres-chat.ts'), 'utf8')).toMatch(/'\/viewing'/)
   })
 })
 

@@ -13,8 +13,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { L } from '../shared/lang'
 import type { BackupSummary, RestorePreview } from '../shared/types'
 import type { Db } from './db'
+import { locked, restoreDir } from './restore-pending'
 import { extractZip, zipFromFile } from './zip'
 import { entryBytes, ZipWriter } from './zip-write'
+
+export { restorePending } from './restore-pending'
 
 export const MANIFEST = 'tucano-backup.json'
 // What one upload to a server takes (src/server's /upload), with room for the zip's own bytes.
@@ -23,7 +26,6 @@ const MAX_ENTRIES = 60_000
 const RESTORE_LIMITS = { file: 700 * 1024 * 1024, total: 1536 * 1024 * 1024 }
 const MAX_MANIFEST = 1024 * 1024
 
-const restoreDir = (dataDir: string): string => join(dataDir, 'restore')
 const PARTS = ['tucano.db', 'tucano.db-wal', 'tucano.db-shm', 'wiki.db', 'wiki.db-wal', 'wiki.db-shm', 'wiki', 'artifacts', 'docs.db', 'docs.db-wal', 'docs.db-shm', 'documents']
 const partsIn = (dir: string): string[] => PARTS.filter((name) => existsSync(join(dir, name)))
 
@@ -41,7 +43,6 @@ function readMarker(file: string): Record<string, unknown> {
 }
 
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
-const locked = (dir: string): boolean => existsSync(join(dir, 'ready.json')) || existsSync(join(dir, 'finish.json'))
 const incomingDir = (dir: string, id: string): string => join(dir, 'incoming-' + id)
 function previewId(dir: string): string | undefined {
   const file = join(dir, 'preview.json')
@@ -288,8 +289,6 @@ function checkedPreview(dir: string, id: string): string {
   if (locked(dir) || !validId(id) || previewId(dir) !== id || !existsSync(join(incomingDir(dir, id), 'tucano.db'))) throw retry()
   return join(dir, 'preview.json')
 }
-
-export const restorePending = (dataDir: string): boolean => locked(restoreDir(dataDir))
 
 export function markRestoreReady(dataDir: string, id: string): void {
   const dir = restoreDir(dataDir)
