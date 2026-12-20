@@ -1,0 +1,317 @@
+// The PostgreSQL schema of an installation, typed for Drizzle. The SQL migrations (db/migrations) and the
+// bookkeeping table the migration runner creates (migrations.ts) stay the authority: this file only describes
+// what they build, and test/postgres-drizzle-schema.test.ts compares it with a database they migrated. A change of
+// schema is a new migration first, then its description here.
+//
+// Times are milliseconds since the epoch in bigint columns, read as numbers. Checks and partial index
+// predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
+// can be exact.
+import { sql } from 'drizzle-orm'
+import { bigint, boolean, check, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
+
+// A bigint column read as a JavaScript number: times in milliseconds and sequence numbers stay far below 2^53.
+const int8 = (name: string) => bigint(name, { mode: 'number' })
+
+export const meta = pgSchema('meta')
+
+// The migrations applied to this database, one row per file of db/migrations (migrations.ts).
+export const schemaMigrations = meta.table('schema_migrations', {
+  version: integer('version').primaryKey(),
+  name: text('name').notNull(),
+  checksum: text('checksum').notNull(),
+  appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow()
+})
+
+// 0001: the one installation this database belongs to.
+export const installation = meta.table(
+  'installation',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    id: text('id').notNull(),
+    name: text('name').notNull(),
+    keyFingerprint: text('key_fingerprint').notNull(),
+    createdAt: int8('created_at').notNull()
+  },
+  () => [check('installation_singleton_check', sql.raw('singleton'))]
+)
+
+// 0004: the id of the revocation registry this installation records to.
+export const revocationRegistry = meta.table(
+  'revocation_registry',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    registry: text('registry').notNull(),
+    createdAt: int8('created_at').notNull()
+  },
+  () => [check('revocation_registry_singleton_check', sql.raw('singleton'))]
+)
+
+export const people = pgTable(
+  'people',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
+    about: text('about').notNull().default(''),
+    prefs: jsonb('prefs').$type<Record<string, unknown>>().notNull().default({}),
+    access: jsonb('access'),
+    createdAt: int8('created_at').notNull(),
+    removedAt: int8('removed_at')
+  },
+  (t) => [
+    check('people_role_check', sql.raw(`(role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))`)),
+    uniqueIndex('people_one_owner').on(t.role).where(sql.raw(`(role = 'owner'::text)`))
+  ]
+)
+
+// A person's access keys, by the hash of the key.
+export const personKeys = pgTable(
+  'person_keys',
+  {
+    hash: text('hash').primaryKey(),
+    personId: text('person_id').notNull().references(() => people.id),
+    label: text('label'),
+    createdAt: int8('created_at').notNull(),
+    lastSeen: int8('last_seen')
+  },
+  (t) => [index('person_keys_by_person').on(t.personId)]
+)
+
+export const invites = pgTable(
+  'invites',
+  {
+    hash: text('hash').primaryKey(),
+    role: text('role', { enum: ['admin', 'member'] }).notNull(),
+    name: text('name'),
+    about: text('about').notNull().default(''),
+    access: jsonb('access'),
+    createdBy: text('created_by').notNull().references(() => people.id),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    revokedAt: int8('revoked_at'),
+    usedAt: int8('used_at'),
+    usedBy: text('used_by').references(() => people.id)
+  },
+  (t) => [
+    check('invites_role_check', sql.raw(`(role = ANY (ARRAY['admin'::text, 'member'::text]))`)),
+    check('invites_check', sql.raw('((used_at IS NULL) = (used_by IS NULL))')),
+    // 0005
+    index('invites_pending_by_creator').on(t.createdBy).where(sql.raw('((used_at IS NULL) AND (revoked_at IS NULL))'))
+  ]
+)
+
+export const activity = pgTable(
+  'activity',
+  {
+    id: text('id').primaryKey(),
+    at: int8('at').notNull(),
+    personId: text('person_id'),
+    kind: text('kind').notNull(),
+    target: text('target'),
+    detail: text('detail')
+  },
+  (t) => [index('activity_by_time').on(t.at)]
+)
+
+// closed: only its people read it. pair: a conversation between two people.
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind', { enum: ['channel', 'dm'] }).notNull(),
+    name: text('name').notNull(),
+    closed: boolean('closed').notNull().default(false),
+    pair: boolean('pair').notNull().default(false),
+    owner: text('owner').references(() => people.id),
+    createdBy: text('created_by').references(() => people.id),
+    createdAt: int8('created_at').notNull()
+  },
+  (t) => [
+    check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
+    // 0006: one DM per person and agent.
+    uniqueIndex('conversations_one_dm').on(t.owner, t.name).where(sql.raw(`(kind = 'dm'::text)`))
+  ]
+)
+
+export const conversationPeople = pgTable(
+  'conversation_people',
+  {
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    joinedAt: int8('joined_at').notNull(),
+    // 0006
+    joinedAfterSeq: int8('joined_after_seq'),
+    keptAccess: boolean('kept_access').notNull().default(false)
+  },
+  (t) => [primaryKey({ columns: [t.conversationId, t.personId] }), index('conversation_people_by_person').on(t.personId)]
+)
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    authorKind: text('author_kind').notNull(),
+    authorId: text('author_id'),
+    text: text('text').notNull(),
+    at: int8('at').notNull(),
+    threadId: text('thread_id'),
+    // 0002: the order messages of the same millisecond were written in.
+    seq: int8('seq').notNull().generatedAlwaysAsIdentity()
+  },
+  (t) => [
+    index('messages_by_conversation').on(t.conversationId, t.at),
+    // 0003: what a chat's opening reads.
+    index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
+    index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
+    index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`))
+  ]
+)
+
+export const readState = pgTable(
+  'read_state',
+  {
+    personId: text('person_id').notNull().references(() => people.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    readAt: int8('read_at').notNull()
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.conversationId] })]
+)
+
+// 0002: one row per message a person has not read.
+export const unread = pgTable(
+  'unread',
+  {
+    personId: text('person_id').notNull().references(() => people.id),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' })
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.messageId] }), index('unread_by_message').on(t.messageId)]
+)
+
+export const routines = pgTable(
+  'routines',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    agentId: text('agent_id').notNull(),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    owner: text('owner').references(() => people.id),
+    scope: text('scope', { enum: ['me', 'channel'] }).notNull().default('me'),
+    prompt: text('prompt').notNull(),
+    days: text('days').notNull(),
+    time: text('time').notNull(),
+    enabled: boolean('enabled').notNull(),
+    nextAt: int8('next_at'),
+    lastAt: int8('last_at'),
+    createdAt: int8('created_at').notNull()
+  },
+  () => [check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`))]
+)
+
+// 0004: each change that took people out of a channel. No foreign key: a revocation of a conversation that is
+// gone still counts.
+export const channelRevocations = pgTable('channel_revocations', {
+  id: text('id').primaryKey(),
+  conversationId: text('conversation_id').notNull(),
+  at: int8('at').notNull()
+})
+
+// A list of text values as PostgreSQL prints it back.
+const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
+const ROLE_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
+const MEMBER_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents'] as const
+
+// 0005: custom roles and the permissions they give.
+export const roles = pgTable(
+  'roles',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    permissions: text('permissions', { enum: ROLE_PERMISSIONS }).array().notNull().default([]),
+    createdBy: text('created_by').references(() => people.id),
+    createdAt: int8('created_at').notNull(),
+    updatedAt: int8('updated_at').notNull()
+  },
+  () => [
+    check('roles_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
+    check('roles_permissions_check', sql.raw(`(permissions <@ ${textArray(ROLE_PERMISSIONS)})`)),
+    uniqueIndex('roles_by_name').on(sql.raw('lower(name)'))
+  ]
+)
+
+export const personRoles = pgTable(
+  'person_roles',
+  {
+    personId: text('person_id').notNull().references(() => people.id),
+    roleId: text('role_id').notNull().references(() => roles.id, { onDelete: 'cascade' }),
+    grantedBy: text('granted_by').references(() => people.id),
+    grantedAt: int8('granted_at').notNull()
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.roleId] }), index('person_roles_by_role').on(t.roleId)]
+)
+
+// 0005: one row, what every member holds without a role.
+export const memberPermissions = pgTable(
+  'member_permissions',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    permissions: text('permissions', { enum: MEMBER_PERMISSIONS }).array().notNull(),
+    updatedAt: int8('updated_at').notNull()
+  },
+  () => [
+    check('member_permissions_singleton_check', sql.raw('singleton')),
+    check('member_permissions_permissions_check', sql.raw(`(permissions <@ ${textArray(MEMBER_PERMISSIONS)})`))
+  ]
+)
+
+// 0006: agents people talk to.
+export const agents = pgTable(
+  'agents',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    handle: text('handle').notNull(),
+    instructions: text('instructions').notNull().default(''),
+    createdBy: text('created_by').references(() => people.id),
+    createdAt: int8('created_at').notNull(),
+    updatedAt: int8('updated_at').notNull(),
+    archivedAt: int8('archived_at')
+  },
+  (t) => [
+    check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
+    check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
+    check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
+    uniqueIndex('agents_by_handle').on(t.handle)
+  ]
+)
+
+const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked'] as const
+
+// 0006: one reply asked of an agent by a person's message.
+export const agentReplies = pgTable(
+  'agent_replies',
+  {
+    id: text('id').primaryKey(),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    requestId: text('request_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    requestedBy: text('requested_by').notNull().references(() => people.id),
+    threadId: text('thread_id'),
+    status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
+    reason: text('reason', { enum: REPLY_REASONS }),
+    answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    createdAt: int8('created_at').notNull(),
+    startedAt: int8('started_at'),
+    finishedAt: int8('finished_at')
+  },
+  (t) => [
+    unique('agent_replies_request_id_agent_id_key').on(t.requestId, t.agentId),
+    check('agent_replies_status_check', sql.raw(`(status = ANY (${textArray(REPLY_STATUSES)}))`)),
+    check('agent_replies_reason_check', sql.raw(`(reason = ANY (${textArray(REPLY_REASONS)}))`)),
+    check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),
+    index('agent_replies_open').on(t.createdAt, t.id).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`)),
+    index('agent_replies_open_by_person').on(t.requestedBy).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`))
+  ]
+)
