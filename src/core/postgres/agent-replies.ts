@@ -139,8 +139,8 @@ export class AgentReplies implements ChatAgents {
     if (!agents.length) return
     if (missingFor(where(s.conversation), await permissionsIn(c, s.person.id)).length) refuseAgent('not-allowed')
     if (s.message.text.length > this.limits.input) refuseAgent('too-long')
-    // Without a service the message stands, and no one waits for an answer.
-    if (!this.options.service) return
+    // A file without a prompt stays in the chat even when a service is available.
+    if (!s.message.text || !this.options.service) return
     // A DM and a channel have different locks but share this person's allowance.
     await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [s.person.id])
     // If the last status update failed during an outage, even a person at the limit can try again.

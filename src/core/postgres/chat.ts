@@ -421,7 +421,8 @@ export class PostgresChat {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
-          if (message.text) await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId }, now)
+          // File-only DMs still require permission to talk privately to that agent.
+          if (message.text || conv.kind === 'dm') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId }, now)
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
