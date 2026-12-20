@@ -110,7 +110,7 @@ const noteIcon = (): { icon?: string } => (process.platform === 'linux' ? { icon
 function stillOpen(): void {
   if (process.platform === 'darwin' || quitting || toldStillOpen || !Notification.isSupported()) return
   toldStillOpen = true
-  new Notification({ ...noteIcon(), title: L('main.index.nameIsStillOpen', { name: NAME }), body: process.platform === 'win32' ? L('main.index.routinesKeepRunningToGet') : L('main.index.routinesKeepRunningToGet2'), silent: true }).show()
+  new Notification({ ...noteIcon(), title: L('main.index.nameIsStillOpen', { name: NAME }), body: process.platform === 'win32' ? L('main.index.serverNotificationsTray') : L('main.index.serverNotificationsClock'), silent: true }).show()
 }
 
 function showWindow(): void {
