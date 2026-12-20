@@ -126,7 +126,7 @@ import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop, type Attached } from './Attachments'
-import { composerDraft, draftFor, keepForReload, setComposerDraft } from '../composer-drafts'
+import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -3813,7 +3813,7 @@ export function dropOnChat(id: string, files: File[]): void {
   if (!files.length) return
   navigate({ kind: 'conversation', id })
   openPanel(null)
-  void draftFor(id).add(files, window.tucano?.upload)
+  void draftFor(id).attach(files)
 }
 export function chatDrop(id: string) {
   return {
@@ -4134,13 +4134,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const threadAsker = useStore((s) => (inThreads?.q.author.kind === 'agent' ? agentById(s, inThreads.q.author.id)?.name : undefined))
   const strip = asked ? { q: asked, who: asker, n: 1 } : inThreads && { q: inThreads.q, who: threadAsker, n: inThreads.n }
 
-  // What's typed but not sent, per conversation, so leaving a channel and coming
-  // back keeps it (like a draft). In memory: closing the app drops the drafts.
-  useEffect(() => {
-    const save = (): void => keepForReload()
-    window.addEventListener('tucano:reloading', save)
-    return () => window.removeEventListener('tucano:reloading', save)
-  }, [])
   // Opened: the agent that answers here gets its process up while the person reads.
   useEffect(() => typing(conversationId, threadId, true), [conversationId, threadId])
   // A picture right-clicked in a reply, "copy to prompt": it lands here as if it had been dropped,

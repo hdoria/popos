@@ -159,6 +159,11 @@ export class MessageDraft {
     this.setText(kept.text)
   }
 
+  // The picker, paste and a drop on a channel use the same limits and destination.
+  attach(files: File[]): Promise<void> {
+    return onPostgres() ? this.add(files, undefined, MESSAGE_ATTACHMENTS) : this.add(files, window.tucano?.upload)
+  }
+
   // `upload`: where a file that doesn't fit goes instead (a server's disk). `limits`: what one message may carry at
   // all (PostgreSQL keeps them in the database: src/shared/message-attachments.ts); what is over them is said, not sent.
   async add(files: File[], upload?: Window['tucano']['upload'], limits?: typeof MESSAGE_ATTACHMENTS): Promise<void> {
@@ -218,7 +223,7 @@ export function useAttachments(focus: () => void, draft: MessageDraft) {
   active.current = draft
   const add = useCallback(async (files: File[]): Promise<void> => {
     // On PostgreSQL every file goes with the message, within its limits: there is no server disk to send one to.
-    await (onPostgres() ? draft.add(files, undefined, MESSAGE_ATTACHMENTS) : draft.add(files, window.tucano?.upload))
+    await draft.attach(files)
     if (active.current === draft) focus()
   }, [draft, focus])
   return {

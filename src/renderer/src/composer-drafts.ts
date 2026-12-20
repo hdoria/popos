@@ -57,6 +57,8 @@ export const composerDraft = (key: string): string => {
 
 // Before the page reloads: this account's texts, and the sends among them still waiting for an answer.
 export function keepForReload(): void {
+  if (!getState().you) return
+  restoreOnce()
   const mine = `${account()}\u0000`
   const kept: Kept = { account: account(), drafts: {} }
   for (const [k, d] of drafts) {

@@ -34,6 +34,7 @@ import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { serves } from './served'
+import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const OrgPage = lazy(() => import('./components/OrgChart').then((m) => ({ default: m.OrgPage })))
@@ -56,6 +57,15 @@ export function App(): ReactNode {
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
   useEffect(() => { layout.hide() }, [view])
+  // Save once per tab, even if the person moved to another screen before the reload.
+  useEffect(() => {
+    window.addEventListener('tucano:reloading', keepForReload)
+    window.addEventListener('pagehide', keepForReload)
+    return () => {
+      window.removeEventListener('tucano:reloading', keepForReload)
+      window.removeEventListener('pagehide', keepForReload)
+    }
+  }, [])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {

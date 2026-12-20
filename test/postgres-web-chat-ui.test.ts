@@ -227,14 +227,27 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       }
     })
     const retry = 'Confirmação perdida.'
+    const file = { name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('anexo') }
+    const pick = async (): Promise<void> => {
+      await owner.locator('.composer input[type="file"]').setInputFiles(file)
+      await owner.locator('.composer__file').waitFor()
+    }
+    await pick()
     await say(owner, retry)
     await member.getByText(retry, { exact: true }).waitFor()
     await owner.locator('body[data-lost-ack]').waitFor()
     expect(await owner.locator(FIELD).inputValue()).toBe(retry)
+    await owner.reload()
+    await owner.locator(FIELD).waitFor()
+    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
+    expect(await owner.locator('.composer__file').count()).toBe(0)
+    await pick()
     await owner.locator(FIELD).press('Enter')
     await expect.poll(() => owner.locator(FIELD).inputValue()).toBe('')
     const copies = async () => (await admin.query('SELECT id FROM messages WHERE text = $1', [retry])).rowCount
     expect(await copies()).toBe(1)
+    expect((await admin.query('SELECT id FROM message_attachments WHERE name = $1', [file.name])).rowCount).toBe(1)
+    await pick()
     await say(owner, retry)
     await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
     expect(await copies()).toBe(2)
