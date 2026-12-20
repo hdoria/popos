@@ -1,18 +1,28 @@
 # Channels and conversations between two people on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, a signed-in page can make a channel and open a conversation with one colleague. `PostgresChannels` in `src/core/postgres/channels.ts` holds the rules. `serveChannels` in `src/server/postgres-channels.ts` registers `createChannel` and `openPair` on the chat's pages, so the opening lists them and the app shows the new-channel button and lets people click a name.
+On an installation whose data lives in PostgreSQL, a signed-in person can create a channel, change its name and topic, and start a conversation with one colleague. `PostgresChannels` in `src/core/postgres/channels.ts` holds the rules. `serveChannels` in `src/server/postgres-channels.ts` registers `createChannel`, `renameChannel`, `setTopic` and `openPair` on the chat's pages, so the opening lists them and the app shows the new-channel button, the channel settings and lets people click a name.
 
 ## Making a channel
 
-`createChannel({ name, label?, people? })` makes a channel and returns its id.
+`createChannel({ name, label?, topic?, people? })` makes a channel and returns its id.
 
 - Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
 - The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
 - Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
-- Agents, the threads choice, a typed label and a topic are not stored. On PostgreSQL an agent answers in a channel when someone mentions it by handle (`docs/postgres-agents.md`). That depends on the web integration of the agents service (#35), which this branch doesn't have yet: here the server runs no agents, and an `@handle` in a channel stays text too.
+- The server stores the channel name and topic. It uses a typed label only to derive the name. Agent rosters and the choice of where to reply remain open work. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
 
 In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
+
+## Editing a channel
+
+`renameChannel({ id, name, label?, topic? })` changes the name. When someone edits the topic at the same time, the server saves both in one transaction. If the name is taken, the old topic stays in place.
+
+- Whoever made the channel renames it, and in an open channel the admins do too. This is the rule of `mayEditChannel` in `src/core/people.ts`, the one SQLite uses. The server reads the caller's role and the channel from the database in the same transaction, so an admin demoted a moment before is refused. Anyone else gets "Only whoever created the channel or an admin changes its name, topic, agents and settings."
+- Only the creator can edit a closed channel. The owner and the admins outside it get "That channel isn't available to you.", the same answer as for an id that doesn't exist, and they hear nothing of the new name.
+- A conversation between two people and a DM keep their names. One of the two people of a pair is told they can't change it. Anyone else, and anyone asking about a DM, gets the answer for a channel that isn't there.
+- The name follows the rules for making a channel. A name taken by another channel the caller reads is refused. A name taken only by a closed channel they don't read gets a number, with no message. A name made from `label` gets a number when taken. The label itself isn't stored. Saving unchanged fields sends no event.
+- `setTopic({ id, topic })` uses the same access rules. Topics accept up to 500 characters. Whitespace around the text is trimmed. Empty text clears the topic. Open the settings from the channel name or the sidebar.
 
 ## A conversation between two people
 
@@ -28,26 +38,30 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 
 ## Permissions and locks
 
-Both methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them.
+These methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them.
 
 `createChannel` then locks channel names before reading the caller's access and permissions. If a restricted member requests the same open channel name twice at once, the second request sees the first grant and refuses the duplicate.
 
 `openPair` looks up the two people and takes a lock keyed by the pair name. Requests from either side return the same conversation.
 
+Channel edits, membership changes and messages share one queue per conversation. The server commits an edit and queues its events before the next change starts. Renaming locks the channel row before taking the name lock, in the same order as an approved channel proposal.
+
 `sendMessage` keeps its own `post` check. Without `post` a page now hears "You can't send messages. Ask whoever runs this installation." instead of a generic failure.
 
 ## Events
 
-Events go out only after the commit, through `PostgresChat.announce` on the queue of the new conversation. Each person who reads the conversation gets one `conversation` event. A pair is named after the other person, as the opening names it. A transaction that fails sends nothing.
+The server queues the events after commit. Each current reader gets one `conversation` event. A pair is named after the other person, as in the opening. A transaction that fails sends nothing.
+
+`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. Someone removed from a closed channel receives no further updates to its name or topic.
 
 ## Tests
 
 With Node.js 24, Docker and disposable installations, from the repository root:
 
 ```sh
-npx --no-install vitest run test/postgres-pair-mentions-ui.test.tsx
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-channels.test.ts test/postgres-web-channels.test.ts
+npx --no-install vitest run test/postgres-pair-mentions-ui.test.tsx test/postgres-channel-settings-ui.test.tsx
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-channels.test.ts test/postgres-channel-rename.test.ts test/postgres-web-channels.test.ts
 npm run build && POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-web-channels-ui.test.ts
 ```
 
-`postgres-channels.test.ts` covers the rules against two installations that share ids. `postgres-web-channels.test.ts` runs the server and talks to it over `/events` and `/rpc`. `postgres-web-channels-ui.test.ts` drives the built app in Chromium at 1280 and 390 pixels wide.
+`postgres-channels.test.ts` covers the rules against two installations that share ids. `postgres-channel-rename.test.ts` covers renaming: who may, closed channels, numbered names, pairs and DMs, and renames held at the row with a change of people and a message. `postgres-channel-settings-ui.test.tsx` checks the settings window for editors, readers and private conversations. `postgres-web-channels.test.ts` runs the server and talks to it over `/events` and `/rpc`. `postgres-web-channels-ui.test.ts` drives the built app in Chromium at 1280 and 390 pixels wide.

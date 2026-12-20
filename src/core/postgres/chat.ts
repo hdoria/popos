@@ -306,6 +306,15 @@ export class PostgresChat {
     })
   }
 
+  // A channel edit must publish within the same turn as its commit. A removal waiting on
+  // this conversation cannot otherwise keep the edit from arriving after the removal.
+  changeChannel(id: string, change: (c: PoolClient) => Promise<ChatDelivery[]>): Promise<void> {
+    return this.inTurn(id, async () => {
+      const events = await transaction(this.pool, change)
+      this.post(id, events)
+    })
+  }
+
   // Events that belong to no change of a conversation (an agent made or changed), or to one made elsewhere (a DM
   // opened), queued after what was queued before for the same conversation: each to its one person.
   announce(out: ChatDelivery[], conversationId?: string): void {
@@ -502,7 +511,7 @@ async function place(c: PoolClient, personId: string, conversationId: string, lo
 }
 
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, topic, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })

@@ -107,6 +107,8 @@ function DialogBody(): ReactNode {
   if (!dialog || !conv) return null
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
+  // A conversation between two people has no settings of its own.
+  if (conv.pair) return null
   return <SettingsDialog conv={conv} onClose={close} />
 }
 
@@ -126,6 +128,9 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news; its
   // agents answer where they are called by name, so there is nothing to pick about them.
   const whoReads = !conv && onPostgres()
+  // Some servers support a topic before they support choosing where agents answer.
+  const keepsTopic = serves('setTopic')
+  const keepsThreads = serves('setThreads')
   const everyonePresent = useStore((s) => s.people)
   const you = useStore((s) => s.you)
   const others = whoReads ? everyonePresent.filter((p) => p.id !== you) : []
@@ -137,12 +142,14 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const [shaking, setShaking] = useState(false)
   const save = (): void => {
     if (channel && !name.trim()) return void (setInvalid(true), setShaking(true))
+    const rename = conv && channel && editable && name.trim() !== conv.name
+    const changeTopic = conv && channel && editable && keepsTopic && topic.trim() !== (conv.topic ?? '')
     const done = !conv
-      ? createChannel(name, whoReads ? { ...(everyone ? {} : { people: picked }) } : { threads })
+      ? createChannel(name, whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : { threads })
       : Promise.all([
-          channel && editable && name.trim() !== conv.name ? renameChannel(conv.id, name) : undefined,
-          channel && editable && topic.trim() !== (conv.topic ?? '') ? setTopic(conv.id, topic) : undefined,
-          editable && threads !== !!conv.threads ? setThreads(conv.id, threads) : undefined
+          rename ? renameChannel(conv.id, name, undefined, changeTopic ? topic : undefined) : undefined,
+          changeTopic && !rename ? setTopic(conv.id, topic) : undefined,
+          editable && keepsThreads && threads !== !!conv.threads ? setThreads(conv.id, threads) : undefined
         ])
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
@@ -163,18 +170,20 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           </span>
           <span className="hint">
             {conv
-              ? L('ui.dialogs.lowercaseAndHyphensAppLaunch')
+              ? editable || keepsTopic
+                ? L('ui.dialogs.lowercaseAndHyphensAppLaunch')
+                : L('ui.dialogs.nameTopicAndAgentsAreChanged')
               : whoReads
                 ? L('ui.dialogs.lowercaseAndHyphensNameOnly')
                 : L('ui.dialogs.lowercaseAndHyphensPayments')}
           </span>
         </label>
       )}
-      {channel && conv && (
+      {channel && keepsTopic && (conv || whoReads) && (
         <label className="field">
           <span className="field__label">{L('ui.dialogs.topic')}</span>
           <span className="row row--center modal__input">
-            <input className="grow" value={topic} readOnly={!editable} onChange={(e) => setTopicText(e.target.value)} onKeyDown={enter} />
+            <input className="grow" maxLength={500} value={topic} readOnly={!editable} onChange={(e) => setTopicText(e.target.value)} onKeyDown={enter} />
           </span>
           <span className="hint">
             {editable
@@ -213,13 +222,13 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           </div>
         </div>
       )}
-      {!whoReads && editable && calledOnly && (
+      {!whoReads && editable && calledOnly && keepsThreads && (
         <div className="field">
           <span className="field__label">{L('ui.dialogs.whereTheAgentsAnswer')}</span>
           <span className="hint">{L('ui.dialogs.withMoreThanOnePersonInThe')}</span>
         </div>
       )}
-      {!whoReads && editable && !calledOnly && <div className="field">
+      {!whoReads && editable && !calledOnly && keepsThreads && <div className="field">
         <span className="field__label" id="answers-where">
           {L('ui.dialogs.whereTheAgentsAnswer')}
         </span>

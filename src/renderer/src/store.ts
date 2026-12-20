@@ -1357,8 +1357,8 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
-export async function createChannel(name: string, o: { threads?: boolean; people?: string[] } = {}): Promise<void> {
-  const id = await call('createChannel', { name, ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string } = {}): Promise<void> {
+  const id = await call('createChannel', { name, ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') ? { kind: 'members', id } : null }))
 }
@@ -1455,7 +1455,8 @@ export const myAccountOn = (c: Pick<Connector, 'mine' | 'kind'>): boolean => !!c
 export const harnessMcps = (): Promise<HarnessMcp[]> => call('harnessMcps')
 export const importHarnessMcp = (key: string): Promise<string> => call('importHarnessMcp', { key })
 
-export const renameChannel = (id: string, name: string, label?: string): Promise<void> => call('renameChannel', { id, name, ...(label !== undefined ? { label } : {}) })
+export const renameChannel = (id: string, name: string, label?: string, topic?: string): Promise<void> =>
+  call('renameChannel', { id, name, ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}) })
 // A group, as Leve makes one: its name as typed, what it is about, who reads it (none: everyone) and its agents.
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
 export const setChannelPeople = (id: string, people: string[] | null): Promise<void> => call('setChannelPeople', { id, people })

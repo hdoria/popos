@@ -407,8 +407,9 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
     if (!name.trim() || busy) return
     setBusy(true)
     const jobs: Promise<void>[] = []
-    if (name.trim() !== channelTitle(conv)) jobs.push(renameChannel(conv.id, '', name.trim()))
-    if (topic.trim() !== (conv.topic ?? '')) jobs.push(setTopic(conv.id, topic.trim()))
+    const changedTopic = topic.trim() !== (conv.topic ?? '')
+    if (name.trim() !== channelTitle(conv)) jobs.push(renameChannel(conv.id, '', name.trim(), changedTopic ? topic.trim() : undefined))
+    else if (changedTopic) jobs.push(setTopic(conv.id, topic.trim()))
     if ((way === 'each') !== !!conv.threads) jobs.push(setThreads(conv.id, way === 'each'))
     Promise.all(jobs)
       .then(onClose)

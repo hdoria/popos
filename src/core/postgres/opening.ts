@@ -57,6 +57,7 @@ export interface ConversationRow {
   kind: 'channel' | 'dm'
   name: string
   closed: boolean
+  topic: string | null
   pair: boolean
   owner: string | null
   created_by: string | null
@@ -93,7 +94,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const names = new Map(all.map((p) => [p.id, p.name]))
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
-    `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at,
+    `SELECT c.id, c.kind, c.name, c.closed, c.topic, c.pair, c.owner, c.created_by, c.created_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
        FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id
@@ -275,6 +276,7 @@ export function toConversation(r: ConversationRow): Conversation {
     id: r.id,
     kind: r.kind,
     name: r.name,
+    ...(r.topic ? { topic: r.topic } : {}),
     // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel has none: any agent
     // its people see is called there by @handle.
     members: r.kind === 'dm' ? [r.name] : [],

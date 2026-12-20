@@ -200,8 +200,8 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     }
     const pages = { owner: await openPage(server, keys.owner, check), member: await openPage(server, keys.member, check), rita: await openPage(server, keys.rita, check), sam: await openPage(server, keys.sam, check) }
     const snap = await pages.member.call<Snapshot>('snapshot', {})
-    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair']))
-    expect(snap.postgres?.methods).not.toContain('renameChannel')
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair', 'renameChannel']))
+    expect(snap.postgres?.methods).toContain('setTopic')
 
     const heardOf = (p: Page, id: string): boolean => p.events().some((e) => e.type === 'conversation' && e.conversation.id === id)
     const heardText = (p: Page, text: string): boolean => p.events().some((e) => e.type === 'message' && e.message.text === text)
@@ -215,9 +215,9 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     }
 
     // An open channel: everyone hears of it.
-    const open = await pages.member.call<string>('createChannel', { name: 'Feira de Dezembro' })
+    const open = await pages.member.call<string>('createChannel', { name: 'Feira de Dezembro', topic: '  Programa  ' })
     for (const p of Object.values(pages)) await waitFor('the open channel', () => heardOf(p, open))
-    expect((await pages.owner.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === open)).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro' })
+    expect((await pages.owner.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === open)).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro', topic: 'Programa' })
 
     // A closed one: the member and Rita; not the owner, not the admin.
     const closed = await pages.member.call<string>('createChannel', { name: 'projeto-x', people: [rita] })
@@ -239,6 +239,33 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     const other = await pages.owner.call<string>('createChannel', { name: 'projeto-x' })
     expect((await pages.owner.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === other)?.name).toBe('projeto-x-2')
     expect(await refused(pages.owner.call('createChannel', { name: 5 }))).toMatch(/name/)
+    // Renamed over /rpc by its maker: its people hear the new name, no one else hears anything; the owner and the
+    // admin outside it are refused as if it weren't there, and Rita, who reads it, as someone who didn't make it.
+    await pages.member.call('renameChannel', { id: closed, name: 'Projeto X Fase 2', topic: '  Fase 2  ' })
+    const current = async () => (await pages.member.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === closed)
+    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2' })
+    expect(await refused(pages.member.call('renameChannel', { id: closed, name: 'feira-de-dezembro', topic: 'Invalid' }))).not.toBe('ok')
+    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2' })
+    await pages.member.call('setTopic', { id: closed, topic: '  Entregas  ' })
+    await waitFor('the new topic', () => pages.rita.events().some((e) => e.type === 'conversation' && e.conversation.id === closed && e.conversation.topic === 'Entregas'))
+    expect(await current()).toMatchObject({ topic: 'Entregas', name: 'projeto-x-fase-2' })
+    expect(await refused(pages.rita.call('setTopic', { id: closed, topic: 'outra' }))).toMatch(/^Only whoever created/)
+    expect(await refused(pages.owner.call('setTopic', { id: closed, topic: 'outra' }))).toBe("That channel isn't available to you.")
+    expect(await refused(pages.member.call('setTopic', { id: closed, topic: 'x'.repeat(501) }))).not.toBe('ok')
+    expect((await current())?.topic).toBe('Entregas')
+    await pages.member.call('setTopic', { id: closed, topic: ' ' })
+    expect(await current()).not.toHaveProperty('topic')
+    const renamed = (p: Page): boolean => p.events().some((e) => e.type === 'conversation' && e.conversation.id === closed && e.conversation.name === 'projeto-x-fase-2')
+    await waitFor('the renamed closed channel', () => renamed(pages.member) && renamed(pages.rita))
+    expect(await refused(pages.owner.call('renameChannel', { id: closed, name: 'invadido' }))).toBe("That channel isn't available to you.")
+    expect(await refused(pages.sam.call('renameChannel', { id: closed, name: 'invadido' }))).toBe("That channel isn't available to you.")
+    expect(await refused(pages.rita.call('renameChannel', { id: closed, name: 'da-rita' }))).toMatch(/^Only whoever created the channel/)
+    expect(await refused(pages.member.call('renameChannel', { id: closed, name: 5 }))).toMatch(/name/)
+    await settled()
+    for (const who of ['owner', 'sam'] as const) {
+      expect(heardOf(pages[who], closed), who).toBe(false)
+      expect(JSON.stringify(await pages[who].call<Snapshot>('snapshot', {})), who).not.toMatch(/projeto-x-fase|invadido/)
+    }
 
     // A pair, asked for from both sides at once: one conversation, the two of them, no one else.
     const [a, b] = await Promise.all([pages.member.call<string>('openPair', { personId: rita }), pages.rita.call<string>('openPair', { personId: FIXTURE.member })])
