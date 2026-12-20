@@ -1479,6 +1479,7 @@
   "core.postgresAttachments.unreadable": "Não consegui ler {name}. Tente anexar de novo.",
   "core.postgresChannels.youCantCreateChannels": "Você não pode criar canais. Fale com quem administra a instalação.",
   "core.postgresChannels.youCantSendMessages": "Você não pode enviar mensagens. Fale com quem administra a instalação.",
+  "core.postgresChat.sendConflict": "Outra mensagem já usa este identificador. Envie o rascunho como uma nova mensagem.",
   "core.toolApprovals.notFound": "Essa proposta não está disponível.",
   "core.toolApprovals.decided": "Essa proposta já foi decidida.",
   "core.restore.backupTooLarge": "O backup ultrapassa os limites da restauração. Reduza o tamanho do banco, da wiki ou dos documentos e tente de novo.",

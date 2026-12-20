@@ -277,7 +277,7 @@ export class PostgresChat {
       const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
       if (receipt) {
         const before = resend(await messageReceipt(c, { personId: person.id, conversationId: conversation.id, clientId: receipt.clientId }), receipt.contentHash)
-        if (before.kind === 'conflict') throw new Refusal('This message id was already used for another message: send it again as a new message')
+        if (before.kind === 'conflict') throw new Refusal(L('core.postgresChat.sendConflict'))
         if (before.kind === 'sent') {
           const message = before.messageId ? await messageById(c, before.messageId) : undefined
           return { by: 'sent-before', message: message ? (await withAttachments(c, [message]))[0] : undefined }
