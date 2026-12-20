@@ -39,6 +39,7 @@ import { applyRestore } from '../core/restore'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
+import { openAiService } from '../core/postgres/openai-responses'
 import type { Pool } from 'pg'
 import { openSigned, signedFor, verifyLocal } from '../core/local-paths'
 import { pairingLink } from '../shared/servers'
@@ -1073,10 +1074,12 @@ if (database.kind === 'postgres') {
     await postgresPeople.ensureFirstChannel()
     // The registry keeps its original identity. Only the sidebar follows a renamed brand.
     const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
-    postgresChat = new PostgresChatPages(postgresPool, registry, { installation: { name: workspaceName } })
-    // Making channels and opening a conversation with someone (src/core/postgres/channels.ts).
+    // Agents answer through the server's own AI service (TUCANO_OPENAI_API_KEY); without one, people talk and
+    // agents don't answer. What a stopped server left is taken back before anyone connects.
+    const service = openAiService(process.env)
+    postgresChat = new PostgresChatPages(postgresPool, registry, { installation: { name: workspaceName }, agents: service ? { service } : {} })
+    await postgresChat.start()
     serveChannels(postgresChat, postgresPool)
-    // People, roles, invites and each person's theme (postgres-people.ts), on the same pages.
     servePeople(postgresChat, postgresPool)
   } catch (error) {
     refuseToStart(error)
@@ -1109,6 +1112,6 @@ server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
   if (database.kind === 'sqlite') console.log('To sign a browser in, open the link that `node out/main/server.js link` prints.')
   console.log(`Data: ${dataDir}`)
-  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat runs on PostgreSQL (channels and messages; the rest of the app answers 503 for now). Revocation registry: ${revocations}. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
+  if (database.kind === 'postgres') console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat runs on PostgreSQL (channels, messages and agents; the rest of the app answers 503 for now). Agents ${postgresChat?.replies.service() === 'available' ? 'answer through the AI service set up for this server' : "don't answer: no AI service is set up (TUCANO_OPENAI_API_KEY)"}. Revocation registry: ${revocations}. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
   if (host === '127.0.0.1') console.log('Listening on this machine only: reach it through an SSH tunnel, Tailscale or a reverse proxy with HTTPS (docs/server.md).')
 })

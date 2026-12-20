@@ -2716,14 +2716,14 @@ function undoDraft(ctx: Ctx, messageId: string): void {
   saveDraft(m, { ...m.run!.agentDraft!, state: 'undone' })
 }
 
+const postgresOnly = (): never => {
+  throw new UserError(L('core.index.onlyOnPostgres'))
+}
+
 const PAGE = 100 // messages outside threads per conversation, per page sent to the window
 
 // Each method gets who is asking: every human action is that person's.
 type Handlers = { [M in Method]: (p: Params<M>, ctx: Ctx) => ReturnType<Api[M]> }
-const postgresOnly = (): never => {
-  throw new Error(L('core.index.onlyOnPostgres'))
-}
-
 // Someone else's DM is out of reach (and says so, no more); one that's gone, gone.
 function reach(ctx: Ctx, conversationId: string | undefined): void {
   const why = people.conversationError(ctx.person, conversationId)
@@ -3503,6 +3503,10 @@ const api: Handlers = {
   },
   // One DM per agent and person.
   openDm: ({ agentId }, ctx) => dmFor(ctx, agentId),
+  // PostgreSQL's (src/server/postgres-agents.ts): here agents are made and changed with saveAgent.
+  createAgent: () => postgresOnly(),
+  updateAgent: () => postgresOnly(),
+  agentReplies: () => postgresOnly(),
 
   // ---------- the board's to-dos (Quadro) ----------
   tasks: (_p, ctx) => db.tasks(ctx.person.id),

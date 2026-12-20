@@ -79,6 +79,7 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
+import { agentNews, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -190,7 +191,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see); 'person-access': what a
 // member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -743,6 +744,10 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (state.tasks && loadTasks())
+  if (e.type === 'agent_access' && !e.access.manage) {
+    set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
+  }
+  if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
   set((s) => {
@@ -917,6 +922,7 @@ export async function start(): Promise<void> {
   await connect(apply)
   const snap = await call('snapshot')
   setServed(snap)
+  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -1369,6 +1375,7 @@ export const undoProposals = (messageId: string): Promise<ProposalsResult> => ca
 export const settleDraft = (messageId: string, agentId?: string): void => void fire(L('ui.store.iCouldntSaveTheCard'), 'settleDraft', { messageId, agentId })
 
 export async function openDm(agentId: string): Promise<void> {
+  if (onPostgres()) return void (await openMade(() => call('openDm', { agentId })))
   const id = await call('openDm', { agentId })
   navigate({ kind: 'conversation', id })
 }

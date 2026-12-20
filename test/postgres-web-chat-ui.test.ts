@@ -56,7 +56,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
 
   const env = (): NodeJS.ProcessEnv => {
     const c = connection(db, 'admin')
-    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_')))
+    const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/^(OPENAI|GEMINI)_API_KEY$/.test(name)))
     return {
       ...base,
       TUCANO_DATA: data,
@@ -187,13 +187,15 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair']
+    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
       expect(w.errors, who).toEqual([])
       const sidebar = await page.locator('.sidebar').innerText()
-      for (const absent of ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Conhecimento', 'Operação', 'Tuca', 'Agentes', 'AGENTES']) expect(sidebar, `${who}: ${absent}`).not.toContain(absent)
+      // The agents' section only for whoever may make one (the owner): a member sees it once there are agents.
+      const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Conhecimento', 'Operação', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
+      for (const word of absent) expect(sidebar, `${who}: ${word}`).not.toContain(word)
       expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
       expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: no attachments`).toBe(0)
     }

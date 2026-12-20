@@ -7,7 +7,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { L } from '../../../shared/lang'
 import { ENGINES } from '../../../shared/types'
 import { lentComputersOf } from '../lent'
-import { agentById, canDecide, modelById, navigate, openDialog, openDm, personName, useStore, windowless } from '../store'
+import { agentById, canDecide, modelById, navigate, openDialog, personName, useStore, windowless } from '../store'
+import { managesAgents, useAgentAccess } from '../postgres-agents'
+import { talkTo } from './PostgresAgents'
 import { agentChannels, agentNow, cardState, placeCard, scrollMovesAnchor, type AgentNow, type CardOpen, type CardOptions } from '../agent-card'
 import { AgentAvatar, Icon, ago, ownColor } from './ui'
 
@@ -66,6 +68,7 @@ export function AgentCardLayer(): ReactNode {
 const CHANNELS_SHOWN = 4
 
 function AgentCard({ open }: { open: Open }): ReactNode {
+  const pg = !!useAgentAccess()
   const agent = useStore((s) => agentById(s, open.agentId))
   const messages = useStore((s) => s.messages)
   const conversations = useStore((s) => s.conversations)
@@ -239,18 +242,24 @@ function AgentCard({ open }: { open: Open }): ReactNode {
 
       <div className="agent-card__actions">
         {!inItsDm && !agent.archived && (
-          <button type="button" className="btn btn--primary btn--sm" onClick={() => go(() => void openDm(agent.id))}>
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => go(() => talkTo(agent.id))}>
             <Icon name="send" size={13} /> {L('ui.agentCard.message')}
           </button>
         )}
-        <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => navigate({ kind: 'agent', id: agent.id }))}>
-          <Icon name="user" size={13} /> {L('ui.agentCard.viewFullProfile')}
-        </button>
+        {/* On PostgreSQL its page is the editor, for whoever manages agents (postgres-agents.ts); its runs and its
+            conversation's settings aren't there yet. */}
+        {(!pg || managesAgents(false)) && (
+          <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg ? openDialog({ kind: 'agent-editor', agentId: agent.id }) : navigate({ kind: 'agent', id: agent.id })))}>
+            <Icon name="user" size={13} /> {L('ui.agentCard.viewFullProfile')}
+          </button>
+        )}
         {/* What it did, whoever asked (a person, a routine, another agent): Execuções, filtered to it. */}
-        <button type="button" className="btn btn--sm btn--ghost" onClick={() => go(() => navigate({ kind: 'usage', executions: { agentId: agent.id, days: 7 } }))}>
-          <Icon name="clock" size={13} /> {L('ui.agentCard.whatNameDid', { name: agent.name })}
-        </button>
-        {open.settingsOf && (
+        {!pg && (
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => go(() => navigate({ kind: 'usage', executions: { agentId: agent.id, days: 7 } }))}>
+            <Icon name="clock" size={13} /> {L('ui.agentCard.whatNameDid', { name: agent.name })}
+          </button>
+        )}
+        {open.settingsOf && !pg && (
           <button type="button" className="icon-btn agent-card__settings" title={L('ui.agentCard.conversationSettings')} aria-label={L('ui.agentCard.conversationSettings')} onClick={() => go(() => openDialog({ kind: 'settings', id: open.settingsOf! }))}>
             <Icon name="gear" size={15} />
           </button>

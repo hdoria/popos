@@ -38,7 +38,7 @@ import {
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
-import type { Conversation, Person } from '../../shared/types'
+import type { Conversation, Message, Person } from '../../shared/types'
 import { permissionsIn, shareAdministration } from './administration'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
@@ -50,6 +50,9 @@ export interface AgentRepliesOptions {
   // The AI service; unset, agents don't answer and people go on talking.
   service?: AgentService
   limits?: Partial<AgentLimits>
+  // Told once a change to a reply committed (queued, with the service, ended): whose it is and where. Must not
+  // throw or wait; the server reads the person's replies again (src/server/postgres-agents.ts).
+  changed?: (personId: string, conversationId: string) => void
 }
 
 interface ReplyRow {
@@ -100,6 +103,8 @@ export class AgentReplies implements ChatAgents {
   private readonly interrupted = new Set<string>()
   private filling: Promise<void> | undefined
   private again = false
+  // A person's message that queued replies, until it committed: then whoever asked hears of them.
+  private readonly queued = new WeakMap<object, { person: string; conversation: string }>()
 
   constructor(
     private readonly pool: Pool,
@@ -138,10 +143,21 @@ export class AgentReplies implements ChatAgents {
         [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.message.threadId ?? null, now]
       )
     }
+    this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
   }
 
-  committed(): void {
-    this.kick()
+  committed(message: Message): void {
+    const queued = this.queued.get(message)
+    if (queued) this.tell(queued.person, queued.conversation)
+    if (this.options.service) this.kick()
+  }
+
+  private tell(personId: string, conversationId: string): void {
+    try {
+      this.options.changed?.(personId, conversationId)
+    } catch {
+      // Committed: the reply stands whatever a listener does.
+    }
   }
 
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
@@ -220,6 +236,7 @@ export class AgentReplies implements ChatAgents {
           while (!this.stopped && this.running.size < this.limits.running) {
             const row = await this.claim()
             if (!row) break
+            this.tell(row.requested_by, row.conversation_id)
             const call = new AbortController()
             this.running.set(row.id, call)
             const job = this.run(row, call)
@@ -331,11 +348,13 @@ export class AgentReplies implements ChatAgents {
     }
     const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(row.thread_id ? { threadId: row.thread_id } : {}) }, gate, now)
     if (!written) await this.end(row, 'refused', 'revoked', now)
+    else this.tell(row.requested_by, row.conversation_id)
   }
 
   // Ends a reply that is still running, without a message.
   private async end(row: ReplyRow, status: 'refused' | 'failed', reason: ReplyFailure, now = Date.now()): Promise<void> {
     await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason, now])
+    this.tell(row.requested_by, row.conversation_id)
   }
 
   // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the

@@ -13,7 +13,11 @@ import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Db } from '../src/core/db'
 import { hashSecret } from '../src/core/people'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { agentChat } from '../src/core/postgres/agent-chat'
 import { RevocationLog } from '../src/core/postgres/revocations'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { REFUSALS } from '../src/shared/agents'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Person } from '../src/shared/types'
 import { Viewers } from '../src/server/people'
@@ -64,7 +68,8 @@ interface Started {
 
 async function serve(dir: string, settings: Record<string, string>, args: string[] = []): Promise<Started> {
   const port = await freePort()
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_')))
+  // Nothing of this machine's: no setting of its own, and no AI key the server could send anything with.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TUCANO_') && !/^(OPENAI|GEMINI)_API_KEY$/.test(name)))
   const child: ChildProcess = spawn('npx', ['-y', 'tsx@4.23.16', SERVER, ...args], {
     cwd: REPO,
     env: { ...env, TUCANO_DATA: dir, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), ...settings },
@@ -321,7 +326,9 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.settings.workspaceName).toBe('Ana Ficticia')
     expect(snap.settings.workspaceLabel).toBe('Empresa Ficticia')
     expect(snap.settings.onboarding).toEqual({ done: true })
-    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['snapshot', 'sendMessage', 'markRead', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'createChannel', 'openPair']))
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['snapshot', 'sendMessage', 'markRead', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']))
+    // No AI key in this server's environment: agents don't answer, and the opening says so.
+    expect(snap.postgres?.agents).toEqual({ service: 'unavailable', manage: true })
     expect(snap.postgres?.methods).not.toContain('renameChannel')
     expect(snap.conversations).toEqual([expect.objectContaining({ kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), unread: 0 })])
     expect(snap.messages).toEqual([])
@@ -367,6 +374,42 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(sqliteFiles(dir)).toEqual([])
     for (const d of [empty, damaged, foreign, defaultDir]) discardRevocations(d)
   }, 600_000)
+
+  it('checks agent permissions on an open page even without an AI service', async () => {
+    const beta = loadProof(root).find((i) => i.name === 'beta')!
+    const db = admin(beta)
+    const staff = new PostgresAdministration(db)
+    const { agents } = agentChat(db, { revocations: RevocationLog.open(registries, beta.identity) })
+    const bot = await agents.create(FIXTURE.owner, { name: 'Lia', handle: 'lia' })
+    const dm = await agents.openDm(FIXTURE.member, bot.id)
+    const server = await listening(dataDir(beta.secrets.serverKey), settingsOf(beta, { TUCANO_REVOCATIONS: registries, TUCANO_LOCALE: 'en' }))
+    const page = await openPage(server, await keyFor(beta, FIXTURE.member))
+    const send = (conversationId: string, text: string) => page.call('sendMessage', { conversationId, text })
+    try {
+      await send(dm.id, 'Before the change')
+      await staff.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents'])
+      await expect(send(dm.id, 'Blocked direct message')).rejects.toThrow(REFUSALS['not-allowed'])
+      await staff.setMemberPermissions(FIXTURE.owner, ['post', 'dm_agents'])
+      await expect(send(FIXTURE.general, '@lia blocked mention')).rejects.toThrow(REFUSALS['not-allowed'])
+      const plain = 'The example uses `@lia`'
+      await send(FIXTURE.general, plain)
+      await waitFor('the ordinary message', () => page.events().some((e) => e.type === 'message' && e.message.text === plain))
+      const snap = await page.call<Snapshot>('snapshot', {})
+      const stored = await db.query<{ text: string }>('SELECT text FROM messages WHERE conversation_id = ANY($1)', [[dm.id, FIXTURE.general]])
+      const delivered = page.events().flatMap((e) => (e.type === 'message' ? [e.message.text] : []))
+      for (const texts of [snap.messages.map((m) => m.text), delivered, stored.rows.map((m) => m.text)]) {
+        expect(texts).toContain('Before the change')
+        expect(texts).toContain(plain)
+        expect(texts).not.toContain('Blocked direct message')
+        expect(texts).not.toContain('@lia blocked mention')
+      }
+      expect((await db.query('SELECT 1 FROM agent_replies')).rows).toEqual([])
+    } finally {
+      await staff.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
+      await page.close()
+      await server.stop()
+    }
+  }, 120_000)
 
   describe('two people in a closed channel', () => {
     let core: TestCore
@@ -471,7 +514,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       expect(await ownerPage.call('threadMessages', { rootId: note.id })).toContainEqual(expect.objectContaining({ id: note.id }))
       expect(await ownerPage.call('searchMessages', { conversationId: ROOM, q: 'first note' })).toContainEqual(expect.objectContaining({ messageId: note.id }))
 
-      // The bridge's first answer is the opening, read as the line opened; what commits before the page asks for it
+      // The bridge's first answer is the opening. What commits before the page asks for it
       // is in it or follows it, never lost and never before it.
       const fresh = await openPage(server, memberKey, undefined, true)
       await ownerPage.call('sendMessage', { conversationId: ROOM, text: 'between the line and the opening' })
