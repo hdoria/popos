@@ -108,9 +108,12 @@ function read(raw: unknown, tools: boolean): ReplyOutcome {
   let refused = false
   for (const item of Array.isArray(body.output) ? body.output : []) {
     if (!item || typeof item !== 'object') continue
-    const f = item as { type?: unknown; name?: unknown; arguments?: unknown }
+    const f = item as { type?: unknown; status?: unknown; name?: unknown; arguments?: unknown }
     if (f.type === 'function_call') {
-      if (tools && typeof f.name === 'string' && typeof f.arguments === 'string') calls.push({ name: f.name, arguments: f.arguments })
+      if (!tools) continue
+      // A malformed extra call must not turn a multi-call response into one valid proposal.
+      if ((f.status !== undefined && f.status !== 'completed') || typeof f.name !== 'string' || typeof f.arguments !== 'string') return { ok: false, reason: 'incomplete' }
+      calls.push({ name: f.name, arguments: f.arguments })
       continue
     }
     if (f.type !== 'message') continue
@@ -122,6 +125,7 @@ function read(raw: unknown, tools: boolean): ReplyOutcome {
     }
   }
   const text = texts.join('').trim()
+  if (refused && calls.length) return { ok: false, reason: 'refusal' }
   const called = calls.length ? { calls } : {}
   // A call cut at the token limit has arguments that may not be whole: only a completed answer proposes.
   if (body.status === 'completed') return text || calls.length ? { ok: true, text, cut: false, ...called } : { ok: false, reason: refused ? 'refusal' : 'empty' }
