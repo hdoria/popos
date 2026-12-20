@@ -55,7 +55,7 @@ import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
 import { permissionsIn, shareAdministration } from './administration'
 import { olderMessages, searchMessages, threadMessages } from './history'
-import { historyLimit, openingFor, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import { historyLimit, openingFor, pairLabel, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -475,10 +475,14 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
   return conversationEvents(c, conv, all)
 }
 
-// The conversation for each of these people, with their own unread count.
+// The conversation for each of these people, with their own unread count, as their opening names it: a pair
+// after the other one of its two, read once for the batch when they were removed.
 export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
   const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
-  return all.map((q) => ({ to: q.id, event: { type: 'conversation', conversation: { ...conv, unread: counts.get(`${q.id} ${conv.id}`) ?? 0 } } }))
+  const names = new Map(all.map((q) => [q.id, q.name]))
+  const gone = conv.pair ? (conv.people ?? []).map((q) => q.id).filter((id) => !names.has(id)) : []
+  if (gone.length) for (const r of (await c.query<{ id: string; name: string }>('SELECT id, name FROM people WHERE id = ANY($1)', [gone])).rows) names.set(r.id, r.name)
+  return all.map((q) => ({ to: q.id, event: { type: 'conversation', conversation: { ...pairLabel(conv, q.id, names), unread: counts.get(`${q.id} ${conv.id}`) ?? 0 } } }))
 }
 
 // Whether anyone but this person ever wrote in a conversation.

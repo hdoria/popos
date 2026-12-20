@@ -249,6 +249,15 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     expect(pairOf(pages.rita)).toMatchObject({ conversation: { pair: true, name: `Member of ${alpha.name.charAt(0).toUpperCase()}${alpha.name.slice(1)}` } })
     await pages.member.call('sendMessage', { conversationId: a, text: 'Conversa so nossa @lia' })
     await waitFor('the note in the pair', () => heardText(pages.rita, 'Conversa so nossa @lia'))
+    // Sending and reading tell each side of the pair as its opening names it, never by the pair's inner name.
+    await pages.rita.call('markRead', { conversationId: a })
+    await settled()
+    for (const who of ['member', 'rita'] as const) {
+      const opened = (await pages[who].call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === a)
+      const told = pages[who].events().flatMap((e) => (e.type === 'conversation' && e.conversation.id === a ? [e.conversation] : []))
+      expect(told.length, who).toBeGreaterThan(1)
+      for (const c of told) expect({ name: c.name, label: c.label }, who).toEqual({ name: opened?.name, label: opened?.label })
+    }
     // Who reads it doesn't change, whoever asks.
     await pages.member.call('setChannelPeople', { id: a, people: [FIXTURE.member, rita, FIXTURE.owner] })
     await pages.owner.call('setChannelPeople', { id: a, people: [FIXTURE.member, rita, FIXTURE.owner] }).catch(() => undefined)
@@ -286,6 +295,13 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     await admin.removePerson(FIXTURE.owner, rita)
     expect(await refused(pages.member.call('openPair', { personId: rita }))).toBe("That person isn't here any more.")
     expect(await refused(pages.member.call('createChannel', { name: 'com-a-rita', people: [rita] }))).toBe('ok')
+    // The pair still reads as her name on both the opening and what reading it tells.
+    const heard = pages.member.events().length
+    await pages.member.call('markRead', { conversationId: a })
+    await waitFor('the pair read', () => pages.member.events().slice(heard).some((e) => e.type === 'conversation' && e.conversation.id === a))
+    const last = pages.member.events().slice(heard).find((e) => e.type === 'conversation' && e.conversation.id === a)
+    expect(last).toMatchObject({ conversation: { name: 'Rita Ficticia', label: 'Rita Ficticia' } })
+    expect((await pages.member.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === a)).toMatchObject({ name: 'Rita Ficticia', label: 'Rita Ficticia' })
     expect(early).toEqual([])
     for (const p of Object.values(pages)) p.close()
     await server.stop()
