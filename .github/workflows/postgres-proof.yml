@@ -22,7 +22,6 @@ on:
       - 'src/shared/access.ts'
       - 'src/server/**'
       - 'src/core/restore-pending.ts'
-      - 'test/server-postgres-only.test.ts'
       - 'scripts/check-runtime.mjs'
       - 'electron.vite.config.ts'
       - 'Dockerfile'
@@ -88,7 +87,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/server-postgres-only.test.ts test/postgres-*.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof

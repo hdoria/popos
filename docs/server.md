@@ -1,12 +1,12 @@
 # Tucano on a server
 
-Tucano can run on a server you own, such as a VPS or a machine at home, for a team that uses it from a browser or the phone app. The server keeps the installation's data in a PostgreSQL database of its own ([ADR 0001](adr/0001-postgresql-por-instalacao.md)) and serves the app's own screens. Nothing goes through a Tucano service: the server, the database and the data are yours.
+The browser and [desktop client](desktop-client.md) connect to the same server. Each installation has its own PostgreSQL database ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). Use a new database and fresh volumes for this [pilot](plans/enterprise-pilot.md). Test with fictional data.
 
-Status: **under construction**, for the [enterprise pilot](plans/enterprise-pilot.md). The server signs people in, shows invites, lets people join and pairs devices. The app's page opens on the chat: channels, messages, threads, search, unread counts and who reads a closed channel. It also supports team management, invitations, roles, themes and [agent conversations](postgres-agents.md) through the server's own AI service.
+The server supports sign-in, invitations, roles, themes and chat. People can create channels, choose readers, search messages and talk with [agents](postgres-agents.md). A configured agent can send conversation text to OpenAI.
 
-What needs the desktop app's core does not run on the server: harnesses, routines, connectors, uploads, documents, the wiki, the vault, WhatsApp, MCP, agents' computers, browsers and pages, and backups. Those addresses answer `503`.
+Local agent tools, routines, connectors, uploads, documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
-The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. It does not read or convert the data directory of an earlier server that ran on SQLite.
+The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
 
 ## What you need
 
@@ -21,7 +21,7 @@ The PostgreSQL roles and their permissions are yours to create. [postgres-proof.
 
 ## With Docker Compose
 
-The image in this repository runs the server only: it has no harnesses, no Chromium and no WhatsApp. Build it from a clone with Docker Compose. The database is outside the container, and the container must be able to reach it before you start.
+The image in this repository runs only the server. Build it from a clone with Docker Compose. The database is outside the container, and the container must be able to reach it before you start.
 
 Put the settings in a `.env` file next to `docker-compose.yml`, and never commit it:
 
@@ -42,7 +42,7 @@ Then build, start, and activate the owner once:
 
 ```bash
 docker compose up -d --build
-docker compose exec tucano node out/main/server.js owner "Ana Lima"
+docker compose exec tucano node out/main/server.js owner "Example Owner"
 docker compose exec tucano node out/main/server.js pair     # a one-time link that signs a browser in as the owner
 ```
 
@@ -53,13 +53,13 @@ The server listens on `127.0.0.1:7337` on the host. Reach it through one of the 
 As the user that will run Tucano (not root):
 
 ```bash
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/popos.git
+cd popos
 ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci   # the server doesn't need Electron itself
 npm run build
 export TUCANO_DATABASE_URL=postgres://tucano_app:password@127.0.0.1:5432/tucano
 export TUCANO_INSTALLATION_ID=acme-1
-npm run server -- owner "Ana Lima"     # once: the first owner of an empty installation
+npm run server -- owner "Example Owner"     # once: the first owner of an empty installation
 npm run server                          # the server
 npm run server -- pair                  # in another terminal: a one-time link that signs a browser in as the owner
 ```
@@ -98,7 +98,7 @@ Twenty wrong keys or codes from one address in ten minutes lock that address out
 An installation starts with no one in it. Activate its owner once, on the server, as the user that runs Tucano:
 
 ```bash
-node out/main/server.js owner "Ana Lima"
+node out/main/server.js owner "Example Owner"
 node out/main/server.js pair                  # a one-time link that signs a browser in as the owner
 ```
 
@@ -171,7 +171,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's. |
 | `GET /` without a key | `401`. |
-| Everything else | `503`: it needs the desktop app's core (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
+| Everything else | `503`: it needs the original local core (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
 
 | Signed in | |
 |---|---|
@@ -179,7 +179,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
-| Everything else | `503`: uploads, files, documents, the server's folders and agents' pages need the desktop app's core. |
+| Everything else | `503`: uploads, files, documents, the server's folders and agents' pages need the original local core. |
 
 When the database fails while answering, the request gets `503`, never a refusal of the key or the invite, and the server keeps running.
 
@@ -236,46 +236,4 @@ The files need to be readable by the container's user. Change them on the host a
 
 ## Traces with OpenTelemetry
 
-Traces come from the desktop app's core, which this server does not run: the server sends none. This section describes the desktop app.
-
-Tucano can send a trace of its agents' work to any backend that takes OTLP over HTTP. It's off until you set an endpoint, and nothing goes to the people who make Tucano.
-
-**From the app:** an admin sets it in **Settings › Connections › Traces**:
-- **The address:** the base address the backend gives. Examples fill it in for Langfuse, Grafana Cloud and a local Collector. Tucano adds `/v1/traces` and sends JSON.
-- **Headers:** one per line, as `Authorization: Basic …`. They are stored encrypted and never shown again.
-- **Test connection:** sends one test trace and says whether the backend took it.
-
-A remote address needs `https://`. Plain `http://` works only for `localhost`. Changes apply at once, and each workspace has its own setting. Every change goes to **Settings › Workspace › Activity** with who made it and the address's origin, never the headers.
-
-**From the environment:**
-
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com
-OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20your-key
-```
-
-When the environment names an endpoint, it wins: the screen shows it as configured by the server's environment, and can't change it. Only the environment Tucano's process starts with counts. Your login shell's profile never configures traces, because an agent that can edit `~/.zshrc` could otherwise send your conversations to a server of its own. So a desktop app opened from the Finder has no traces. Started from a terminal, it also needs `TUCANO_OTEL=1`, since your terminal may hold `OTEL_*` variables for another tool.
-
-| Variable | Default | |
-|---|---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | none | The backend's address. Traces go to `/v1/traces` under it |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | none | The full traces address, used exactly as written. Wins over the one above |
-| `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | none | `key=value,key2=value2`, percent-encoded. The second wins, key by key |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` | `http/protobuf` | Or `http/json`. gRPC isn't supported |
-| `OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` | the exporter's | In milliseconds |
-| `OTEL_SERVICE_NAME` | `tucano` | |
-| `OTEL_RESOURCE_ATTRIBUTES` | none | Extra attributes on every span, such as `deployment.environment.name=prod` |
-| `OTEL_SDK_DISABLED`, `OTEL_TRACES_EXPORTER` | | `true` and `none`, respectively, turn traces off even with an endpoint |
-| `TUCANO_OTEL` | off | On the desktop app, `1` is required for the variables above to count |
-
-- **A trace** is one execution of one agent's reply. Its tool calls are child spans, and so is one `chat <model>` span for the reply's model calls, with its tokens, cost (`gen_ai.usage.cost`) and the model id the harness reports (`gen_ai.response.model`). Backends such as Langfuse count usage on that span. A harness runs as a whole, so its separate model calls aren't separate spans.
-- **`session.id`** is the task: every reply it set off, across agents. `gen_ai.conversation.id` is the conversation. A reply another agent asked for has a span link to the reply that asked, except a hand-off that had to wait for that agent to finish another reply.
-- **Other model calls** (router, titles, memory, wiki, classifiers) are short traces of their own, marked with `tucano.operation`.
-- **Spans carry no content** unless an admin turns on **Send the conversation text** in Settings › Connections › Traces. By default they hold agent names, harness, model, duration, status, tokens, cost and tool names. They hold no prompt, reply, tool arguments, tool results, error text, attachments or names of people. Name your agents with that in mind. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` isn't supported: setting it only logs a warning.
-- **With the conversation text on,** each reply span carries the message it answers and its final reply, as `gen_ai.input.messages` and `gen_ai.output.messages`. Nothing else is sent: tool calls, attachments, memory, wiki, work handed over from another conversation and Tucano's own model calls stay metadata only. When the server's environment configures traces, no text is sent at all.
-  - **Masking:** every Vault key's value becomes `[cofre:NAME]` first, and known token shapes are masked too. A key kept as a 1Password reference is masked only once a use has read it. A secret typed loose in a message that isn't in the Vault and doesn't look like a token still goes out, just as it already goes to the model's provider.
-  - **Whose conversations:** text goes only from conversations the admin who turned it on can read. Someone else's DM keeps sending metadata only. If that admin stops being an admin, the text stops.
-  - **A new address or new headers turn it off,** until an admin turns it on again for them.
-- **Where traces go is in the log.** At startup Tucano writes the endpoint's address.
-- **A collector that's down never affects a reply.** Spans wait in a bounded queue and are dropped when it's full.
-- **Don't give Tucano a backend key that agents could use.** Tucano removes the `OTEL_*` variables from what agents and harnesses inherit, so a harness's own OpenTelemetry settings don't reach it through Tucano either. But the operating system keeps a process's original environment, and a program running as the same user can read it (`ps eww`, `/proc`). So an agent running directly on the machine, outside its isolated computer, or a connector run by the same user, could read the key. The safe setup is a **local OpenTelemetry Collector** on `127.0.0.1`: point Tucano at it with no headers, and let the collector hold the key.
+The original local core exported traces. This server and the paired desktop client do not include that exporter.

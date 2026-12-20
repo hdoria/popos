@@ -6,7 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const REPO = join(import.meta.dirname, '..')
@@ -48,7 +48,7 @@ const BUNDLE = /^(?:import|export)\s*[\w$*\s,{}]*?from\s*"([^"]+)"|^import\s*"([
 describe('what the server runs', () => {
   it('reaches no SQLite and no core from its source', () => {
     const { files, outside } = graph(join(REPO, 'src', 'server', 'index.ts'), sourceFile, SOURCE)
-    const relative = files.map((f) => f.slice(REPO.length + 1))
+    const relative = files.map((f) => f.slice(REPO.length + 1).split(sep).join('/'))
     expect(outside).not.toContain('node:sqlite')
     for (const module of ['src/core/db.ts', 'src/core/restore.ts', 'src/core/index.ts', 'src/core/docs-db.ts', 'src/core/wiki.ts', 'src/core/whatsapp/store.ts']) expect(relative, module).not.toContain(module)
     expect(relative).toContain('src/core/restore-pending.ts')
