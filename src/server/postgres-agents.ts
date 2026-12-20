@@ -9,6 +9,9 @@
 //   manage agents.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
 //   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
+// - decideApproval: whoever asked approves or refuses what an agent's answer proposed (a closed channel with only
+//   them in it, src/core/postgres/tool-approvals.ts), as it rides on their reply. Nothing is approved for good
+//   (`always`, `askEach`): each proposal is decided once, by that person alone. Their pages hear it after the commit.
 // - The opening's `postgres.agents` and the `agent_access` event: whether agents answer on this server, and whether
 //   the person manages them. A page uses them to offer what the server would allow, never to decide.
 //
@@ -21,6 +24,7 @@ import { permissionsIn } from '../core/postgres/administration'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import { type PostgresAgents, presentPerson } from '../core/postgres/agents'
 import type { PostgresChat } from '../core/postgres/chat'
+import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import { activeAgents } from '../core/postgres/opening'
 import { Refusal } from '../core/postgres/refusal'
 import { transaction } from '../core/postgres/transaction'
@@ -31,7 +35,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'decideApproval'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -54,12 +58,12 @@ export class PostgresAgentPages {
 
   constructor(
     private readonly pool: Pool,
-    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; log: (what: string, error: unknown) => void }
+    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; log: (what: string, error: unknown) => void }
   ) {}
 
   // The methods a page calls, each checked for its shape before the domain checks who may.
   methods(): [Method, Answer][] {
-    const { agents, replies } = this.o
+    const { agents, replies, tools } = this.o
     return [
       ['openDm', async ({ person, params, now }) => (await agents.openDm(person.id, checked('openDm', params).agentId, now)).id],
       [
@@ -76,7 +80,15 @@ export class PostgresAgentPages {
           return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}) }, now)
         }
       ],
-      ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)]
+      ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
+      [
+        'decideApproval',
+        async ({ person, params, now }) => {
+          const p = checked('decideApproval', params)
+          if (p.always || p.askEach) throw new Refusal(L('server.toolApprovals.onceOnly'))
+          await tools.decide(person.id, p.id, p.decision, now)
+        }
+      ]
     ]
   }
 

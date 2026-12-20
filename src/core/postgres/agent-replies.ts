@@ -20,6 +20,11 @@
 // leaves a short note from the agent in its place (FAILURE_NOTES), never the service's words, and is never sent
 // again, since the service may have billed it. Nothing here logs.
 //
+// Tools (src/core/postgres/tool-approvals.ts): a call carries create_channel only for whoever holds create_channels
+// then. An answer with one valid structured call is written as a fixed note with one pending proposal, in the same
+// transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
+// says runs anything, and no answer runs a tool.
+//
 // One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
@@ -38,18 +43,21 @@ import {
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
+import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import type { Conversation, Message, Person } from '../../shared/types'
 import { permissionsIn, shareAdministration } from './administration'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
-import type { AgentService, ReplyOutcome, ReplyTurn } from './openai-responses'
+import type { AgentService, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
+import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { transaction } from './transaction'
 
 export interface AgentRepliesOptions {
   // The AI service; unset, agents don't answer and people go on talking.
   service?: AgentService
   limits?: Partial<AgentLimits>
+  tools?: Partial<ToolLimits>
   // Told once a change to a reply committed (queued, with the service, ended): whose it is and where. Must not
   // throw or wait; the server reads the person's replies again (src/server/postgres-agents.ts).
   changed?: (personId: string, conversationId: string) => void
@@ -96,6 +104,7 @@ const where = (c: Pick<Conversation, 'kind'>): 'channel' | 'dm' => (c.kind === '
 export class AgentReplies implements ChatAgents {
   private chat?: PostgresChat
   private readonly limits: AgentLimits
+  private readonly toolLimits: ToolLimits
   private stopped = false
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
@@ -111,6 +120,7 @@ export class AgentReplies implements ChatAgents {
     private readonly options: AgentRepliesOptions = {}
   ) {
     this.limits = { ...AGENT_LIMITS, ...options.limits }
+    this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
   }
 
   // The chat its answers are written through: the one it was given to as `agents`.
@@ -190,7 +200,11 @@ export class AgentReplies implements ChatAgents {
         const conv = await conversationAt(c, conversationId)
         if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE conversation_id = $1 AND requested_by = $2 ORDER BY created_at DESC, id`, [conversationId, person.id])
-        return rows.map(toView)
+        const proposals = await proposalsOn(c, rows.map((r) => r.id), Date.now())
+        return rows.map((r) => {
+          const proposal = proposals.get(r.id)
+          return { ...toView(r), ...(proposal ? { proposal } : {}) }
+        })
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
     )
@@ -292,15 +306,17 @@ export class AgentReplies implements ChatAgents {
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
     const dispatched = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const a = await this.stillAsked(c, row)
+      const a = await stillAsked(c, row)
       if (!a) return undefined
       const service = this.options.service
-      if (!service) return { response: undefined }
+      if (!service) return { response: undefined, offered: [] as ToolName[] }
       const request = await this.request(c, row, a)
+      // Only what this person could run now, read with everything else this call sends.
+      const offered = await offeredTools(c, a.person.id)
       if (this.stopped || call.signal.aborted) return undefined
       // Start the transport while access changes are excluded. Only await the network after
       // the transaction returns the connection, so a slow provider never holds these locks.
-      return { response: this.ask(service, request, call) }
+      return { response: this.ask(service, { ...request, tools: offered.map((t) => TOOL_SPECS[t]) }, call), offered, dm: a.conversation.kind === 'dm' }
     })
     if (this.stopped) return
     if (!dispatched) return this.end(row, 'refused', 'revoked')
@@ -309,12 +325,17 @@ export class AgentReplies implements ChatAgents {
     // Stopped: left running, for the next start.
     if (this.stopped && call.signal.aborted) return
     if (!outcome.ok) return this.fail(row, outcome.reason)
+    // One structured call of a tool offered in this call, or none: the answer is then a fixed note, never the
+    // service's words, which could claim it already ran. Calls that make no proposal leave only the text.
+    const proposal = outcome.calls ? proposalOf(outcome.calls, dispatched.offered) : undefined
+    if (proposal) return this.answer(row, proposalNote(proposal, !!dispatched.dm), 'done', undefined, Date.now(), proposal)
+    if (!outcome.text) return this.fail(row, 'empty')
     const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
     await this.answer(row, text, 'done')
   }
 
   // The service's outcome, or a timeout once the limit passed, whatever the service does.
-  private async ask(service: AgentService, request: { instructions: string; input: ReplyTurn[] }, call: AbortController): Promise<ReplyOutcome> {
+  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController): Promise<ReplyOutcome> {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<ReplyOutcome>((resolve) => {
       timer = setTimeout(() => {
@@ -335,15 +356,18 @@ export class AgentReplies implements ChatAgents {
     return this.answer(row, FAILURE_NOTES[reason], 'failed', reason, now)
   }
 
-  // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
+  // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
+  // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), proposal?: Proposal): Promise<void> {
     const gate: AgentGate = {
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        return open?.status === 'running' && !!(await this.stillAsked(c, row))
+        if (open?.status !== 'running' || !(await stillAsked(c, row))) return false
+        return !proposal || (await offeredTools(c, row.requested_by)).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5 WHERE id = $1', [row.id, status, reason ?? null, message.id, now])
+        if (proposal) await insertProposal(c, { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }, proposal, now, this.toolLimits)
       }
     }
     const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(row.thread_id ? { threadId: row.thread_id } : {}) }, gate, now)
@@ -355,26 +379,6 @@ export class AgentReplies implements ChatAgents {
   private async end(row: ReplyRow, status: 'refused' | 'failed', reason: ReplyFailure, now = Date.now()): Promise<void> {
     await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason, now])
     this.tell(row.requested_by, row.conversation_id)
-  }
-
-  // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
-  // conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
-  // own, in a DM); the calling message is still there.
-  private async stillAsked(c: PoolClient, row: ReplyRow): Promise<Asked | undefined> {
-    const person = await presentPerson(c, row.requested_by)
-    const conversation = await conversationAt(c, row.conversation_id, 'FOR SHARE')
-    if (!person || !conversation || !sees(person, conversation, await ownerIdIn(c))) return undefined
-    if (missingFor(where(conversation), await permissionsIn(c, person.id)).length) return undefined
-    const agent = await activeAgent(c, row.agent_id)
-    if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-    const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
-      `SELECT m.seq, p.joined_after_seq FROM messages m
-       LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
-       WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
-      [row.request_id, row.conversation_id, person.id]
-    )
-    if (!rows[0]) return undefined
-    return { person, conversation, agent, seq: rows[0].seq, joinedAfter: rows[0].joined_after_seq }
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
@@ -419,4 +423,25 @@ export class AgentReplies implements ChatAgents {
     const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input }
   }
+}
+
+// Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
+// conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
+// own, in a DM); the calling message is still there, and from after they last came in. A proposal's decision
+// (tool-approvals.ts) checks the same.
+export async function stillAsked(c: PoolClient, row: Pick<ReplyRow, 'requested_by' | 'conversation_id' | 'agent_id' | 'request_id'>): Promise<Asked | undefined> {
+  const person = await presentPerson(c, row.requested_by)
+  const conversation = await conversationAt(c, row.conversation_id, 'FOR SHARE')
+  if (!person || !conversation || !sees(person, conversation, await ownerIdIn(c))) return undefined
+  if (missingFor(where(conversation), await permissionsIn(c, person.id)).length) return undefined
+  const agent = await activeAgent(c, row.agent_id)
+  if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
+  const { rows } = await c.query<{ seq: string; joined_after_seq: string | null }>(
+    `SELECT m.seq, p.joined_after_seq FROM messages m
+     LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
+     WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+    [row.request_id, row.conversation_id, person.id]
+  )
+  if (!rows[0]) return undefined
+  return { person, conversation, agent, seq: rows[0].seq, joinedAfter: rows[0].joined_after_seq }
 }

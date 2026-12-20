@@ -363,3 +363,35 @@ export const messageAttachments = pgTable(
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
   ]
 )
+
+const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed'] as const
+
+// 0009: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+export const toolApprovals = pgTable(
+  'tool_approvals',
+  {
+    id: text('id').primaryKey(),
+    replyId: text('reply_id')
+      .notNull()
+      .references(() => agentReplies.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    requestedBy: text('requested_by').notNull().references(() => people.id),
+    tool: text('tool', { enum: ['create_channel'] }).notNull(),
+    args: jsonb('args').$type<{ name: string }>().notNull(),
+    status: text('status', { enum: PROPOSAL_STATUSES }).notNull().default('pending'),
+    channelId: text('channel_id').references(() => conversations.id, { onDelete: 'set null' }),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    decidedAt: int8('decided_at'),
+    decidedBy: text('decided_by').references(() => people.id)
+  },
+  (t) => [
+    unique('tool_approvals_reply_id_key').on(t.replyId),
+    check('tool_approvals_tool_check', sql.raw(`(tool = 'create_channel'::text)`)),
+    check('tool_approvals_status_check', sql.raw(`(status = ANY (${textArray(PROPOSAL_STATUSES)}))`)),
+    check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
+    check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),
+    index('tool_approvals_by_person').on(t.requestedBy, t.conversationId)
+  ]
+)

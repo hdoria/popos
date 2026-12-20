@@ -3,11 +3,14 @@
 // address, the model or the key, and nothing here is ever handed to a page.
 //
 // Each call sends the agent's instructions and a short conversation, asks for at most `maxOutputTokens`, with
-// store: false and no tools, and reads back the text. It is tried once: a failure is never sent again, since the
-// service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
+// store: false, and reads back the text. Tools go only when the caller offers them (src/shared/tool-approvals.ts):
+// strict function tools, at most one call per answer (parallel_tool_calls: false), and what comes back of them is
+// the structured function calls, never read from text. Nothing here runs a tool. Each call is tried once: a
+// failure is never sent again, since the service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
 import type { ReplyFailure } from '../../shared/agents'
+import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 
 export const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses'
 export const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini'
@@ -26,12 +29,15 @@ export interface ReplyRequest {
   instructions: string
   input: ReplyTurn[]
   maxOutputTokens: number
+  // The tools this call may propose, if any.
+  tools?: FunctionTool[]
 }
 
 export type ServiceFailure = Exclude<ReplyFailure, 'not-configured' | 'interrupted' | 'revoked'>
 
-// An answer, `cut` when the service stopped it at the token limit; or why there is none.
-export type ReplyOutcome = { ok: true; text: string; cut: boolean } | { ok: false; reason: ServiceFailure }
+// An answer, `cut` when the service stopped it at the token limit, with the function calls it sent (only where tools
+// were offered); or why there is none.
+export type ReplyOutcome = { ok: true; text: string; cut: boolean; calls?: ToolCall[] } | { ok: false; reason: ServiceFailure }
 
 export interface AgentService {
   readonly model: string
@@ -67,7 +73,8 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
         instructions: request.instructions,
         input: request.input.map((t) => ({ role: t.role, content: t.text })),
         max_output_tokens: request.maxOutputTokens,
-        store: false
+        store: false,
+        ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
       })
       let answer: HttpAnswer
       try {
@@ -79,7 +86,7 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
       if (answer.status === 408 || answer.status >= 500) return { ok: false, reason: 'unavailable' }
       if (answer.status < 200 || answer.status >= 300) return { ok: false, reason: 'rejected' }
       try {
-        return read(await answer.json())
+        return read(await answer.json(), !!request.tools?.length)
       } catch {
         return { ok: false, reason: signal.aborted ? 'timeout' : 'unavailable' }
       }
@@ -92,13 +99,21 @@ interface ResponseBody {
   output?: unknown
 }
 
-// The text of a response, from its output messages (output_text is an SDK's convenience, not in the HTTP body).
-function read(raw: unknown): ReplyOutcome {
+// The text of a response, from its output messages (output_text is an SDK's convenience, not in the HTTP body), and
+// its function calls (`function_call` items, arguments as a JSON string) when tools were offered.
+function read(raw: unknown, tools: boolean): ReplyOutcome {
   const body = (raw && typeof raw === 'object' ? raw : {}) as ResponseBody
   const texts: string[] = []
+  const calls: ToolCall[] = []
   let refused = false
   for (const item of Array.isArray(body.output) ? body.output : []) {
-    if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'message') continue
+    if (!item || typeof item !== 'object') continue
+    const f = item as { type?: unknown; name?: unknown; arguments?: unknown }
+    if (f.type === 'function_call') {
+      if (tools && typeof f.name === 'string' && typeof f.arguments === 'string') calls.push({ name: f.name, arguments: f.arguments })
+      continue
+    }
+    if (f.type !== 'message') continue
     const content = (item as { content?: unknown }).content
     for (const part of Array.isArray(content) ? content : []) {
       const p = (part ?? {}) as { type?: unknown; text?: unknown }
@@ -107,7 +122,9 @@ function read(raw: unknown): ReplyOutcome {
     }
   }
   const text = texts.join('').trim()
-  if (body.status === 'completed') return text ? { ok: true, text, cut: false } : { ok: false, reason: refused ? 'refusal' : 'empty' }
+  const called = calls.length ? { calls } : {}
+  // A call cut at the token limit has arguments that may not be whole: only a completed answer proposes.
+  if (body.status === 'completed') return text || calls.length ? { ok: true, text, cut: false, ...called } : { ok: false, reason: refused ? 'refusal' : 'empty' }
   if (body.status === 'incomplete') return text ? { ok: true, text, cut: true } : { ok: false, reason: refused ? 'refusal' : 'incomplete' }
   return { ok: false, reason: 'unavailable' }
 }

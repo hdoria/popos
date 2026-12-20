@@ -197,7 +197,8 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(fake.calls).toHaveLength(1)
     const call = fake.calls[0]!
     expect(call.body).toMatchObject({ model: 'gpt-5.4-mini', store: false, max_output_tokens: 1024 })
-    expect(call.body).not.toHaveProperty('tools')
+    // The one tool she could run (create_channels), offered strict and at most one call at a time: nothing runs it.
+    expect(call.body).toMatchObject({ tools: [{ type: 'function', name: 'create_channel', strict: true }], tool_choice: 'auto', parallel_tool_calls: false })
     expect(call.body.instructions).toContain(SECRET_INSTRUCTIONS)
     expect(call.body.input).toEqual([{ role: 'user', content: 'my private question' }])
     expect(allSent(call)).not.toContain('general chatter')

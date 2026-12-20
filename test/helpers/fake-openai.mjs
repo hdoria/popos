@@ -18,7 +18,9 @@ globalThis.fetch = async (input, init = {}) => {
     throw new Error('This test server reaches no one outside this machine')
   }
   const body = JSON.parse(init.body)
-  if (body.store !== false || 'tools' in body) throw new Error('Not the request the server should send')
+  // The one tool the server may offer (src/shared/tool-approvals.ts): create_channel, strict, at most one call.
+  const tools = body.tools === undefined || (body.parallel_tool_calls === false && body.tools.length === 1 && body.tools[0].name === 'create_channel' && body.tools[0].strict === true)
+  if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   if (/devagar/i.test(asked)) {
     while (!existsSync(join(process.env.TUCANO_DATA, 'allow-reply'))) await pause(50, undefined, { signal: init.signal })

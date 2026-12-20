@@ -46,31 +46,7 @@ export class PostgresChannels {
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.
   async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; people?: string[] }, now = Date.now()): Promise<string> {
-    const typed = p.label?.trim()
-    const asked = channelName(p.name) || channelName(typed ?? '')
-    const out = await transaction(this.pool, async (c) => {
-      await shareAdministration(c)
-      // The names' turn first, then who the maker is: a channel made just before by the same person (and added to
-      // their picked channels) is one they read, so its #name is refused rather than numbered.
-      await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
-      const at = await present(c, who.id)
-      if (!(await permissionsIn(c, at.person.id)).includes('create_channels')) throw new Refusal(L('core.postgresChannels.youCantCreateChannels'))
-      if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
-      const name = await freeName(c, at, asked, !!typed)
-      const known = new Set(at.everyone.map((q) => q.id))
-      const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined
-      const id = randomUUID()
-      await c.query('INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, $2, $3, $4, false, $5, $6)', [id, 'channel', name, !!people, at.person.id, now])
-      if (people) await join(c, id, people, now)
-      // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
-      // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
-      const granted = await c.query(
-        `UPDATE people SET access = jsonb_set(access, '{channels}', coalesce(access->'channels', '[]'::jsonb) || to_jsonb($2::text))
-          WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
-        [at.person.id, id]
-      )
-      return { id, events: await madeFor(c, granted.rowCount ? await reread(c, at) : at, id) }
-    })
+    const out = await transaction(this.pool, (c) => makeChannel(c, who, p, now))
     this.chat.announce(out.events, out.id)
     return out.id
   }
@@ -96,6 +72,35 @@ export class PostgresChannels {
     this.chat.announce(out.events, out.id)
     return out.id
   }
+}
+
+// createChannel's whole rule, in the caller's transaction (`c`, from `transaction`): what it locks and checks, the
+// channel and its people written, and the events to announce once that transaction committed. An approved proposal
+// (tool-approvals.ts) makes its channel through this, in the decision's own transaction.
+export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; people?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
+  const typed = p.label?.trim()
+  const asked = channelName(p.name) || channelName(typed ?? '')
+  await shareAdministration(c)
+  // The names' turn first, then who the maker is: a channel made just before by the same person (and added to
+  // their picked channels) is one they read, so its #name is refused rather than numbered.
+  await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
+  const at = await present(c, who.id)
+  if (!(await permissionsIn(c, at.person.id)).includes('create_channels')) throw new Refusal(L('core.postgresChannels.youCantCreateChannels'))
+  if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
+  const name = await freeName(c, at, asked, !!typed)
+  const known = new Set(at.everyone.map((q) => q.id))
+  const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined
+  const id = randomUUID()
+  await c.query('INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, $2, $3, $4, false, $5, $6)', [id, 'channel', name, !!people, at.person.id, now])
+  if (people) await join(c, id, people, now)
+  // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
+  // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
+  const granted = await c.query(
+    `UPDATE people SET access = jsonb_set(access, '{channels}', coalesce(access->'channels', '[]'::jsonb) || to_jsonb($2::text))
+      WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
+    [at.person.id, id]
+  )
+  return { id, events: await madeFor(c, granted.rowCount ? await reread(c, at) : at, id) }
 }
 
 // The caller, while they have access, and everyone who has.

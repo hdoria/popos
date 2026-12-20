@@ -7,6 +7,7 @@
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
 import { MENTION } from './mention-text'
+import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS } from './types'
 
 export const AGENT_LIMITS = {
@@ -111,6 +112,7 @@ export interface AgentReplyView {
   status: ReplyStatus
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
+  proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   createdAt: number
 }
 

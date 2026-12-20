@@ -1,6 +1,6 @@
 # Agent conversations on PostgreSQL
 
-This module stores agents, private conversations and pending replies for one installation. The web server on PostgreSQL serves them to the browser (see [In the browser](#in-the-browser)). The desktop keeps its existing engines.
+This module stores agents, private conversations and pending replies for one installation. The web server on PostgreSQL serves them to the browser (see [In the browser](#in-the-browser)). The desktop connects to the same server.
 
 ## Who can call an agent
 
@@ -10,13 +10,31 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## What leaves the server
 
-The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false` and no tools. A provider request still sends the agent instructions and conversation text to OpenAI.
+The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals). A provider request still sends the agent instructions and conversation text to OpenAI.
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
 The context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
 Closing a channel keeps pending requests from people who keep access. A queued request still includes the message that called the agent. Other messages from before the channel closed stay out of its context. Removing a person and adding them back starts a new membership and cancels their earlier requests.
+
+## Tools and approvals
+
+An agent can propose one tool, `create_channel`. Nothing runs until the person whose message called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`, and migration `0009_tool_approvals.sql` stores the proposals.
+
+- The request offers the tool only when that person holds `create_channels` at dispatch. It goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
+- The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call to an offered tool and only a `name` argument. The channel name must still be valid after normalization.
+- With a proposal, the agent posts a fixed note instead of the model's text. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again. Each reply holds at most one proposal.
+- Only the person who asked can decide, through `decideApproval`. "Always" is refused. The decision transaction locks the proposal and checks its expiry (24 hours). It then checks the person, their access to the source conversation and to the calling message, their permission to call the agent there and `create_channels`. It creates the channel through `makeChannel`, the same rule as `createChannel`: closed, with only that person. The channel and the decision commit together. The events for the new channel and the updated reply go out after the commit, only to that person.
+- A second decision, or two decisions in a race, finds the proposal decided and changes nothing. A lost permission or access, or leaving and rejoining the channel, ends the proposal as `revoked`. A name taken in a channel the person reads ends it as `failed`. No channel is created in either case.
+
+Current limits:
+
+- `create_channel` is the only tool. It takes no topic, agents or other people.
+- No result goes back to the model. The worker never sends a `function_call_output`, and the conversation shows the outcome only on the requester's card.
+- A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
+- Expiry is checked on read and on decision. No job sweeps stale proposals.
+- The SQLite approval cards, inbox and history do not list these proposals. They appear only over the composer of the conversation where they were asked.
 
 ## Queue and restart
 
@@ -26,14 +44,15 @@ If dispatch or saving the answer fails in the database, the worker checks access
 
 ## In the browser
 
-The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and adds four methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
+The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and adds five methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
 
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
 | `createAgent({ name, handle?, instructions? })` | Makes an agent | `manage_agents` |
 | `updateAgent({ id, name?, handle?, instructions? })` | Changes its name, handle or instructions | `manage_agents` |
-| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read | anyone who reads it |
+| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed | anyone who reads it |
+| `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
 
 Talking to an agent needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
 
@@ -49,7 +68,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts --maxWorkers=1
+npx vitest run test/postgres-tool-approvals-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

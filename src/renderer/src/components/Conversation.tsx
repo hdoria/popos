@@ -151,6 +151,7 @@ import { DelegationActions } from './DelegationActions'
 import { toolName } from '../../../shared/tool-aliases'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { ToolProposals } from './PostgresToolApprovals'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -423,6 +424,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           </div>
         ) : (
           <>
+          <ToolProposals conversationId={id} />
           <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
           <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
