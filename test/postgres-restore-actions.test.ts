@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import type { AgentService, ReplyOutcome } from '../src/core/postgres/openai-responses'
+import { answerRpc } from '../src/core/postgres/server-messages'
 import { backupInstallation, discardBackup, restoreBackup } from './helpers/postgres-backup'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, revocationsOf, startInstallation, stopServer } from './helpers/postgres-proof'
 
@@ -18,8 +19,17 @@ it.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeps the chat but never dispa
   const answer: ReplyOutcome = { ok: true, text: 'done', cut: false }
   let release!: (outcome: ReplyOutcome) => void
   const blocked = new Promise<ReplyOutcome>((resolve) => (release = resolve))
-  let calls = 0
-  const service: AgentService = { model: 'test', reply: async () => ++calls === 2 ? blocked : answer }
+  const requests: string[] = []
+  const service: AgentService = {
+    model: 'test',
+    reply: async (request) => {
+      requests.push(JSON.stringify(request))
+      if (requests.length === 1) return { ...answer, calls: [{ name: 'create_channel', arguments: '{"name":"meeting"}' }] }
+      return requests.length === 2 ? blocked : answer
+    }
+  }
+  const bytes = Buffer.from('example file contents '.repeat(8_000))
+  const file = { name: 'notes.txt', data: bytes.toString('base64') }
 
   try {
     mkdirSync(original)
@@ -28,21 +38,37 @@ it.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeps the chat but never dispa
     const pool = await startInstallation(alpha)
     const source = agentChat(pool, { service, revocations: revocationsOf(alpha), limits: { running: 1 } })
     let conversationId: string
+    let decision: string
+    let attachmentId: string
+    const send = (chat: typeof source.chat, data = file) =>
+      answerRpc(chat, me, 'sendMessage', { conversationId, clientId: 'one-request', text: 'propose a channel', files: [data] })
     try {
       const agent = await source.agents.create(me.id, { name: 'Example' })
       conversationId = (await source.agents.openDm(me.id, agent.id)).id
       await source.replies.start()
-      await source.chat.sendMessage(me, { conversationId, text: 'already answered' })
+      // Two deliveries of the same request produce a single attachment, service call and proposal.
+      await Promise.all([send(source.chat), send(source.chat)])
       await source.replies.idle()
+      expect(requests).toHaveLength(1)
+      const messages = (await source.chat.snapshot(me)).messages.filter((m) => m.conversationId === conversationId && m.author.kind === 'person')
+      expect(messages).toHaveLength(1)
+      expect(messages[0]!.attachments).toHaveLength(1)
+      attachmentId = messages[0]!.attachments![0]!.id
+      const replies = await source.replies.replies(me.id, conversationId)
+      expect(replies).toHaveLength(1)
+      expect(replies[0]!.proposal?.status).toBe('pending')
+      decision = replies[0]!.proposal!.id
+      await expect(send(source.chat, { ...file, data: Buffer.from('other').toString('base64') })).rejects.toThrow()
       await source.chat.sendMessage(me, { conversationId, text: 'in flight' })
-      await expect.poll(() => calls).toBe(2)
+      await expect.poll(() => requests.length).toBe(2)
       await source.chat.sendMessage(me, { conversationId, text: 'waiting' })
       const queued = await source.replies.replies(me.id, conversationId)
       expect(queued.map((r) => r.status).sort()).toEqual(['done', 'pending', 'running'])
       await backupInstallation(original, 'alpha', copy)
+      expect((await source.tools.decide(me.id, decision, 'approved')).status).toBe('done')
       release(answer)
       await source.replies.idle()
-      expect(calls).toBe(3)
+      expect(requests).toHaveLength(3)
     } finally {
       release(answer)
       await source.replies.stop()
@@ -55,13 +81,24 @@ it.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeps the chat but never dispa
     const back = agentChat(restored, { service, revocations: revocationsOf(installation, registry) })
     try {
       await back.replies.start()
+      await send(back.chat)
       await back.replies.idle()
-      expect(calls).toBe(3)
+      expect(requests).toHaveLength(3)
       const replies = await back.replies.replies(me.id, conversationId)
       expect(replies.map((r) => r.reason ?? r.status).sort()).toEqual(['done', 'interrupted', 'interrupted'])
+      // The copy cannot replay a decision that might already have taken effect on the original.
+      expect(replies.find((r) => r.proposal?.id === decision)?.proposal?.status).toBe('revoked')
+      await expect(back.tools.decide(me.id, decision, 'approved')).rejects.toThrow()
+      expect((await back.chat.snapshot(me)).conversations.some((c) => c.name === 'meeting')).toBe(false)
+      expect((await back.chat.attachmentFile(me, attachmentId))?.data.equals(bytes)).toBe(true)
       await back.chat.sendMessage(me, { conversationId, text: 'after recovery' })
       await back.replies.idle()
-      expect(calls).toBe(4)
+      expect(requests).toHaveLength(4)
+      for (const request of requests) {
+        expect(request).not.toContain(file.name)
+        expect(request).not.toContain(file.data.slice(0, 60))
+        expect(request).not.toContain('example file contents')
+      }
     } finally {
       await back.replies.stop()
       await restored.end()

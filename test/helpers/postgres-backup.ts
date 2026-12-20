@@ -25,12 +25,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
-import { agentReplies } from '../../src/core/postgres/schema'
+import { agentReplies, toolApprovals } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -376,9 +376,14 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
     }
     // The original server may have dispatched these calls since the recovery point. Only an ordinary
     // restart may resume them. Keep the requests and completed replies in the restored history.
-    await drizzleOn(c).update(agentReplies)
+    const db = drizzleOn(c)
+    await db.update(agentReplies)
       .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
       .where(inArray(agentReplies.status, ['pending', 'running']))
+    // A decision made after the snapshot must not become available for a second approval.
+    await db.update(toolApprovals)
+      .set({ status: 'revoked', decidedAt: now })
+      .where(eq(toolApprovals.status, 'pending'))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
