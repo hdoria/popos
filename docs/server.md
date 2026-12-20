@@ -237,3 +237,11 @@ The files need to be readable by the container's user. Change them on the host a
 ## Traces with OpenTelemetry
 
 The original local core exported traces. This server and the paired desktop client do not include that exporter.
+
+When moving from a local installation, remove the old exporter settings and collector credentials from the service environment. These settings have no effect on this build.
+
+- Endpoints and credentials used `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
+- Transport used `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `OTEL_EXPORTER_OTLP_TIMEOUT` and `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`.
+- Service identity and switches used `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SDK_DISABLED`, `OTEL_TRACES_EXPORTER` and `TUCANO_OTEL`.
+
+If you retain traces from an earlier installation, check its capture settings. Spans carry no content by default in the old exporter. An administrator could opt in to sending conversation text.
