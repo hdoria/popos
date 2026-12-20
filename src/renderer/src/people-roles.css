@@ -1,0 +1,72 @@
+/* People and roles on PostgreSQL (components/PeopleRoles.tsx): the app's cards, tables and checks, with rows that
+   wrap on a phone instead of pushing the page sideways. */
+.people-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.people-roles__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.people-roles__perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.people-roles__perms li {
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: var(--bubble);
+  font-size: 12.5px;
+}
+.people-roles__person,
+.people-roles__invite,
+.people-roles__role-row {
+  flex-wrap: wrap;
+}
+.people-roles .person-row__who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.people-roles__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.people-roles__picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.people-roles__picks .check.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.people-roles__theme {
+  flex-wrap: wrap;
+}
+/* On a phone the choice goes under its words instead of squeezing them into a column. */
+.people-roles__theme > .grow {
+  flex: 1 1 220px;
+}
+@media (max-width: 560px) {
+  .people-roles__actions {
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 42px;
+  }
+  .people-roles__invite .people-roles__actions,
+  .people-roles__role-row .people-roles__actions {
+    padding-left: 0;
+  }
+}

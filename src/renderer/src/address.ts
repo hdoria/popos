@@ -4,8 +4,8 @@
 // has no address bar and keeps its screen in memory, so it doesn't use this.
 import type { View } from './store'
 
-type Simple = Extract<View['kind'], 'board' | 'approvals' | 'usage' | 'connectors' | 'memory' | 'routines' | 'skills' | 'report' | 'settings' | 'missions' | 'new-agent' | 'home' | 'pedidos' | 'feito' | 'arquivos' | 'conversas' | 'time' | 'pessoas' | 'apps'>
-const SIMPLE: readonly Simple[] = ['board', 'approvals', 'usage', 'connectors', 'memory', 'routines', 'skills', 'report', 'settings', 'missions', 'new-agent', 'home', 'pedidos', 'feito', 'arquivos', 'conversas', 'time', 'pessoas', 'apps']
+type Simple = Extract<View['kind'], 'board' | 'approvals' | 'usage' | 'connectors' | 'memory' | 'routines' | 'skills' | 'report' | 'settings' | 'missions' | 'new-agent' | 'home' | 'pedidos' | 'feito' | 'arquivos' | 'conversas' | 'time' | 'pessoas' | 'apps' | 'people'>
+const SIMPLE: readonly Simple[] = ['board', 'approvals', 'usage', 'connectors', 'memory', 'routines', 'skills', 'report', 'settings', 'missions', 'new-agent', 'home', 'pedidos', 'feito', 'arquivos', 'conversas', 'time', 'pessoas', 'apps', 'people']
 const WIKI_TABS = ['pages', 'pending', 'sources', 'review'] as const
 
 const part = (s: string): string => encodeURIComponent(s)
