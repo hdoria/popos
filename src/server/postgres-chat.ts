@@ -93,6 +93,8 @@ export class PostgresChatPages {
   private readonly agentPages: PostgresAgentPages
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
+  private accessRevision = 0
+  private staleAgentsThrough = 0
 
   constructor(
     private readonly pool: Pool,
@@ -104,7 +106,12 @@ export class PostgresChatPages {
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
       revocations,
-      deliver: (out, batch) => sessions?.deliver(out, batch),
+      // A permissions change supersedes agent details still in the chat queue, even for a page
+      // that has already opened. The refresh publishes current details to each person.
+      deliver: (out, batch) => {
+        if (batch <= this.staleAgentsThrough) out = out.filter(({ event }) => event.type !== 'agent' && event.type !== 'agent_access')
+        sessions?.deliver(out, batch)
+      },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
@@ -170,6 +177,9 @@ export class PostgresChatPages {
   // instructions only for whoever still manages agents), after the events it already had. A failure of the
   // database leaves the pages as they were.
   async peopleChanged(): Promise<void> {
+    const revision = ++this.accessRevision
+    const current = () => revision === this.accessRevision
+    this.staleAgentsThrough = this.chat.posted
     // At once, before anything is read (a caller may not wait): an opening read before this change is read again
     // before it goes out, and what a line holds of agents' instructions and access goes. That opening, read again,
     // has them as they are now; the news below follows it.
@@ -179,6 +189,7 @@ export class PostgresChatPages {
     }
     try {
       const { rows } = await this.pool.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+      if (!current()) return
       const everyone = rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
@@ -187,7 +198,7 @@ export class PostgresChatPages {
         if (line.holding) line.held.push(event)
         else line.send({ event })
       }
-      await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)))
+      await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
       this.log('people', error)
     }

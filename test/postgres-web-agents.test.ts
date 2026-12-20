@@ -305,10 +305,12 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     // the change of role is told: they never reach a page that waits for its opening.
     const queued = await s.page(FIXTURE.member, true)
     s.pages.chat.announce([{ to: FIXTURE.member, event: { type: 'agent', agent: { ...lia, instructions: `${SECRET} (queued)` } } }])
-    await s.pages.peopleChanged()
-    await s.settle()
+    const revoking = s.pages.peopleChanged()
     const queuedOpening = await queued.call<Snapshot>('snapshot', {})
-    await caughtUp(queued)
+    await revoking
+    await s.settle()
+    await caughtUp(queued, member)
+    expect(agentEvents(member, lia.id).some((a) => a.instructions.includes('(queued)'))).toBe(false)
     expect(queuedOpening.postgres?.agents?.manage).toBe(false)
     expect(JSON.stringify(queued.events())).not.toContain(SECRET)
     await waitFor('the member no longer manages agents', () => member.events().filter((e) => e.type === 'agent_access').at(-1)?.type === 'agent_access' && !(member.events().filter((e) => e.type === 'agent_access').at(-1) as { access: { manage: boolean } }).access.manage)

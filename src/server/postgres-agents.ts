@@ -52,9 +52,6 @@ export class PostgresAgentPages {
   private readonly staff: PostgresAdministration
   // One read of a person's replies in a conversation at a time, so their pages hear them in the order they changed.
   private readonly reading = new Map<string, Promise<void>>()
-  // The rounds of refresh, and the latest each person was told.
-  private rounds = 0
-  private readonly told = new Map<string, number>()
 
   constructor(
     private readonly pool: Pool,
@@ -96,8 +93,7 @@ export class PostgresAgentPages {
   // through the chat's queue, after any agent change committed before it was read, and a round read before another
   // never follows it to a person: a slow read from before a permission was taken away can't bring it back. Each
   // person is read apart and at once, so no one waits for another's read.
-  async refresh(people: readonly Person[]): Promise<void> {
-    const round = ++this.rounds
+  async refresh(people: readonly Person[], current: () => boolean): Promise<void> {
     await Promise.all(
       people.map(async (person) => {
         let events: CoreEvent[]
@@ -107,8 +103,8 @@ export class PostgresAgentPages {
           if (!(error instanceof AgentRefusal)) this.o.log('agents', error)
           return
         }
-        if ((this.told.get(person.id) ?? 0) > round) return
-        this.told.set(person.id, round)
+        // A newer permission change can already have committed while its reads are still pending.
+        if (!current()) return
         this.o.chat.announce(events.map((event) => ({ to: person.id, event })))
       })
     )
