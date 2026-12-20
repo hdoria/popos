@@ -60,7 +60,7 @@ Os testes reproduziram duas falhas na integração dos agentes. Uma aba podia re
 
 ### Tempo de abertura pelo HTTP
 
-Medição local na árvore `db24475d`, que reúne o servidor de `d5768174` e os testes de isolamento de `acc51fc5`. Mac com Apple M5 Max, 64 GiB, macOS 26.7.3, Node.js 24.22.3, Docker 29.5.2 em Colima com 4 CPUs e 7,74 GiB e PostgreSQL 18.7. Outros testes locais usaram a mesma máquina. Para repetir com Docker e as dependências instaladas, rode na raiz do repositório com Node.js 24.
+Medição local com o servidor de `db24475d` e o cliente HTTP de `09124dd0`. Para repetir a medição, use `09124dd0`, que contém os dois. Mac com Apple M5 Max, 64 GiB, macOS 26.7.3, Node.js 24.22.3, Docker 29.5.2 em Colima com 4 CPUs e 7,74 GiB e PostgreSQL 18.7. Outros testes locais usaram a mesma máquina. Para repetir com Docker e as dependências instaladas, rode na raiz do repositório com Node.js 24.
 
 ```sh
 npm run build
