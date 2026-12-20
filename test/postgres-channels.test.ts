@@ -150,6 +150,33 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     expect((await opened(s, FIXTURE.owner)).ids).toContain(hers)
   }, 120_000)
 
+  it('keeps a restricted maker on the channels they make, closed ones opened later and several made at once', async () => {
+    const s = await server(alpha)
+    const eli = await newcomer(s, 'Eli Ficticio')
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [eli, { mode: 'picked', sectors: [], agents: [], channels: [] }])
+    const granted = async (): Promise<string[]> => (await sql.query<{ channels: string[] }>(`SELECT access->'channels' AS channels FROM people WHERE id = $1`, [eli])).rows[0]!.channels
+    // Closed to Eli alone, then opened to everyone: Eli still reads it, as the rest of the team now does.
+    const alone = await s.channels.createChannel({ id: eli }, { name: 'so-do-eli', people: [] })
+    await s.chat.setChannelPeople({ id: eli }, { id: alone, people: null })
+    expect((await sql.query('SELECT closed FROM conversations WHERE id = $1', [alone])).rows[0].closed).toBe(false)
+    expect((await opened(s, eli)).ids).toContain(alone)
+    expect((await opened(s, FIXTURE.member)).ids).toContain(alone)
+    // Several at once, open and closed, from two servers: every one of them stays Eli's.
+    const t = await server(alpha)
+    const made = await Promise.all([
+      s.channels.createChannel({ id: eli }, { name: 'eli-a' }),
+      t.channels.createChannel({ id: eli }, { name: 'eli-b', people: [] }),
+      s.channels.createChannel({ id: eli }, { name: 'eli-c' }),
+      t.channels.createChannel({ id: eli }, { name: 'eli-d', people: [FIXTURE.member] })
+    ])
+    expect((await granted()).sort()).toEqual([alone, ...made].sort())
+    expect((await opened(s, eli)).ids).toEqual(expect.arrayContaining([alone, ...made]))
+    // Someone who sees everything gets no list of picked channels.
+    const ida = await newcomer(s, 'Ida Ficticia')
+    await s.channels.createChannel({ id: ida }, { name: 'da-ida', people: [] })
+    expect((await sql.query('SELECT access FROM people WHERE id = $1', [ida])).rows[0].access).toBeNull()
+  }, 120_000)
+
   it('reads create_channels and post from the database, whatever a page offers, and keeps reading when post goes', async () => {
     const s = await server(alpha)
     const eva = await newcomer(s, 'Eva Ficticia')

@@ -19,7 +19,6 @@
 // name, src/core/postgres/agent-replies.ts), its threads choice, its typed label and its topic.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { restricted } from '../../shared/access'
 import { freeChannelName } from '../../shared/free-names'
 import { L } from '../../shared/lang'
 import { channelName, pairName, type Conversation, type Person, type PersonAccess, type Role } from '../../shared/types'
@@ -62,9 +61,14 @@ export class PostgresChannels {
       const id = randomUUID()
       await c.query('INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, $2, $3, $4, false, $5, $6)', [id, 'channel', name, !!people, at.person.id, now])
       if (people) await join(c, id, people, now)
-      // As grantOwnChannel on SQLite: someone who sees only the channels picked for them sees the one they made.
-      else if (restricted(at.person)) await c.query('UPDATE people SET access = $2 WHERE id = $1', [at.person.id, { ...at.person.access!, channels: [...at.person.access!.channels, id] }])
-      return { id, events: await madeFor(c, await reread(c, at), id) }
+      // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
+      // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
+      const granted = await c.query(
+        `UPDATE people SET access = jsonb_set(access, '{channels}', coalesce(access->'channels', '[]'::jsonb) || to_jsonb($2::text))
+          WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
+        [at.person.id, id]
+      )
+      return { id, events: await madeFor(c, granted.rowCount ? await reread(c, at) : at, id) }
     })
     this.chat.announce(out.events, out.id)
     return out.id
