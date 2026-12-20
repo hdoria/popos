@@ -180,7 +180,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect(result, `${round}:\n${server.output()}`).toBe('listening')
       // The listening URL and the database identity can arrive in separate stdout chunks.
       await expect.poll(server.output).toContain(`installation ${alpha.identity.id}`)
-      // What the image's health check reads: 401 counts as healthy.
+      // The sign-in page is reachable before any browser has paired.
       const page = await fetch(`http://127.0.0.1:${server.port}/`)
       expect(page.status).toBe(401)
       const rpc = await fetch(`http://127.0.0.1:${server.port}/rpc?c=x`, { method: 'POST', body: '{}' })
@@ -550,17 +550,21 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const key = `p_${randomBytes(32).toString('base64url')}`
     await admin.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), FIXTURE.member, 'test', Date.now()])
     const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    const ready = async () => (await fetch(at(server, '/readyz'), { method: 'HEAD' })).status
     try {
+      expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
       await stopServer(alpha)
       try {
         expect((await session(server, key)).status).toBe(503)
         expect((await fetch(at(server, `/?invite=${'x'.repeat(30)}`))).status).toBe(503)
-        // The health check asks without a key: the server itself is up.
+        // The process is still up but cannot serve the installation.
+        expect(await ready()).toBe(503)
         expect((await fetch(at(server, '/'))).status).toBe(401)
       } finally {
         await startServer(alpha)
       }
+      expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
     } finally {
       await server.stop()

@@ -133,6 +133,7 @@ if (process.argv[2] === 'owner') {
 }
 
 // The installation's people, and the chat its pages talk to (postgres-chat.ts), on the pool opened at start.
+let checkDatabase: () => Promise<unknown>
 let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
@@ -246,6 +247,12 @@ const server = createServer((req, res) => {
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
   const ip = clientIp(req, trustProxy)
+  // The container checks the same pool as the app, from loopback. Ignore forwarded addresses.
+  if (url.pathname === '/readyz' && req.method === 'HEAD') {
+    const peer = req.socket.remoteAddress
+    if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return void res.writeHead(404, BASE_HEADERS).end()
+    return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
+  }
   // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
   if (serveBrand(brand, req, res, url)) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
@@ -636,6 +643,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
 
 try {
   const pool = await startPostgres(database, { dataDir, key, migrations })
+  checkDatabase = () => pool.query('SELECT 1')
   // Before anyone can be taken out of a channel: no registry, no chat.
   const registry = await claimRevocations(database, key, revocations)
   // Someone who joins is news to every open page: its people list says their name.

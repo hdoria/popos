@@ -21,6 +21,8 @@ The PostgreSQL roles and their permissions are yours to create. [postgres-proof.
 
 ## With Docker Compose
 
+Use Compose for this pilot. The inherited Helm chart targets the upstream SQLite image and cannot run this fork.
+
 The image in this repository runs only the server. Build it from a clone with Docker Compose. The database is outside the container, and the container must be able to reach it before you start.
 
 Put the settings in a `.env` file next to `docker-compose.yml`, and never commit it:
@@ -137,7 +139,7 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
   }
   ```
 
-Never expose port 7337 on a public address without HTTPS. Without a key, `GET /` answers `401`, which a health check can count as healthy.
+Never expose port 7337 on a public address without HTTPS. Without a key, `GET /` answers `401` even during a database outage. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
 
 ## Keeping it running
 

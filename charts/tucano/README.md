@@ -1,5 +1,7 @@
 # tucano
 
+> **Upstream only.** This chart deploys the original SQLite server. Use the [PostgreSQL server guide](../../docs/server.md) for PopOS. The chart passes a legacy token and uses a different data layout.
+
 Tucano on Kubernetes: the same container as the Tucano Pro servers, one per person
 (`docs/server.md` in the app repository).
 

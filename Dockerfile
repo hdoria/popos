@@ -25,5 +25,5 @@ ENV NODE_ENV=production TUCANO_HOST=0.0.0.0 TUCANO_PORT=7337 \
 USER tucano
 VOLUME ["/state", "/revocations"]
 EXPOSE 7337
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:7337/').then(r=>process.exit(r.status===401?0:1),()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:7337/readyz',{method:'HEAD'}).then(r=>process.exit(r.status===204?0:1),()=>process.exit(1))"
 CMD ["node", "out/main/server.js"]
