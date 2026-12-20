@@ -12,7 +12,7 @@ session.
    app's own protocol handler with a strict Content Security Policy, and gets only `src/preload/connect.ts`.
 2. Restores the paired servers from `servers.json` (`src/main/servers.ts`). The server that was on screen at the last
    quit comes back on screen. The others load off screen, so their notifications arrive.
-3. Starts the tray, the menu and updates.
+3. Starts the tray and the menu. The app checks for updates only with an explicit `TUCANO_UPDATE_URL`.
 
 It never opens or creates `tucano.db`, `workspaces.json` or a workspace folder. It forks no utility process, starts no
 phone link, writes no install file and lends the computer to no server. When the data folder still holds a

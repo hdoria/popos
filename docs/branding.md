@@ -108,19 +108,22 @@ const row=Buffer.concat([Buffer.from([0]),Buffer.alloc(s*3,0x1f)]);
 f.writeFileSync(process.argv[1],Buffer.concat([Buffer.from("89504e470d0a1a0a","hex"),ch("IHDR",h),ch("IDAT",z.deflateSync(Buffer.concat(Array(s).fill(row)))),ch("IEND",Buffer.alloc(0))]))
 ' "$BRAND/art/icon.png"
 
-DATA=$(mktemp -d)
-BRAND_DIR="$BRAND" TUCANO_DATA="$DATA" TUCANO_PORT=7341 node out/main/server.js
+# Set TUCANO_DATABASE_URL for a new, empty PostgreSQL database as in docs/server.md.
+export BRAND_DIR="$BRAND" TUCANO_DATA="$(mktemp -d)" TUCANO_PORT=7341
+export TUCANO_INSTALLATION_ID=brand-example TUCANO_REVOCATIONS="$(mktemp -d)"
+node out/main/server.js owner "Example Owner"
+node out/main/server.js pair   # Save the browser URL for the next step.
+node out/main/server.js
 ```
 
-In another terminal:
+Open the browser URL after the server starts. In another terminal, check the public files.
 
 ```sh
 curl -s http://127.0.0.1:7341/brand.json
 curl -s http://127.0.0.1:7341/manifest.webmanifest
-TUCANO_DATA="$DATA" TUCANO_PORT=7341 node out/main/server.js link   # open the first line in a browser
 ```
 
-The tab says Acme Works, the buttons and the accent follow the colors in light and dark, and Settings › Workspace › About lists the support contact, the terms and the credit to Tucano. Open `http://127.0.0.1:7341/?invite=x` in a private window to see the invite page with the same brand.
+The tab says Acme Works, and the buttons and the accent follow the colors in light and dark. Open `http://127.0.0.1:7341/?invite=x` in a private window to see the invite page with the same brand.
 
 Stop the server and start it again with another `BRAND_DIR`, or with none, on the same `TUCANO_DATA`. The browser stays signed in, and nothing of Acme Works is left on any page. To see a refusal, set `"url": "http://help.acme.example/"` and start again: the server exits and names the field.
 
@@ -161,4 +164,4 @@ The web app, its opening and onboarding, and the server pages carry the brand. S
 - the agent Tuca and its toucan art, which belong to the product's look
 - the mobile apps (`mobile/`)
 
-Restart the server to apply brand changes. On both PostgreSQL and SQLite, the public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.
+Restart the server to apply brand changes. The public brand, icon, theme and manifest load before sign-in. The invitation and pairing pages use the same brand.

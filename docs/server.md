@@ -74,8 +74,8 @@ Then, before it listens, the server does the following:
 2. It connects with `TUCANO_DATABASE_MIGRATION_URL`, or with `TUCANO_DATABASE_URL` when that is not set.
 3. It applies the migrations in `db/migrations/` that the database does not have yet.
 4. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
-5. It claims the installation's revocation registry (below), with the same connection.
-6. It opens the database with `TUCANO_DATABASE_URL`.
+5. It opens the database with `TUCANO_DATABASE_URL`.
+6. It claims the installation's revocation registry with a separate connection using the migration credentials.
 
 The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. Backups of PostgreSQL are not available yet.
 
