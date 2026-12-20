@@ -207,9 +207,9 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     expect(fake.bodies).toHaveLength(0)
   }, 60_000)
 
-  it('adds the column to a database of the earlier schema, off for the replies it held', async () => {
+  it('defaults to no sharing and can run migrations again', async () => {
     const migrations = loadMigrations()
-    expect(migrations.at(-1)).toMatchObject({ version: 10, name: 'agent_reply_files' })
+    expect(migrations[9]).toMatchObject({ version: 10, name: 'agent_reply_files' })
     const { rows } = await sql.query("SELECT column_default, is_nullable FROM information_schema.columns WHERE table_name = 'agent_replies' AND column_name = 'shares_files'")
     expect(rows).toEqual([{ column_default: 'false', is_nullable: 'NO' }])
     // Applying again changes nothing.
