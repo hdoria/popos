@@ -36,7 +36,7 @@ export default defineConfig({
   preload: {
     build: {
       rolldownOptions: {
-        input: { server: 'src/preload/server.ts' },
+        input: { connect: 'src/preload/connect.ts', server: 'src/preload/server.ts' },
         output: { format: 'cjs', entryFileNames: '[name].cjs' }
       }
     }

@@ -1,0 +1,201 @@
+// The desktop app as a client of a Tucano server (docs/desktop-client.md), end to end against a
+// stand-in server on 127.0.0.1: no network beyond this machine, a fresh data folder, Chromium's mock
+// keychain instead of the system's. Build first, then: node test/desktop-client.e2e.mjs
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron as electron } from 'playwright'
+
+const data = mkdtempSync(join(tmpdir(), 'tucano-desktop-client-'))
+const legacy = Buffer.from(`legacy local database ${randomBytes(8).toString('hex')}`)
+writeFileSync(join(data, 'tucano.db'), legacy)
+const legacyHash = createHash('sha256').update(legacy).digest('hex')
+
+// The server: POST /pair spends a one-time code for a device key, as src/server/pair-http.ts does;
+// its page answers only the key's cookie.
+const codes = new Set()
+const keys = new Set()
+const seen = []
+let port = 0
+const handler = (req, res) => {
+  let body = ''
+  req.on('data', (c) => (body += c))
+  req.on('end', () => {
+    const cookie = /(?:^|;\s*)tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+    seen.push({ method: req.method, path: req.url, cookie })
+    if (req.method === 'POST' && req.url === '/pair') {
+      const { code, name } = JSON.parse(body || '{}')
+      if (!codes.delete(code)) return void res.writeHead(410).end()
+      const key = randomBytes(24).toString('base64url')
+      keys.add(key)
+      seen.at(-1).device = name
+      return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ key }))
+    }
+    if (req.method === 'GET' && req.url === '/') {
+      if (!keys.has(cookie)) return void res.writeHead(401, { 'content-type': 'text/plain' }).end('signed out')
+      return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Stand-in</title><h1 id="ok">signed in</h1>')
+    }
+    res.writeHead(404).end()
+  })
+}
+let server
+const sockets = new Set()
+const listen = () =>
+  new Promise((done) => {
+    server = createServer(handler)
+    server.on('connection', (s) => (sockets.add(s), s.on('close', () => sockets.delete(s))))
+    server.listen(port, '127.0.0.1', () => ((port = server.address().port), done()))
+  })
+const stop = () => new Promise((done) => (sockets.forEach((s) => s.destroy()), server.close(() => done())))
+await listen()
+const origin = `http://127.0.0.1:${port}`
+const newCode = () => {
+  const code = randomBytes(18).toString('base64url')
+  codes.add(code)
+  return code
+}
+
+const logs = []
+const env = { ...process.env, TUCANO_DATA: data, TUCANO_LOCALE: 'en-US' }
+delete env.ELECTRON_RUN_AS_NODE
+delete env.ELECTRON_RENDERER_URL
+async function launch() {
+  const app = await electron.launch({ args: ['.', '--use-mock-keychain', '--background'], env })
+  app.process().stdout.on('data', (d) => logs.push(String(d)))
+  app.process().stderr.on('data', (d) => logs.push(String(d)))
+  // The app's own dialogs (pairing, forgetting) answered yes here, and kept to check what they said.
+  await app.evaluate(({ dialog }) => {
+    globalThis.__asked = []
+    dialog.showMessageBox = async (...a) => {
+      const o = a.length > 1 ? a[1] : a[0]
+      globalThis.__asked.push({ message: o.message, detail: o.detail })
+      return { response: 0 }
+    }
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(15_000)
+  await page.waitForSelector('h1')
+  return { app, page }
+}
+const until = async (what, check, ms = 15_000) => {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = await check()
+    if (v) return v
+    if (Date.now() > end) throw new Error(`timed out: ${what}`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+const serverView = (app) => app.evaluate(({ webContents }, o) => webContents.getAllWebContents().find((w) => w.getURL().startsWith(o))?.id ?? null, origin)
+const inView = (app, id, js) => app.evaluate(({ webContents }, [id, js]) => webContents.fromId(id).executeJavaScript(js), [id, js])
+const signedIn = () => seen.filter((r) => r.method === 'GET' && r.path === '/' && keys.has(r.cookie)).length
+const checks = []
+const ok = (name) => (checks.push(name), console.log(`ok ${checks.length} ${name}`))
+
+let app
+try {
+  let page
+  ;({ app, page } = await launch())
+  assert.equal(page.url(), 'tucano://desktop/connect')
+  assert.equal(await page.textContent('h1'), 'Connect to a Tucano server')
+  assert.match(await page.textContent('main'), /stays in its folder, untouched/)
+  assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'forget', 'list', 'onChanged', 'open', 'pair']])
+  ok('starts on the connection page, with only its own bridge')
+
+  const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map((m) => ({ type: m.type, name: m.serviceName ?? m.name ?? '' })))
+  assert.ok(!metrics.some((m) => /tucano-core/.test(m.name)), JSON.stringify(metrics))
+  ok('runs no local core')
+
+  const code = newCode()
+  const link = `tucano://connect?url=${encodeURIComponent(origin)}&code=${code}`
+  await page.fill('#link', link)
+  await page.click('#go')
+  const view = await until('the server page', () => serverView(app))
+  await until('signed in with the device key', () => signedIn() >= 1)
+  const asked = await app.evaluate(() => globalThis.__asked)
+  assert.equal(asked.length, 1)
+  assert.match(asked[0].message, new RegExp(`127\\.0\\.0\\.1:${port}`))
+  const pairPost = seen.find((r) => r.method === 'POST' && r.path === '/pair')
+  assert.ok(pairPost.device, 'the server is told the device name')
+  ok('pairs with a one-time code after a dialog that names the server, and signs in with the device key')
+
+  await until('the bar', () => page.evaluate(() => document.body.classList.contains('on-server')))
+  assert.equal(await page.textContent('#bar-name'), `127.0.0.1:${port}`)
+  await inView(app, view, 'window.tucanoDesktop.own(true)')
+  await new Promise((r) => setTimeout(r, 200))
+  const top = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.map((v) => v.getBounds().y))
+  assert.deepEqual(top, [40])
+  ok("keeps the app's bar with the server's address over the server's page")
+
+  const exposed = JSON.parse(await inView(app, view, 'JSON.stringify({ app: typeof window.tucano, connect: typeof window.tucanoConnect, desktop: Object.keys(window.tucanoDesktop).sort() })'))
+  assert.equal(exposed.app, 'undefined')
+  assert.equal(exposed.connect, 'undefined')
+  assert.deepEqual(exposed.desktop, ['checkUpdates', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'openLending', 'os', 'own', 'places', 'updateState'])
+  const places = JSON.parse(await inView(app, view, 'window.tucanoDesktop.places().then(JSON.stringify)'))
+  assert.deepEqual(places.workspaces, [])
+  ok("gives the server's page only its notification bridge, with no workspace of this computer")
+
+  const saved = JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8'))
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].origin, origin)
+  for (const key of keys) assert.ok(!JSON.stringify(saved).includes(key), 'the key is sealed in servers.json')
+  ok('keeps the key sealed')
+
+  await stop()
+  await app.evaluate(({ webContents }, id) => webContents.fromId(id).reload(), view)
+  await until('the reconnecting page', () => app.evaluate(({ webContents }, id) => webContents.fromId(id).getURL().startsWith('data:'), view))
+  const before = signedIn()
+  await listen()
+  await until('back on the server', async () => signedIn() > before && (await app.evaluate(({ webContents }, [id, o]) => webContents.fromId(id).getURL().startsWith(o), [view, origin])))
+  ok('reconnects by itself when the server comes back')
+
+  await page.click('#back')
+  await until('the connection page', async () => !(await page.evaluate(() => document.body.classList.contains('on-server'))))
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length), 0)
+  ok('goes back to the connection page')
+
+  await page.fill('#link', link)
+  await page.click('#go')
+  await until('the spent code refused', async () => /already used/.test(await page.textContent('#status')))
+  ok('refuses a code already spent')
+
+  await app.close()
+  const again = signedIn()
+  ;({ app, page } = await launch())
+  await page.waitForSelector('#servers li')
+  await page.click('#servers li button:first-of-type')
+  await until('on screen after a restart', () => page.evaluate(() => document.body.classList.contains('on-server')))
+  const reopened = await until('the server page', () => serverView(app))
+  await until('signed in after a restart', async () => signedIn() > again && (await inView(app, reopened, "document.getElementById('ok')?.textContent")) === 'signed in')
+  await page.click('#back')
+  ok('opens the saved server again after a restart')
+
+  const id = JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8'))[0].id
+  await page.click('#servers li button:last-of-type')
+  await until('forgotten', async () => (await page.locator('#servers li').count()) === 0)
+  assert.deepEqual(JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8')), [])
+  const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
+  assert.deepEqual(cookies, [])
+  assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the Tucano at/)
+  ok('forgets the server: its access, its cookie and its storage, after asking')
+
+  await app.close()
+  app = undefined
+  const text = logs.join('')
+  for (const secret of [...keys, code]) assert.ok(!text.includes(secret), 'a secret reached the logs')
+  ok('logs no key and no code')
+
+  assert.equal(createHash('sha256').update(readFileSync(join(data, 'tucano.db'))).digest('hex'), legacyHash)
+  const made = readdirSync(data)
+  for (const file of ['tucano.db-wal', 'tucano.db-shm', 'tucano.db-journal', 'workspaces.json', 'workspaces', 'install.json']) assert.ok(!made.includes(file), `made ${file}`)
+  assert.ok(!existsSync(join(data, 'workspaces')))
+  ok('leaves the old local data as it was and makes no database or workspace')
+  console.log(`\n${checks.length} checks passed`)
+} finally {
+  await app?.close().catch(() => {})
+  await stop().catch(() => {})
+  rmSync(data, { recursive: true, force: true })
+}
