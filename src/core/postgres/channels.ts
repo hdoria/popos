@@ -23,7 +23,7 @@ import { L } from '../../shared/lang'
 import { channelName, pairName, type Conversation, type Person, type PersonAccess, type Role } from '../../shared/types'
 import { permissionsIn, shareAdministration } from './administration'
 import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
-import { pairLabel, sees } from './opening'
+import { sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -134,10 +134,8 @@ async function join(c: PoolClient, id: string, people: string[], now: number): P
   )
 }
 
-// The new conversation for each person who reads it, as their opening names it.
+// The new conversation for each person who reads it, as their opening names it (conversationEvents).
 async function madeFor(c: PoolClient, at: People, id: string): Promise<ChatDelivery[]> {
   const conv: Conversation = (await conversationAt(c, id))!
-  const names = new Map(at.everyone.map((q) => [q.id, q.name]))
-  const events = await conversationEvents(c, conv, at.everyone.filter((q) => sees(q, conv, at.ownerId)))
-  return events.map((d) => (d.event.type === 'conversation' ? { to: d.to, event: { ...d.event, conversation: pairLabel(d.event.conversation, d.to, names) } } : d))
+  return conversationEvents(c, conv, at.everyone.filter((q) => sees(q, conv, at.ownerId)))
 }
