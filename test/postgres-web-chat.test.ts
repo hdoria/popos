@@ -104,6 +104,7 @@ const waitFor = async (what: string, ok: () => boolean | Promise<boolean>, ms = 
 interface Page {
   id: string
   wires: Wire[]
+  ended: () => boolean
   events: () => CoreEvent[]
   call: <T = unknown>(method: string, params?: unknown) => Promise<T>
   view: (conversationId: string | null) => Promise<void>
@@ -125,6 +126,7 @@ async function openPage(server: Started, key: string, hear: (e: CoreEvent) => vo
   const reader = r.body!.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let ended = false
   const reading = (async () => {
     try {
       for (;;) {
@@ -147,12 +149,15 @@ async function openPage(server: Started, key: string, hear: (e: CoreEvent) => vo
       }
     } catch {
       // Aborted: the page closed.
+    } finally {
+      ended = true
     }
   })()
   await waitFor('hello', () => !!hello)
   let seq = 0
   const page: Page = {
     id: hello,
+    ended: () => ended,
     wires,
     events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
     call: async <T,>(method: string, params?: unknown): Promise<T> => {
@@ -535,4 +540,102 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       await server.stop()
     }, 600_000)
   })
+
+  it('keeps matching ids separate and enforces channel and account removal across web restarts', async () => {
+    const beta = loadProof(root)[1]!
+    const otherReader = randomUUID()
+    await admin(beta).query("INSERT INTO people (id, name, role, created_at) VALUES ($1, 'Clara Example', 'member', $2)", [otherReader, AT])
+    const site = async (db: ProofInstallation) => {
+      const dir = dataDir(db.secrets.serverKey)
+      const boot = () => listening(dir, settingsOf(db, { TUCANO_REVOCATIONS: registries, TUCANO_LOCALE: 'en' }))
+      return { boot, key: await keyFor(db, FIXTURE.owner) }
+    }
+    const a = await site(alpha)
+    const b = await site(beta)
+    const memberKey = await keyFor(beta, FIXTURE.member)
+    const readerKey = await keyFor(beta, otherReader)
+    const signedOut = async (server: Started, key: string): Promise<void> => {
+      for (const path of ['/session', '/events']) {
+        const result = await fetch(origin(server) + path, { headers: { cookie: `tucano=${key}` } })
+        await result.body?.cancel()
+        expect(result.status, path).toBe(401)
+      }
+    }
+    const foreignPage = async (server: Started, key: string, foreign: Page): Promise<void> => {
+      const headers = { cookie: `tucano=${key}`, origin: origin(server), 'content-type': 'application/json' }
+      for (const [path, body] of [['rpc', { id: 9, method: 'snapshot', params: {} }], ['viewing', { conversationId: ROOM }]] as const) {
+        const r = await fetch(`${origin(server)}/${path}?c=${foreign.id}`, { method: 'POST', headers, body: JSON.stringify(body) })
+        expect(r.status, path).toBe(410)
+      }
+    }
+    const q = 'privateboard'
+    for (const round of ['initial', 'restart']) {
+      const left = await a.boot()
+      const right = await b.boot()
+      const alphaOwner = await openPage(left, a.key)
+      const owner = await openPage(right, b.key)
+      for (const [page, name] of [[alphaOwner, 'alpha'], [owner, 'beta']] as const) {
+        const snap = await page.call<Snapshot>('snapshot')
+        expect(snap.you).toBe(FIXTURE.owner)
+        expect(snap.conversations.find((c) => c.id === ROOM)?.name).toBe(`${name}-board`)
+      }
+      await signedOut(left, b.key)
+      await signedOut(right, a.key)
+      await foreignPage(left, a.key, owner)
+      await foreignPage(right, b.key, alphaOwner)
+      if (round === 'initial') await owner.call('setChannelPeople', { id: ROOM, people: [FIXTURE.member, otherReader] })
+      const reader = await openPage(right, readerKey)
+      const reconnect = round === 'restart'
+      const member = [await openPage(right, memberKey, undefined, reconnect), await openPage(right, memberKey, undefined, reconnect)]
+      if (reconnect) {
+        for (const page of member) {
+          const first = await page.call<Snapshot>('snapshot', {})
+          expect(first.conversations.some((c) => c.id === ROOM)).toBe(false)
+          expect(first.messages.some((m) => m.conversationId === ROOM)).toBe(false)
+        }
+      }
+      if (round === 'initial') {
+        await owner.call('sendMessage', { conversationId: ROOM, text: q })
+        for (const page of member) {
+          await waitFor('the note before removal', () => page.events().some((e) => e.type === 'message' && e.message.text === q))
+          expect(await page.call('searchMessages', { q })).toHaveLength(1)
+        }
+        await owner.call('setChannelPeople', { id: ROOM, people: [otherReader] })
+        for (const page of member) await waitFor('channel removal', () => page.events().some((e) => e.type === 'conversation_removed' && e.id === ROOM))
+      }
+      // Include events released alongside the first snapshot after reconnecting.
+      const before = member.map((p) => reconnect ? 0 : p.events().findIndex((e) => e.type === 'conversation_removed' && e.id === ROOM) + 1)
+      const text = `${q} ${round}`
+      await owner.call('sendMessage', { conversationId: ROOM, text })
+      await waitFor('the remaining reader', () => reader.events().some((e) => e.type === 'message' && e.message.text === text))
+      for (const [index, page] of member.entries()) {
+        const denied = /belongs to someone else/
+        await expect(page.call('olderMessages', { conversationId: ROOM, before: Date.now() + 1 })).rejects.toThrow(denied)
+        await expect(page.call('threadMessages', { rootId: FIXTURE.secret })).rejects.toThrow(denied)
+        await expect(page.call('sendMessage', { conversationId: ROOM, text: 'not a member' })).rejects.toThrow(denied)
+        await expect(page.call('markRead', { conversationId: ROOM })).rejects.toThrow(denied)
+        expect(await page.call('searchMessages', { conversationId: ROOM, q })).toEqual([])
+        expect(await page.call('searchMessages', { q })).toEqual([])
+        const snap = await page.call<Snapshot>('snapshot')
+        expect(snap.conversations.some((c) => c.id === ROOM)).toBe(false)
+        expect(snap.messages.some((m) => m.conversationId === ROOM)).toBe(false)
+        expect(page.events().slice(before[index])).toEqual([])
+      }
+      expect(await alphaOwner.call('searchMessages', { q })).toEqual([])
+      expect(JSON.stringify(alphaOwner.events())).not.toContain(q)
+      if (round === 'restart') {
+        await owner.call('removePerson', { id: FIXTURE.member })
+        await waitFor('both event streams to end', () => member.every((p) => p.ended()))
+        await signedOut(right, memberKey)
+      } else await Promise.all(member.map((p) => p.close()))
+      await Promise.all([alphaOwner.close(), owner.close(), reader.close()])
+      await Promise.all([left.stop(), right.stop()])
+    }
+    const again = await b.boot()
+    await signedOut(again, memberKey)
+    const reader = await openPage(again, readerKey)
+    expect(await reader.call('searchMessages', { conversationId: ROOM, q })).toHaveLength(3)
+    await reader.close()
+    await again.stop()
+  }, 300_000)
 })
