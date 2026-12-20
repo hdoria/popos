@@ -9,7 +9,7 @@ On an installation whose data lives in PostgreSQL, a signed-in page can make a c
 - Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
 - The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
-- Someone who sees only picked channels sees the open channel they make, as on SQLite.
+- Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
 - Agents, the threads choice, a typed label and a topic are not stored. On PostgreSQL an agent answers in a channel when someone mentions it by handle (`docs/postgres-agents.md`). That depends on the web integration of the agents service (#35), which this branch doesn't have yet: here the server runs no agents, and an `@handle` in a channel stays text too.
 
 In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
@@ -23,7 +23,8 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - Starting a new conversation requires `post`. Opening one that exists requires nothing more than being here, so someone who lost `post` still reads it.
 - Someone removed, someone never here and the caller themself are refused alike: "That person isn't here any more."
 - `setChannelPeople` leaves a pair as it is.
-- No agent answers in a pair. An `@handle` written there is text, in the database and on screen.
+- No agent answers in a pair. An `@handle` written there is text, in the database and on screen, and an empty pair says so.
+- In the browser, clicking a name waits for the server's answer. Meanwhile the field on screen is read-only and sends or attaches nothing, and its draft stays as it was. The pair opens only if the person is still on the same view and didn't click elsewhere. A refusal shows as a message. SQLite opens pairs as before.
 
 ## Permissions and locks
 
