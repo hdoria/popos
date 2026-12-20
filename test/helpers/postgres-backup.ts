@@ -22,7 +22,7 @@
 // (reissueKey).
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream, createWriteStream, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
+import { closeSync, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { inArray } from 'drizzle-orm'
@@ -121,7 +121,18 @@ function lstat(path: string): Stats | undefined {
 }
 
 function sha256(path: string): string {
-  return createHash('sha256').update(readFileSync(path)).digest('hex')
+  const hash = createHash('sha256')
+  const block = Buffer.allocUnsafe(64 * 1024)
+  const fd = openSync(path, 'r')
+  try {
+    for (;;) {
+      const n = readSync(fd, block)
+      if (!n) return hash.digest('hex')
+      hash.update(block.subarray(0, n))
+    }
+  } finally {
+    closeSync(fd)
+  }
 }
 
 // Only the proof's own installations: the names its containers, volumes and cleaning know.
@@ -145,15 +156,20 @@ function newDirectory(dir: string, what: string): string {
 export async function databaseState(db: Pool | PoolClient): Promise<DatabaseState> {
   const installation = (await db.query<{ id: string; name: string; key_fingerprint: string }>('SELECT id, name, key_fingerprint FROM meta.installation')).rows[0]
   const migrations = (await db.query<{ version: number; name: string; checksum: string }>('SELECT version, name, checksum FROM meta.schema_migrations ORDER BY version')).rows
-  const { rows: names } = await db.query<{ schema: string; name: string }>(
-    `SELECT n.nspname AS schema, c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  const { rows: names } = await db.query<{ schema: string; name: string; binary: boolean }>(
+    `SELECT n.nspname AS schema, c.relname AS name,
+            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.atttypid = 'bytea'::regtype AND NOT a.attisdropped) AS binary
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1) ORDER BY 1, 2`,
     [SCHEMAS]
   )
   const tables: Record<string, TableState> = {}
-  for (const { schema, name } of names) {
+  for (const { schema, name, binary } of names) {
+    // Aggregate short digests for tables with file bytes. Concatenating their hex strings can exceed
+    // the size of a PostgreSQL text value. Keep the original digest for pre-attachment copies.
+    const row = binary ? 'md5(t::text)' : 't::text'
     const table = `${pg.escapeIdentifier(schema)}.${pg.escapeIdentifier(name)}`
-    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(t::text, E'\\n' ORDER BY t::text)) AS digest FROM ${table} t`)
+    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(${row}, E'\\n' ORDER BY ${row})) AS digest FROM ${table} t`)
     tables[`${schema}.${name}`] = { rows: Number(rows[0]!.rows), digest: rows[0]!.digest ?? '' }
   }
   return {
