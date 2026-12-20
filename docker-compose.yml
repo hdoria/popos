@@ -1,39 +1,33 @@
-# Tucano on a server. See docs/server.md.
-#
-#   docker compose up -d          # pulls ghcr.io/eduwxyz/tucano:latest
-#   docker compose up -d --build  # or builds this clone
-#   docker compose exec tucano node out/main/server.js link   # the sign-in link
-#   docker compose exec tucano node out/main/server.js pair   # the phone
-#
-# Everything a person makes and every harness login lives in the tucano volume.
-
+# One Compose project per installation. Use a separate PostgreSQL database on
+# the private network. See docs/server.md for database roles and owner setup.
 services:
   tucano:
-    image: ghcr.io/eduwxyz/tucano:latest
-    # build: .                    # uncomment to build this clone instead of pulling the release image
-    container_name: tucano
+    build: .
+    init: true
     restart: unless-stopped
     ports:
-      - '127.0.0.1:7337:7337'     # keep 127.0.0.1: reach it through SSH, Tailscale or a proxy
+      - '127.0.0.1:7337:7337'
     volumes:
-      - tucano:/home/tucano
+      - state:/state
+      - revocations:/revocations
     environment:
       TZ: ${TZ:-UTC}
-      # A token of your own, from a .env next to this file (never commit it), so the sign-in
-      # address is always http://127.0.0.1:7337/?token=<yours> and `link` is never needed:
-      TUCANO_TOKEN: ${TUCANO_TOKEN:-}
-      # Behind an HTTPS reverse proxy, uncomment both:
-      # TUCANO_URL: https://tucano.example.com
-      # TUCANO_TRUST_PROXY: '1'
-    # The Pro servers' hardening: no privileges, no writable system, no Docker socket
-    # (a socket would hand the agents the whole host).
+      TUCANO_DATABASE_URL: ${TUCANO_DATABASE_URL:?Set the PostgreSQL URL for this installation}
+      TUCANO_DATABASE_MIGRATION_URL: ${TUCANO_DATABASE_MIGRATION_URL:-}
+      TUCANO_INSTALLATION_ID: ${TUCANO_INSTALLATION_ID:?Set a stable installation ID}
+      TUCANO_INSTALLATION_NAME: ${TUCANO_INSTALLATION_NAME:-}
+      TUCANO_URL: ${TUCANO_URL:-http://127.0.0.1:7337}
+      TUCANO_TRUST_PROXY: ${TUCANO_TRUST_PROXY:-0}
+      TUCANO_LOCALE: ${TUCANO_LOCALE:-pt}
+      TUCANO_OPENAI_API_KEY: ${TUCANO_OPENAI_API_KEY:-}
+      TUCANO_OPENAI_MODEL: ${TUCANO_OPENAI_MODEL:-}
     read_only: true
     tmpfs:
-      - /tmp:size=1g,mode=1777
-    shm_size: 256m
+      - /tmp:size=128m,mode=1777
     cap_drop: [ALL]
     security_opt:
       - 'no-new-privileges:true'
 
 volumes:
-  tucano: {}
+  state: {}
+  revocations: {}
