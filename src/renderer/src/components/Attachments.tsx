@@ -89,9 +89,17 @@ export function uploadsOf(items: Attached[]): { images: ImageUpload[]; files: Fi
 // lets a completion update its original conversation even after the field has been unmounted.
 type DraftState = { text: string; items: Attached[]; pending: number; note: string; sending: boolean }
 const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', sending: false })
-// A send that went out without a word back that it was written: its id, and exactly what it carried.
-type Attempt = { clientId: string; text: string; items: Attached[] }
-const sameItems = (a: Attached[], b: Attached[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
+// Remember a send across a reconnect without persisting the names or bytes of the files.
+// Reselecting the same files may produce new objects and blob URLs.
+export type KeptDraft = { text: string; clientId?: string; uploadHash?: string }
+type Attempt = KeptDraft & { clientId: string }
+
+async function uploadHash(uploads: ReturnType<typeof uploadsOf>): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(uploads))
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
+}
+
 export class MessageDraft {
   private state = empty()
   private listeners = new Set<() => void>()
@@ -116,12 +124,16 @@ export class MessageDraft {
   async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
-    const again = this.attempt && this.attempt.text === text && sameItems(this.attempt.items, items) ? this.attempt : undefined
-    const attempt: Attempt = again ?? { clientId: crypto.randomUUID(), text, items }
-    this.attempt = attempt
     this.update({ sending: true })
     try {
-      if (!(await deliver(text, uploadsOf(items), attempt.clientId))) return false
+      const uploads = uploadsOf(items)
+      const hash = items.length ? await uploadHash(uploads) : undefined
+      const previous = this.attempt
+      const attempt = previous && previous.text === text && previous.uploadHash === hash
+        ? previous
+        : { clientId: crypto.randomUUID(), text, ...(hash ? { uploadHash: hash } : {}) }
+      this.attempt = attempt
+      if (!(await deliver(text, uploads, attempt.clientId))) return false
       if (this.attempt === attempt) this.attempt = undefined
       // Preserve edits made while the acknowledgement was in flight.
       this.update({
@@ -135,16 +147,13 @@ export class MessageDraft {
     }
   }
 
-  // What a reload keeps (text only: attachments are attached again), and the id of a send of that text whose answer
-  // never came, so pressing send after the reload still asks for the same send.
-  kept(): { text: string; clientId?: string } {
+  kept(): KeptDraft {
     const { text } = this.state
-    const a = this.attempt
-    return { text, ...(a && a.text === text && !a.items.length ? { clientId: a.clientId } : {}) }
+    return this.attempt?.text === text ? { ...this.attempt } : { text }
   }
 
-  restore(kept: { text: string; clientId?: string }): void {
-    this.attempt = kept.clientId ? { clientId: kept.clientId, text: kept.text, items: [] } : undefined
+  restore(kept: KeptDraft): void {
+    this.attempt = kept.clientId ? { ...kept, clientId: kept.clientId } : undefined
     this.setText(kept.text)
   }
 

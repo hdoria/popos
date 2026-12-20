@@ -6,12 +6,12 @@
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
 // with the id of a send whose answer never came, and come back once, to the same account only. Images aren't: attach
 // them again.
-import { MessageDraft } from './components/Attachments'
+import { type KeptDraft, MessageDraft } from './components/Attachments'
 import { sessionScope } from './session'
 import { getState } from './store'
 
 const RELOAD_KEY = 'tucano-drafts'
-type Kept = { account: string; drafts: Record<string, { text: string; clientId?: string }> }
+type Kept = { account: string; drafts: Record<string, KeptDraft> }
 
 const drafts = new Map<string, MessageDraft>()
 const account = (): string => JSON.stringify([sessionScope(), getState().you])
@@ -28,8 +28,12 @@ function restoreOnce(): void {
     const kept = JSON.parse(raw ?? 'null') as Partial<Kept> | null
     if (!kept || kept.account !== account() || !kept.drafts || typeof kept.drafts !== 'object') return
     for (const [key, d] of Object.entries(kept.drafts)) {
-      if (typeof d?.text !== 'string' || !d.text.trim()) continue
-      draftFor(key).restore({ text: d.text, ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}) })
+      if (typeof d?.text !== 'string' || (!d.text.trim() && !d.uploadHash)) continue
+      draftFor(key).restore({
+        text: d.text,
+        ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}),
+        ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {})
+      })
     }
   } catch {}
 }
@@ -58,7 +62,7 @@ export function keepForReload(): void {
   for (const [k, d] of drafts) {
     if (!k.startsWith(mine)) continue
     const draft = d.kept()
-    if (draft.text.trim()) kept.drafts[k.slice(mine.length)] = draft
+    if (draft.text.trim() || draft.uploadHash) kept.drafts[k.slice(mine.length)] = draft
   }
   try {
     sessionStorage.setItem(RELOAD_KEY, JSON.stringify(kept))

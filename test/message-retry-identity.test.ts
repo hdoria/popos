@@ -83,6 +83,26 @@ describe('the composer draft asking again for a send', () => {
     expect(ids).toHaveLength(1)
   })
 
+  it('recognizes reattached bytes after a reload without storing the file, even without a caption', async () => {
+    const picture = { name: 'receipt.png', mime: 'image/png', data: 'cGljdHVyZQ==', url: 'blob:first' }
+    const draft = new MessageDraft()
+    const { ids, deliver } = sends(false, false, true)
+    draft.setItems([picture])
+    await draft.send(deliver)
+    const kept = draft.kept()
+    expect(JSON.stringify(kept)).not.toContain(picture.data)
+    expect(JSON.stringify(kept)).not.toContain(picture.name)
+    const next = new MessageDraft()
+    next.restore(kept)
+    expect(next.read().items).toEqual([])
+    next.setItems([{ ...picture, url: 'blob:second' }])
+    await next.send(deliver)
+    expect(ids[1]).toBe(ids[0])
+    next.setItems([{ ...picture, data: 'b3RoZXI=' }])
+    await next.send(deliver)
+    expect(ids[2]).not.toBe(ids[1])
+  })
+
   it('keeps the waiting send id for the reload only while the text is what was sent, and without attachments', async () => {
     const draft = new MessageDraft()
     const { ids, deliver } = sends(false, true)
