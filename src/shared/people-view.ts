@@ -3,7 +3,7 @@
 // people or roles (manage_members, manage_roles: the owner and admins hold both) reads everyone else's. What a page
 // offers follows the reader's permissions as the server last said them, never their base role alone. The server
 // decides again on every change (src/core/postgres/administration.ts).
-import { type AccessView, grantRefusal, PERMISSIONS, type Permission, type PersonAdmin, type RoleView, targetRefusal } from './administration'
+import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, type RoleView, targetRefusal } from './administration'
 import type { Role } from './types'
 
 export const THEMES = ['system', 'light', 'dark'] as const
@@ -19,9 +19,9 @@ export interface PeopleAndRoles {
   members: Permission[] // what every member holds without a role
 }
 
-export const oversees = (a: Pick<AccessView, 'permissions'>): boolean => a.permissions.includes('manage_members') || a.permissions.includes('manage_roles')
+export const oversees = (a: Pick<Holder, 'permissions'>): boolean => a.permissions.includes('manage_members') || a.permissions.includes('manage_roles')
 
-export function readableBy(reader: AccessView, all: { people: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
+export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
   if (oversees(reader)) return { people: all.people, roles: all.roles, members: all.members }
   const own = all.people.find((p) => p.id === reader.id)
   return {

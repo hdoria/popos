@@ -15,13 +15,19 @@ _Evitar_ “setor”, que agrupa agentes.
 **Gestor de equipe** é um membro autorizado a administrar vínculos e distribuir recursos dentro de uma equipe específica.
 _Evitar_ “administrador”, que tem atribuições na empresa.
 
+**Papel base** é a posição de uma pessoa na instalação. Cada pessoa tem um só papel base, de dono, administrador ou membro.
+
+**Padrão dos membros** é o conjunto de permissões que todo membro recebe na instalação.
+
+**Papel personalizado** é um conjunto de permissões que se soma ao padrão dos membros. Só membros recebem papéis personalizados e podem acumular vários.
+
 **Concessão** é uma autorização para usar um recurso. Uma pessoa recebe a concessão diretamente ou por uma equipe.
 
 **Acesso efetivo** é o conjunto de recursos que a pessoa pode usar agora, consideradas as concessões, a situação da conta e as restrições de cada conversa.
 
 ## Conversas
 
-**Canal fechado** é um canal que exige participação explícita. Ter um papel administrativo, por si só, não dá acesso ao conteúdo.
+**Canal fechado** é um canal que exige participação explícita. Um papel base ou personalizado, por si só, não dá acesso ao conteúdo.
 
 **Conversa privada entre 2 pessoas** é a conversa restrita a esse par.
 _Evitar_ “DM” para esse caso. No Tucano, a DM é a conversa de uma pessoa com um agente.

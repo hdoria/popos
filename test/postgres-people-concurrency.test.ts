@@ -1,8 +1,5 @@
-// A person's theme picked in two pages close together (#34): whatever answer of the database comes back late, every
-// open page of theirs ends on the theme the database keeps. The pages and the people's methods run in this process
-// (PostgresChatPages and servePeople, as src/server/index.ts wires them) over a real PostgreSQL, with one query's
-// answer held back until the newer save reaches both pages.
-// Needs Docker: runs only with POSTGRES_PROOF=1.
+// Concurrent changes to roles and themes through the web server (#34). Hold a database reply while a second
+// connection commits, then check what the page sees. Only runs with Docker and POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -11,6 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import type { PeopleAndRoles } from '../src/shared/people-view'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
@@ -22,7 +21,7 @@ import { claimRegistry, cleanProof, connection, discardRevocations, ensureRoot, 
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 
-describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQL', () => {
+describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', () => {
   let root = ''
   let registries = ''
   let db: ProofInstallation
@@ -31,6 +30,8 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
   let base = ''
   const pages: Page[] = []
   const people = new Map<string, Person>()
+  let duringRead: (() => Promise<void>) | undefined
+  let reading: string[] | undefined
   let holdNextSave: (() => Promise<void>) | undefined
 
   beforeAll(async () => {
@@ -46,6 +47,27 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
     const registry = await claimRegistry(admin, db, registries)
     const pool = new Proxy(admin, {
       get(target, key) {
+        if (key === 'connect' && reading) {
+          const log = reading
+          return async () => {
+            const client = await target.connect()
+            return new Proxy(client, {
+              get(connection, name) {
+                if (name !== 'query') return Reflect.get(connection, name, connection)
+                return async (sql: string, params?: unknown[]) => {
+                  const result = await connection.query(sql, params)
+                  log.push(sql.trim().split(/\s+/)[0]!)
+                  if (duringRead && /^\s*SELECT/i.test(sql)) {
+                    const change = duringRead
+                    duringRead = undefined
+                    await change()
+                  }
+                  return result
+                }
+              }
+            })
+          }
+        }
         if (key === 'query')
           return async (...args: unknown[]) => {
             const answer = await (target.query as (...a: unknown[]) => Promise<unknown>)(...args)
@@ -126,5 +148,60 @@ describe.skipIf(!PROOF)('a theme picked in two pages close together on PostgreSQ
     // Their other preferences stay as they were.
     expect((await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [member().id])).rows[0]!.prefs).toMatchObject({ language: 'pt', onboarding: { done: true } })
     await one.call('setMyTheme', { theme: 'system' })
+  }, 60_000)
+
+  it.each(['gain', 'loss', 'removal'] as const)('reads one version across a concurrent %s of access', async (change) => {
+    const owner = [...people.values()].find((p) => p.role === 'owner')!
+    const store = new PostgresPeople(admin)
+    const invite = await store.createInvite(owner, { role: 'member' })
+    const joined = await store.join(invite.code, `Reader ${change}`)
+    if ('error' in joined) throw new Error(joined.error)
+    const reader = joined.person
+    people.set(reader.id, reader)
+    const writer = new PostgresAdministration(admin)
+    const { role } = await writer.createRole(owner.id, { name: `Role ${change}`, permissions: ['manage_roles'] })
+    const grant = () => writer.changePersonRoles(owner.id, reader.id, { add: [role.id], remove: [] })
+    if (change !== 'gain') await grant()
+
+    const page = await openPage(base, { 'x-person': reader.id })
+    pages.push(page)
+    const view = () => page.call<PeopleAndRoles>('peopleAndRoles')
+    const before = await view()
+    const ownerDetails = (v: PeopleAndRoles) => v.people.find((p) => p.id === owner.id)?.permissions
+    expect(!!ownerDetails(before)).toBe(change !== 'gain')
+
+    // Use a separate connection after the first SELECT has fixed the snapshot. No sleeps or timing assumptions.
+    duringRead = async () => {
+      if (change === 'gain') await grant()
+      if (change === 'removal') await writer.removePerson(owner.id, reader.id)
+      if (change === 'loss') {
+        await writer.changePersonRoles(owner.id, reader.id, { add: [], remove: [role.id] })
+        await writer.createRole(owner.id, { name: 'Later', permissions: ['invite_members'] })
+      }
+    }
+    const commands: string[] = []
+    reading = commands
+    try {
+      expect(await view()).toEqual(before)
+      expect(duringRead).toBeUndefined()
+      expect(commands).toEqual(['BEGIN', 'SELECT', 'SELECT', 'SELECT', 'COMMIT'])
+    } finally {
+      reading = undefined
+      duringRead = undefined
+    }
+
+    if (change === 'removal') {
+      await expect(view()).rejects.toThrow(/permissão|permission/i)
+      return
+    }
+    const after = await view()
+    if (change === 'gain') {
+      expect(ownerDetails(after)).toContain('manage_roles')
+      expect(after.roles.find((r) => r.id === role.id)?.holders).toEqual([reader.id])
+    } else {
+      expect(ownerDetails(after)).toBeUndefined()
+      expect(after.roles).toEqual([])
+      expect(after.people.find((p) => p.id === reader.id)?.roles).toEqual([])
+    }
   }, 60_000)
 })
