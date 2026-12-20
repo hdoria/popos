@@ -170,6 +170,13 @@ export class PostgresChatPages {
   // instructions only for whoever still manages agents), after the events it already had. A failure of the
   // database leaves the pages as they were.
   async peopleChanged(): Promise<void> {
+    // At once, before anything is read (a caller may not wait): an opening read before this change is read again
+    // before it goes out, and what a line holds of agents' instructions and access goes. That opening, read again,
+    // has them as they are now; the news below follows it.
+    for (const line of this.lines.values()) {
+      line.access++
+      forgetAgentAccess(line)
+    }
     try {
       const { rows } = await this.pool.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
       const everyone = rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
@@ -198,7 +205,7 @@ export class PostgresChatPages {
     const id = randomUUID()
     const send = (wire: Wire): void => stream.write(`data: ${JSON.stringify(wire)}\n\n`)
     // Connected first, then the opening read: what commits from here on is either in it or follows it.
-    const session = this.sessions.connect(person, (event: CoreEvent) => (line.holding ? line.held.push(event) : send({ event })))
+    const session = this.sessions.connect(person, (event: CoreEvent) => hear(line, event))
     let closed = false
     const close = (): void => {
       if (closed) return
@@ -360,6 +367,20 @@ export class PostgresChatPages {
 // Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
   (e.type === 'message' && e.message.conversationId === conversationId) || (e.type === 'conversation' && e.conversation.id === conversationId) || (e.type === 'agent_replies' && e.conversationId === conversationId)
+
+// What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
+// everything queued before it: what the line still holds of their instructions, from before, goes with it.
+function hear(line: Line, event: CoreEvent): void {
+  if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
+  if (line.holding) line.held.push(event)
+  else line.send({ event })
+}
+
+// Held events that say what an agent's instructions are, or whether the person manages agents: an opening read
+// again, or the news that follows, says it as it is now.
+function forgetAgentAccess(line: Line): void {
+  if (line.held.length) line.held = line.held.filter((e) => !(e.type === 'agent' && e.agent.instructions) && e.type !== 'agent_access')
+}
 
 // An opening went out (or was let go): once none is on its way, the events held for them follow, in order.
 function release(line: Line): void {

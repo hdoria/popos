@@ -76,7 +76,7 @@ interface Page {
 }
 
 // One page as the bridge drives it: its line, its opening first, then calls answered on the line.
-async function openPage(base: string, key: string): Promise<Page> {
+async function openPage(base: string, key: string, late = false): Promise<Page> {
   const headers = { cookie: `tucano=${key}`, origin: base }
   const ac = new AbortController()
   const r = await fetch(`${base}/events`, { headers, signal: ac.signal })
@@ -123,7 +123,7 @@ async function openPage(base: string, key: string): Promise<Page> {
     },
     close: () => ac.abort()
   }
-  await page.call('snapshot', {})
+  if (!late) await page.call('snapshot', {})
   return page
 }
 
@@ -175,8 +175,8 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
     const entry = { pages, http, pageList: [] as Page[] }
     running.push(entry)
-    const page = async (person: string): Promise<Page> => {
-      const p = await openPage(base, await keyFor(installation, person))
+    const page = async (person: string, late = false): Promise<Page> => {
+      const p = await openPage(base, await keyFor(installation, person), late)
       entry.pageList.push(p)
       return p
     }
@@ -267,11 +267,50 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await s.pages.peopleChanged()
     await waitFor('the member may manage agents', () => member.events().some((e) => e.type === 'agent_access' && e.access.manage))
     expect(agentEvents(member, lia.id).at(-1)?.instructions).toBe(SECRET)
+    // Another page of the member's, connected now, that asks for its opening only after the permission is gone.
+    const delayed = await s.page(FIXTURE.member, true)
     await member.call('updateAgent', { id: lia.id, instructions: `${SECRET} (revised)` })
 
+    await s.settle()
     // Taken away again, with the page still open: the page drops them, and every later change reaches it without them.
     await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [])
     await s.pages.peopleChanged()
+    await s.settle()
+    const delayedOpening = await delayed.call<Snapshot>('snapshot', {})
+    await delayed.call('snapshot', {})
+    expect.soft(delayedOpening.postgres?.agents?.manage).toBe(false)
+    expect.soft(JSON.stringify(delayedOpening.agents).includes(SECRET)).toBe(false)
+    expect.soft(JSON.stringify(delayed.events()).includes(SECRET)).toBe(false)
+    // What it still hears says the same: it doesn't manage agents.
+    expect(delayed.events().filter((e) => e.type === 'agent_access').every((e) => e.type === 'agent_access' && !e.access.manage)).toBe(true)
+    // The same, when whoever changed the role doesn't wait for the pages to hear it (the call returns at once): the
+    // opening asked for right after the commit is read again, and nothing older follows it.
+    await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [role.role.id])
+    await s.pages.peopleChanged()
+    await s.settle()
+    const hasty = await s.page(FIXTURE.member, true)
+    await member.call('updateAgent', { id: lia.id, instructions: `${SECRET} (again)` })
+    await s.settle()
+    await s.staff.setPersonRoles(FIXTURE.owner, FIXTURE.member, [])
+    const told = s.pages.peopleChanged()
+    const hastyOpening = await hasty.call<Snapshot>('snapshot', {})
+    await told
+    await s.settle()
+    await caughtUp(hasty)
+    expect(hastyOpening.postgres?.agents?.manage).toBe(false)
+    expect(JSON.stringify(hastyOpening.agents)).not.toContain(SECRET)
+    expect(JSON.stringify(hasty.events())).not.toContain(SECRET)
+    expect(hasty.events().some((e) => e.type === 'agent_access' && e.access.manage)).toBe(false)
+    // An agent's change committed while the member still managed agents, its events still in the chat's queue when
+    // the change of role is told: they never reach a page that waits for its opening.
+    const queued = await s.page(FIXTURE.member, true)
+    s.pages.chat.announce([{ to: FIXTURE.member, event: { type: 'agent', agent: { ...lia, instructions: `${SECRET} (queued)` } } }])
+    await s.pages.peopleChanged()
+    await s.settle()
+    const queuedOpening = await queued.call<Snapshot>('snapshot', {})
+    await caughtUp(queued)
+    expect(queuedOpening.postgres?.agents?.manage).toBe(false)
+    expect(JSON.stringify(queued.events())).not.toContain(SECRET)
     await waitFor('the member no longer manages agents', () => member.events().filter((e) => e.type === 'agent_access').at(-1)?.type === 'agent_access' && !(member.events().filter((e) => e.type === 'agent_access').at(-1) as { access: { manage: boolean } }).access.manage)
     expect(agentEvents(member, lia.id).at(-1)?.instructions).toBe('')
     await expect(member.call('updateAgent', { id: lia.id, name: 'Lia Minha' })).rejects.toThrow(REFUSALS['not-allowed'])
