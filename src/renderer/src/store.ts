@@ -865,6 +865,12 @@ function apply(e: CoreEvent): void {
         return { ...s, invitesRev: s.invitesRev + 1 }
       case 'voice':
         return { ...s, voiceRev: s.voiceRev + 1 }
+      case 'person_picture':
+        return { ...s, people: s.people.map((p) => {
+          if (p.id !== e.id) return p
+          const { picture: _old, ...person } = p
+          return e.picture ? { ...person, picture: e.picture } : person
+        }) }
       case 'people':
         return withMe({ ...s, people: e.people, ...(e.former ? { former: e.former } : {}) })
       case 'inbox':

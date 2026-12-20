@@ -475,7 +475,8 @@ export class People {
       case 'wiki':
       case 'docs': // a signal only: each page reads docs() again and gets what it may see
         return event
-      // PostgreSQL's own (src/server/postgres-agents.ts), addressed there to one person: never the SQLite core's.
+      // PostgreSQL's own page events.
+      case 'person_picture':
       case 'agent_replies':
       case 'agent_access':
         return undefined

@@ -16,6 +16,10 @@ In People, edit your name and what you do. The server takes the person id from t
 
 Joining, editing a profile and naming an agent share the same name lock. A person's name cannot match an agent's name or handle. A new agent handle cannot take a person’s first-name mention. Removed people keep their names. A name change goes to the team after commit. The profile and theme share a revision so a late reply cannot undo a newer change on another page.
 
+### Your picture
+
+In People, pick or remove your picture. `setMyPicture` changes only the signed-in person's row, under the administration lock, so a removed person cannot set one. Send no picture, or an empty one, to remove it. The app shrinks a photo to a 128 px WebP before it sends it. The server accepts only an inline PNG, JPEG or WebP data URL of at most 40,000 characters whose first bytes match the declared type (`isPersonPictureContent` in `src/shared/person-picture.ts`). It refuses addresses, SVG and text sent under an image type. The column `people.picture` (migration 0014) also caps the length. After commit, a `person_picture` event updates just that member on connected pages. Openings and team changes include pictures only for current members. Removing someone clears their picture and their personal to-dos. The server checks the image header only. A client calling the API directly should strip metadata before upload. A picture change writes no audit row, as on SQLite.
+
 ## Permissions
 
 A person has one base role (owner, admin or member) and, if they are a member, any number of custom roles. A custom role has a name and a set of permissions from this catalog (`src/shared/administration.ts`):
@@ -102,6 +106,8 @@ An installation on schema 4 migrates in place and keeps its people and invites. 
 ```sh
 npx vitest run test/postgres-administration-rules.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-administration.test.ts
+npx vitest run test/postgres-profile-picture-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-profile-picture.test.ts
 ```
 
 The first file needs no database. It checks the rules and that the migration's lists match the catalog. The second starts the proof's two disposable installations and covers roles that add up, escalation attempts, removal, invites, concurrency, a rollback halfway through a removal, closed channels, the audit, isolation between installations and the migration from schema 4.

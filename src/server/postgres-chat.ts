@@ -36,7 +36,7 @@ import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { AgentService } from '../core/postgres/openai-responses'
-import type { Opening } from '../core/postgres/opening'
+import { readProfiles, type Opening } from '../core/postgres/opening'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
@@ -45,7 +45,7 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import type { AgentAccess, CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
-import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type PersonAccess, type Role, type Settings } from '../shared/types'
+import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { peopleFor } from '../core/access-policy'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
@@ -99,6 +99,8 @@ export class PostgresChatPages {
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
   private accessRevision = 0
+  private readonly pictureReads = new Map<string, object>()
+  private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
 
   constructor(
@@ -195,9 +197,16 @@ export class PostgresChatPages {
       forgetAgentAccess(line)
     }
     try {
-      const { rows } = await this.pool.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+      const changed = this.picturesDuringRoster = new Map<string, string | null>()
+      const { everyone } = await readProfiles(this.pool)
       if (!current()) return
-      const everyone = rows.map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
+      // A picture event may have reached the page while this older roster was being read.
+      for (const p of everyone) {
+        const picture = changed.get(p.id)
+        if (picture === null) delete p.picture
+        else if (picture !== undefined) p.picture = picture
+      }
+      delete this.picturesDuringRoster
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
         if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, everyone) })
@@ -205,7 +214,26 @@ export class PostgresChatPages {
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
       if (current()) this.tell({ type: 'agent_access', access: { service: this.replies.service(), manage: false } })
+      if (current()) delete this.picturesDuringRoster
       this.log('people', error)
+    }
+  }
+
+  // All current members appear in every roster. A photo has no effect on permissions.
+  // Read after commit so two saves that return out of order cannot restore an old picture.
+  async pictureChanged(id: string): Promise<void> {
+    const read = {}
+    this.pictureReads.set(id, read)
+    try {
+      const { rows } = await this.pool.query<{ picture: string | null }>('SELECT picture FROM people WHERE id = $1 AND removed_at IS NULL', [id])
+      if (!rows[0] || this.pictureReads.get(id) !== read || this.gone.has(id)) return
+      const { picture } = rows[0]
+      this.picturesDuringRoster?.set(id, picture)
+      this.tell({ type: 'person_picture', id, picture })
+    } catch (error) {
+      this.log('people', error)
+    } finally {
+      if (this.pictureReads.get(id) === read) this.pictureReads.delete(id)
     }
   }
 

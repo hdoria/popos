@@ -1,6 +1,6 @@
 {
   "upstream": "a8668be46ceb60b83008d41f815def852c93e677",
-  "sameName": ["artifactText", "createChannel", "decideApproval", "markRead", "olderMessages", "openDm", "openPair", "removePerson", "renameChannel", "renewInvite", "revokeInvite", "searchMessages", "sendMessage", "setChannelPeople", "setMyName", "setRole", "setThreads", "setTopic", "snapshot", "threadMessages"],
+  "sameName": ["artifactText", "createChannel", "decideApproval", "markRead", "olderMessages", "openDm", "openPair", "removePerson", "renameChannel", "renewInvite", "revokeInvite", "searchMessages", "sendMessage", "setChannelPeople", "setMyName", "setMyPicture", "setRole", "setThreads", "setTopic", "snapshot", "threadMessages"],
   "alternative": {"saveAgent": ["createAgent", "updateAgent"], "createInvite": ["invitePerson"], "listInvites": ["openInvites"], "updateSettings": ["setMyTheme"]},
   "forkOnly": ["agentReplies", "cancelAgentReply", "createAgent", "deleteRole", "invitePerson", "myAccess", "openInvites", "peopleAndRoles", "saveRole", "setMemberPermissions", "setMyTheme", "setPersonRoles", "updateAgent"],
   "areas": {

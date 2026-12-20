@@ -23,7 +23,7 @@ export async function copyInstall(file: string, admin: Pool): Promise<{ heritage
     const invites = all('SELECT * FROM invites ORDER BY created_at, rowid')
     const first = invites[0]
     tables.push(
-      ['people', 'id text, name text, role text, about text, access jsonb, created_at bigint, removed_at bigint', all('SELECT * FROM people ORDER BY rowid').map((r) => ({ ...r, access: json(r['access']) }))],
+      ['people', 'id text, name text, role text, about text, picture text, access jsonb, created_at bigint, removed_at bigint', all('SELECT * FROM people ORDER BY rowid').map((r) => ({ ...r, access: json(r['access']) }))],
       [
         'invites',
         'hash text, role text, name text, about text, access jsonb, created_by text, created_at bigint, expires_at bigint, used_at bigint, used_by text',
@@ -112,7 +112,7 @@ export function countingPool(pool: Pool): { pool: Pool; record: <T>(fn: () => Pr
 }
 
 // What both stores' openings hold and can be compared on. A conversation's agents, topic and summary, a
-// message's run, routine or title, and a person's devices and picture are not in the PostgreSQL schema yet.
+// message's run, routine or title, and a person's devices are not in the PostgreSQL schema yet.
 export interface Comparable {
   you: string
   people: Pick<Person, 'id' | 'name' | 'role' | 'about' | 'access'>[]

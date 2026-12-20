@@ -1,5 +1,5 @@
-// People and roles on PostgreSQL (#34): my name and what I do, my theme, what I may do now, who is here with their
-// base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
+// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, what I may do now, who is here with
+// their base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
 // this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
 // only while the reader's own permissions, as the server last said them, allow it. Their base role alone decides
 // nothing here: a member whose role gives invite_members invites. Every change is decided again by the server, and
@@ -18,8 +18,10 @@ import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
 import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
+import { MyPictureRow } from './MyPictureRow'
 import { Card, Page } from './Pages'
-import { Icon, MeAvatar } from './ui'
+import { PersonAvatar } from './PersonPicture'
+import { Icon } from './ui'
 import '../people-roles.css'
 
 const PERMISSION_LABEL: Record<Permission, () => string> = {
@@ -99,13 +101,16 @@ export function PeopleRolesPage(): ReactNode {
 
 // ---------- my name ----------
 
-// The profile's own form (MyNameForm), while this server answers setMyName.
+// The profile's own picture and form (MyPictureRow, MyNameForm), each while this server answers it.
 function ProfileCard(): ReactNode {
   const me = useStore(youPerson)
-  if (!me || !serves('setMyName')) return null
+  const picture = serves('setMyPicture')
+  const name = serves('setMyName')
+  if (!me || (!picture && !name)) return null
   return (
     <Card title={L('ui.people.you2')}>
-      <MyNameForm me={me} />
+      {picture && <MyPictureRow name={me.name} />}
+      {name && <MyNameForm me={me} />}
     </Card>
   )
 }
@@ -186,7 +191,7 @@ function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles
           const editRoles = p.role === 'member' && mayAct(access, p, 'manage_roles') && view.roles.length > 0
           return (
             <div key={p.id} className="table__row people-roles__person" data-person={p.name}>
-              <MeAvatar initials={initials(p.name)} size={30} />
+              <PersonAvatar id={p.id} initials={initials(p.name)} size={30} />
               <div className="grow person-row__who">
                 <span>
                   <strong>{p.name}</strong>

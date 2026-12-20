@@ -81,18 +81,28 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
   return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
+// The roster in an opening and in a people event. Only pair labels need former members' names.
+// Keep pictures off the hot path: sending a message reads access, never the team's image data.
+export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
+  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; removed: boolean }>(
+    `SELECT id, name, role, about, access, CASE WHEN removed_at IS NULL THEN picture END AS picture,
+            removed_at IS NOT NULL AS removed
+       FROM people WHERE removed_at IS NULL OR $1 ORDER BY created_at, name`,
+    [includeFormerNames]
+  )
+  const everyone = rows.filter((r) => !r.removed).map((r): Person => ({
+    id: r.id, name: r.name, role: r.role, about: r.about,
+    ...(r.picture ? { picture: r.picture } : {}),
+    ...(r.access ? { access: r.access } : {})
+  }))
+  return { everyone, names: new Map(rows.map((p) => [p.id, p.name])) }
+}
+
 async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  // Removed people too: a conversation between two people is named after the other one, as on SQLite.
-  const all = (
-    await db.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null; removed: boolean }>(
-      'SELECT id, name, role, about, access, removed_at IS NOT NULL AS removed FROM people ORDER BY created_at, name'
-    )
-  ).rows
-  const everyone = all.filter((r) => !r.removed).map((r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }))
+  const { everyone, names } = await readProfiles(db, true)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
-  const names = new Map(all.map((p) => [p.id, p.name]))
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
