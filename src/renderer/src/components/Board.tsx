@@ -499,7 +499,8 @@ export function BoardPage(): ReactNode {
     )
   })
   // The team in one line: who's on something now, who waits on me, how many are free.
-  const busyIds = new Set(cards.filter((c) => c.column === 'doing' && c.state === 'working' && c.replies.length).map((c) => c.agentId))
+  // Only a hand-off waits for a first reply to count as work. A DM records its answer once the work ends.
+  const busyIds = new Set(cards.filter((c) => c.column === 'doing' && c.state === 'working' && (!c.delegation || c.replies.length > 0)).map((c) => c.agentId))
   const askingIds = new Set(tasksAll.flatMap((t) => (t.asking ? [t.asking.agentId] : [])))
   const busyTeam = team.filter((a) => busyIds.has(a.id) && !askingIds.has(a.id))
   const askingTeam = team.filter((a) => askingIds.has(a.id))

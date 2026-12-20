@@ -220,6 +220,22 @@ describe('the board on PostgreSQL', () => {
     expect(of('startTask')).toEqual([])
   })
 
+  it('counts a private reply as work before there is an answer and releases the agent on cancellation', async () => {
+    await open({})
+    const now = Date.now()
+    const reply = { id: 'r', requestId: 'ask', agentId: 'a1', conversationId: 'dm-desk', createdAt: now }
+    await act(async () => {
+      setState((s) => ({ ...s, messages: { 'dm-desk': [{ id: 'ask', conversationId: 'dm-desk', text: 'Review this', author: { kind: 'person', id: 'ana' }, at: now }] } }))
+      agentNews({ type: 'agent_replies', conversationId: 'dm-desk', replies: [{ ...reply, status: 'running' }] })
+    })
+    expect(document.querySelector('[data-col=doing] .bd-card')?.textContent).toContain('Review this')
+    expect(document.querySelector('.bd-now b')?.textContent).toBe('1')
+    await act(async () => {
+      agentNews({ type: 'agent_replies', conversationId: 'dm-desk', replies: [{ ...reply, status: 'cancelled' }] })
+    })
+    expect(document.querySelector('.bd-now b')?.textContent).toBe('0')
+  })
+
   it('takes a pending tool decision to the DM where it can be reviewed', async () => {
     await open({ methods: [...BOARD, 'decideApproval'] })
     const now = Date.now()

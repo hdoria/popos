@@ -169,6 +169,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     expect(await page.locator('.bd-card.task').count()).toBe(0)
     const progress = page.locator('[data-col=doing] .bd-card', { hasText: 'Revisar devagar' })
     await progress.waitFor({ timeout: 5000 })
+    expect(await page.locator('.bd-now b').innerText()).toBe('1')
     await shot('board-started-1280')
 
     // In Lia's DM: the to-do as the owner's message, the reply being written, and the stop button that ends it.
