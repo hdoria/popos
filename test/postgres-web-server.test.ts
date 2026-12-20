@@ -178,7 +178,8 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     for (const round of ['first start', 'restart']) {
       const { server, result } = await start(dir, settingsOf(alpha))
       expect(result, `${round}:\n${server.output()}`).toBe('listening')
-      expect(server.output()).toContain(`installation ${alpha.identity.id}`)
+      // The listening URL and the database identity can arrive in separate stdout chunks.
+      await expect.poll(server.output).toContain(`installation ${alpha.identity.id}`)
       // What the image's health check reads: 401 counts as healthy.
       const page = await fetch(`http://127.0.0.1:${server.port}/`)
       expect(page.status).toBe(401)
