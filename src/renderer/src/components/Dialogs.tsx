@@ -186,7 +186,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           <span className="field__label" id="who-reads">
             {L('ui.dialogs.whoReadsIt')}
           </span>
-          <span className="hint">{everyone ? L('ui.dialogs.wholeTeamReadsThisChannel') : L('ui.dialogs.onlyYouAndThePeoplePicked')}</span>
+          <span className="hint">{everyone ? L('ui.dialogs.wholeTeamReadsItUncheckToPick') : L('ui.dialogs.onlyYouAndThePeoplePicked')}</span>
           <div className="member-list" role="group" aria-labelledby="who-reads">
             <button type="button" className={`member ${everyone ? 'is-on' : ''}`} aria-pressed={everyone} onClick={() => setEveryone(!everyone)}>
               <Icon name="users" size={18} />

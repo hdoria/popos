@@ -4451,6 +4451,7 @@
   "ui.dialogs.whoReadsName": "Who reads #{name}",
   "ui.dialogs.whoeverIsInTheChannelReads": "Whoever is in the channel reads the conversation and can reply. To call on someone specific, use @.",
   "ui.dialogs.wholeTeam": "The whole team",
+  "ui.dialogs.wholeTeamReadsItUncheckToPick": "The whole team reads it. To pick who reads it, uncheck The whole team first.",
   "ui.dialogs.wholeTeamReadsThisChannel": "The whole team reads this channel. Pick people to close it: only they read it from then on.",
   "ui.dialogs.wikiPage": "wiki page",
   "ui.dialogs.withMoreThanOnePersonInThe": "With more than one person in the {product}, an agent acts only when someone @s it, and answers in a thread of that message.",

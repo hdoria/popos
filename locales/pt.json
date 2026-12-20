@@ -4451,6 +4451,7 @@
   "ui.dialogs.whoReadsName": "Quem lê #{name}",
   "ui.dialogs.whoeverIsInTheChannelReads": "Quem está no canal lê a conversa e pode responder. Pra chamar alguém específico, use @.",
   "ui.dialogs.wholeTeam": "Todo o time",
+  "ui.dialogs.wholeTeamReadsItUncheckToPick": "Todo o time lê. Pra escolher quem lê, desmarque Todo o time primeiro.",
   "ui.dialogs.wholeTeamReadsThisChannel": "Todo o time lê este canal. Marque pessoas pra fechar: só elas passam a ler.",
   "ui.dialogs.wikiPage": "página da wiki",
   "ui.dialogs.withMoreThanOnePersonInThe": "Com mais de uma pessoa no {product}, um agente só age quando alguém marca ele com @, e responde numa thread daquela mensagem.",

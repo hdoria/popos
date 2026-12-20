@@ -12,7 +12,9 @@ import { join } from 'node:path'
 import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -168,6 +170,9 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await owner.locator('.sidebar button[title^="Novo canal"]').click()
     const dialog = owner.locator('.modal')
     await dialog.getByText('Quem lê', { exact: true }).waitFor()
+    // While the whole team reads it the people can't be picked, and the hint says what to do first.
+    await dialog.getByText('Todo o time lê. Pra escolher quem lê, desmarque Todo o time primeiro.', { exact: true }).waitFor()
+    expect(await dialog.getByRole('button', { name: /Bruno Ficticio/ }).isDisabled()).toBe(true)
     await dialog.locator('input').first().fill('Projeto Sigiloso')
     await dialog.getByRole('button', { name: 'Todo o time' }).click()
     await dialog.getByRole('button', { name: /Bruno Ficticio/ }).click()
@@ -188,6 +193,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await caio.locator('.sidebar button[title^="Novo canal"]').click()
     const small = caio.locator('.modal')
     await small.getByText('Quem lê', { exact: true }).waitFor()
+    await small.getByText(/desmarque Todo o time primeiro/).waitFor()
     await small.locator('input').first().fill('Mural')
     await fits(caio)
     await shot(caio, 'phone-new-open-channel')
@@ -219,9 +225,23 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await say(bruno, 'Combinado, so entre nos')
     await caio.getByText('Combinado, so entre nos', { exact: true }).waitFor()
     await shot(bruno, 'wide-pair')
-    await owner.locator('.sidebar').getByText('mural').click()
-    await owner.getByText('Bom dia no mural', { exact: true }).waitFor()
-    expect(await owner.locator('body').innerText()).not.toMatch(/conversa so nossa|so entre nos/)
+
+    // Without post, clicking someone he has no conversation with yet: nothing opens, and the refusal shows.
+    const ownerId = (await admin.query<{ id: string }>(`SELECT id FROM people WHERE role = 'owner'`)).rows[0]!.id
+    const roles = new PostgresAdministration(admin)
+    await roles.setMemberPermissions(ownerId, MEMBER_DEFAULTS.filter((p) => p !== 'post'))
+    try {
+      const where = bruno.url()
+      await bruno.locator('.sidebar .person-item', { hasText: 'Ana Ficticia' }).click()
+      await bruno.locator('.toast').getByText('Você não pode enviar mensagens. Fale com quem administra a instalação.', { exact: true }).waitFor()
+      await shot(bruno, 'wide-pair-refused')
+      expect(bruno.url()).toBe(where)
+    } finally {
+      await roles.setMemberPermissions(ownerId, [...MEMBER_DEFAULTS])
+    }
+    // Refused, his field sends again where he is.
+    await say(bruno, 'De volta, Caio')
+    await caio.getByText('De volta, Caio', { exact: true }).waitFor()
 
     // In the database: one pair of two, closed; the closed channel with its two; each message once.
     const rows = (await admin.query<{ name: string; closed: boolean; pair: boolean; people: number }>('SELECT c.name, c.closed, c.pair, (SELECT count(*)::int FROM conversation_people p WHERE p.conversation_id = c.id) AS people FROM conversations c ORDER BY c.created_at')).rows

@@ -14,6 +14,7 @@ import {
   deleteConversation,
   openPair,
   personName,
+  toast,
   restoreChannel,
   markRead,
   navigate,
@@ -58,6 +59,7 @@ import { ContextMenu, confirmDialog, type MenuItem, type MenuState } from './Dia
 import { FoldToggle, useFold } from './Fold'
 import { MissionsCard, useSidebarParts } from './Missions'
 import { UpdateNote } from './Update'
+import { message as errorText } from './Invite'
 import { SidebarFoot, WorkspaceMenu } from './Workspaces'
 import { useDesktopLayout } from './DesktopBar'
 import { ActivityButton } from './Activity'
@@ -870,7 +872,7 @@ function PersonItem({ person, pair, fresh }: { person: { id: string; name: strin
   const active = useStore((s) => !!pair && s.view?.kind === 'conversation' && s.view.id === pair.id)
   const unread = pair?.unread ?? 0
   return (
-    <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} disabled={!pair && !serves('openPair')} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id))}>
+    <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} disabled={!pair && !serves('openPair')} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id).catch((e: unknown) => toast(errorText(e))))}>
       <MeAvatar initials={initials(person.name)} picture={person.picture} size={18} />
       <span className="nav-item__label">{person.name}</span>
       {fresh ? <span className="person-item__new">{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
