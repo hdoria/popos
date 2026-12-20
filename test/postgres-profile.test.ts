@@ -93,6 +93,7 @@ describe.skipIf(!PROOF)('my own name and what I do on PostgreSQL', () => {
     expect(await people.join(code, 'Nuvem')).toHaveProperty('error')
     expect(await people.join(code, 'Luna Ramos')).toHaveProperty('person')
     await expect(agents.create(FIXTURE.owner, { name: 'Bela Ramos', handle: 'other' })).rejects.toMatchObject({ code: 'name-taken' })
+    await expect(agents.update(FIXTURE.owner, agent.id, { handle: 'bela' })).rejects.toMatchObject({ code: 'name-taken' })
     await expect(agents.update(FIXTURE.owner, agent.id, { handle: 'belaramos' })).rejects.toMatchObject({ code: 'name-taken' })
     const race = await Promise.allSettled([
       admin.renameSelf(person.id, { name: 'Violeta' }),

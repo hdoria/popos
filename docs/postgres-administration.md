@@ -14,7 +14,7 @@ One read-only `REPEATABLE READ` transaction on one connection covers the reader'
 
 In People, edit your name and what you do. The server takes the person id from the session. `setMyName` keeps the current description if you omit it and clears it if you send an empty string. The RPC accepts up to 500 characters in the description. The installation keeps its own name.
 
-Joining, editing a profile and naming an agent share the same name lock. A person's name cannot match an agent's name or handle. Removed people keep their names. A name change goes to the team after commit. The profile and theme share a revision so a late reply cannot undo a newer change on another page.
+Joining, editing a profile and naming an agent share the same name lock. A person's name cannot match an agent's name or handle. A new agent handle cannot take a person’s first-name mention. Removed people keep their names. A name change goes to the team after commit. The profile and theme share a revision so a late reply cannot undo a newer change on another page.
 
 ## Permissions
 

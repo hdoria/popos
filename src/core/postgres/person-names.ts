@@ -24,5 +24,6 @@ export async function nameTaken(c: PoolClient, name: string, except?: string): P
 
 export async function matchesPerson(c: PoolClient, name: string, handle: string): Promise<boolean> {
   const members = await drizzleOn(c).select({ name: people.name }).from(people)
-  return members.some((p) => conflicts(p.name, { name, handle }))
+  // People can be mentioned by first name too. Keep an agent from taking that shortcut.
+  return members.some((p) => conflicts(p.name, { name, handle }) || personHandles(p).first === handle)
 }
