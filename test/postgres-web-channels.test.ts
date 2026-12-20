@@ -249,14 +249,14 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     expect(pairOf(pages.rita)).toMatchObject({ conversation: { pair: true, name: `Member of ${alpha.name.charAt(0).toUpperCase()}${alpha.name.slice(1)}` } })
     await pages.member.call('sendMessage', { conversationId: a, text: 'Conversa so nossa @lia' })
     await waitFor('the note in the pair', () => heardText(pages.rita, 'Conversa so nossa @lia'))
-    // Sending and reading tell each side of the pair as its opening names it, never by the pair's inner name.
+    // Creation, sending and reading must all use the name in that reader's opening.
     await pages.rita.call('markRead', { conversationId: a })
-    await settled()
     for (const who of ['member', 'rita'] as const) {
+      const updates = () => pages[who].events().flatMap((e) => (e.type === 'conversation' && e.conversation.id === a ? [e.conversation] : []))
+      await waitFor('the send and read updates for ' + who, () => updates().length >= 3)
       const opened = (await pages[who].call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === a)
-      const told = pages[who].events().flatMap((e) => (e.type === 'conversation' && e.conversation.id === a ? [e.conversation] : []))
-      expect(told.length, who).toBeGreaterThan(1)
-      for (const c of told) expect({ name: c.name, label: c.label }, who).toEqual({ name: opened?.name, label: opened?.label })
+      expect(opened?.pair, who).toBe(true)
+      for (const c of updates()) expect({ name: c.name, label: c.label }, who).toEqual({ name: opened?.name, label: opened?.label })
     }
     // Who reads it doesn't change, whoever asks.
     await pages.member.call('setChannelPeople', { id: a, people: [FIXTURE.member, rita, FIXTURE.owner] })

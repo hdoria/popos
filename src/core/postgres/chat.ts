@@ -475,14 +475,23 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
   return conversationEvents(c, conv, all)
 }
 
-// The conversation for each of these people, with their own unread count, as their opening names it: a pair
-// after the other one of its two, read once for the batch when they were removed.
+// Each reader gets the same name as in their opening, and their own unread count.
 export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
   const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
-  const names = new Map(all.map((q) => [q.id, q.name]))
-  const gone = conv.pair ? (conv.people ?? []).map((q) => q.id).filter((id) => !names.has(id)) : []
-  if (gone.length) for (const r of (await c.query<{ id: string; name: string }>('SELECT id, name FROM people WHERE id = ANY($1)', [gone])).rows) names.set(r.id, r.name)
-  return all.map((q) => ({ to: q.id, event: { type: 'conversation', conversation: { ...pairLabel(conv, q.id, names), unread: counts.get(`${q.id} ${conv.id}`) ?? 0 } } }))
+  const names = new Map<string, string>()
+  if (conv.pair) {
+    for (const q of all) names.set(q.id, q.name)
+    // A former participant still names the pair, but must not be added to the recipients.
+    const missing = (conv.people ?? []).map((p) => p.id).filter((id) => !names.has(id))
+    if (missing.length) {
+      const { rows } = await c.query<{ id: string; name: string }>('SELECT id, name FROM people WHERE id = ANY($1)', [missing])
+      for (const row of rows) names.set(row.id, row.name)
+    }
+  }
+  return all.map(({ id }) => {
+    const conversation = { ...pairLabel(conv, id, names), unread: counts.get(`${id} ${conv.id}`) ?? 0 }
+    return { to: id, event: { type: 'conversation', conversation } }
+  })
 }
 
 // Whether anyone but this person ever wrote in a conversation.
