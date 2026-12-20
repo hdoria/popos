@@ -125,7 +125,7 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
-import { AttachButton, AttachedList, DropOverlay, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
@@ -4227,7 +4227,15 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
-  const agentsOff = useAgentAccess()?.service === 'unavailable'
+  const agentService = useAgentAccess()?.service
+  const agentsOff = agentService === 'unavailable'
+  // On PostgreSQL, in a DM with an agent that answers: the person may send this message's pictures and PDFs to it,
+  // only by choosing so, each message (src/shared/agent-files.ts). The server decides what goes; this only offers it.
+  const shareable = onPostgres() && isDm && agentService === 'available' && !!members.length && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
+  // Consent belongs to the exact selection in this draft. A changed selection needs a new click.
+  const [approvedFiles, setApprovedFiles] = useState<typeof images>()
+  const shareFiles = shareable && images === approvedFiles
+  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable])
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -4269,7 +4277,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
     if (uploading || leaving) return
-    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId))
+    const share = shareFiles && draft.read().items === approvedFiles
+    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share), share)
     setMention(null)
   }
 
@@ -4411,6 +4420,12 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           <VoiceButton controls={voiceControls} state={voice} />
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
           <AttachButton add={(files) => void addFiles(files)} />
+          {shareable && (
+            <label className="row" title={L('ui.postgresAgents.shareFilesHint')}>
+              <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? images : undefined)} />
+              <span className="composer__hint">{L('ui.postgresAgents.shareFiles', { name: members[0]?.name ?? L('ui.postgresAgents.theAgent') })}</span>
+            </label>
+          )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
             {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}

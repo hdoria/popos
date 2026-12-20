@@ -25,11 +25,17 @@
 // transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
 // says runs anything, and no answer runs a tool.
 //
+// Files (src/shared/agent-files.ts): a reply sends the pictures and PDFs of the message that called it only when that
+// person asked for it on that message, in a DM, within AGENT_FILES; checked when the message is written, and read
+// again from that message alone, under the dispatch's own checks, when the call starts. Never a file of an earlier
+// message, of anyone else, or of another conversation.
+//
 // One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
+import { AGENT_FILES, agentFiles, type AgentFilesRefusal } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
@@ -43,14 +49,16 @@ import {
   type ReplyStatus
 } from '../../shared/agents'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
+import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { type Asked, canInvoke, stillAsked } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
-import type { AgentService, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
+import type { AgentService, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
+import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
 export interface AgentRepliesOptions {
@@ -73,10 +81,25 @@ interface ReplyRow {
   status: ReplyStatus
   reason: ReplyFailure | null
   answer_id: string | null
+  shares_files: boolean
   created_at: string
 }
 
-const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, created_at'
+const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, shares_files, created_at'
+
+const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
+  'dm-only': 'core.postgresAgentFiles.dmOnly',
+  'needs-text': 'core.postgresAgentFiles.needsText',
+  nothing: 'core.postgresAgentFiles.nothing',
+  'too-many': 'core.postgresAgentFiles.tooMany',
+  'too-big': 'core.postgresAgentFiles.tooBig',
+  'too-much': 'core.postgresAgentFiles.tooMuch'
+}
+
+// Refuses a message that asked to send its files to the agent and may not, with words the page shows.
+export const refuseAgentFiles = (reason: AgentFilesRefusal): never => {
+  throw new Refusal(L(AGENT_FILES_REFUSALS[reason], { max: AGENT_FILES.count, mb: AGENT_FILES.bytes / 1024 / 1024, total: AGENT_FILES.total / 1024 / 1024 }))
+}
 
 const toView = (r: ReplyRow): AgentReplyView => ({
   id: r.id,
@@ -128,6 +151,13 @@ export class AgentReplies implements ChatAgents {
     if (!agents.length) return
     if (!(await canInvoke(c, s.conversation, s.person.id))) refuseAgent('not-allowed')
     if (s.message.text.length > this.limits.input) refuseAgent('too-long')
+    // Asked to send its files: only with words for the agent, and only what agent-files.ts lets go.
+    if (s.shareFiles) {
+      if (s.conversation.kind !== 'dm') refuseAgentFiles('dm-only')
+      if (!s.message.text) refuseAgentFiles('needs-text')
+      const files = agentFiles(s.message.attachments ?? [])
+      if (!files.ok) refuseAgentFiles(files.reason)
+    }
     // A file without a prompt stays in the chat even when a service is available.
     if (!s.message.text || !this.options.service) return
     // A DM and a channel have different locks but share this person's allowance.
@@ -138,8 +168,8 @@ export class AgentReplies implements ChatAgents {
     if (open + agents.length > this.limits.pendingPerPerson) refuseAgent('busy')
     for (const agent of agents) {
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)`,
-        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.message.threadId ?? null, now]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)`,
+        [randomUUID(), agent.id, s.conversation.id, s.message.id, s.person.id, s.message.threadId ?? null, !!s.shareFiles, now]
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
@@ -301,6 +331,7 @@ export class AgentReplies implements ChatAgents {
       const service = this.options.service
       if (!service) return { response: undefined, offered: [] as ToolName[] }
       const request = await this.request(c, row, a)
+      if (!request) return undefined
       // Only what this person could run now, read with everything else this call sends.
       const offered = await offeredTools(c, a.person.id)
       if (this.stopped || call.signal.aborted) return undefined
@@ -372,8 +403,9 @@ export class AgentReplies implements ChatAgents {
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
-  // conversation and thread, from people and agents, newest kept first within the limits.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked): Promise<{ instructions: string; input: ReplyTurn[] }> {
+  // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
+  // pictures and PDFs when its person asked for that. Undefined when those files may no longer go.
+  private async request(c: PoolClient, row: ReplyRow, a: Asked): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -396,6 +428,7 @@ export class AgentReplies implements ChatAgents {
       ].map((r) => [r.id, r.name])
     )
     const input: ReplyTurn[] = []
+    let calling: ReplyTurn | undefined
     let used = 0
     for (const m of rows) {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id
@@ -405,12 +438,35 @@ export class AgentReplies implements ChatAgents {
       // The calling message always goes; the ones before it while they fit.
       if (input.length && used + text.length > this.limits.context) break
       used += text.length
-      input.unshift({ role: own ? 'assistant' : 'user', text })
+      const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
+      if (m.id === row.request_id) calling = turn
+      input.unshift(turn)
+    }
+    if (row.shares_files) {
+      const files = await this.filesOf(c, row, a)
+      if (!files || calling?.role !== 'user') return undefined
+      calling.files = files
     }
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
     const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input }
+  }
+
+  // The pictures and PDFs of the message that called this reply, read again now: only in the asker's DM, only that
+  // message, written by them, within AGENT_FILES. Undefined when they may not go.
+  private async filesOf(c: PoolClient, row: ReplyRow, a: Asked): Promise<ReplyFile[] | undefined> {
+    if (a.conversation.kind !== 'dm') return undefined
+    const { rows } = await c.query<{ kind: string; name: string; mime: string; data: Buffer }>(
+      `SELECT f.kind, f.name, f.mime, f.data FROM message_attachments f JOIN messages m ON m.id = f.message_id
+        WHERE f.message_id = $1 AND m.conversation_id = $2 AND m.author_kind = 'person' AND m.author_id = $3
+        ORDER BY f.ordinal`,
+      [row.request_id, a.conversation.id, a.person.id]
+    )
+    // Sized by the bytes that would leave, not by what the row says.
+    const files = agentFiles(rows.map((r) => ({ ...r, size: r.data.length })))
+    if (!files.ok) return undefined
+    return files.files.map((f) => ({ kind: f.kind as ReplyFile['kind'], name: f.name, mime: f.mime, data: f.data }))
   }
 }

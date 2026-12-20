@@ -1357,8 +1357,8 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
-export async function createChannel(name: string, o: { threads?: boolean; people?: string[] } = {}): Promise<void> {
-  const id = await call('createChannel', { name, ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string } = {}): Promise<void> {
+  const id = await call('createChannel', { name, ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') ? { kind: 'members', id } : null }))
 }
@@ -1455,7 +1455,8 @@ export const myAccountOn = (c: Pick<Connector, 'mine' | 'kind'>): boolean => !!c
 export const harnessMcps = (): Promise<HarnessMcp[]> => call('harnessMcps')
 export const importHarnessMcp = (key: string): Promise<string> => call('importHarnessMcp', { key })
 
-export const renameChannel = (id: string, name: string, label?: string): Promise<void> => call('renameChannel', { id, name, ...(label !== undefined ? { label } : {}) })
+export const renameChannel = (id: string, name: string, label?: string, topic?: string): Promise<void> =>
+  call('renameChannel', { id, name, ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}) })
 // A group, as Leve makes one: its name as typed, what it is about, who reads it (none: everyone) and its agents.
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
 export const setChannelPeople = (id: string, people: string[] | null): Promise<void> => call('setChannelPeople', { id, people })
@@ -1506,14 +1507,15 @@ let openNext: { conversationId: string; until: number } | null = null
 // `threadId`: a reply in the thread that message started. `mode` 'steer': from a running reply's own pill, for it (`steerTo`).
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
-// each call is a new send with an id of its own. Nothing here asks again by itself.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID()): Promise<boolean> => {
+// each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
+// person chose to send this message's pictures and PDFs to the DM's agent (src/shared/agent-files.ts).
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const threads = !threadId && state.conversations.find((c) => c.id === conversationId)?.threads
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles ? { shareFiles } : {}) })
     return true
   } catch (e) {
     if (openNext === opening) openNext = null

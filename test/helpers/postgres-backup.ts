@@ -418,6 +418,7 @@ export async function restoreBackup(dir: string, root: string, revocations: stri
     mkdirSync(homeOf(path, name))
     writeFileSync(join(installation.home, SECRETS_FILE), JSON.stringify(secrets, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
     await ensureServer(installation)
+    stored.port = installation.port
     const server = lap()
     await inContainer(installation, ['pg_restore', ...clientArgs(installation), '--no-privileges', '--exit-on-error', '--single-transaction'], { from: join(from, DUMP) })
     const restore = lap()

@@ -16,3 +16,5 @@ O envio de uma mensagem exige conferir quem pode escrever e quem vai recebê-la.
 O corte preserva o histórico anterior no disco. A instalação começa vazia. Não há importação automática nem uso offline. O servidor aceita anexos no chat e uma primeira ferramenta com aprovação para criar canal fechado. As demais ferramentas do núcleo antigo continuam fora do piloto. O piloto continua restrito a dados fictícios.
 
 Use um processo do servidor por instalação. As páginas abertas e a ordem dos eventos dependem da memória desse processo. Antes de aceitar vários processos na mesma instalação, teste reenvio após perda da resposta, ordem, retomada dos eventos e revogação durante uma entrega. Uma mensagem reenviada precisa gerar só uma gravação e uma execução por agente solicitado.
+
+O [inventário de funções do Tucano](../plans/tucano-parity.md) relaciona os métodos do servidor às áreas do aplicativo e registra como verificar cada entrega.

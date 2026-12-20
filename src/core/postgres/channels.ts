@@ -14,15 +14,19 @@
 // A #name taken by a closed channel the caller doesn't read gets a number without a word: the suffix can tell that the
 // name was taken, never anything else of that channel.
 //
-// Not here, and left out rather than kept: a channel's agents (on PostgreSQL an agent answers where it is called by
-// name, src/core/postgres/agent-replies.ts), its threads choice, its typed label and its topic.
+// Changes to a channel's name or topic take the same turn as its messages and membership changes.
+// Lock the row before taking the names lock, as a channel proposal approved there does.
 import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { freeChannelName } from '../../shared/free-names'
 import { L } from '../../shared/lang'
 import { channelName, pairName, type Conversation, type Person, type PersonAccess, type Role } from '../../shared/types'
+import { channelEditError, mayEditChannel } from '../people'
 import { permissionsIn, shareAdministration } from './administration'
 import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
+import { drizzleOn } from './drizzle'
+import { conversations } from './schema'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
@@ -37,15 +41,21 @@ interface People {
   ownerId: string
 }
 
+function topicChange(conv: Conversation, input?: string): { topic: string | null } | undefined {
+  if (input === undefined) return
+  const topic = input.trim() || null
+  if (topic !== (conv.topic ?? null)) return { topic }
+}
+
 export class PostgresChannels {
   constructor(
     private readonly pool: Pool,
-    private readonly chat: Pick<PostgresChat, 'announce'>
+    private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel'>
   ) {}
 
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.
-  async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; people?: string[] }, now = Date.now()): Promise<string> {
+  async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; people?: string[] }, now = Date.now()): Promise<string> {
     const out = await transaction(this.pool, (c) => makeChannel(c, who, p, now))
     this.chat.announce(out.events, out.id)
     return out.id
@@ -72,12 +82,50 @@ export class PostgresChannels {
     this.chat.announce(out.events, out.id)
     return out.id
   }
+
+  // A channel's new #name, from `name`, or from `label` when no name is given. Taken by another channel the caller
+  // reads and asked by hand: refused. Taken only where they don't read, or made from a label: numbered. The label
+  // itself isn't kept. A topic submitted with the name commits in the same edit.
+  async renameChannel(who: Pick<Person, 'id'>, p: { id: string; name: string; label?: string; topic?: string }): Promise<void> {
+    return this.edit(who.id, p.id, async (c, conv, at) => {
+      const typed = p.label?.trim()
+      const asked = channelName(p.name) || channelName(typed ?? '')
+      if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
+      const topic = topicChange(conv, p.topic)
+      if (asked === conv.name) return topic
+      await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
+      const name = await freeName(c, at, asked, !!typed, conv.id)
+      return name === conv.name ? topic : { name, ...topic }
+    })
+  }
+
+  setTopic(who: Pick<Person, 'id'>, p: { id: string; topic: string }): Promise<void> {
+    return this.edit(who.id, p.id, async (_c, conv) => topicChange(conv, p.topic))
+  }
+
+  private edit(
+    personId: string,
+    id: string,
+    patch: (c: PoolClient, conv: Conversation, at: People) => Promise<{ name?: string; topic?: string | null } | undefined>
+  ): Promise<void> {
+    return this.chat.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const conv = await conversationAt(c, id, 'FOR NO KEY UPDATE')
+      const at = await present(c, personId)
+      if (conv?.kind !== 'channel' || !sees(at.person, conv, at.ownerId)) throw new Refusal(L('core.accessPolicy.thatChannelIsntAvailable'))
+      if (!mayEditChannel(at.person, conv, at.ownerId)) throw new Refusal(channelEditError())
+      const changes = await patch(c, conv, at)
+      if (!changes) return []
+      await drizzleOn(c).update(conversations).set(changes).where(eq(conversations.id, id))
+      return madeFor(c, at, id)
+    })
+  }
 }
 
 // createChannel's whole rule, in the caller's transaction (`c`, from `transaction`): what it locks and checks, the
 // channel and its people written, and the events to announce once that transaction committed. An approved proposal
 // (tool-approvals.ts) makes its channel through this, in the decision's own transaction.
-export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; people?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
+export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; people?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
   const typed = p.label?.trim()
   const asked = channelName(p.name) || channelName(typed ?? '')
   await shareAdministration(c)
@@ -91,7 +139,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   const known = new Set(at.everyone.map((q) => q.id))
   const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined
   const id = randomUUID()
-  await c.query('INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, $2, $3, $4, false, $5, $6)', [id, 'channel', name, !!people, at.person.id, now])
+  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, topic: p.topic?.trim() || null, closed: !!people, createdBy: at.person.id, createdAt: now })
   if (people) await join(c, id, people, now)
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
   // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
@@ -118,8 +166,9 @@ const reread = (c: PoolClient, at: People): Promise<People> => present(c, at.per
 
 // The #name a channel gets, as askedChannelName and freeChannelName on SQLite: taken by a channel the person reads,
 // asked by hand, it is refused; taken only where they don't read, or made from a typed label, it gets a number.
-async function freeName(c: PoolClient, at: People, asked: string, typed: boolean): Promise<string> {
-  const names = (await c.query<{ id: string; name: string }>(`SELECT id, name FROM conversations WHERE kind = 'channel'`)).rows
+// `except`: the channel being renamed, whose own name is no clash.
+async function freeName(c: PoolClient, at: People, asked: string, typed: boolean, except?: string): Promise<string> {
+  const names = (await c.query<{ id: string; name: string }>(`SELECT id, name FROM conversations WHERE kind = 'channel'`)).rows.filter((r) => r.id !== except)
   const clash = names.filter((r) => r.name === asked)
   if (!clash.length) return asked
   if (!typed) {

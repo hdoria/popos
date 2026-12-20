@@ -10,13 +10,24 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## What leaves the server
 
-The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals). A provider request still sends the agent instructions and conversation text to OpenAI.
+The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals). A provider request still sends the agent instructions and conversation text to OpenAI. It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
 The context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
 Closing a channel keeps pending requests from people who keep access. A queued request still includes the message that called the agent. Other messages from before the channel closed stay out of its context. Removing a person and adding them back starts a new membership and cancels their earlier requests.
+
+## Files sent to an agent
+
+Pictures and files attached to a message stay in the chat. A person can send a message's pictures and PDFs to the agent by ticking the option above the field, under these rules. The code is in `src/shared/agent-files.ts` and `src/core/postgres/agent-replies.ts`. Migration `0010_agent_reply_files.sql` stores the choice on the reply.
+
+- The option is off by default and applies to one message. The page sends it as `shareFiles: true` on `sendMessage`. The composer offers it only in a DM with an agent that answers, once a picture or a PDF is attached. After the message is sent, the option turns off.
+- The server accepts the option only in the person's DM with an agent and only with text. That text tells the agent what to do with the files. A message in a channel or a conversation between two people is refused. So is a message with no text, with no picture or PDF, or over the limits. Nothing is written.
+- Only pictures (PNG, JPEG, GIF, WebP) and PDFs go, as the server reads them from their bytes. Other files of the message stay in the chat. A message sends at most 3 of them, each at most 5 MiB and 8 MiB in all.
+- The worker reads the files again at dispatch, under the same locks and checks as the rest of the request. It reads only the calling message, and only when the person who asked wrote it in that DM. If access changed, or the files no longer pass the rules, nothing is sent and the reply ends as `revoked`. Files of earlier messages, of other people or of other conversations never go.
+- The files go inline in the calling turn, as `input_image` and `input_file` parts, with `store: false`. The transport replaces each PDF name with a numbered name. Changing the attachment selection clears consent. Changing consent on a retry creates a new send. File contents and embedded metadata go to the provider when shared.
+- The send's receipt counts the option. Sending the same id again with a different choice is refused as a conflict. Sends without the option keep the digest they had before.
 
 ## Tools and approvals
 
@@ -68,8 +79,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts --maxWorkers=1
-npx vitest run test/postgres-tool-approvals-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts --maxWorkers=1
+npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

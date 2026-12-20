@@ -73,9 +73,9 @@ export async function answerRpc(chat: PostgresChat, person: Pick<Person, 'id'>, 
       return void (await chat.markRead(person, params as Params<'markRead'>, now))
     case 'sendMessage': {
       // Validate uploads before hashing the send or taking the conversation lock.
-      const { conversationId, text, threadId, images, files, mode, steerTo, clientId } = params as Params<'sendMessage'>
+      const { conversationId, text, threadId, images, files, mode, steerTo, clientId, shareFiles } = params as Params<'sendMessage'>
       const attachments = readAttachments(images ?? [], files ?? [])
-      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined }, now))
+      return void (await chat.sendMessage(person, { conversationId, text, threadId, attachments, mode, steerTo, clientId: clientId ?? undefined, ...(shareFiles ? { shareFiles: true } : {}) }, now))
     }
     case 'artifactText':
       // Only a text attachment of a message the person reads; anything else (an agent's file): nothing.

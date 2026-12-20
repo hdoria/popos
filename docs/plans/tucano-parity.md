@@ -1,0 +1,35 @@
+# Funções do Tucano no servidor PostgreSQL
+
+O navegador e o desktop usam [um servidor por instalação](../adr/0005-nucleo-unico.md). O código do núcleo local ajuda a verificar as regras de cada recurso nos testes. O build recusa esse núcleo e o SQLite nos dois executáveis.
+
+## Como conferir o que falta
+
+O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 320 métodos do [contrato do Tucano em a8668be4](https://github.com/eduwxyz/tucano/blob/a8668be46ceb60b83008d41f815def852c93e677/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) compara os nomes anunciados na primeira carga com os que o inventário aponta como disponíveis.
+
+| Grupo | Contagem | O que verificar |
+| --- | ---: | --- |
+| Mesmo nome no servidor | 19 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
+| Outro nome ou cobertura parcial | 4 | `saveAgent` se divide em criação e edição. Convites usam `invitePerson` e `openInvites`. De `updateSettings`, apenas o tema está mapeado para `setMyTheme`. |
+| Sem correspondência RPC mapeada | 297 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
+| Exclusivos do fork | 12 | Incluem os substitutos acima e a gestão de papéis personalizados. Ficam fora dos 320. |
+
+A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
+
+## Ordem de trabalho
+
+1. **Conversas e equipe.** O servidor permite editar nome e assunto do canal, nome e descrição pessoal. Faltam saída, transferência e recuperação de canais, agentes fixos, opção de resposta em thread, foto e gerenciamento de dispositivos.
+2. **Agentes e decisões.** Teste as perguntas pendentes, continuação e cancelamento de tarefas, aprovações, ferramentas e limites de uso. Preserve uma única gravação para mensagem, recibo, anexos e pedido ao agente. Hoje há [uma ferramenta com aprovação e compartilhamento opcional de arquivos](../postgres-agents.md).
+3. **Trabalho compartilhado.** Verifique tarefas, quadro, documentos, base de conhecimento, memória e resumos. Confira o acesso a cada origem quando alguém sair de um canal.
+4. **Integrações e operação.** Cubra rotinas, conectores, cofre, modelos, voz, dispositivos, loja e recuperação. Identifique as ações que precisam do computador da pessoa antes de oferecer os controles no navegador.
+
+## Critério por função
+
+Registre o comportamento atual em teste, incluindo erros, e compare a mesma ação no novo servidor. Confira quem pode executar e ler o resultado. Em uma operação com escrita, teste a falha antes do commit, a repetição depois de uma resposta perdida e a ordem dos eventos. Verifique duas instalações, uma sessão que perdeu acesso, a reabertura dos clientes e a persistência após reiniciar o servidor. Atualize o inventário e o guia da função com os limites que restarem.
+
+Rode os testes com dados fictícios. A primeira linha independe do banco. A última exige Docker e o Chromium do Playwright.
+
+```sh
+npx --no-install vitest run test/postgres-rpc-parity.test.ts
+npm run build
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-web-chat.test.ts test/postgres-web-channels-ui.test.ts test/postgres-web-people-ui.test.ts --maxWorkers=1
+```

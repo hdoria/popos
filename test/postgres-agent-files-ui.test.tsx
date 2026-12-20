@@ -1,0 +1,151 @@
+// The composer's choice to send a message's pictures and PDFs to an agent on PostgreSQL (src/shared/agent-files.ts):
+// offered only in a DM with an agent that answers, once a picture or PDF is attached; off until the person ticks it,
+// for that message alone. The server decides what goes; this checks only what the page offers and sends.
+import { parseHTML } from 'linkedom'
+import { act } from 'react'
+import type { Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Agent, Conversation } from '../src/shared/types'
+import type { State } from '../src/renderer/src/store'
+import { setServed } from '../src/renderer/src/served'
+import { setAgentAccess } from '../src/renderer/src/postgres-agents'
+import { draftFor } from '../src/renderer/src/composer-drafts'
+
+const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
+Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false }) })
+Object.assign(window, { tucano: {} })
+Object.assign(globalThis, { ResizeObserver: class { observe(): void {} unobserve(): void {} disconnect(): void {} } })
+
+let fake: State
+const { sent } = vi.hoisted(() => ({ sent: [] as unknown[][] }))
+vi.mock('../src/renderer/src/store', async (original) => {
+  const real = await original<typeof import('../src/renderer/src/store')>()
+  return {
+    ...real,
+    useStore: <T,>(select: (s: State) => T): T => select(fake),
+    getState: () => fake,
+    voiceStatus: vi.fn(() => new Promise(() => {})),
+    sendMessage: async (...args: unknown[]): Promise<boolean> => (sent.push(args), true)
+  }
+})
+const { createRoot } = await import('react-dom/client')
+const { Composer } = await import('../src/renderer/src/components/Conversation')
+const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
+
+const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
+const dm = { id: 'dm1', kind: 'dm', name: 'a1', members: ['a1'] } as unknown as Conversation
+const channel = { id: 'ch1', kind: 'channel', name: 'geral', members: [] } as unknown as Conversation
+const picture = { name: 'foto.png', mime: 'image/png', data: 'iVBORw0KGgo=', url: 'blob:foto' }
+const notes = { name: 'notas.txt', mime: '', data: 'eA==', url: '' }
+const pdf = { name: 'nota.pdf', mime: '', data: 'JVBERi0=', url: '' }
+
+let root: Root
+beforeEach(() => {
+  fake = { ...base, ready: true, people: [{ id: 'ana', name: 'Ana', role: 'member', about: '' }], you: 'ana', agents: [lia], conversations: [dm, channel], messages: {}, settings: {} } as unknown as State
+  sent.length = 0
+  setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } } as never)
+  setAgentAccess({ service: 'available', manage: false })
+  root = createRoot(document.getElementById('root')!)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  for (const id of ['dm1', 'ch1']) {
+    draftFor(id).setItems([])
+    draftFor(id).setText('')
+  }
+  setServed({})
+  setAgentAccess(undefined)
+})
+
+const choice = (): { checked: boolean; dispatchEvent: (e: unknown) => boolean } | null => document.querySelector('.composer__bar input[type="checkbox"]') as never
+const render = async (conversationId: string, members: Agent[]): Promise<void> => {
+  await act(async () => root.render(<Composer conversationId={conversationId} members={members} placeholder="Mensagem" />))
+}
+const tick = async (): Promise<void> => {
+  const box = choice()!
+  await act(async () => {
+    box.checked = true
+    box.dispatchEvent(new window.Event('click', { bubbles: true }))
+  })
+}
+const submit = async (): Promise<void> => {
+  const field = document.querySelector('textarea')!
+  const proto = window.HTMLTextAreaElement.prototype as unknown as { attachEvent?: () => void; detachEvent?: () => void }
+  proto.attachEvent ??= () => {}
+  proto.detachEvent ??= () => {}
+  await act(async () => {
+    field.dispatchEvent(new window.Event('focusin', { bubbles: true }))
+  })
+  const e = new window.Event('keydown', { bubbles: true, cancelable: true })
+  Object.assign(e, { key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, preventDefault: () => {} })
+  await act(async () => {
+    field.dispatchEvent(e)
+  })
+}
+const shareOf = (): unknown => sent[0]?.[8]
+
+describe('sending pictures and PDFs to an agent', () => {
+  it('is offered in an agent DM once a picture or PDF is attached, and starts off', async () => {
+    await render('dm1', [lia])
+    expect(choice()).toBeNull()
+    await act(async () => draftFor('dm1').setItems([notes]))
+    expect(choice()).toBeNull()
+    await act(async () => draftFor('dm1').setItems([notes, pdf]))
+    expect(choice()?.checked).toBe(false)
+    expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
+  })
+
+  it('asks again when an attachment changes while the option stays available', async () => {
+    await render('dm1', [lia])
+    await act(async () => draftFor('dm1').setItems([picture]))
+    await tick()
+    expect(choice()?.checked).toBe(true)
+    await act(async () => draftFor('dm1').setItems([picture, pdf]))
+    expect(choice()?.checked).toBe(false)
+  })
+
+  it('sends without the choice unless it was ticked, and only for that message', async () => {
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setText('o que diz?')
+      draftFor('dm1').setItems([picture])
+    })
+    await submit()
+    expect(sent).toHaveLength(1)
+    expect(shareOf()).toBe(false)
+
+    sent.length = 0
+    await act(async () => {
+      draftFor('dm1').setText('e esta?')
+      draftFor('dm1').setItems([picture])
+    })
+    await tick()
+    expect(choice()?.checked).toBe(true)
+    await submit()
+    expect(shareOf()).toBe(true)
+    // Sent: the attachments left the field, and the choice with them.
+    expect(choice()).toBeNull()
+    await act(async () => draftFor('dm1').setItems([picture]))
+    expect(choice()?.checked).toBe(false)
+  })
+
+  it('is not offered in a channel, on SQLite, or when agents don’t answer here', async () => {
+    await act(async () => draftFor('ch1').setItems([picture]))
+    await render('ch1', [lia])
+    expect(choice()).toBeNull()
+    await act(async () => root.unmount())
+
+    await act(async () => draftFor('dm1').setItems([picture]))
+    setAgentAccess({ service: 'unavailable', manage: false })
+    root = createRoot(document.getElementById('root')!)
+    await render('dm1', [lia])
+    expect(choice()).toBeNull()
+    await act(async () => root.unmount())
+
+    setServed({})
+    setAgentAccess(undefined)
+    root = createRoot(document.getElementById('root')!)
+    await render('dm1', [lia])
+    expect(choice()).toBeNull()
+  })
+})

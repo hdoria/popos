@@ -1,7 +1,7 @@
-// Making a channel and opening a conversation with someone, as a signed-in page calls them on PostgreSQL
+// Making a channel, renaming one and opening a conversation with someone, as a signed-in page calls them on PostgreSQL
 // (src/core/postgres/channels.ts): registered on the chat's pages, so the opening lists them and the app offers its
-// new-channel button and the people to talk to (served.ts). The params are checked at the door as on SQLite; who
-// may do it is decided in the database, from the signed-in person's id alone.
+// new-channel button, the channel settings and the people to talk to (served.ts). The params are checked at the door as on SQLite; who may do it is decided in the database,
+// from the signed-in person's id alone.
 import type { Pool } from 'pg'
 import { PostgresChannels } from '../core/postgres/channels'
 import { Refusal } from '../core/postgres/refusal'
@@ -13,9 +13,18 @@ export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresCha
   const channels = new PostgresChannels(pool, pages.chat)
   pages.register('createChannel', async ({ person, params, now }) => {
     checked('createChannel', params)
-    // A channel's agents, threads and topic aren't kept on PostgreSQL: an agent answers where it is called by name.
-    const { name, label, people } = params as Params<'createChannel'>
-    return channels.createChannel(person, { name, ...(label !== undefined ? { label } : {}), ...(people ? { people } : {}) }, now)
+    // A channel's agents and threads aren't kept on PostgreSQL: an agent answers where it is called by name.
+    const { name, label, people, topic } = params as Params<'createChannel'>
+    return channels.createChannel(person, { name, ...(topic ? { topic } : {}), ...(label !== undefined ? { label } : {}), ...(people ? { people } : {}) }, now)
+  })
+  pages.register('renameChannel', async ({ person, params }) => {
+    checked('renameChannel', params)
+    await channels.renameChannel(person, params as Params<'renameChannel'>)
+  })
+  pages.register('setTopic', async ({ person, params }) => {
+    checked('setTopic', params)
+    const { id, topic } = params as Params<'setTopic'>
+    await channels.setTopic(person, { id, topic })
   })
   pages.register('openPair', async ({ person, params, now }) => {
     checked('openPair', params)
@@ -24,7 +33,7 @@ export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresCha
   return channels
 }
 
-function checked(method: 'createChannel' | 'openPair', params: unknown): void {
+function checked(method: 'createChannel' | 'renameChannel' | 'setTopic' | 'openPair', params: unknown): void {
   const wrong = paramsError(method, params) ?? limitError(method, params)
   if (wrong) throw new Refusal(wrong)
 }

@@ -2,13 +2,15 @@
 // (POST /v1/responses), on the server only, set up by the server's own environment. Nothing a page sends picks the
 // address, the model or the key, and nothing here is ever handed to a page.
 //
-// Each call sends the agent's instructions and a short conversation, asks for at most `maxOutputTokens`, with
+// Each call sends the agent's instructions and a short conversation, the pictures and PDFs a person chose to send with
+// the calling message among it (src/shared/agent-files.ts) as input_image and input_file parts, asks for at most `maxOutputTokens`, with
 // store: false, and reads back the text. Tools go only when the caller offers them (src/shared/tool-approvals.ts):
 // strict function tools, at most one call per answer (parallel_tool_calls: false), and what comes back of them is
 // the structured function calls, never read from text. Nothing here runs a tool. Each call is tried once: a
 // failure is never sent again, since the service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
+import type { AgentFileKind } from '../../shared/agent-files'
 import type { ReplyFailure } from '../../shared/agents'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 
@@ -20,9 +22,31 @@ export const OPENAI_MODEL_ENV = 'TUCANO_OPENAI_MODEL'
 
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
 
+// A picture or PDF that goes with a turn, as the store read it: what attachments.ts made of its bytes.
+export interface ReplyFile {
+  kind: AgentFileKind
+  name: string
+  mime: string
+  data: Buffer
+}
+
 export interface ReplyTurn {
   role: 'user' | 'assistant'
   text: string
+  // Only on the person's calling message, only when they chose to send them.
+  files?: ReplyFile[]
+}
+
+// A turn as the Responses API takes it: its text alone, or with its files as content parts (inline, as data URLs:
+// nothing is uploaded or kept, store: false).
+function turnInput(t: ReplyTurn): { role: string; content: unknown } {
+  if (t.role !== 'user' || !t.files?.length) return { role: t.role, content: t.text }
+  const parts = t.files.map((f, i) =>
+    f.kind === 'image'
+      ? { type: 'input_image', image_url: `data:${f.mime};base64,${f.data.toString('base64')}`, detail: 'auto' }
+      : { type: 'input_file', filename: `document-${i + 1}.pdf`, file_data: `data:application/pdf;base64,${f.data.toString('base64')}` }
+  )
+  return { role: t.role, content: [{ type: 'input_text', text: t.text }, ...parts] }
 }
 
 export interface ReplyRequest {
@@ -71,7 +95,7 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
       const body = JSON.stringify({
         model,
         instructions: request.instructions,
-        input: request.input.map((t) => ({ role: t.role, content: t.text })),
+        input: request.input.map(turnInput),
         max_output_tokens: request.maxOutputTokens,
         store: false,
         ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})

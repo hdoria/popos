@@ -489,7 +489,7 @@ export function Sidebar(): ReactNode {
   // Each item only where the server answers what it does (served.ts).
   const channelMenu = (c: (typeof channels)[number]): MenuItem[] => [
     ...(canEditChannel({ people, you }, c) && serves('setChannelMembers') ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
-    ...(serves('setTopic', 'renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
+    ...(serves('renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
     ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
     ...(canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),

@@ -39,7 +39,7 @@ export type AgentRefusalCode =
   | 'not-allowed' // the person lacks a permission, or is no longer here
   | 'not-found' // no such agent, or not one this person sees
   | 'invalid' // a name, handle or instructions that make no sense
-  | 'name-taken' // another agent has that handle
+  | 'name-taken' // the name or handle is taken
   | 'too-long' // a message, name or instructions over the limit
   | 'busy' // the person already has AGENT_LIMITS.pendingPerPerson replies waiting
   | 'limit' // too many agents, or too many called at once
@@ -58,7 +58,7 @@ export const REFUSALS: Record<AgentRefusalCode, string> = {
   'not-allowed': 'You may not do that.',
   'not-found': 'That agent is not available.',
   invalid: 'That request is not valid.',
-  'name-taken': 'Another agent has that handle.',
+  'name-taken': 'That name or handle is already in use.',
   'too-long': 'That is too long.',
   busy: 'Wait for your agents to answer before calling them again.',
   limit: 'There are too many already.'

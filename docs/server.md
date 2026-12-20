@@ -2,7 +2,7 @@
 
 The browser and [desktop client](desktop-client.md) connect to the same server. Each installation has its own PostgreSQL database ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). Use a new database and fresh volumes for this [pilot](plans/enterprise-pilot.md). Test with fictional data.
 
-The server supports sign-in, invitations, roles, themes and chat. People can create channels, choose readers, search messages and talk with [agents](postgres-agents.md). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
+The server supports sign-in, invitations, roles, themes and chat. People can edit their profiles, create channels, change names and topics, choose readers, search messages and talk with [agents](postgres-agents.md). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
 
 Local agent tools, routines, connectors, workspace uploads, documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
@@ -202,7 +202,7 @@ With a key configured, the server sends the agent's instructions, the request an
 
 Use the paperclip, paste an image or drop files into the chat. A file can go on its own or with text. The [server limits](../src/shared/message-attachments.ts) are six attachments, 5 MiB per file and 10 MiB total per message. The app sends the files in the same request as the text. Allow for base64 expansion when setting a proxy's request limit.
 
-The server keeps file bytes in a separate PostgreSQL table. Conversation history and live updates carry the file details. Opening or downloading a file checks the person's current access to the message, including the history limit. Losing access stops future downloads. Someone who already saved a file keeps their copy. Files increase the size of the database and its backups. The server sends only conversation text and agent instructions to the model. An attachment alone never starts an agent reply.
+The server keeps file bytes in a separate PostgreSQL table. Conversation history and live updates carry the file details. Opening or downloading a file checks the person's current access to the message, including the history limit. Losing access stops future downloads. Someone who already saved a file keeps their copy. Files increase the size of the database and its backups. By default, attachments stay in the chat. In a private conversation with an agent you can [share the pictures and PDFs in a single message](postgres-agents.md#files-sent-to-an-agent) with OpenAI. Changing the selection clears that choice. An attachment alone never starts an agent reply.
 
 If a confirmation goes missing, press Send again with the draft unchanged. After a reload, select the same files again. The tab keeps the draft text and a fingerprint of the pending upload. Once a send succeeds, sending the same text again creates another message.
 

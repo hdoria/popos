@@ -81,8 +81,9 @@ export interface Api {
   revealArtifact(p: { id: string }): void // shows an artifact's file in the file manager; never opens it
   saveArtifact(p: { id: string }): void // saves a copy of an artifact's file where the person picks (the desktop's Save dialog)
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
-  // same id writes nothing twice (src/core/postgres/message-receipts.ts)
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, in a DM, send this
+  // message's pictures and PDFs to its agent's AI service (src/shared/agent-files.ts); off unless asked, each message
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready
   stopRun(p: { messageId: string }): void
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
@@ -94,7 +95,7 @@ export interface Api {
   // label: the name as it was typed (the #slug comes from it, made free when taken); people: a closed channel,
   // read only by them and by whoever makes it; agentIds: the agents it starts with.
   createChannel(p: { name: string; threads?: boolean; label?: string; topic?: string; people?: string[]; agentIds?: string[] }): string
-  renameChannel(p: { id: string; name: string; label?: string }): void // throws a message when the name is taken
+  renameChannel(p: { id: string; name: string; label?: string; topic?: string }): void // throws a message when the name is taken
   setChannelPeople(p: { id: string; people: string[] | null }): void // exactly these people (its keeper always stays), which closes it; null opens it to everyone, while no one else was ever in it
   leaveChannel(p: { id: string; to?: string }): void // out of a closed channel; its keeper names who looks after it next (`to`); its only person sets it aside instead
   passChannel(p: { id: string; to: string }): void // a closed channel's keeper hands it to another of its people

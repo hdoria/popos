@@ -59,6 +59,20 @@ describe('the composer draft asking again for a send', () => {
     expect(ids[1]).not.toBe(ids[0])
   })
 
+  it('makes a distinct attempt when the person changes whether the agent receives the file', async () => {
+    const draft = new MessageDraft()
+    const { ids, deliver } = sends(false, false, false, true)
+    draft.setText('imagem')
+    draft.setItems([{ name: 'a.png', mime: 'image/png', data: 'AAAA', url: 'blob:a' }])
+    await draft.send(deliver)
+    await draft.send(deliver, true)
+    await draft.send(deliver, true)
+    await draft.send(deliver, false)
+    expect(ids[1]).not.toBe(ids[0])
+    expect(ids[2]).toBe(ids[1])
+    expect(ids[3]).not.toBe(ids[2])
+  })
+
   it('gives other content a new id: the text edited, or an attachment added or taken out', async () => {
     const draft = new MessageDraft()
     const { ids, deliver } = sends(false, false, false, false)

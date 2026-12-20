@@ -23,7 +23,7 @@ const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const SHOTS = process.env['CHANNELS_SHOTS']
 const FIELD = '.composer__field textarea'
-const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair']
+const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic']
 
 interface Watch {
   methods: Set<string>
@@ -173,7 +173,8 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     // While the whole team reads it the people can't be picked, and the hint says what to do first.
     await dialog.getByText('Todo o time lê. Pra escolher quem lê, desmarque Todo o time primeiro.', { exact: true }).waitFor()
     expect(await dialog.getByRole('button', { name: /Bruno Ficticio/ }).isDisabled()).toBe(true)
-    await dialog.locator('input').first().fill('Projeto Sigiloso')
+    await dialog.locator('input').first().fill('Projeto Inicial')
+    await dialog.locator('input').nth(1).fill('Primeira pauta')
     await dialog.getByRole('button', { name: 'Todo o time' }).click()
     await dialog.getByRole('button', { name: /Bruno Ficticio/ }).click()
     await dialog.getByText(/Só você e as pessoas marcadas leem/).waitFor()
@@ -181,11 +182,18 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await shot(owner, 'wide-new-closed-channel')
     await dialog.getByRole('button', { name: 'Criar canal' }).click()
     await expect.poll(() => owner.locator('.modal').count()).toBe(0)
+    await expect.poll(() => sidebar(owner)).toContain('projeto-inicial')
+    await expect.poll(() => owner.locator('.topbar__topic').innerText()).toBe('Primeira pauta')
+    await owner.locator('button.topbar__name').click()
+    await dialog.locator('input').first().fill('Projeto Sigiloso')
+    await dialog.locator('input').nth(1).fill('Pauta final')
+    await dialog.getByRole('button', { name: 'Salvar' }).click()
     await expect.poll(() => sidebar(owner)).toContain('projeto-sigiloso')
     await say(owner, 'Pauta reservada do projeto')
     await expect.poll(() => sidebar(bruno)).toContain('projeto-sigiloso')
     await bruno.locator('.sidebar').getByText('projeto-sigiloso').click()
     await bruno.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
+    await expect.poll(() => bruno.locator('.topbar__topic').innerText()).toBe('Pauta final')
     await shot(bruno, 'wide-closed-channel-as-member')
 
     // Phone: Caio makes an open channel from the drawer; everyone hears of it.

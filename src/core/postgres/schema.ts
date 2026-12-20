@@ -122,12 +122,14 @@ export const conversations = pgTable(
     name: text('name').notNull(),
     closed: boolean('closed').notNull().default(false),
     pair: boolean('pair').notNull().default(false),
+    topic: text('topic'),
     owner: text('owner').references(() => people.id),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull()
   },
   (t) => [
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
+    check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
     // 0006: one DM per person and agent.
     uniqueIndex('conversations_one_dm').on(t.owner, t.name).where(sql.raw(`(kind = 'dm'::text)`))
   ]
@@ -302,6 +304,8 @@ export const agentReplies = pgTable(
     status: text('status', { enum: REPLY_STATUSES }).notNull().default('pending'),
     reason: text('reason', { enum: REPLY_REASONS }),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
+    sharesFiles: boolean('shares_files').notNull().default(false),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
