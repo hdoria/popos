@@ -2,6 +2,8 @@
 // conversation's composer and the Team page's ask box share it, so both take the same things.
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
+import { MESSAGE_ATTACHMENTS } from '../../../shared/message-attachments'
+import { onPostgres } from '../served'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IMAGE_MIMES, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, MAX_IMAGES_PER_MESSAGE, type FileUpload, type ImageUpload } from '../../../shared/types'
@@ -157,7 +159,9 @@ export class MessageDraft {
     this.setText(kept.text)
   }
 
-  async add(files: File[], upload?: Window['tucano']['upload']): Promise<void> {
+  // `upload`: where a file that doesn't fit goes instead (a server's disk). `limits`: what one message may carry at
+  // all (PostgreSQL keeps them in the database: src/shared/message-attachments.ts); what is over them is said, not sent.
+  async add(files: File[], upload?: Window['tucano']['upload'], limits?: typeof MESSAGE_ATTACHMENTS): Promise<void> {
     if (!files.length) return
     this.update({ pending: this.state.pending + 1, ...(this.state.pending ? {} : { note: '' }) })
     const errors: string[] = []
@@ -167,6 +171,7 @@ export class MessageDraft {
       const prepared = await Promise.all(files.map(async (file, i) => {
         if (file.type.startsWith('image/')) return prepareImage(file)
         if (fits && !fits[i]) return null
+        if (limits && file.size > limits.bytes) return L('ui.attachments.nameIsOverMaxfilebytesMb', { name: file.name, maxFileBytes: limits.bytes / 1024 / 1024 })
         return prepareFile(file)
       }))
       // Commit the reservation before awaiting any upload. Another batch sees the new total.
@@ -181,7 +186,9 @@ export class MessageDraft {
           continue
         }
         const count = items.filter((a) => isFile(a) === isFile(item)).length
-        if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }))
+        if (limits && items.length >= limits.count) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: limits.count }))
+        else if (limits && bytes + size > limits.total) errors.push(L('ui.attachments.nameIsTooBig', { name: files[i]!.name }))
+        else if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }))
         else if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
         else { items.push(item); bytes += size }
       }
@@ -206,7 +213,8 @@ export function useAttachments(focus: () => void, draft: MessageDraft) {
   const active = useRef(draft)
   active.current = draft
   const add = useCallback(async (files: File[]): Promise<void> => {
-    await draft.add(files, window.tucano?.upload)
+    // On PostgreSQL every file goes with the message, within its limits: there is no server disk to send one to.
+    await (onPostgres() ? draft.add(files, undefined, MESSAGE_ATTACHMENTS) : draft.add(files, window.tucano?.upload))
     if (active.current === draft) focus()
   }, [draft, focus])
   return {

@@ -333,6 +333,14 @@ export const getState = (): State => state
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
 
+// The pictures and files that came on these messages (PostgreSQL: Message.attachments), among the artifacts the
+// page shows them from, as a person's attachments on SQLite come with their own events.
+const withAttached = (artifacts: Artifact[], list: Message[]): Artifact[] => {
+  let out = artifacts
+  for (const m of list) for (const a of m.attachments ?? []) out = upsert(out, a)
+  return out
+}
+
 // ---------- messages ----------
 // Kept per conversation, oldest first, so a change copies one conversation and not all of them.
 // What the screens ask of them (a thread's replies, who's at work) is worked out once per change,
@@ -524,7 +532,7 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
     .then(({ messages, since }) =>
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
-        return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages) }, history: since ? { ...history, [conversationId]: since } : history }
+        return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
       })
     )
     .catch(() => {}) // the next scroll asks again
@@ -544,7 +552,7 @@ export async function loadTasks(): Promise<void> {
 export async function loadThread(rootId: string): Promise<void> {
   const list = await call('threadMessages', { rootId }).catch((): Message[] => [])
   const id = list[0]?.conversationId
-  if (id) set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list) } }))
+  if (id) set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list) }, artifacts: withAttached(s.artifacts, list) }))
 }
 
 // A finished reply arrives with its steps in brief (labels only). The whole steps, when a list of them opens.
@@ -758,6 +766,7 @@ function apply(e: CoreEvent): void {
         if (e.attemptStart) thoughts.clear([e.message.id])
         const id = e.message.conversationId
         const messages = { ...s.messages, [id]: upsertMessage(messagesIn(s, id), e.message) }
+        const artifacts = e.message.attachments?.length ? withAttached(s.artifacts, [e.message]) : s.artifacts
         // What I just wrote in a conversation that answers in threads opens its thread, where the
         // answers go: it's what clicking the thread's link would do, without having to find it.
         const m = e.message
@@ -767,10 +776,10 @@ function apply(e: CoreEvent): void {
           !m.threadId &&
           isMine(s, m.author) &&
           !messagesIn(s, id).some((x) => x.id === m.id)
-        if (!opens) return { ...s, messages }
+        if (!opens) return { ...s, messages, artifacts }
         openNext = null
         const here = s.view?.kind === 'conversation' && s.view.id === id
-        return { ...s, messages, ...(here ? { panel: { kind: 'thread' as const, id: m.id } } : {}) }
+        return { ...s, messages, artifacts, ...(here ? { panel: { kind: 'thread' as const, id: m.id } } : {}) }
       }
       case 'agent':
         return { ...s, agents: upsert(s.agents, e.agent) }
@@ -959,7 +968,7 @@ export async function start(): Promise<void> {
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,
-      artifacts: snap.artifacts,
+      artifacts: [...snap.artifacts, ...snap.messages.flatMap((m) => m.attachments ?? [])],
       miniApps: snap.miniApps ?? [],
       computers: snap.computers,
       browsers: snap.browsers,

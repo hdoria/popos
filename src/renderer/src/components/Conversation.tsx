@@ -4084,10 +4084,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
   const { text, setText, items: images, setItems: setImages, note, setNote, add: attach, uploading } = useAttachments(focusField, draft)
-  // Dropped, pasted or picked: nowhere to go where the server takes no files (served.ts).
-  // While a conversation is being made from this view (openMade, PostgreSQL), nothing is typed, sent or taken here.
+  // Dropped, pasted or picked. While a conversation is being made from this view (openMade, PostgreSQL), nothing is
+  // typed, sent or taken here.
   const leaving = useStore(leavingView)
-  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : onPostgres() ? Promise.resolve(setNote(L('ui.rpc.notOnThisServerYet'))) : attach(files))
+  const addFiles: typeof attach = (files) => (leaving ? Promise.resolve() : attach(files))
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -4423,7 +4423,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
         <div className="composer__bar">
           <VoiceButton controls={voiceControls} state={voice} />
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
-          {!onPostgres() && <AttachButton add={(files) => void addFiles(files)} />}
+          <AttachButton add={(files) => void addFiles(files)} />
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
             {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}
