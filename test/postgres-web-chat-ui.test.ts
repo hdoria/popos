@@ -210,6 +210,34 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       await page.getByText('Bom dia! Chegando agora.', { exact: true }).waitFor()
       expect(await page.locator('.workspace__name').first().innerText()).toBe('Lume')
     }
+    // Drop just the first successful send acknowledgement at the browser bridge. The real server
+    // committed the message, and the other browser saw it, before the sender presses Enter again.
+    await owner.evaluate(() => {
+      const post = MessagePort.prototype.postMessage
+      let next: number | undefined
+      MessagePort.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
+        if (message?.method === 'sendMessage') next = message.id
+        else if (next !== undefined && message?.id === next) {
+          MessagePort.prototype.postMessage = post
+          document.body.dataset.lostAck = '1'
+          return post.call(this, { id: next, transport: 0 })
+        }
+        return Reflect.apply(post, this, [message, options])
+      }
+    })
+    const retry = 'Confirmação perdida.'
+    await say(owner, retry)
+    await member.getByText(retry, { exact: true }).waitFor()
+    await owner.locator('body[data-lost-ack]').waitFor()
+    expect(await owner.locator(FIELD).inputValue()).toBe(retry)
+    await owner.locator(FIELD).press('Enter')
+    await expect.poll(() => owner.locator(FIELD).inputValue()).toBe('')
+    const copies = async () => (await admin.query('SELECT id FROM messages WHERE text = $1', [retry])).rowCount
+    expect(await copies()).toBe(1)
+    await say(owner, retry)
+    await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
+    expect(await copies()).toBe(2)
+
     expect(ownerWatch.errors).toEqual([])
     expect(memberWatch.errors).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
