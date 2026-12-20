@@ -6,7 +6,8 @@
 //
 // What a person reads of others follows src/shared/people-view.ts: names and base roles for everyone, roles and
 // permissions only for whoever oversees people or roles. A theme is the person's own, merged into their preferences
-// without touching the rest.
+// without touching the rest, and so are their name and what they do (setMyName): everyone's list hears the name, their
+// own pages their settings, which carry it. The installation's name stays the brand's, whoever renames themselves.
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import { Refusal } from '../core/postgres/refusal'
@@ -90,11 +91,27 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
-  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are. Each
-  // save counts up `themeRev` under the row's lock, so saves of one person are numbered in the order they committed;
-  // their pages hear the settings that save wrote, and never an older save's after a newer one's, however late its
-  // answer comes back. No lock beyond the person's own row.
+  // A person's settings, as a write of their row returned them: each write counts up `themeRev` under the row's lock
+  // (a theme's here, a name's in renameSelf), so writes of one person are numbered in the order they committed, and
+  // their pages never hear an older write's settings after a newer one's, however late its answer comes back.
   const sent = new Map<string, number>()
+  const settingsOf = (personId: string, row: { name: string; prefs: Record<string, unknown> }): void => {
+    const rev = Number(row.prefs['themeRev'])
+    if (rev <= (sent.get(personId) ?? 0)) return
+    sent.set(personId, rev)
+    pages.sendSettings(personId, row)
+  }
+
+  // My own name and, when sent, what I do: never anyone else's (renamePerson is for that), by the id the sign-in
+  // found. Everyone hears the people again once it committed, and my pages my settings.
+  on('setMyName', async (person, p, now) => {
+    const { name, prefs, ...effects } = await admin.renameSelf(person.id, { name: p.name, ...(p.about !== undefined ? { about: p.about } : {}) }, now)
+    after(effects)
+    settingsOf(person.id, { name, prefs })
+  })
+
+  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are. No
+  // lock beyond the person's own row.
   on('setMyTheme', async (person, p) => {
     if (!isTheme(p.theme)) refuse('invalid')
     const { rows } = await pool.query<{ name: string; prefs: Record<string, unknown> }>(
@@ -103,11 +120,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
        WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
       [person.id, p.theme]
     )
-    const row = rows[0] ?? refuse('not-allowed')
-    const rev = Number(row.prefs['themeRev'])
-    if (rev <= (sent.get(person.id) ?? 0)) return
-    sent.set(person.id, rev)
-    pages.sendSettings(person.id, row)
+    settingsOf(person.id, rows[0] ?? refuse('not-allowed'))
   })
 }
 

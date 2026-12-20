@@ -2977,7 +2977,7 @@
   "server.postgresChat.couldntAnswerTryAgain": "The server couldn't answer right now. Try again in a moment.",
   "server.postgresAgents.notAllowed": "You may not do that.",
   "server.postgresAgents.notFound": "That agent is not available.",
-  "server.postgresAgents.nameTaken": "Another agent has that handle.",
+  "server.postgresAgents.nameTaken": "That name or handle is already in use.",
   "server.postgresAgents.invalid": "That request is not valid.",
   "server.postgresAgents.tooLong": "That is too long.",
   "server.postgresAgents.busy": "Wait for your agents to answer before calling them again.",

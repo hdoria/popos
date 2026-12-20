@@ -40,10 +40,11 @@ import { accessSummary, covers, restricted } from '../../../shared/access'
 import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
-import { Card, Field } from './Pages'
+import { Card } from './Pages'
 import { PersonAvatar, useMyPicture } from './PersonPicture'
 import { message } from './Invite'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
+import { MyNameForm } from './MyNameForm'
 import { PersonAccessDialog } from './PersonAccess'
 import { ago, Icon, MeAvatar, time } from './ui'
 
@@ -468,26 +469,12 @@ function MeCard(): ReactNode {
   const me = useStore(youPerson)
   const photo = useMyPicture()
   const people = useStore((s) => s.people)
-  const [name, setName] = useState(me?.name ?? '')
-  const [about, setAbout] = useState(me?.about ?? '')
-  const [saved, setSaved] = useState(false)
-  const [error, setError] = useState('')
   const others = people.filter((p) => p.id !== me?.id && !restricted(p)) // someone restricted covers for no one (see covers)
   const left = people.some((p) => p.id !== me?.id && restricted(p))
   const covering = me?.delegateTo && covers(me, personById({ people }, me.delegateTo)) ? personById({ people }, me.delegateTo) : undefined
   const [to, setTo] = useState(others[0]?.id ?? '')
   const [until, setUntil] = useState(dateInput(Date.now() + 7 * 86_400_000))
-  useEffect(() => {
-    setName(me?.name ?? '')
-    setAbout(me?.about ?? '')
-  }, [me?.name, me?.about])
   if (!me) return null
-  const dirty = name.trim() !== me.name || about.trim() !== me.about
-  const save = (): void =>
-    void setMyName(name.trim(), about.trim()).then(
-      () => (setSaved(true), setError(''), setTimeout(() => setSaved(false), 1600)),
-      (e: unknown) => setError(message(e))
-    )
   const cover = (): void => {
     const end = new Date(`${until}T23:59:59`).getTime()
     void setDelegation(to, end).catch((e: unknown) => toast(message(e)))
@@ -510,21 +497,7 @@ function MeCard(): ReactNode {
         )}
         {photo.field}
       </div>
-      <div className="grid2">
-        <Field label={L('ui.people.whatTheAgentsCallYou')}>
-          <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label={L('ui.people.whatYouDo')} hint={L('ui.people.agentsReadThisToKnowWhoThey')}>
-          <input value={about} maxLength={200} placeholder={L('ui.people.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} />
-        </Field>
-      </div>
-      <div className="row row--end">
-        {error && <span className="note note--error">{error}</span>}
-        {saved && <span className="note note--ok">{L('ui.people.saved')}</span>}
-        <button className="btn btn--sm" disabled={!dirty || !name.trim()} onClick={save}>
-          {L('ui.people.save')}
-        </button>
-      </div>
+      <MyNameForm me={me} />
       {others.length > 0 && (
         <div className="key-row">
           <Icon name="users" />

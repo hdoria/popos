@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']
+const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName']
 
 interface Watch {
   methods: Set<string>
@@ -289,6 +289,14 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await shoot(member, 'member-390')
     await member.setViewportSize({ width: 1280, height: 860 })
 
+    // The owner's second page and another person hear the edit without a reload.
+    const profile = card(owner, 'Você')
+    await profile.locator('input').first().fill('Ana Lopes')
+    await profile.getByPlaceholder('Ex.: cuida do financeiro').fill('Projetos')
+    await profile.getByRole('button', { name: 'Salvar' }).click()
+    await expect.poll(() => card(phone, 'Você').locator('input').first().inputValue()).toBe('Ana Lopes')
+    await expect.poll(() => card(member, 'Pessoas').innerText()).toContain('Ana Lopes')
+
     // After a restart, both come back with their own theme.
     await stop()
     await start()
@@ -298,6 +306,9 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
+
+    expect(await card(owner, 'Você').getByPlaceholder('Ex.: cuida do financeiro').inputValue()).toBe('Projetos')
+    expect(await card(owner, 'Você').locator('input').first().inputValue()).toBe('Ana Lopes')
 
     // Only what the server answers, and no error, before anyone is removed.
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {

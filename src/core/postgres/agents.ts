@@ -17,6 +17,7 @@ import { cleanName } from '../people'
 import { permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
 import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
 import { activeAgents } from './opening'
+import { matchesPerson, NAME_LOCK } from './person-names'
 import { transaction } from './transaction'
 
 interface AgentRow {
@@ -96,6 +97,8 @@ export class PostgresAgents {
     const { record, out } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       await this.manager(c, actorId)
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      if (await matchesPerson(c, name, handle)) refuseAgent('name-taken')
       if (Number((await c.query<{ n: string }>('SELECT count(*) AS n FROM agents WHERE archived_at IS NULL')).rows[0]!.n) >= AGENT_LIMITS.agents) refuseAgent('limit')
       const row = (
         await c.query<AgentRow>(
@@ -118,10 +121,12 @@ export class PostgresAgents {
     const { record, out } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       await this.manager(c, actorId)
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       const old = (await c.query<AgentRow>('SELECT id, name, handle, instructions, created_at, updated_at FROM agents WHERE id = $1 AND archived_at IS NULL FOR UPDATE', [agentId])).rows[0] ?? refuseAgent('not-found')
       const name = p.name === undefined ? old.name : agentName(p.name)
       const handle = p.handle === undefined ? old.handle : agentHandle(p.handle, name)
       const instructions = p.instructions === undefined ? old.instructions : agentInstructions(p.instructions)
+      if ((name !== old.name || handle !== old.handle) && (await matchesPerson(c, name, handle))) refuseAgent('name-taken')
       if (handle !== old.handle && (await c.query('SELECT 1 FROM agents WHERE handle = $1', [handle])).rowCount) refuseAgent('name-taken')
       const row = (
         await c.query<AgentRow>('UPDATE agents SET name = $2, handle = $3, instructions = $4, updated_at = $5 WHERE id = $1 RETURNING id, name, handle, instructions, created_at, updated_at', [agentId, name, handle, instructions, now])

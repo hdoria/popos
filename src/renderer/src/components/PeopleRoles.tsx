@@ -1,21 +1,23 @@
-// People and roles on PostgreSQL (#34): my theme, what I may do now, who is here with their base and custom roles,
-// invites, custom roles and what every member holds. The whole settings screen stays off there: this page asks only
-// for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action only while the
-// reader's own permissions, as the server last said them, allow it. Their base role alone decides nothing here: a
-// member whose role gives invite_members invites. Every change is decided again by the server, and every page it
-// touches reads its part again when the people or the invites change (the 'people' and 'invites' events), without
-// reloading.
+// People and roles on PostgreSQL (#34): my name and what I do, my theme, what I may do now, who is here with their
+// base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
+// this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
+// only while the reader's own permissions, as the server last said them, allow it. Their base role alone decides
+// nothing here: a member whose role gives invite_members invites. Every change is decided again by the server, and
+// every page it touches reads its part again when the people or the invites change (the 'people' and 'invites'
+// events), without reloading.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore, youPerson } from '../store'
+import { serves } from '../served'
 import { productName } from '../brand'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
 import { Modal } from './Modal'
+import { MyNameForm } from './MyNameForm'
 import { Card, Page } from './Pages'
 import { Icon, MeAvatar } from './ui'
 import '../people-roles.css'
@@ -71,6 +73,7 @@ export function PeopleRolesPage(): ReactNode {
   return (
     <Page title={L('ui.peopleRoles.title')}>
       <div className="people-roles">
+        <ProfileCard />
         <AppearanceCard />
         {error && !access && (
           <p className="note note--error">
@@ -91,6 +94,19 @@ export function PeopleRolesPage(): ReactNode {
         )}
       </div>
     </Page>
+  )
+}
+
+// ---------- my name ----------
+
+// The profile's own form (MyNameForm), while this server answers setMyName.
+function ProfileCard(): ReactNode {
+  const me = useStore(youPerson)
+  if (!me || !serves('setMyName')) return null
+  return (
+    <Card title={L('ui.people.you2')}>
+      <MyNameForm me={me} />
+    </Card>
   )
 }
 

@@ -509,6 +509,33 @@ export class PostgresAdministration {
     })
   }
 
+  // A person's own name and, when given, what they do in their own words (setMyName): anyone with access, only on
+  // themselves, as the sign-in found them. Under the names' lock, as a join and renamePerson, so no two people end up
+  // with one name; under the administration's, so a removal in progress finishes first and the removed person
+  // renames no one. The installation's name is not the owner's: it stays as it was, whoever renames themselves.
+  // The row's settings count (`themeRev`, src/server/postgres-people.ts) goes up with the name, since a page's
+  // settings carry it: the settings this write returns reach the pages in the order the writes committed.
+  renameSelf(actorId: string, p: { name: string; about?: string }, now = Date.now()): Promise<{ name: string; prefs: Record<string, unknown> } & Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      const clean = typeof p.name === 'string' ? cleanName(p.name) : ''
+      if (!clean) refuse('invalid', L('core.people.tellUsYourName'))
+      if (clean.length > MAX_NAME) refuse('name-long')
+      const about = typeof p.about === 'string' ? p.about.trim().slice(0, 500) : null
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      if (clean !== actor.name && (await nameTaken(c, clean, actor.id))) refuse('name-taken')
+      const { rows } = await c.query<{ name: string; prefs: Record<string, unknown> }>(
+        `UPDATE people SET name = $2, about = coalesce($3, about), prefs = prefs || jsonb_build_object('themeRev',
+           CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
+         WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
+        [actor.id, clean, about]
+      )
+      const row = rows[0] ?? refuse('not-allowed')
+      if (clean !== actor.name) await audit(c, { actor: actor.id, kind: 'person.renamed', target: actor.id, at: now })
+      return { ...row, notices: [{ type: 'person-changed', id: actor.id }], invitesRevoked: [] }
+    })
+  }
+
   // Someone's access ends now, by whoever manages members: their keys open nothing from the commit on (the sign-in
   // reads removed_at), their custom roles go, and so do the invites they made that no one used yet.
   removePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {

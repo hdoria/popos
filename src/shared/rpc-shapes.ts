@@ -391,7 +391,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   setTopic: { topic: 500 },
   renameChannel: { name: 200, label: 200, topic: 500 },
   createChannel: { name: 200, label: 200, topic: 500 },
-  setMyName: { name: 500, about: 5_000 },
+  setMyName: { name: 500, about: 500 },
   setMyPicture: { picture: 40_000 },
   createInvite: { about: 5_000, name: 200 },
   invitePerson: { about: 500, name: 200 },
