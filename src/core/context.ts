@@ -5,8 +5,8 @@
 // kept session (sessions.ts) gets it once, then only the blocks of what's new,
 // and the live context again only when it changed.
 import { L, locale } from '../shared/lang'
-import { MENTION } from '../shared/mention-text'
-import { ACCESS_REQUEST, CODE_SPANS, describeSchedule, REQUEST_ACCOUNT, PROJECTS_DIR, proposalsOf, CONTINUE_IN_DM, type Agent, type AgentApp, type Conversation, type Memory, type Message, type Person, type Routine, type Settings, type Skill } from '../shared/types'
+import { agentsMentioned, mentionedHandles } from '../shared/agents'
+import { ACCESS_REQUEST, describeSchedule, REQUEST_ACCOUNT, PROJECTS_DIR, proposalsOf, CONTINUE_IN_DM, type Agent, type AgentApp, type Conversation, type Memory, type Message, type Person, type Routine, type Settings, type Skill } from '../shared/types'
 import type { ToolDef } from './gateway'
 import { describeQuestions, hasOpenSteps, isNextSteps, questionsOf } from '../shared/questions'
 import { osOf, shellCommand, systemName } from './platform'
@@ -565,10 +565,5 @@ export const READ_THREAD: ToolDef = {
 // @handles in the text that belong to the given agents, in order of appearance. Handles inside
 // code are quoted content, not a call (CODE_SPANS): a prompt shown in a fenced block, say.
 export function mentioned(text: string, agents: Agent[]): Agent[] {
-  const found: Agent[] = []
-  for (const m of text.replace(CODE_SPANS, ' ').matchAll(MENTION)) {
-    const a = agents.find((x) => x.handle.toLowerCase() === m[2]!.toLowerCase())
-    if (a && !found.includes(a)) found.push(a)
-  }
-  return found
+  return agentsMentioned(mentionedHandles(text), agents)
 }

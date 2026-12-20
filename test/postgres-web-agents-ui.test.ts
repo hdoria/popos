@@ -188,7 +188,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.content()).not.toContain(SECRET)
 
     // Their private conversation, from the sidebar, once it opened: the answer is written while they watch. No
-    // way to its settings for a member.
+    // way to edit the agent as a member. The DM's own settings are theirs.
     const before = new URL(member.url()).hash
     // The old field stays read-only until the private conversation is ready. Hold the request so the
     // assertion does not depend on how quickly this machine answers it.
@@ -244,13 +244,48 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
     expect(await owner.content()).not.toContain('me responde devagar')
 
+    // The member can choose how to receive replies in their own DM without editing Lia.
+    const preferences = async () => {
+      await member.locator('button.topbar__name').click()
+      await member.locator('.agent-card__settings').click()
+      await member.locator('.choices').waitFor()
+    }
+    await preferences()
+    await member.getByRole('radio').nth(1).click()
+    await member.getByRole('button', { name: 'Salvar', exact: true }).click()
+    await member.locator('.choices').waitFor({ state: 'detached' })
+    await member.reload()
+    await member.locator(FIELD).waitFor()
+    await preferences()
+    expect(await member.getByRole('radio').nth(1).getAttribute('aria-checked')).toBe('true')
+    await member.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    expect(await member.content()).not.toContain(SECRET)
+
+    await say(member, 'Uma pergunta em particular')
+    const privateThread = member.locator('.side-panel--thread')
+    await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
+    await member.keyboard.press('Escape')
+    await privateThread.waitFor({ state: 'detached' })
+    await member.reload()
+    await member.locator('.thread-reply__main').click()
+    await privateThread.getByText('Resposta simulada para: Uma pergunta em particular').waitFor()
+    await member.keyboard.press('Escape')
+    await privateThread.waitFor({ state: 'detached' })
+    expect(await owner.content()).not.toContain('Uma pergunta em particular')
+
     // In the channel, by @handle: the menu offers it, and both see the answer.
     await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
     await owner.locator(FIELD).fill('@li')
     await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
     await say(owner, '@lia qual o resumo de hoje?')
-    // The answer quotes the question, its @lia drawn as a chip.
-    const answered = (page: Page) => expect.poll(() => page.locator('.conversation').innerText()).toMatch(/Resposta simulada para: Ana Ficticia:[\s\S]{0,20}@lia\s*qual o resumo de hoje\?/)
+    const answered = async (page: Page) => {
+      // The sender sees the response card, another reader sees the thread link.
+      await page.locator(page === owner ? '.thread-reply__main' : 'button.thread-link').click()
+      const thread = page.locator('.side-panel--thread')
+      await expect.poll(() => thread.innerText()).toMatch(/Resposta simulada para: Ana Ficticia:[\s\S]{0,20}@lia\s*qual o resumo de hoje\?/)
+      await page.keyboard.press('Escape')
+      await thread.waitFor({ state: 'detached' })
+    }
     await answered(owner)
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
@@ -285,14 +320,14 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.getByRole('button', { name: 'Cancelar' }).click()
     await owner.setViewportSize({ width: 1280, height: 800 })
 
-    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
+    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'setThreads']
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
       expect(w.errors, who).toEqual([])
     }
     const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
-    expect(stored).toEqual(['done', 'done'])
+    expect(stored).toEqual(['done', 'done', 'done'])
 
     // Without an AI service: the page says so, people still talk, and no answer is promised or comes.
     await stop()
@@ -303,6 +338,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await say(member, 'Alguém aí?')
     await expect.poll(() => member.locator(FIELD).inputValue()).toBe('')
     await member.getByText('Alguém aí?', { exact: true }).waitFor()
+    expect(await member.locator('.side-panel--thread').count()).toBe(0)
     expect(await fits(member)).toBe(true)
     await shot(member, 'member-dm-off-390')
     await owner.goto(`${url()}/`)
@@ -318,7 +354,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await member.getByText('Seguimos sem agentes hoje.', { exact: true }).waitFor()
     await new Promise((r) => setTimeout(r, 500))
-    expect((await admin.query('SELECT 1 FROM agent_replies')).rows).toHaveLength(2)
+    expect((await admin.query('SELECT 1 FROM agent_replies')).rows).toHaveLength(stored.length)
     expect(memberWatch.errors).toEqual([])
     expect(ownerWatch.errors).toEqual([])
     expect(output).not.toContain(SECRET)

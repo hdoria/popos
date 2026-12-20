@@ -79,7 +79,8 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
-import { agentNews, setAgentAccess } from './postgres-agents'
+import { agentsMentioned, mentionedHandles } from '../../shared/agents'
+import { agentNews, agentsCanAnswer, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -1455,8 +1456,30 @@ export const myAccountOn = (c: Pick<Connector, 'mine' | 'kind'>): boolean => !!c
 export const harnessMcps = (): Promise<HarnessMcp[]> => call('harnessMcps')
 export const importHarnessMcp = (key: string): Promise<string> => call('importHarnessMcp', { key })
 
-export const renameChannel = (id: string, name: string, label?: string, topic?: string): Promise<void> =>
-  call('renameChannel', { id, name, ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}) })
+// A DM belongs to its participant. A team channel always answers calls in threads.
+// Without a conversation this is the new channel dialog.
+export type ThreadsChoice = 'pick' | 'hint' | 'none'
+export function threadsChoice(s: Pick<State, 'people' | 'you'>, c?: Pick<Conversation, 'kind' | 'createdBy' | 'people' | 'pair'>): ThreadsChoice {
+  if (c?.kind === 'dm') return 'pick'
+  if (c && !canEditChannel(s, c)) return 'none'
+  return mentionsOnly(s) ? 'hint' : 'pick'
+}
+
+// Saves a channel editor: only what differs from `c` goes out. A new name or label goes with the rest in one
+// renameChannel; so do topic and threads changed together, under the current name. The topic alone is setTopic, the
+// threads alone setThreads. Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people
+// read it (channelTitle); an editor sends one of them.
+export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'topic' | 'threads'>, next: { name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
+  const name = next.name !== undefined && next.name !== c.name ? next.name : undefined
+  const label = name === undefined && next.label !== undefined && next.label !== channelTitle(c) ? next.label : undefined
+  const topic = next.topic !== undefined && next.topic !== (c.topic ?? '') ? next.topic : undefined
+  const threads = next.threads !== undefined && next.threads !== !!c.threads ? next.threads : undefined
+  if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined))
+    return call('renameChannel', { id: c.id, name: name ?? (label !== undefined ? '' : c.name), ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) })
+  if (topic !== undefined) return setTopic(c.id, topic)
+  if (threads !== undefined) return setThreads(c.id, threads)
+  return Promise.resolve()
+}
 // A group, as Leve makes one: its name as typed, what it is about, who reads it (none: everyone) and its agents.
 export const createGroup = (p: { label: string; topic?: string; people?: string[]; agentIds?: string[] }): Promise<string> => call('createChannel', { name: '', ...p })
 export const setChannelPeople = (id: string, people: string[] | null): Promise<void> => call('setChannelPeople', { id, people })
@@ -1511,7 +1534,11 @@ let openNext: { conversationId: string; until: number } | null = null
 // person chose to send this message's pictures and PDFs to the DM's agent (src/shared/agent-files.ts).
 export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
-  const threads = !threadId && state.conversations.find((c) => c.id === conversationId)?.threads
+  const conv = state.conversations.find((c) => c.id === conversationId)
+  // A stored solo choice survives a join. Don't open an empty thread for ordinary
+  // team chat, attachments without a prompt, or an unavailable service.
+  const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
+    (!onPostgres() || (agentsCanAnswer() && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).length > 0)))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {

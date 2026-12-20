@@ -42,7 +42,7 @@
 // another.
 //
 // A person's message and an agent's are written the same way (`write`): the same locks in the same order, the
-// rules of messages.ts for the thread, the unread rows and who hears of it, and one insert (message-store.ts).
+// rules of message-routing.ts for the thread, the unread rows and who hears of it, and one insert (message-store.ts).
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
 // (announce). A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
@@ -62,7 +62,7 @@ import { permissionsIn, shareAdministration } from './administration'
 import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
-import { addressees, type NewMessage, threadOf } from './messages'
+import { addressees, type NewMessage, replyThread, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { historyLimit, openingFor, pairLabel, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
@@ -81,6 +81,8 @@ export interface SentMessage {
   person: Person
   conversation: Conversation
   message: Message
+  // Where an answer will appear, decided when the user sends the message.
+  replyThreadId: string | undefined
   ownerId: string
   // The person asked to send this message's pictures and PDFs to the agent it calls.
   shareFiles?: boolean
@@ -436,7 +438,10 @@ export class PostgresChat {
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
           // File-only DMs still require permission to talk privately to that agent.
-          if (message.text || conv.kind === 'dm') await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
+          if (message.text || conv.kind === 'dm') {
+            const replyThreadId = replyThread(conv, message, at.everyone.length > 1)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, replyThreadId, ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
+          }
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
@@ -511,7 +516,7 @@ async function place(c: PoolClient, personId: string, conversationId: string, lo
 }
 
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, topic, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, topic, threads, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })

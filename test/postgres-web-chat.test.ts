@@ -331,7 +331,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.postgres?.methods).toEqual([...parity.sameName, ...parity.forkOnly].sort())
     // No AI key in this server's environment: agents don't answer, and the opening says so.
     expect(snap.postgres?.agents).toEqual({ service: 'unavailable', manage: true })
-    expect(snap.postgres?.methods).not.toContain('setThreads')
+    expect(snap.postgres?.methods).not.toContain('setChannelMembers')
     expect(snap.conversations).toEqual([expect.objectContaining({ kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), unread: 0 })])
     expect(snap.messages).toEqual([])
     for (const empty of ['agents', 'connectors', 'approvals', 'memories', 'artifacts', 'computers', 'browsers', 'routines', 'skills'] as const) expect(snap[empty], empty).toEqual([])
@@ -339,7 +339,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.needsName).toBeFalsy()
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
-    await expect(page.call('setThreads', { conversationId: snap.conversations[0]!.id, on: true })).rejects.toThrow(/setThreads is not available on PostgreSQL yet/)
+    await expect(page.call('setChannelMembers', { id: snap.conversations[0]!.id, agentIds: [] })).rejects.toThrow(/setChannelMembers is not available on PostgreSQL yet/)
     await expect(page.call('inbox')).rejects.toThrow(/not available on PostgreSQL yet/)
 
     // Talking there: the message reaches the page after its commit.

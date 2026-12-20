@@ -3,7 +3,7 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { conversationTitle, agentById, amAdmin, mentionsOnly, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, renameChannel, setChannelMembers, setThreads, setTopic, shortcut, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { conversationTitle, agentById, amAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
@@ -119,14 +119,12 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   // A channel's name and topic are its maker's and the admins'; anyone else only sees them.
   // Where a DM's agent answers is up to whoever is in it.
   const editable = useStore((s) => !conv || conv.kind === 'dm' || canEditChannel(s, conv))
-  // With more than one person, a channel's agents answer in a thread of the message that called them: no choice to make.
-  const calledOnly = useStore(mentionsOnly) && channel
+  const where = useStore((s) => threadsChoice(s, conv))
   const [name, setName] = useState(conv?.name ?? '')
   const [topic, setTopicText] = useState(conv?.topic ?? '')
   const [threads, setThreadsOn] = useState(!!conv?.threads)
   const [error, setError] = useState<string | null>(null)
-  // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news; its
-  // agents answer where they are called by name, so there is nothing to pick about them.
+  // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news.
   const whoReads = !conv && onPostgres()
   // Some servers support a topic before they support choosing where agents answer.
   const keepsTopic = serves('setTopic')
@@ -142,15 +140,17 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const [shaking, setShaking] = useState(false)
   const save = (): void => {
     if (channel && !name.trim()) return void (setInvalid(true), setShaking(true))
-    const rename = conv && channel && editable && name.trim() !== conv.name
-    const changeTopic = conv && channel && editable && keepsTopic && topic.trim() !== (conv.topic ?? '')
+    const picksThreads = keepsThreads && where === 'pick'
     const done = !conv
-      ? createChannel(name, whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : { threads })
-      : Promise.all([
-          rename ? renameChannel(conv.id, name, undefined, changeTopic ? topic : undefined) : undefined,
-          changeTopic && !rename ? setTopic(conv.id, topic) : undefined,
-          editable && keepsThreads && threads !== !!conv.threads ? setThreads(conv.id, threads) : undefined
-        ])
+      ? createChannel(name, {
+          ...(whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : {}),
+          ...(picksThreads && threads ? { threads } : {})
+        })
+      : saveChannel(conv, {
+          ...(channel && editable ? { name: name.trim() } : {}),
+          ...(channel && editable && keepsTopic ? { topic: topic.trim() } : {}),
+          ...(picksThreads ? { threads } : {})
+        })
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
   const enter = (e: KeyEvent): void => void (e.key === 'Enter' && save())
@@ -222,13 +222,13 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           </div>
         </div>
       )}
-      {!whoReads && editable && calledOnly && keepsThreads && (
+      {keepsThreads && where === 'hint' && (
         <div className="field">
           <span className="field__label">{L('ui.dialogs.whereTheAgentsAnswer')}</span>
           <span className="hint">{L('ui.dialogs.withMoreThanOnePersonInThe')}</span>
         </div>
       )}
-      {!whoReads && editable && !calledOnly && keepsThreads && <div className="field">
+      {keepsThreads && where === 'pick' && <div className="field">
         <span className="field__label" id="answers-where">
           {L('ui.dialogs.whereTheAgentsAnswer')}
         </span>

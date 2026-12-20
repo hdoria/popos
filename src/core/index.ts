@@ -3230,7 +3230,7 @@ const api: Handlers = {
     for (const a of [id, ...reports]) emit({ type: 'agent', agent: db.agent(a)! })
     emitConversations(channels)
   },
-  renameChannel: ({ id, name, label }, ctx) => {
+  renameChannel: ({ id, name, label, topic, threads }, ctx) => {
     const conv = db.conversation(id)
     if (conv?.kind !== 'channel') return
     if (!mayEditChannel(ctx.person, conv, db.ownerId())) throw new Error(channelEditError())
@@ -3239,8 +3239,12 @@ const api: Handlers = {
     const asked = channelName(name) || channelName(typed ?? '')
     if (!asked) throw new Error(L('core.index.giveTheChannelAName'))
     const clean = typed ? freeChannelName(asked, id) : askedChannelName(ctx, asked, id)
-    db.renameConversation(id, clean)
-    if (label !== undefined) db.setLabel(id, typed)
+    db.tx(() => {
+      db.renameConversation(id, clean)
+      if (label !== undefined) db.setLabel(id, typed)
+      if (topic !== undefined) db.setTopic(id, topic.trim() || undefined)
+      if (threads !== undefined) db.setThreads(id, threads)
+    })
     emitConversations([id])
   },
   // Who reads a channel: exactly these people (whoever looks after it always stays), or everyone again.

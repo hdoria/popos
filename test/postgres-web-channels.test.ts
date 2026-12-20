@@ -201,7 +201,7 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     const pages = { owner: await openPage(server, keys.owner, check), member: await openPage(server, keys.member, check), rita: await openPage(server, keys.rita, check), sam: await openPage(server, keys.sam, check) }
     const snap = await pages.member.call<Snapshot>('snapshot', {})
     expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair', 'renameChannel']))
-    expect(snap.postgres?.methods).toContain('setTopic')
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['setTopic', 'setThreads']))
 
     const heardOf = (p: Page, id: string): boolean => p.events().some((e) => e.type === 'conversation' && e.conversation.id === id)
     const heardText = (p: Page, text: string): boolean => p.events().some((e) => e.type === 'message' && e.message.text === text)
@@ -241,11 +241,17 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     expect(await refused(pages.owner.call('createChannel', { name: 5 }))).toMatch(/name/)
     // Renamed over /rpc by its maker: its people hear the new name, no one else hears anything; the owner and the
     // admin outside it are refused as if it weren't there, and Rita, who reads it, as someone who didn't make it.
-    await pages.member.call('renameChannel', { id: closed, name: 'Projeto X Fase 2', topic: '  Fase 2  ' })
+    await pages.member.call('renameChannel', { id: closed, name: 'Projeto X Fase 2', topic: '  Fase 2  ', threads: true })
     const current = async () => (await pages.member.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === closed)
-    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2' })
-    expect(await refused(pages.member.call('renameChannel', { id: closed, name: 'feira-de-dezembro', topic: 'Invalid' }))).not.toBe('ok')
-    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2' })
+    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2', threads: true })
+    expect(await refused(pages.member.call('renameChannel', { id: closed, name: 'feira-de-dezembro', topic: 'Invalid', threads: false }))).not.toBe('ok')
+    expect(await current()).toMatchObject({ topic: 'Fase 2', name: 'projeto-x-fase-2', threads: true })
+    const change = { conversationId: closed, on: false }
+    expect(await refused(pages.owner.call('setThreads', change))).toBe("That channel isn't available to you.")
+    expect(await refused(pages.rita.call('setThreads', change))).toMatch(/^Only whoever created/)
+    expect(await refused(pages.member.call('setThreads', { ...change, on: 'true' }))).not.toBe('ok')
+    await pages.member.call('setThreads', change)
+    expect(await current()).not.toHaveProperty('threads')
     await pages.member.call('setTopic', { id: closed, topic: '  Entregas  ' })
     await waitFor('the new topic', () => pages.rita.events().some((e) => e.type === 'conversation' && e.conversation.id === closed && e.conversation.topic === 'Entregas'))
     expect(await current()).toMatchObject({ topic: 'Entregas', name: 'projeto-x-fase-2' })

@@ -1,12 +1,12 @@
 // A new message and its unread rows written with Drizzle in the caller's transaction (drizzle.ts): the one place a
-// message of a person or an agent is inserted. What to write is decided by messages.ts; whether a send was already
+// message of a person or an agent is inserted. What to write is decided by message-routing.ts; whether a send was already
 // written, by message-receipts.ts.
 import { and, DrizzleQueryError, eq, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import type { Message } from '../../shared/types'
 import { drizzleOn } from './drizzle'
 import type { Receipt } from './message-receipts'
-import type { NewMessage, StoredMessage } from './messages'
+import type { NewMessage, StoredMessage } from '../message-routing'
 import { toMessage } from './opening'
 import { messageReceipts, messages, unread } from './schema'
 

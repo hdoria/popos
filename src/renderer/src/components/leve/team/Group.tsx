@@ -4,6 +4,7 @@
 // is in it, leaving it (and who looks after it next) and setting it aside.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
+import { serves } from '../../../served'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -19,14 +20,13 @@ import {
   pairOther,
   passChannel,
   personName,
-  renameChannel,
   repliesOf,
   restoreChannel,
+  saveChannel,
   seeThread,
   setChannelMembers,
   setChannelPeople,
-  setThreads,
-  setTopic,
+  threadsChoice,
   timelineOf,
   toast,
   chatWith,
@@ -400,18 +400,14 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
   const [name, setName] = useState(channelTitle(conv))
   const [topic, setTopicText] = useState(conv.topic ?? '')
   const [way, setWay] = useState<'chat' | 'each'>(conv.threads ? 'each' : 'chat')
-  const calledOnly = useStore(mentionsOnly)
+  // Where the replies show: threadsChoice (src/renderer/src/store.ts), as in the Tucano's channel settings.
+  const where = useStore((s) => serves('setThreads') ? threadsChoice(s, conv) : 'none')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const save = (): void => {
     if (!name.trim() || busy) return
     setBusy(true)
-    const jobs: Promise<void>[] = []
-    const changedTopic = topic.trim() !== (conv.topic ?? '')
-    if (name.trim() !== channelTitle(conv)) jobs.push(renameChannel(conv.id, '', name.trim(), changedTopic ? topic.trim() : undefined))
-    else if (changedTopic) jobs.push(setTopic(conv.id, topic.trim()))
-    if ((way === 'each') !== !!conv.threads) jobs.push(setThreads(conv.id, way === 'each'))
-    Promise.all(jobs)
+    saveChannel(conv, { label: name.trim(), topic: topic.trim(), ...(where === 'pick' ? { threads: way === 'each' } : {}) })
       .then(onClose)
       .catch((e: unknown) => {
         setError(errorText(e))
@@ -428,20 +424,21 @@ function GroupSettings({ conv, onClose, onLeave }: { conv: Conversation; onClose
         <span>{L('ui.leve.team.group.whatTheGroupIsAbout')}</span>
         <input value={topic} maxLength={200} onChange={(e) => setTopicText(e.target.value)} />
       </label>
-      {calledOnly ? (
+      {where === 'hint' && (
         <div className="lvt-group">
           <span className="lvt-group__label">{L('ui.leve.team.group.whereTheRepliesShow')}</span>
           <span className="lvt-sheet__hint">{L('ui.leve.team.group.withMoreThanOnePersonInThe')}</span>
         </div>
-      ) : (
-      <div className="lvt-group" role="radiogroup" aria-labelledby="lvt-where">
-        <span id="lvt-where" className="lvt-group__label">
-          {L('ui.leve.team.group.whereTheRepliesShow')}
-        </span>
-        <Choice on={way === 'chat'} pick={() => setWay('chat')} title={L('ui.leve.team.group.inTheConversationOneUnder')} text={L('ui.leve.team.group.likeAChatGoodForASmallGroup')} />
-        <Choice on={way === 'each'} pick={() => setWay('each')} title={L('ui.leve.team.group.eachMessageKeepsItsOwnReplies')} text={L('ui.leve.team.group.listShowsOnlyWhatWasAsked')} />
-        <span className="lvt-sheet__hint">{L('ui.leve.team.group.eitherWayAnyoneCanReplyTo')}</span>
-      </div>
+      )}
+      {where === 'pick' && (
+        <div className="lvt-group" role="radiogroup" aria-labelledby="lvt-where">
+          <span id="lvt-where" className="lvt-group__label">
+            {L('ui.leve.team.group.whereTheRepliesShow')}
+          </span>
+          <Choice on={way === 'chat'} pick={() => setWay('chat')} title={L('ui.leve.team.group.inTheConversationOneUnder')} text={L('ui.leve.team.group.likeAChatGoodForASmallGroup')} />
+          <Choice on={way === 'each'} pick={() => setWay('each')} title={L('ui.leve.team.group.eachMessageKeepsItsOwnReplies')} text={L('ui.leve.team.group.listShowsOnlyWhatWasAsked')} />
+          <span className="lvt-sheet__hint">{L('ui.leve.team.group.eitherWayAnyoneCanReplyTo')}</span>
+        </div>
       )}
       {conv.people && (
         <div className="lvt-sheet__row">

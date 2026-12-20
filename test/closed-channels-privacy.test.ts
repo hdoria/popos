@@ -148,7 +148,7 @@ describe('the core, with several people', () => {
     expect(now.createdBy).toBe(ids.carla)
     expect(now.people?.map((p) => p.id).sort()).toEqual([ids.bruno, ids.carla].sort())
     // And can still change it.
-    await carla.call('renameChannel', { id: v, name: 'vendas-sul' })
-    expect((await snap(carla)).conversations.find((c) => c.id === v)?.name).toBe('vendas-sul')
+    await carla.call('renameChannel', { id: v, name: 'vendas-sul', topic: ' Sul ', threads: true })
+    expect((await snap(carla)).conversations.find((c) => c.id === v)).toMatchObject({ name: 'vendas-sul', topic: 'Sul', threads: true })
   })
 })

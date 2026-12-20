@@ -2,7 +2,8 @@
 // the admins, as the database says now; a closed channel's new name only for its people; a #name that gives away no
 // closed channel; conversations between two people and DMs kept as they are; renames, changes of people and messages
 // taking turns, with events only after the commit and only to whoever reads the channel at that commit; and the
-// server serving renameChannel and setTopic. These tests start real PostgreSQL servers in Docker, so they run
+// server serving renameChannel, setTopic and setThreads, whose preference is kept only on channels not between two
+// people and saved with the name and topic in one edit. These tests start real PostgreSQL servers in Docker, so they run
 // only with POSTGRES_PROOF=1. The people and names are made up.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -68,6 +69,7 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     return out.person.id
   }
   const heardOf = (s: Server, who: string, id: string): Conversation[] => (s.heard.get(who) ?? []).flatMap((e) => (e.type === 'conversation' && e.conversation.id === id ? [e.conversation] : []))
+  const threadsOf = async (id: string): Promise<boolean> => (await sql.query<{ threads: boolean }>('SELECT threads FROM conversations WHERE id = $1', [id])).rows[0]!.threads
   const nameOf = async (id: string): Promise<string> => (await sql.query<{ name: string }>('SELECT name FROM conversations WHERE id = $1', [id])).rows[0]!.name
   const opening = async (s: Server, who: string): Promise<string> => JSON.stringify(await s.chat.snapshot({ id: who }))
 
@@ -242,7 +244,7 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     const answers = new Map<Method, (call: { person: { id: string }; params: unknown; now: number }) => Promise<unknown>>()
     const pages = { chat: s.chat, register: (m: Method, f: never) => void answers.set(m, f) } as unknown as PostgresChatPages
     serveChannels(pages, s.pool)
-    expect([...answers.keys()].sort()).toEqual(['createChannel', 'openPair', 'renameChannel', 'setTopic'])
+    expect([...answers.keys()].sort()).toEqual(['createChannel', 'openPair', 'renameChannel', 'setThreads', 'setTopic'])
     const jon = await newcomer(s, 'Jon Ficticio')
     const id = (await answers.get('createChannel')!({ person: { id: jon }, params: { name: 'do-jon' }, now: Date.now() })) as string
     await answers.get('renameChannel')!({ person: { id: jon }, params: { id, name: 'do-jon-novo' }, now: Date.now() })
@@ -251,5 +253,73 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     expect(await why(answers.get('renameChannel')!({ person: { id: jon }, params: { id, name: 7 }, now: Date.now() }))).not.toBe('ok')
     expect(await why(answers.get('renameChannel')!({ person: { id: jon }, params: { id, name: 'x'.repeat(201) }, now: Date.now() }))).not.toBe('ok')
     expect(await nameOf(id)).toBe('do-jon-novo')
+    // Threads chosen when it is made, and switched through setThreads; a param of the wrong kind refused at the door.
+    const threaded = (await answers.get('createChannel')!({ person: { id: jon }, params: { name: 'do-jon-fios', threads: true }, now: Date.now() })) as string
+    expect(await threadsOf(threaded)).toBe(true)
+    await answers.get('setThreads')!({ person: { id: jon }, params: { conversationId: threaded, on: false }, now: Date.now() })
+    expect(await threadsOf(threaded)).toBe(false)
+    expect(await why(answers.get('setThreads')!({ person: { id: jon }, params: { conversationId: threaded, on: 'yes' }, now: Date.now() }))).not.toBe('ok')
+    expect(await threadsOf(threaded)).toBe(false)
+  }, 120_000)
+
+  it("keeps a channel's threads, saved with its name and topic, by whoever edits it, never on a pair", async () => {
+    const s = await server()
+    const [kai, lia, mel] = [await newcomer(s, 'Kai Ficticio'), await newcomer(s, 'Lia Ficticia'), await newcomer(s, 'Mel Ficticia')]
+    await s.admin.setBaseRole(FIXTURE.owner, mel, 'admin')
+
+    // Made without asking: off, and no event names it. Made asking: on, and everyone who reads it hears it on.
+    const plain = await s.channels.createChannel({ id: kai }, { name: 'sem-fios' })
+    expect(await threadsOf(plain)).toBe(false)
+    s.heard.clear()
+    const open = await s.channels.createChannel({ id: kai }, { name: 'com-fios', threads: true })
+    await s.chat.idle()
+    expect(await threadsOf(open)).toBe(true)
+    for (const who of [FIXTURE.owner, kai, lia, mel]) expect(heardOf(s, who, open).at(-1)?.threads, who).toBe(true)
+    expect(await opening(s, kai)).toContain('"threads":true')
+
+    // Off and on again by its maker and by an admin; a member who didn't make it is refused and nothing is heard.
+    s.heard.clear()
+    await s.channels.setThreads({ id: kai }, { conversationId: open, on: false })
+    await s.chat.idle()
+    expect(await threadsOf(open)).toBe(false)
+    for (const who of [kai, lia]) expect(heardOf(s, who, open).map((c) => c.threads), who).toEqual([undefined])
+    await s.channels.setThreads({ id: mel }, { conversationId: open, on: true })
+    expect(await threadsOf(open)).toBe(true)
+    await s.chat.idle()
+    s.heard.clear()
+    expect(await why(s.channels.setThreads({ id: lia }, { conversationId: open, on: false }))).toBe(NOT_YOURS)
+    // Asking for what it already is changes nothing and tells no one.
+    await s.channels.setThreads({ id: kai }, { conversationId: open, on: true })
+    await s.chat.idle()
+    expect(await threadsOf(open)).toBe(true)
+    expect([...s.heard.values()].flat()).toEqual([])
+
+    // Name, topic and threads in one edit: one commit, one event each, all three in it.
+    await s.channels.renameChannel({ id: kai }, { id: open, name: 'fios-novos', topic: 'Conversas em fios', threads: false })
+    await s.chat.idle()
+    const row = (await sql.query<{ name: string; topic: string | null; threads: boolean }>('SELECT name, topic, threads FROM conversations WHERE id = $1', [open])).rows[0]
+    expect(row).toEqual({ name: 'fios-novos', topic: 'Conversas em fios', threads: false })
+    for (const who of [kai, lia]) {
+      const told = heardOf(s, who, open)
+      expect(told, who).toHaveLength(1)
+      expect(told[0], who).toMatchObject({ name: 'fios-novos', topic: 'Conversas em fios' })
+      expect(told[0]?.threads, who).toBeUndefined()
+    }
+    // The name kept, only threads changed: saved through the rename too. A refused name saves none of it.
+    await s.channels.renameChannel({ id: kai }, { id: open, name: 'fios-novos', threads: true })
+    expect(await threadsOf(open)).toBe(true)
+    expect(await why(s.channels.renameChannel({ id: kai }, { id: open, name: 'sem-fios', topic: 'outro', threads: false }))).toBe("There's already a #sem-fios channel.")
+    expect(await threadsOf(open)).toBe(true)
+    // A closed channel keeps it too, for its people only.
+    const closed = await s.channels.createChannel({ id: kai }, { name: 'fios-fechados', threads: true, people: [lia] })
+    expect(await threadsOf(closed)).toBe(true)
+
+    // A pair: its two are told it has nothing to change, anyone else that it isn't there.
+    const pair = await s.channels.openPair({ id: kai }, { personId: lia })
+    for (const who of [kai, lia]) expect(await why(s.channels.setThreads({ id: who }, { conversationId: pair, on: true })), who).toBe(NOT_YOURS)
+    expect(await why(s.channels.setThreads({ id: FIXTURE.owner }, { conversationId: pair, on: true }))).toBe(NOT_AVAILABLE)
+    expect(await threadsOf(pair)).toBe(false)
+    expect(await why(sql.query('UPDATE conversations SET threads = true WHERE id = $1', [pair]))).toContain('conversations_threads_check')
+    expect(s.early).toEqual([])
   }, 120_000)
 })

@@ -182,10 +182,19 @@ export function handleFrom(name: string): string {
 // The @handles in a message, lowercased, once each, in order of appearance. Handles inside code are quoted content,
 // not a call, as the core reads them (src/core/context.ts mentioned).
 export function mentionedHandles(text: string): string[] {
-  const found: string[] = []
+  const found = new Set<string>()
   for (const m of text.replace(CODE_SPANS, ' ').matchAll(MENTION)) {
-    const handle = m[2]!.toLowerCase()
-    if (!found.includes(handle)) found.push(handle)
+    found.add(m[2]!.toLowerCase())
   }
-  return found
+  return [...found]
+}
+
+// Candidates can arrive in any order. Call each visible agent once in order of mention.
+export function agentsMentioned<T extends { handle: string }>(handles: string[], candidates: T[]): T[] {
+  const byHandle = new Map<string, T>()
+  for (const agent of candidates) {
+    const handle = agent.handle.toLowerCase()
+    if (!byHandle.has(handle)) byHandle.set(handle, agent)
+  }
+  return handles.map((handle) => byHandle.get(handle)).filter((agent): agent is T => !!agent)
 }

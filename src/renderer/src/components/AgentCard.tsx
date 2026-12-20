@@ -8,6 +8,7 @@ import { L } from '../../../shared/lang'
 import { ENGINES } from '../../../shared/types'
 import { lentComputersOf } from '../lent'
 import { agentById, canDecide, modelById, navigate, openDialog, personName, useStore, windowless } from '../store'
+import { serves } from '../served'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 import { talkTo } from './PostgresAgents'
 import { agentChannels, agentNow, cardState, placeCard, scrollMovesAnchor, type AgentNow, type CardOpen, type CardOptions } from '../agent-card'
@@ -246,8 +247,7 @@ function AgentCard({ open }: { open: Open }): ReactNode {
             <Icon name="send" size={13} /> {L('ui.agentCard.message')}
           </button>
         )}
-        {/* On PostgreSQL its page is the editor, for whoever manages agents (postgres-agents.ts); its runs and its
-            conversation's settings aren't there yet. */}
+        {/* Only agent managers can open the editor. The DM preference below belongs to its participant. */}
         {(!pg || managesAgents(false)) && (
           <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg ? openDialog({ kind: 'agent-editor', agentId: agent.id }) : navigate({ kind: 'agent', id: agent.id })))}>
             <Icon name="user" size={13} /> {L('ui.agentCard.viewFullProfile')}
@@ -259,7 +259,7 @@ function AgentCard({ open }: { open: Open }): ReactNode {
             <Icon name="clock" size={13} /> {L('ui.agentCard.whatNameDid', { name: agent.name })}
           </button>
         )}
-        {open.settingsOf && !pg && (
+        {open.settingsOf && serves('setThreads') && (
           <button type="button" className="icon-btn agent-card__settings" title={L('ui.agentCard.conversationSettings')} aria-label={L('ui.agentCard.conversationSettings')} onClick={() => go(() => openDialog({ kind: 'settings', id: open.settingsOf! }))}>
             <Icon name="gear" size={15} />
           </button>

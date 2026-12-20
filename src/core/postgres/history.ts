@@ -20,7 +20,7 @@ import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } fr
 import { snippetOf } from '../message-search'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import type { AttachmentKind } from './attachments'
-import { visibleAt } from './messages'
+import { visibleAt } from '../message-routing'
 import { historyLimit, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'

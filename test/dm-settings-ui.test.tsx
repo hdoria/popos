@@ -13,6 +13,7 @@ vi.mock('../src/renderer/src/store', () => ({
   agentById: (_s: unknown, id: string) => (id === 'lia' ? lia : undefined),
   // A member who didn't make the channel.
   canEditChannel: () => false,
+  threadsChoice: (_s: unknown, c: { kind: string }) => c.kind === 'dm' ? 'pick' : 'none',
   // More than one person: a group's agents act only when @'d (src/renderer/src/store.ts).
   mentionsOnly: (s: { people?: unknown[] }) => (s.people?.length ?? 0) > 1,
   openDialog: vi.fn(),

@@ -2,7 +2,7 @@
 
 The browser and [desktop client](desktop-client.md) connect to the same server. Each installation has its own PostgreSQL database ([ADR 0001](adr/0001-postgresql-por-instalacao.md)). Use a new database and fresh volumes for this [pilot](plans/enterprise-pilot.md). Test with fictional data.
 
-The server supports sign-in, invitations, roles, themes and chat. People can edit their profiles, create channels, change names and topics, choose readers, search messages and talk with [agents](postgres-agents.md). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
+The server supports sign-in, invitations, roles, themes and chat. People can edit their profiles, create channels, change names and topics, choose readers, search messages and talk with [agents](postgres-agents.md). A team channel keeps each agent reply in the thread of the call. A person working alone or talking privately with an agent can [choose where replies appear](postgres-channels.md#where-agents-answer). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
 
 Local agent tools, routines, connectors, workspace uploads, documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
 

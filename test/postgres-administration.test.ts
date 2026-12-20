@@ -12,7 +12,7 @@ import { type Effects, PostgresAdministration } from '../src/core/postgres/admin
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { AdministrationRefusal, AUDIT_KINDS, type AuditEntry, MAX_PENDING_INVITES, MEMBER_DEFAULTS, type PendingInvite, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
-import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, scratchDatabase, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const DAY = 86_400_000
@@ -405,11 +405,21 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     await here.admin.setPersonRoles(FIXTURE.owner, FIXTURE.member, [])
   }, 60_000)
 
+  it('reconnects when PostgreSQL closes an idle scratch connection', async () => {
+    const { pool, drop } = await scratchDatabase(alpha, sql)
+    try {
+      // Fail before triggering an unhandled event that would print the client credentials.
+      expect(pool.listenerCount('error')).toBeGreaterThan(0)
+      await pool.query("SET idle_session_timeout = '100ms'")
+      await expect.poll(() => pool.totalCount, { timeout: 5_000 }).toBe(0)
+      expect((await pool.query('SELECT 1 AS n')).rows).toEqual([{ n: 1 }])
+    } finally {
+      await drop()
+    }
+  }, 60_000)
+
   it('migrates a database of the earlier schema in place, keeping its people and invites', async () => {
-    const name = `incremental_${Date.now()}`
-    await sql.query(`CREATE DATABASE ${name}`)
-    const old = new pg.Pool({ ...connection(alpha, 'admin'), database: name })
-    old.on('error', () => undefined)
+    const { pool: old, drop } = await scratchDatabase(alpha, sql)
     try {
       const all = loadMigrations()
       expect(all[4]).toMatchObject({ version: 5, name: 'roles_and_administration' })
@@ -428,8 +438,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
       expect(await admin.can('p-member', 'invite_members')).toBe(true)
       await expect(old.query(`INSERT INTO roles (id, name, permissions, created_at, updated_at) VALUES ('r', 'Bad', '{administrator}', 1, 1)`)).rejects.toMatchObject({ code: '23514' })
     } finally {
-      await old.end()
-      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+      await drop()
     }
   }, 60_000)
 
