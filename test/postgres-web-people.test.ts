@@ -12,83 +12,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { AccessView, PendingInvite, RoleView } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
-import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
+import type { Snapshot } from '../src/shared/rpc'
+import { openPage as openLine, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || existsSync(BUILT))
-
-const waitFor = async (what: string, ok: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> => {
-  for (const end = Date.now() + ms; !(await ok()); await new Promise((r) => setTimeout(r, 25))) if (Date.now() > end) throw new Error(`${what} never happened`)
-}
-
-interface Page {
-  id: string
-  events: () => CoreEvent[]
-  ended: () => boolean
-  call: <T = unknown>(method: string, params?: unknown) => Promise<T>
-  close: () => void
-}
-
-// One page as the bridge drives it: the line, then calls answered on it. `late`: its opening not asked for yet.
-async function openPage(base: string, key: string, late = false): Promise<Page> {
-  const headers = { cookie: `tucano=${key}`, origin: base }
-  const ac = new AbortController()
-  const r = await fetch(`${base}/events`, { headers, signal: ac.signal })
-  if (r.status !== 200) throw new Error(`/events answered ${r.status}`)
-  const wires: Wire[] = []
-  let hello = ''
-  let done = false
-  const reader = r.body!.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  void (async () => {
-    try {
-      for (;;) {
-        const { done: end, value } = await reader.read()
-        if (end) break
-        buffer += decoder.decode(value, { stream: true })
-        let cut: number
-        while ((cut = buffer.indexOf('\n\n')) >= 0) {
-          const block = buffer.slice(0, cut)
-          buffer = buffer.slice(cut + 2)
-          const event = /^event: (.*)$/m.exec(block)?.[1]
-          const data = /^data: (.*)$/m.exec(block)?.[1] ?? ''
-          if (event === 'hello') hello = data
-          else if (!event) wires.push(JSON.parse(data) as Wire)
-        }
-      }
-    } catch {
-      // Aborted by the test.
-    }
-    done = true
-  })()
-  await waitFor('hello', () => !!hello)
-  let seq = 0
-  const page: Page = {
-    id: hello,
-    events: () => wires.flatMap((w) => ('event' in w ? [w.event] : [])),
-    ended: () => done,
-    call: async <T,>(method: string, params?: unknown): Promise<T> => {
-      const id = ++seq
-      const sent = await fetch(`${base}/rpc?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ id, method, params }) })
-      if (sent.status !== 204) throw new Error(`/rpc answered ${sent.status}`)
-      let answer: Wire | undefined
-      await waitFor(`the answer to ${method}`, () => !!(answer = wires.find((w) => 'id' in w && w.id === id)), 20_000)
-      const a = answer as { result?: unknown; error?: string }
-      if (a.error !== undefined) throw new Error(a.error)
-      return a.result as T
-    },
-    close: () => ac.abort()
-  }
-  if (!late) await page.call('snapshot', {})
-  return page
-}
 
 describe.skipIf(!ready)('people, roles, invites and themes on the web server on PostgreSQL', () => {
   let root = ''
@@ -134,7 +69,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await exited
   }
   const open = async (key: string, late = false): Promise<Page> => {
-    const page = await openPage(base(), key, late)
+    const page = await openLine(base(), { cookie: `tucano=${key}` }, late)
     pages.push(page)
     return page
   }
@@ -199,7 +134,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await expect(member.call('invitePerson', { role: 'member' })).rejects.toThrow(/permissão/)
     await expect(member.call('saveRole', { name: 'Vendas', permissions: ['post'] })).rejects.toThrow(/permissão/)
     await expect(member.call('removePerson', { id: ownerId })).rejects.toThrow()
-    await expect(member.call('setMemberPermissions', { permissions: [] })).rejects.toThrow(/dono/)
+    await expect(member.call('setMemberPermissions', { add: [], remove: ['post'] })).rejects.toThrow(/dono/)
     await expect(member.call('setRole', { id: bruno.id, role: 'admin' })).rejects.toThrow()
     await expect(member.call('saveRole', { name: 'x', permissions: ['root'] })).rejects.toThrow()
   })
@@ -211,7 +146,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const role = await owner.call<RoleView>('saveRole', { name: 'Recrutamento', permissions: ['invite_members'] })
     expect(role).toMatchObject({ name: 'Recrutamento', permissions: ['invite_members'], holders: [] })
     const heard = member.events().length
-    await owner.call('setPersonRoles', { id: carla.id, roles: [role.id] })
+    await owner.call('setPersonRoles', { id: carla.id, add: [role.id], remove: [] })
     // Told after the commit: the page reads its access again.
     await waitFor('the member to hear of the change', () => member.events().slice(heard).some((e) => e.type === 'people'))
     expect((await member.call<AccessView>('myAccess')).permissions).toContain('invite_members')
@@ -230,7 +165,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect((await member.call<PendingInvite[]>('openInvites')).map((i) => i.id)).not.toContain(made.id)
 
     const before = member.events().length
-    await owner.call('setPersonRoles', { id: carla.id, roles: [] })
+    await owner.call('setPersonRoles', { id: carla.id, add: [], remove: [role.id] })
     await waitFor('the member to hear the permission went', () => member.events().slice(before).some((e) => e.type === 'people'))
     expect((await member.call<AccessView>('myAccess')).permissions).not.toContain('invite_members')
     await expect(member.call('invitePerson', { role: 'member' })).rejects.toThrow(/permissão/)
@@ -244,13 +179,13 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const [eva, fabio] = [await enroll('Eva Ficticia', 'member'), await enroll('Fabio Ficticio', 'member')]
     const agents = await owner.call<RoleView>('saveRole', { name: 'Agentes', permissions: ['manage_agents'] })
     const invites = await owner.call<RoleView>('saveRole', { name: 'Convites', permissions: ['invite_members'] })
-    await owner.call('setPersonRoles', { id: eva.id, roles: [agents.id, invites.id] })
-    await owner.call('setPersonRoles', { id: fabio.id, roles: [agents.id] })
+    await owner.call('setPersonRoles', { id: eva.id, add: [agents.id, invites.id], remove: [] })
+    await owner.call('setPersonRoles', { id: fabio.id, add: [agents.id], remove: [] })
     const evaPage = await open(eva.key)
     const fabioPage = await open(fabio.key)
     expect((await evaPage.call<AccessView>('myAccess')).permissions).toEqual(expect.arrayContaining(['manage_agents', 'invite_members']))
     // Editing a role changes everyone who holds it.
-    await owner.call('saveRole', { id: agents.id, name: 'Agentes e canais', permissions: ['manage_agents'] })
+    await owner.call('saveRole', { id: agents.id, name: 'Agentes e canais', permissions: ['manage_agents'], wasName: agents.name, wasPermissions: agents.permissions })
     expect((await fabioPage.call<AccessView>('myAccess')).roles).toEqual([{ id: agents.id, name: 'Agentes e canais' }])
     await owner.call('deleteRole', { id: agents.id })
     expect((await fabioPage.call<AccessView>('myAccess')).permissions).not.toContain('manage_agents')
@@ -259,10 +194,10 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect(view.roles.map((r) => r.name)).not.toContain('Agentes e canais')
 
     // The owner chooses what every member holds; no one else does.
-    await owner.call('setMemberPermissions', { permissions: ['post', 'talk_to_agents', 'dm_agents'] })
+    await owner.call('setMemberPermissions', { add: [], remove: ['create_channels'] })
     expect((await fabioPage.call<AccessView>('myAccess')).permissions).toEqual(['post', 'talk_to_agents', 'dm_agents'])
-    await expect(owner.call('setMemberPermissions', { permissions: ['manage_roles'] })).rejects.toThrow()
-    await owner.call('setMemberPermissions', { permissions: ['post', 'talk_to_agents', 'dm_agents', 'create_channels'] })
+    await expect(owner.call('setMemberPermissions', { add: ['manage_roles'], remove: [] })).rejects.toThrow()
+    await owner.call('setMemberPermissions', { add: ['create_channels'], remove: [] })
   })
 
   it('lets only the owner change a base role or invite an admin, and an admin manage members', async () => {
@@ -275,7 +210,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const hugo = await enroll('Hugo Ficticio', 'member')
     await expect(gabi.call('setRole', { id: hugo.id, role: 'admin' })).rejects.toThrow(/dono/)
     await expect(gabi.call('invitePerson', { role: 'admin' })).rejects.toThrow(/dono/)
-    await expect(gabi.call('setMemberPermissions', { permissions: [] })).rejects.toThrow(/dono/)
+    await expect(gabi.call('setMemberPermissions', { add: [], remove: ['post'] })).rejects.toThrow(/dono/)
     // Their own role and the owner's are no one's to change.
     await expect(gabi.call('removePerson', { id: ownerId })).rejects.toThrow()
     await expect(owner.call('setRole', { id: ownerId, role: 'member' })).rejects.toThrow()
@@ -291,6 +226,47 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     // An admin removes a member.
     await gabi.call('removePerson', { id: hugo.id })
     await waitFor('the removed page to close', () => hugoPage.ended())
+  })
+
+  it('keeps a change made elsewhere when a page saves what it showed before it', async () => {
+    const owner = await open(ownerKey)
+    const lia = await enroll('Lia Ficticia', 'member')
+    // Changes the page never hears of: made in the database by another server, say.
+    const elsewhere = new PostgresAdministration(admin)
+    const sales = await owner.call<RoleView>('saveRole', { name: 'Vendas', permissions: ['invite_members'] })
+    const bots = await owner.call<RoleView>('saveRole', { name: 'Robôs', permissions: ['manage_agents'] })
+    await owner.call('setPersonRoles', { id: lia.id, add: [sales.id], remove: [] })
+    const roles = async (): Promise<string[]> => (await admin.query<{ role_id: string }>('SELECT role_id FROM person_roles WHERE person_id = $1', [lia.id])).rows.map((r) => r.role_id)
+
+    // The page showed Lia with Vendas; meanwhile Vendas was taken from her. Adding Robôs gives it back to no one.
+    await elsewhere.setPersonRoles(ownerId, lia.id, [])
+    await owner.call('setPersonRoles', { id: lia.id, add: [bots.id], remove: [] })
+    expect(await roles()).toEqual([bots.id])
+    // Taking away what was already gone, or giving what is already there, changes nothing else.
+    await owner.call('setPersonRoles', { id: lia.id, add: [bots.id], remove: [sales.id] })
+    expect(await roles()).toEqual([bots.id])
+    await expect(owner.call('setPersonRoles', { id: lia.id, add: [sales.id], remove: [sales.id] })).rejects.toThrow()
+    // The whole set, as before, is no longer taken.
+    await expect(owner.call('setPersonRoles', { id: lia.id, roles: [sales.id] })).rejects.toThrow()
+
+    // A role edited from what the page showed, after it changed elsewhere: refused, and what changed stays.
+    await elsewhere.updateRole(ownerId, bots.id, { permissions: ['manage_agents', 'invite_members'] })
+    await expect(owner.call('saveRole', { id: bots.id, name: 'Robôs e agentes', permissions: ['manage_agents'], wasName: bots.name, wasPermissions: bots.permissions })).rejects.toThrow(/mudou/)
+    const role = (await admin.query<{ name: string; permissions: string[] }>('SELECT name, permissions FROM roles WHERE id = $1', [bots.id])).rows[0]!
+    expect(role).toEqual({ name: 'Robôs', permissions: ['invite_members', 'manage_agents'] })
+    // Saved from what it is now, it goes through; an edit that doesn't say what it saw is refused.
+    await owner.call('saveRole', { id: bots.id, name: 'Robôs e agentes', permissions: ['manage_agents'], wasName: 'Robôs', wasPermissions: ['manage_agents', 'invite_members'] })
+    await expect(owner.call('saveRole', { id: bots.id, name: 'Outro', permissions: [] })).rejects.toThrow()
+
+    // What every member holds: each change says what it turns on or off, so one made elsewhere stays.
+    const members = async (): Promise<string[]> => (await admin.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]!.permissions
+    await elsewhere.setMemberPermissions(ownerId, ['post', 'talk_to_agents', 'dm_agents'])
+    await owner.call('setMemberPermissions', { add: [], remove: ['dm_agents'] })
+    expect(await members()).toEqual(['post', 'talk_to_agents'])
+    await owner.call('setMemberPermissions', { add: ['dm_agents', 'create_channels'], remove: [] })
+    expect(await members()).toEqual(['post', 'talk_to_agents', 'dm_agents', 'create_channels'])
+    await expect(owner.call('setMemberPermissions', { add: ['manage_roles'], remove: [] })).rejects.toThrow()
+    await expect(owner.call('setMemberPermissions', { permissions: [] })).rejects.toThrow()
   })
 
   it('closes every page of someone removed at once, one waiting for its opening too, and refuses their key after', async () => {

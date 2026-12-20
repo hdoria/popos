@@ -3015,6 +3015,7 @@
   "server.postgresPeople.youDontHavePermission": "Você não tem permissão pra fazer isso.",
   "server.postgresPeople.onlyTheOwnerCanDoThat": "Só o dono pode fazer isso.",
   "server.postgresPeople.noOneChangesTheirOwnAccess": "Ninguém muda o próprio papel ou acesso aqui.",
+  "server.postgresPeople.thatChangedWhileYouWereEditing": "Isso mudou enquanto você editava. Feche, abra de novo e salve.",
   "server.postgresPeople.thatNameIsTaken": "Esse nome já está em uso.",
   "server.postgresPeople.thatNameIsTooLong": "Esse nome é longo demais.",
   "server.postgresPeople.thatNoLongerExists": "Isso não existe mais. A lista foi atualizada.",

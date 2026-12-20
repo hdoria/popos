@@ -13,6 +13,8 @@ import { join } from 'node:path'
 import pg from 'pg'
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresPeople } from '../src/core/postgres/people'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -317,4 +319,61 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(gone.status()).toBe(401)
     for (const ctx of contexts) await ctx.close()
   }, 300_000)
+
+  it('keeps a change made elsewhere while a dialog stayed open and the page never heard of it', async () => {
+    const ctx = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' })
+    await ctx.route('**/*', (route) => (new URL(route.request().url()).origin === url() ? route.continue() : route.abort()))
+    const owner = await ctx.newPage()
+    owner.setDefaultTimeout(20_000)
+    const ownerWatch = watch(owner)
+    const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
+    await owner.goto(`${url()}/?code=${code}`)
+    await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await owner.locator(FIELD).waitFor()
+
+    // Made in the database by another server: this page hears nothing of these.
+    const elsewhere = new PostgresAdministration(admin)
+    const store = new PostgresPeople(admin)
+    const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
+    const joined = await store.join((await store.createInvite({ id: ownerId }, { role: 'member' })).code, 'Lia Ficticia')
+    if ('error' in joined) throw new Error(joined.error)
+    const lia = joined.person.id
+    const sales = (await elsewhere.createRole(ownerId, { name: 'Vendas', permissions: ['invite_members'] })).role
+    const bots = (await elsewhere.createRole(ownerId, { name: 'Robôs', permissions: ['manage_agents'] })).role
+    await elsewhere.setPersonRoles(ownerId, lia, [sales.id])
+    await elsewhere.setMemberPermissions(ownerId, ['post', 'talk_to_agents', 'dm_agents', 'create_channels'])
+
+    await owner.getByRole('button', { name: 'Pessoas e papéis' }).click()
+    const card = (title: string) => owner.locator('.card').filter({ has: owner.getByRole('heading', { name: title, exact: true }) })
+    await card('Pessoas').locator('[data-person="Lia Ficticia"]').waitFor()
+
+    // Her roles: the dialog opens with Vendas; Vendas is taken from her elsewhere; adding Robôs gives Vendas back to no one.
+    await card('Pessoas').locator('[data-person="Lia Ficticia"]').getByRole('button', { name: 'Papéis' }).click()
+    await elsewhere.setPersonRoles(ownerId, lia, [])
+    await owner.locator('.modal').getByLabel(/Robôs/).check()
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await owner.locator('.modal').waitFor({ state: 'detached' })
+    const liaRoles = async (): Promise<string[]> => (await admin.query<{ role_id: string }>('SELECT role_id FROM person_roles WHERE person_id = $1', [lia])).rows.map((r) => r.role_id)
+    await expect.poll(liaRoles).toEqual([bots.id])
+
+    // A role: its dialog opens; the role changes elsewhere; saving the name from the old one is refused, said so,
+    // and what changed elsewhere stays.
+    await card('Papéis personalizados').locator('[data-role="Robôs"]').getByRole('button', { name: 'Editar' }).click()
+    await elsewhere.updateRole(ownerId, bots.id, { permissions: ['manage_agents', 'invite_members'] })
+    await owner.locator('.modal').getByLabel('Nome do papel').fill('Robôs e agentes')
+    await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+    await owner.locator('.modal .note--error').getByText(/mudou/).waitFor()
+    await owner.locator('.modal').getByRole('button', { name: 'Cancelar' }).click()
+    expect((await admin.query<{ name: string; permissions: string[] }>('SELECT name, permissions FROM roles WHERE id = $1', [bots.id])).rows[0]).toEqual({ name: 'Robôs', permissions: ['invite_members', 'manage_agents'] })
+
+    // What every member holds: creating channels is taken away elsewhere; turning off DMs here leaves it off.
+    await elsewhere.setMemberPermissions(ownerId, ['post', 'talk_to_agents', 'dm_agents'])
+    await card('Padrão dos membros').getByLabel('Conversar com agentes em DM').uncheck()
+    const members = async (): Promise<string[]> => (await admin.query<{ permissions: string[] }>('SELECT permissions FROM member_permissions')).rows[0]!.permissions
+    await expect.poll(members).toEqual(['post', 'talk_to_agents'])
+
+    expect(ownerWatch.errors).toEqual([])
+    expect(ownerWatch.failed).toEqual([])
+    await ctx.close()
+  }, 120_000)
 })

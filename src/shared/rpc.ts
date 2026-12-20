@@ -398,10 +398,10 @@ export interface Api {
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
   invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string }): { id: string; code: string; expiresAt: number } // an admin's, only the owner
-  saveRole(p: { id?: string; name: string; permissions: Permission[] }): RoleView // a new role, or one changed for everyone who holds it
+  saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
-  setPersonRoles(p: { id: string; roles: string[] }): void // a member's custom roles, all at once
-  setMemberPermissions(p: { permissions: Permission[] }): void // the owner's: what every member holds without a role
+  setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now
+  setMemberPermissions(p: { add: Permission[]; remove: Permission[] }): void // the owner's: what every member holds without a role, turned on and off
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
   activity(p: { personId?: string; kind?: string; before?: number }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)

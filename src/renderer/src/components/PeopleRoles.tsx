@@ -208,15 +208,20 @@ function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles
   )
 }
 
-// A member's custom roles, all at once. A role holding what the reader may not give can't be given or taken here.
+// A member's custom roles. A role holding what the reader may not give can't be given or taken here. Saving sends
+// only the roles ticked or unticked here: one given or taken elsewhere while this stayed open stays as it is now.
 function PersonRolesDialog({ access, person, roles, onClose }: { access: AccessView; person: PersonView; roles: RoleView[]; onClose: () => void }): ReactNode {
-  const [picked, setPicked] = useState<string[]>(person.roles ?? [])
+  const [shown] = useState<string[]>(person.roles ?? [])
+  const [picked, setPicked] = useState<string[]>(shown)
   const [busy, setBusy] = useState(false)
   const grantable = abilities(access).grantable
   const mine = (r: RoleView): boolean => r.permissions.every((p) => grantable.includes(p))
   const save = (): void => {
+    const add = picked.filter((id) => !shown.includes(id))
+    const remove = shown.filter((id) => !picked.includes(id))
+    if (!add.length && !remove.length) return onClose()
     setBusy(true)
-    void call('setPersonRoles', { id: person.id, roles: picked }).then(onClose, (e: unknown) => (failed(e), setBusy(false)))
+    void call('setPersonRoles', { id: person.id, add, remove }).then(onClose, (e: unknown) => (failed(e), setBusy(false)))
   }
   return (
     <Modal title={L('ui.peopleRoles.nameSRoles', { name: person.name })} onClose={onClose}>
@@ -433,7 +438,9 @@ function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: 
     if (!name.trim() || busy) return
     setBusy(true)
     setError('')
-    void call('saveRole', { ...(role ? { id: role.id } : {}), name: name.trim(), permissions: PERMISSIONS.filter((p) => picked.includes(p)) }).then(onClose, (e: unknown) => (setError(message(e)), setBusy(false)))
+    // A change names the role as this dialog read it: if it changed since, the server refuses and says so.
+    const seen = role ? { id: role.id, wasName: role.name, wasPermissions: role.permissions } : {}
+    void call('saveRole', { ...seen, name: name.trim(), permissions: PERMISSIONS.filter((p) => picked.includes(p)) }).then(onClose, (e: unknown) => (setError(message(e)), setBusy(false)))
   }
   return (
     <Modal title={role ? L('ui.peopleRoles.editTheRole', { name: role.name }) : L('ui.peopleRoles.newRole')} onClose={onClose}>
@@ -472,12 +479,12 @@ function RoleDialog({ role, grantable, onClose }: { role?: RoleView; grantable: 
 function DefaultsCard({ access, members }: { access: AccessView; members: Permission[] }): ReactNode {
   const owner = abilities(access).editDefaults
   // Shown at once; what the server keeps comes back with the people's event (or the list as it was, if refused).
+  // Each click sends only the permission it turns on or off, so one changed elsewhere meanwhile stays.
   const [shown, setShown] = useState(members)
   useEffect(() => setShown(members), [members])
   const toggle = (p: Permission, on: boolean): void => {
-    const next = PERMISSIONS.filter((x) => (x === p ? on : shown.includes(x)))
-    setShown(next)
-    void call('setMemberPermissions', { permissions: next }).catch((e: unknown) => (setShown(members), failed(e)))
+    setShown((now) => PERMISSIONS.filter((x) => (x === p ? on : now.includes(x))))
+    void call('setMemberPermissions', on ? { add: [p], remove: [] } : { add: [], remove: [p] }).catch((e: unknown) => (setShown(members), failed(e)))
   }
   return (
     <Card title={L('ui.peopleRoles.memberDefaults')} lead={owner ? L('ui.peopleRoles.whatEveryMemberCanDo') : L('ui.peopleRoles.whatEveryMemberCanDoOwnerChanges')}>

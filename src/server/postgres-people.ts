@@ -28,7 +28,8 @@ const REFUSED: Record<RefusalCode, () => string> = {
   invalid: () => L('server.postgresPeople.thatRequestIsNotValid'),
   'name-taken': () => L('server.postgresPeople.thatNameIsTaken'),
   'name-long': () => L('server.postgresPeople.thatNameIsTooLong'),
-  limit: () => L('server.postgresPeople.thereAreTooManyAlready')
+  limit: () => L('server.postgresPeople.thereAreTooManyAlready'),
+  changed: () => L('server.postgresPeople.thatChangedWhileYouWereEditing')
 }
 
 type Answer<M extends Method> = (person: Person, params: Params<M>, now: number) => Promise<Result<M>>
@@ -76,14 +77,19 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
     after(effects, true)
     return { id, code, expiresAt }
   })
+  // A change to a role names the role as the page read it: one changed since is refused, never written over.
   on('saveRole', async (person, p, now) => {
-    const { role, ...effects } = p.id ? await admin.updateRole(person.id, p.id, { name: p.name, permissions: p.permissions }, now) : await admin.createRole(person.id, { name: p.name, permissions: p.permissions }, now)
+    if (p.id && (p.wasName === undefined || p.wasPermissions === undefined)) refuse('invalid')
+    const { role, ...effects } = p.id
+      ? await admin.updateRole(person.id, p.id, { name: p.name, permissions: p.permissions, seen: { name: p.wasName!, permissions: p.wasPermissions! } }, now)
+      : await admin.createRole(person.id, { name: p.name, permissions: p.permissions }, now)
     after(effects)
     return role
   })
   on('deleteRole', async (person, p, now) => after(await admin.deleteRole(person.id, p.id, now)))
-  on('setPersonRoles', async (person, p, now) => after(await admin.setPersonRoles(person.id, p.id, p.roles, now)))
-  on('setMemberPermissions', async (person, p, now) => after(await admin.setMemberPermissions(person.id, p.permissions, now)))
+  // What is given and taken away, applied under the administration's lock to what holds now.
+  on('setPersonRoles', async (person, p, now) => after(await admin.changePersonRoles(person.id, p.id, { add: p.add, remove: p.remove }, now)))
+  on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
