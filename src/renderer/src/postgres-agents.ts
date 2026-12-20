@@ -3,13 +3,28 @@
 // conversation, as the server last said. Kept apart from the store's state: only PostgreSQL sends them, and only
 // the agents' own lines read them. They decide what the page offers, never what the server allows.
 import { useCallback, useSyncExternalStore } from 'react'
-import type { AgentReplyView } from '../../shared/agents'
+import type { AgentReplyView, DmReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import { call } from './rpc'
 import { serves } from './served'
 
 let access: AgentAccess | null = null
 const replies = new Map<string, AgentReplyView[]>()
+let board = new Map<string, DmReplyProgress[]>()
+const readBoard = () => board
+export function useBoardReplies(): ReadonlyMap<string, DmReplyProgress[]> {
+  return useSyncExternalStore(subscribe, readBoard, readBoard)
+}
+
+function remember(id: string, list: AgentReplyView[]): void {
+  replies.set(id, list)
+  board = new Map(board).set(id, list.map((r) => ({
+    conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
+    answerId: r.answerId ?? null, finishedAt: r.finishedAt ?? null,
+    approvalUntil: r.proposal?.state === 'pending' ? r.proposal.expiresAt : null
+  })))
+}
+
 let pendingAtOpen = new Set<string>()
 // How many times the server said something of a conversation's replies: a read that started before is older news.
 const said = new Map<string, number>()
@@ -21,9 +36,15 @@ const subscribe = (l: () => void): (() => void) => {
 }
 
 // From the opening: unset on SQLite.
-export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] = []): void {
+export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] = [], progress: DmReplyProgress[] = []): void {
   access = a ?? null
   pendingAtOpen = new Set(pendingDms)
+  board = new Map()
+  for (const r of progress) {
+    const list = board.get(r.conversationId) ?? []
+    list.push(r)
+    board.set(r.conversationId, list)
+  }
   replies.clear()
   said.clear()
   wake()
@@ -33,7 +54,7 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
 export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent_access' }>): void {
   if (e.type === 'agent_access') access = e.access
   else {
-    replies.set(e.conversationId, e.replies)
+    remember(e.conversationId, e.replies)
     said.set(e.conversationId, (said.get(e.conversationId) ?? 0) + 1)
   }
   wake()
@@ -65,7 +86,7 @@ export function loadAgentReplies(conversationId: string): void {
   call('agentReplies', { conversationId }).then(
     (list) => {
       if (opening !== pendingAtOpen || (said.get(conversationId) ?? 0) !== before) return
-      replies.set(conversationId, list)
+      remember(conversationId, list)
       wake()
     },
     () => undefined

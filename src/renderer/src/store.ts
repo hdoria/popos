@@ -543,14 +543,17 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
   return p
 }
 
-// A thread from before what's here (a notification about it, say): the message that started it, and its replies.
-// My to-dos, read again: when the board opens, and whenever they change (here or on another device).
+// A second tab may change the board even while the first read is in flight. Only apply the
+// latest read for this session, including after the page reconnects.
+let taskRead = 0
 export async function loadTasks(): Promise<void> {
   if (!serves('tasks')) return
+  const read = ++taskRead
   const tasks = await call('tasks').catch(() => null)
-  if (tasks) set((s) => ({ ...s, tasks }))
+  if (tasks && read === taskRead) set((s) => ({ ...s, tasks }))
 }
 
+// A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 export async function loadThread(rootId: string): Promise<void> {
   const list = await call('threadMessages', { rootId }).catch((): Message[] => [])
   const id = list[0]?.conversationId
@@ -753,7 +756,7 @@ function apply(e: CoreEvent): void {
   // text never lands in memory, so nothing of it can be drawn or read back later.
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
-  if (e.type === 'tasks') return void (state.tasks && loadTasks())
+  if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
   if (e.type === 'agent_access' && !e.access.manage) {
     set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
   }
@@ -892,6 +895,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
   if (view.kind === 'people') return peoplePageServed() ? view : undefined
+  if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
   return view
 }
@@ -939,7 +943,8 @@ export async function start(): Promise<void> {
   await connect(apply)
   const snap = await call('snapshot')
   setServed(snap)
-  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms)
+  taskRead++
+  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.dmReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -963,6 +968,7 @@ export async function start(): Promise<void> {
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
       ready: true,
+      tasks: null,
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       webhookPort: snap.webhookPort ?? 47717,

@@ -287,6 +287,37 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await waitFor('the owner to hear', () => owner.events().some((e) => e.type === 'people' && !e.people.some((p) => p.id === ines.id)))
   })
 
+  it('updates photos on connected pages and keeps private tasks off other boards across restart', async () => {
+    const who = await enroll('Silvia Ficticia', 'member')
+    const mine = await open(who.key)
+    const second = await open(who.key)
+    const other = await open(ownerKey)
+    const picture = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
+    await mine.call('setMyPicture', { picture })
+    for (const page of [mine, second, other]) {
+      await waitFor('the profile picture', () => page.events().some((e) => e.type === 'person_picture' && e.id === who.id && e.picture === picture))
+    }
+    const task = await mine.call<{ id: string }>('saveTask', { task: { title: 'Private example' } })
+    await waitFor('the other tab to hear', () => second.events().some((e) => e.type === 'tasks' && e.for === who.id))
+    expect(other.events().some((e) => e.type === 'tasks')).toBe(false)
+    expect(await other.call('tasks')).toEqual([])
+    await expect(other.call('startTask', { id: task.id })).rejects.toThrow()
+    for (const page of pages.splice(0)) page.close()
+    await stop()
+    await start()
+    const back = await open(who.key)
+    const viewer = await open(ownerKey)
+    const opened = await viewer.call<Snapshot>('snapshot', {})
+    expect(opened.people.find(p => p.id === who.id)?.picture).toBe(picture)
+    expect(JSON.stringify(opened)).not.toContain('Private example')
+    expect(await back.call('tasks')).toEqual([expect.objectContaining({ id: task.id, title: 'Private example' })])
+    await back.call('setMyPicture', {})
+    await waitFor('the photo to go', () => viewer.events().some((e) => e.type === 'person_picture' && e.id === who.id && e.picture === null))
+    expect((await viewer.call<Snapshot>('snapshot', {})).people.find(p => p.id === who.id)).not.toHaveProperty('picture')
+    await back.call('removeTask', { id: task.id })
+    expect(await back.call('tasks')).toEqual([])
+  })
+
   it('keeps each person’s theme their own, with their other preferences, across a restart', async () => {
     const julia = await enroll('Julia Ficticia', 'member', 'en')
     const one = await open(julia.key)

@@ -191,12 +191,14 @@ When the database fails while answering, the request gets `503`, never a refusal
 `src/server/postgres-chat.ts` answers the page's line on the pool the server opened at start, with `PostgresChat`, `ChatSessions` and `answerRpc` (`src/core/postgres/`).
 
 - `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
-- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [the request limit](../src/server/postgres-chat.ts)) and answers it on the line. It serves the chat, channels, team management and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
+- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [the request limit](../src/server/postgres-chat.ts)) and answers it on the line. It serves the chat, channels, team management, board and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
 - `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
 
 The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
+
+The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
 
 ### Sending files and retrying a message
 

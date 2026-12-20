@@ -12,7 +12,7 @@ import { amAdmin, docsWaitingCount, getState, inboxCount, isTeam, pendingApprova
 import { STORE } from '../../../shared/store'
 import { useHubTabs } from './Hubs'
 import { useSidebarParts } from './Missions'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 import type { Method } from '../../../shared/rpc'
 
 export type TopItem = 'tuca' | 'approvals' | 'board' | 'knowledge' | 'operations' | 'store'
@@ -41,7 +41,9 @@ export function useHidden(): TopItem[] {
 
 // The items this sidebar has at all, hidden or not: the Quadro once there are agents (and a new
 // install's missions brought it), a hub once one of its tabs shows, the Loja for whoever may add
-// agents (with people here, the admins) once it has something in it.
+// agents (with people here, the admins) once it has something in it. On PostgreSQL the Quadro is there
+// whenever the server keeps the person's to-dos, with or without agents and missions: they are written
+// there before anyone does them.
 export function useAvailable(): TopItem[] {
   const parts = useSidebarParts()
   const agents = useStore((s) => s.agents.filter(isTeam).length)
@@ -49,7 +51,7 @@ export function useAvailable(): TopItem[] {
   const operations = useHubTabs('operations').length
   const admin = useStore(amAdmin)
   const hasStore = useStore(() => STORE.length > 0)
-  return TOP_ITEMS.filter((i) => serves(TOP_METHOD[i]) && (i === 'board' ? agents > 0 && parts.shows('board') : i === 'knowledge' ? knowledge > 0 : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
+  return TOP_ITEMS.filter((i) => serves(TOP_METHOD[i]) && (i === 'board' ? (onPostgres() ? serves('saveTask', 'removeTask') : agents > 0 && parts.shows('board')) : i === 'knowledge' ? knowledge > 0 : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
 }
 
 // Takes an item out of the sidebar, or brings it back. Taking it out from the item says where it comes

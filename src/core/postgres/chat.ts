@@ -69,6 +69,7 @@ import { historyLimit, openingFor, pairLabel, sees, toConversation, unreadCounts
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
+import { takeTask } from './tasks'
 
 // One event for one person.
 export interface ChatDelivery {
@@ -134,7 +135,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; task?: { newDm: boolean }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -297,6 +298,34 @@ export class PostgresChat {
     })
   }
 
+  // New DMs take the proposed id. If there is already a DM, release the provisional turn
+  // without writing, then check the task again in that DM's own turn. Never hold two turns.
+  async startTask(who: Pick<Person, 'id'>, taskId: string, now = Date.now()): Promise<{ conversationId: string }> {
+    let conversationId: string = randomUUID()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const turn = conversationId
+      await this.write(turn, who.id, now, async (c, at) => {
+        const person = present(at)
+        if (attempt && !at.conversation) throw new Refusal(L('core.index.thatTaskNoLongerExists'))
+        const task = await takeTask(c, person, taskId, at.conversation ?? turn, now, this.options.agents?.service() === 'available')
+        if (task.kind === 'existing') {
+          conversationId = task.id
+          return undefined
+        }
+        const conversation = at.conversation?.id === task.id ? at.conversation : await conversationAt(c, task.id)
+        if (!conversation || !sees(person, conversation, at.ownerId)) throw new Refusal(L('core.index.thatTaskNoLongerExists'))
+        if (task.kind === 'sent') {
+          conversationId = task.id
+          return { by: 'sent-before', message: undefined }
+        }
+        const receipt = { clientId: task.clientId, contentHash: contentHash(task) }
+        return { by: 'person', person, conversation, text: task.text, attachments: [], shareFiles: false, receipt, task: { newDm: task.made } }
+      })
+      if (turn === conversationId) return { conversationId }
+    }
+    throw new Refusal(L('core.postgresTasks.changed'))
+  }
+
   // An agent's message in a conversation, written as a person's is. `gate` decides in the transaction whether it may
   // still go there; nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the
   // message written.
@@ -445,6 +474,10 @@ export class PostgresChat {
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
+        if (w.by === 'person' && w.task) {
+          if (w.task.newDm) events.unshift(...(await conversationEvents(c, conv, [w.person])))
+          events.push({ to: w.person.id, event: { type: 'tasks', for: w.person.id } })
+        }
         if (to.unread.length) events.push(...(await conversationEvents(c, conv, to.shown)))
         return { message, events, by: w.by }
       })

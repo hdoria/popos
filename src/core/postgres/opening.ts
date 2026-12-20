@@ -21,9 +21,12 @@
 // Not here yet: the routines themselves, and what a message carries beyond its author, text, time and thread
 // (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
 import type { Pool, PoolClient } from 'pg'
+import { and, eq, sql } from 'drizzle-orm'
+import { drizzleOn } from './drizzle'
+import { agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import { type AgentRecord, type AgentServiceState, toAgent } from '../../shared/agents'
+import { type AgentRecord, type AgentServiceState, type DmReplyProgress, toAgent } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
@@ -48,6 +51,7 @@ export interface Opening {
   // Read in the same snapshot that decides whether the instructions above are visible.
   managesAgents: boolean
   pendingDms: string[]
+  dmReplies: DmReplyProgress[]
   // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
   agentService?: AgentServiceState
 }
@@ -147,7 +151,26 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
        AND status IN ('pending', 'running') AND conversation_id = ANY($2::text[])`,
     [person.id, dms]
   )).rows.map((r) => r.conversation_id) : []
-  return { you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  const visible = new Set(dms)
+  const requests = messages.filter((m) => visible.has(m.conversationId) && m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
+  const dmReplies = await dmProgress(db, person.id, requests)
+  return { dmReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+}
+
+// One bounded read for the whole board, on the opening's connection. Pass the ids as
+// one array parameter so even a large installation stays under the bind parameter limit.
+async function dmProgress(c: PoolClient, personId: string, requests: string[]): Promise<DmReplyProgress[]> {
+  if (!requests.length) return []
+  const r = agentReplies
+  const p = toolApprovals
+  return drizzleOn(c)
+    .select({
+      conversationId: r.conversationId, requestId: r.requestId, agentId: r.agentId,
+      status: r.status, answerId: r.answerId, finishedAt: r.finishedAt, approvalUntil: p.expiresAt
+    })
+    .from(r)
+    .leftJoin(p, and(eq(p.replyId, r.id), eq(p.requestedBy, personId), eq(p.status, 'pending')))
+    .where(and(eq(r.requestedBy, personId), sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`))
 }
 
 // Every agent not set aside, oldest first.

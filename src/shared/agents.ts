@@ -102,6 +102,18 @@ export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   interrupted: 'The server could not finish this reply. Ask again if you still need it.'
 }
 
+// The board uses only the progress of requests the person can already read in their DMs.
+// Approval details stay in the conversation.
+export interface DmReplyProgress {
+  conversationId: string
+  requestId: string
+  agentId: string
+  status: ReplyStatus
+  answerId: string | null
+  finishedAt: number | null
+  approvalUntil: number | null
+}
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string

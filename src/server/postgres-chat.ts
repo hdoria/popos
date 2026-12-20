@@ -495,6 +495,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms } : {}) }
+    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, dmReplies: opening.dmReplies } : {}) }
   }
 }
