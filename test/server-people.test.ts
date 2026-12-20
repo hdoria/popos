@@ -63,12 +63,18 @@ describe("a person's role changed", () => {
     expect(open.ended).toBe(true)
   })
 
-  it('the core says so on setRole, and the server listens', () => {
+  it('the core says so on setRole; the server remembers no one, so a changed role counts on its next request', () => {
     const core = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'index.ts'), 'utf8')
     const setRole = core.slice(core.indexOf('  setRole: ('), core.indexOf('  purgePerson: ('))
     expect(setRole).toMatch(/toMain\(\{ type: 'person-changed', id \}\)/)
+    // On PostgreSQL there is no core to tell it: every request asks the database who its key opens, with that
+    // person's role as it is now (test/postgres-web-server.test.ts changes a role under a signed-in key), and a
+    // change made from a page tells every open page to read its people again (src/server/postgres-people.ts).
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
-    expect(server).toMatch(/personNotice\(msg/)
+    expect(server).not.toMatch(/new Signins|new Grants|personNotice/)
+    expect(server).toMatch(/const lookup = \(key: string\) => ask<Person \| \{ removed: true \}>\(\{ type: 'auth', key \}\)/)
+    const people = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'postgres-people.ts'), 'utf8')
+    expect(people).toMatch(/on\('setRole', async \(person, p, now\) => after\(await admin\.setBaseRole\(/)
   })
 })
 

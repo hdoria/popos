@@ -1,6 +1,6 @@
 apiVersion: v2
 name: tucano
-description: Tucano on a server — the app's core on Node, one data volume per person (docs/server.md)
+description: Legacy chart for the upstream Tucano SQLite image only
 type: application
 version: 0.1.1
 appVersion: "0.7.1"

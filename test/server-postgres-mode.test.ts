@@ -19,15 +19,16 @@ async function closedPort(): Promise<number> {
 }
 
 describe('the database a server starts on', () => {
-  it('stays on SQLite when no PostgreSQL setting is there', () => {
-    expect(serverDatabase({ TUCANO_DATA: '/srv/tucano' })).toEqual({ kind: 'sqlite' })
-    expect(serverDatabase({ TUCANO_DATABASE_URL: '' })).toEqual({ kind: 'sqlite' })
+  it('refuses to start without a URL: there is no SQLite to fall back on', () => {
+    for (const env of [{ TUCANO_DATA: '/srv/tucano' }, { TUCANO_DATABASE_URL: '' }, { TUCANO_TOKEN: 'chosen' }]) {
+      expect(() => serverDatabase(env)).toThrow(/TUCANO_DATABASE_URL is not set: the server keeps its installation in PostgreSQL only/)
+      expect(() => serverDatabase(env)).not.toThrow(/chosen/)
+    }
   })
 
   it('starts on PostgreSQL with a URL and an installation id, migrating with the same role unless told otherwise', () => {
     const database = serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1' })
-    expect(database).toMatchObject({ kind: 'postgres', installation: { id: 'acme-1', name: 'acme-1' } })
-    if (database.kind !== 'postgres') return
+    expect(database).toMatchObject({ installation: { id: 'acme-1', name: 'acme-1' } })
     expect(database.connection).toMatchObject({ connectionString: DB_URL, host: 'db.internal', port: 6543 })
     expect(database.migrationConnection).toEqual(database.connection)
   })
@@ -35,19 +36,18 @@ describe('the database a server starts on', () => {
   it('migrates with the role named for it, and keeps the name given', () => {
     const admin = 'postgresql://postgres:other@db.internal/chat'
     const database = serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_DATABASE_MIGRATION_URL: admin, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_INSTALLATION_NAME: ' Acme ' })
-    expect(database).toMatchObject({ kind: 'postgres', installation: { id: 'acme-1', name: 'Acme' }, migrationConnection: { connectionString: admin, host: 'db.internal' } })
+    expect(database).toMatchObject({ installation: { id: 'acme-1', name: 'Acme' }, migrationConnection: { connectionString: admin, host: 'db.internal' } })
   })
 
-  it('refuses a PostgreSQL setting without the URL, rather than starting a second history on SQLite', () => {
+  it('refuses a PostgreSQL setting without the URL, and names it', () => {
     for (const env of [{ TUCANO_INSTALLATION_ID: 'acme-1' }, { TUCANO_DATABASE_MIGRATION_URL: DB_URL }, { TUCANO_INSTALLATION_NAME: 'Acme' }]) {
       expect(() => serverDatabase(env)).toThrow(/without TUCANO_DATABASE_URL/)
     }
   })
 
-  it('refuses a server token on PostgreSQL, where the owner signs in with a key of their own', () => {
+  it('refuses a server token, where the owner signs in with a key of their own', () => {
     expect(() => serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_TOKEN: 'chosen' })).toThrow(/TUCANO_TOKEN set with TUCANO_DATABASE_URL/)
     expect(() => serverDatabase({ TUCANO_DATABASE_URL: DB_URL, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_TOKEN: 'chosen' })).not.toThrow(/chosen/)
-    expect(serverDatabase({ TUCANO_TOKEN: 'chosen' })).toEqual({ kind: 'sqlite' })
   })
 
   it('refuses an installation id a revocation registry cannot be named after', () => {
@@ -70,11 +70,7 @@ describe('the database a server starts on', () => {
 })
 
 describe('starting on PostgreSQL', () => {
-  const database = (port: number): PostgresDatabase => {
-    const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${port}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
-    if (parsed.kind !== 'postgres') throw new Error('expected PostgreSQL')
-    return parsed
-  }
+  const database = (port: number): PostgresDatabase => serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${port}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
 
   it('fails with a connection error when PostgreSQL cannot be reached', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'pg-server-'))
@@ -112,7 +108,6 @@ describe("the owner's key file", () => {
   it('is not written when PostgreSQL cannot be reached', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'pg-owner-'))
     const parsed = serverDatabase({ TUCANO_DATABASE_URL: `postgres://chat_app:unused@127.0.0.1:${await closedPort()}/chat`, TUCANO_INSTALLATION_ID: 'acme-1' })
-    if (parsed.kind !== 'postgres') throw new Error('expected PostgreSQL')
     const revocations = mkdtempSync(join(tmpdir(), 'pg-owner-registry-'))
     await expect(activateOwner(parsed, { dataDir, key: Buffer.alloc(32, 1), migrations: loadMigrations(), name: 'Ana Ficticia', revocations })).rejects.toMatchObject({ reason: 'connection' })
     expect(readdirSync(dataDir)).toEqual([])
@@ -147,7 +142,7 @@ describe('where the revocation registry lives', () => {
     expect(readdirSync(data)).toEqual([])
   })
 
-  it('is a PostgreSQL setting: set alone, the server refuses rather than starting on SQLite', () => {
+  it('is a PostgreSQL setting: set alone, the server refuses and names it', () => {
     expect(() => serverDatabase({ TUCANO_REVOCATIONS: '/srv/registries' })).toThrow(/TUCANO_REVOCATIONS set without TUCANO_DATABASE_URL/)
   })
 })

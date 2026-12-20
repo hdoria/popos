@@ -1,3 +1,5 @@
+> **Fork PopOS.** Use o código deste repositório para testar o [servidor PostgreSQL](docs/server.md) e o [cliente desktop](docs/desktop-client.md). O navegador e o desktop precisam do servidor. Os dados antigos do SQLite ficam no disco. Os downloads e recursos abaixo são do Tucano original.
+
 <div align="center">
 
 <img src="build/icon.png" width="112" alt="Tucano">

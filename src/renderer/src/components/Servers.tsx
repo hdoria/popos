@@ -1,5 +1,5 @@
 // Settings › Servers: Tucanos that run on a server (yours, or your company's), shown in this
-// window over the app. Desktop only; the pairing link comes from the server (`server.js link`).
+// window over the app. Desktop only; the pairing link comes from the server (`server.js pair`).
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { pairProblem } from '../../../shared/servers'

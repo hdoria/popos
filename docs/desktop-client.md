@@ -1,0 +1,79 @@
+# The desktop app as a server client
+
+The Electron app is a client of Tucano servers. It runs no agents, no core, no database and no workspaces on the
+computer. Its window shows a connection page. A paired server's own page opens over that page, in a view with its own
+session.
+
+## What starts
+
+`src/main/index.ts` is the whole entry. At launch it:
+
+1. Opens the window on `tucano://desktop/connect`. The page comes from `src/main/connect-page.ts`, is served by the
+   app's own protocol handler with a strict Content Security Policy, and gets only `src/preload/connect.ts`.
+2. Restores the paired servers from `servers.json` (`src/main/servers.ts`). The server that was on screen at the last
+   quit comes back on screen. The others load off screen, so their notifications arrive.
+3. Starts the tray and the menu. The app checks for updates only with an explicit `TUCANO_UPDATE_URL`.
+
+It never opens or creates `tucano.db`, `workspaces.json` or a workspace folder. It forks no utility process, starts no
+phone link, writes no install file and lends the computer to no server. When the data folder still holds a
+`tucano.db` from an earlier local install, the page says that the data stays where it is. Nothing reads it.
+
+## Pairing
+
+A pairing link is either `tucano://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
+`parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
+connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
+
+1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
+2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
+   rate-limited code returns `used`, and the page shows why.
+3. The key is sealed with `safeStorage`. When the system's store is unavailable (or Linux's `basic_text`), nothing is
+   saved and the app says so.
+4. The key becomes the `tucano` cookie (`httpOnly`, `sameSite: lax`, `secure` on https) in the server's own partition
+   `persist:server-<id>`. It never appears in an address or in a log.
+
+## Isolation
+
+- The connection page reaches main through five calls: `servers:list` (no tokens), `connect:pair`, `servers:open`,
+  `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
+  `tucano://desktop/connect`.
+- A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, and moving to
+  another server. It never gets the connection page's bridge. Its session grants notifications, clipboard writes,
+  audio-only microphone and full screen, and nothing else.
+- The app draws a 40 px bar over every server's page, with the server's address and the way back. A page asking to
+  draw its own (`server:own`) is ignored, so the address on screen always comes from the app.
+- Lending the computer to a server (`server:lend`, `servers:node`) has no handler. A `node` flag saved by an earlier
+  version stays in `servers.json` and is never used.
+
+## Reconnecting, switching and disconnecting
+
+- A page that fails to load, hangs for 15 seconds or gets a 5xx answer shows a reconnecting page and tries again after
+  1, 2, 3, 5, 8, 13 and 20 seconds, then every 30 seconds. Waking the computer, unlocking it or focusing the app tries
+  at once.
+- The bar's **Servers** button, the menu's **Servers** submenu and the tray switch between servers or go back to the
+  connection page.
+- **Forget** asks first, then removes the server's view, clears its partition (cookies and storage) and deletes its
+  entry. The server keeps the device key until someone revokes it there (Settings › People).
+
+## Tests
+
+- `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
+- `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
+  temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
+  a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs
+  and the earlier local data.
+
+```bash
+npm run build
+node test/desktop-client.e2e.mjs
+```
+
+## Limits
+
+- The scripts in `scripts/` that launch `electron .` to drive the local core (`qa-background.mjs`, `screens-*.mjs`,
+  `bench-*.mjs`, `e2e-*.mjs`) now get the client. The core's own behaviour stays covered by the vitest suites that
+  import `src/core` from source.
+- The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-phone.ts`, `home-link.ts`,
+  `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `background-qa.ts`, `notification-batch.ts`) and
+  `src/preload/index.ts` stay as source for their tests. The entry no longer imports them.
+- There is no sign-out call to the server. Forgetting is local, as the dialog says.

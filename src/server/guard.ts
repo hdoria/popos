@@ -53,14 +53,13 @@ export class Doors {
   }
 }
 
-// Signing in: a link with the owner's token (`offered`), or the cookie a browser carries (the
-// owner's token, or a person's key). A valid credential always opens, even from an address that
-// waits after many wrong guesses (a shared office address, someone's old key retrying), as long
-// as it can't be guessed: a person's key (256 random bits) or the token the server made itself.
-// A token the operator chose (TUCANO_TOKEN) may be weak: from a waiting address it waits too.
-// Every wrong credential answers the same: unauthorized, or blocked once the address waits.
-// A removed person's key (the core knows it was one) is "signed out": never a guess.
-export type SignIn = { status: 'link' | 'owner' | 'removed' | 'blocked' | 'unauthorized' } | { status: 'person'; person: Person }
+// Signing in: the cookie a browser carries, a person's key. A valid key always opens, even from an address that
+// waits after many wrong guesses (a shared office address, someone's old key retrying): it can't be guessed
+// (256 random bits).
+// Every wrong credential answers the same: unauthorized, or blocked once the address waits. A ?token= link (the
+// SQLite server's) signs no one in and counts as a guess. A removed person's key (the database knows it was one)
+// is "signed out": never a guess.
+export type SignIn = { status: 'removed' | 'blocked' | 'unauthorized' } | { status: 'person'; person: Person }
 export const PERSON_KEY = /^p_[\w-]{43}$/
 
 export async function signIn(o: {
@@ -68,8 +67,6 @@ export async function signIn(o: {
   offered?: string
   ip: string
   doors: Doors
-  isOwnerToken: (t: string | undefined) => boolean // constant-time
-  strongOwnerToken: boolean
   lookup: (key: string) => Promise<{ person?: Person; removed?: boolean } | undefined>
 }): Promise<SignIn> {
   const waits = (): boolean => o.doors.blocked('signin', o.ip)
@@ -81,13 +78,11 @@ export async function signIn(o: {
     return { status: 'unauthorized' }
   }
   if (o.offered !== undefined) {
-    if (o.isOwnerToken(o.offered)) return o.strongOwnerToken || !waits() ? { status: 'link' } : { status: 'blocked' }
     const r = guess()
     if (r.status === 'blocked') return r
   }
   const cookie = o.cookie
   if (cookie === undefined) return waits() ? { status: 'blocked' } : { status: 'unauthorized' }
-  if (o.isOwnerToken(cookie)) return o.strongOwnerToken || !waits() ? { status: 'owner' } : { status: 'blocked' }
   if (PERSON_KEY.test(cookie)) {
     const found = await o.lookup(cookie)
     if (found?.person) return { status: 'person', person: found.person }

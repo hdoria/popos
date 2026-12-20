@@ -127,7 +127,7 @@ describe('the server on the internet', () => {
     const src = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     expect(src).toMatch(/doorOf\(url\.pathname, req\.method, url\.searchParams\.has\('invite'\)\) === 'join'/)
     expect(src).toMatch(/doors\.blocked\('join', ip\)/)
-    expect(src).toMatch(/void signIn\(\{ cookie: cookieToken\(req\), offered, ip, doors,/) // the sign-in door: see signIn (team-round2.test.ts)
+    expect(src).toMatch(/void signIn\(\{ cookie: cookieKey\(req\), offered: url\.searchParams\.get\('token'\) \?\? undefined, ip, doors,/) // the sign-in door: see signIn (team-round2.test.ts)
     expect(src).not.toMatch(/guesses\.blocked\(ip\)/)
     expect(src).toMatch(/doors\.fail\('join', ip\)/)
     // Opening an invite's page with a code that lets no one in counts too (the page shows nothing of the team then).

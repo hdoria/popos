@@ -1,21 +1,25 @@
-// The built server (out/main/server.js, after `npm run build`) on one data folder, started three
-// times: with one company's brand, with another's, and as a build whose product manifest says
-// another name and nothing else changed. The same signed-in browser opens it each time, each page
-// shows only its own brand, and the install's identity (token, key, cookie) stays. A brand with a
-// problem stops the server before it listens. Every name, brand and secret here is made up; the
-// server, its data and its home are temporary folders of this test.
-import { type ChildProcess, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+// The built server (out/main/server.js, after `npm run build`) on one data folder and one PostgreSQL installation,
+// started three times: with one company's brand, with another's, and as a build whose product manifest says
+// another name and nothing else changed. The owner's browser opens it each time with the same key, each page shows
+// only its own brand, and the install's identity (server key, owner key, cookie) stays. Every name, brand and
+// secret here is made up; the server, its data, its home and its database (a disposable container) are this test's.
+// Needs `npm run build` and Docker: runs only with POSTGRES_PROOF=1, in the proof job's test/postgres-*.test.ts. A brand with a problem is refused in test/postgres-server-only.test.ts.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { events } from '../src/core/node-link'
+import type { Snapshot } from '../src/shared/rpc'
+import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
+const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
+// In CI the proof job builds first: there a missing build fails rather than skips.
+const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || existsSync(BUILT))
 
 function png(side: number, shade: number): Buffer {
   const table = Array.from({ length: 256 }, (_, n) => {
@@ -45,16 +49,6 @@ function png(side: number, shade: number): Buffer {
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: side }, () => row)))), chunk('IEND', Buffer.alloc(0))])
 }
 
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const s = createServer()
-    s.once('error', reject)
-    s.listen(0, '127.0.0.1', () => {
-      const port = (s.address() as { port: number }).port
-      s.close(() => resolve(port))
-    })
-  })
-
 interface Running {
   base: string
   output: () => string
@@ -62,11 +56,14 @@ interface Running {
   stop: () => Promise<void>
 }
 
-describe.skipIf(!existsSync(BUILT))('the built server under two brands and a renamed product', () => {
+describe.skipIf(!ready)('the built server on PostgreSQL under two brands and a renamed product', () => {
   const root = mkdtempSync(join(tmpdir(), 'brand-server-'))
   const data = join(root, 'data')
   const home = join(root, 'home')
+  const revocations = join(root, 'revocations')
   const running: Running[] = []
+  let proof = ''
+  let db: ProofInstallation
   let cookie = ''
   let identity = ''
 
@@ -77,6 +74,7 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     mkdirSync(join(dir, 'config'), { recursive: true })
     cpSync(join(REPO, 'out'), join(dir, 'out'), { recursive: true })
     cpSync(join(REPO, 'package.json'), join(dir, 'package.json'))
+    cpSync(join(REPO, 'db', 'migrations'), join(dir, 'db', 'migrations'), { recursive: true })
     symlinkSync(join(REPO, 'node_modules'), join(dir, 'node_modules'), 'dir')
     writeFileSync(join(dir, 'config', 'product.json'), JSON.stringify(product))
     return dir
@@ -94,12 +92,18 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     return dir
   }
 
+  // The installation's settings, without a name of its own: its sidebar follows the brand.
+  const settings = (): Record<string, string> => {
+    const c = connection(db, 'admin')
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TUCANO_') && k !== 'BRAND_DIR' && !/OPENAI/.test(k)))
+    return { ...env, HOME: home, TUCANO_DATA: data, TUCANO_REVOCATIONS: revocations, TUCANO_HOST: '127.0.0.1', TUCANO_DATABASE_URL: `postgres://${c.user}:${c.password}@${c.host}:${c.port}/${c.database}`, TUCANO_INSTALLATION_ID: db.identity.id }
+  }
+
   async function start(buildDir: string, brandDir?: string): Promise<Running> {
     const port = await freePort()
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TUCANO_') && k !== 'BRAND_DIR'))
     const child: ChildProcess = spawn(process.execPath, [join(buildDir, 'out', 'main', 'server.js')], {
       cwd: buildDir,
-      env: { ...env, HOME: home, TUCANO_DATA: data, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), ...(brandDir ? { BRAND_DIR: brandDir } : {}) },
+      env: { ...settings(), TUCANO_PORT: String(port), ...(brandDir ? { BRAND_DIR: brandDir } : {}) },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -126,7 +130,6 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
       if (Date.now() > until) throw new Error(`The server never listened:\n${server.output()}`)
       await new Promise((r) => setTimeout(r, 100))
     }
-    // The core comes up after the port opens: the page answers once it has the workspace.
     for (;;) {
       const r = await fetch(`${server.base}/brand.json`).catch(() => undefined)
       if (r?.ok) return
@@ -140,18 +143,58 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     return { status: r.status, text: await r.text(), headers: r.headers }
   }
 
-  const fingerprint = (): string => ['server-token', 'server.key'].map((f) => createHash('sha256').update(readFileSync(join(data, f))).digest('hex')).join(':')
+  // The installation's key and the owner's browser cookie.
+  const fingerprint = (): string => [readFileSync(join(data, 'server.key')), Buffer.from(cookie)].map((b) => createHash('sha256').update(b).digest('hex')).join(':')
 
-  beforeAll(() => {
+  beforeAll(async () => {
     mkdirSync(home)
+    mkdirSync(data)
     shipped = build('shipped', product)
     renamed = build('renamed', { ...product, displayName: 'Orbit Desk', shortName: 'Orbit' })
-  }, 60_000)
+    proof = join(root, 'proof')
+    mkdirSync(proof)
+    const { path, id } = ensureRoot(proof)
+    db = proofInstallation(path, id, 'brand', { id: randomUUID(), port: await freePort() }, { adminPassword: randomBytes(24).toString('hex'), appPassword: '', serverKey: randomBytes(32).toString('base64') })
+    await ensureServer(db)
+    writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
+    // The owner, activated once on the shipped build, signs their browser in with their own key.
+    execFileSync(process.execPath, [join(shipped, 'out', 'main', 'server.js'), 'owner', 'Ana Ficticia'], { cwd: shipped, env: { ...settings(), TUCANO_PORT: '0' }, encoding: 'utf8', timeout: 120_000 })
+    cookie = `tucano=${readFileSync(join(data, 'owner.key'), 'utf8').trim()}`
+  }, 300_000)
 
   afterAll(async () => {
     for (const s of running) await s.stop()
+    if (proof && existsSync(join(proof, 'proof.json'))) await cleanProof(proof)
+    if (existsSync(revocations)) discardRevocations(revocations)
     rmSync(root, { recursive: true, force: true })
-  }, 60_000)
+  }, 120_000)
+
+  // The workspace's name as the app opens it: the sidebar's label in the owner's first snapshot.
+  async function workspaceLabel(server: Running): Promise<string | undefined> {
+    const headers = { cookie, origin: server.base }
+    const signal = AbortSignal.timeout(20_000)
+    const stream = await fetch(`${server.base}/events`, { headers, signal })
+    expect(stream.status).toBe(200)
+    try {
+      for await (const { event, data } of events(stream.body!)) {
+        if (event === 'hello') {
+          const sent = await fetch(`${server.base}/rpc?c=${encodeURIComponent(data)}`, {
+            method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, signal,
+            body: JSON.stringify({ id: 1, method: 'snapshot', params: {} })
+          })
+          expect(sent.status).toBe(204)
+        } else if (event === 'message') {
+          const answer = JSON.parse(data) as { id?: number; result?: Snapshot; error?: string }
+          if (answer.id !== 1) continue
+          expect(answer.error).toBeUndefined()
+          return answer.result?.settings.workspaceLabel
+        }
+      }
+    } finally {
+      await stream.body!.cancel()
+    }
+    return undefined
+  }
 
   it("serves one company's brand on every page, before and after signing in", async () => {
     const acme = brand('acme', {
@@ -165,11 +208,7 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     const server = await start(shipped, acme)
     await listening(server)
 
-    // Signing in with the owner's link, as `server.js link` prints it.
-    const token = readFileSync(join(data, 'server-token'), 'utf8').trim()
-    const link = await page(server, `/?token=${token}`, false)
-    expect(link.status).toBe(302)
-    cookie = /^(tucano=[^;]+)/.exec(link.headers.get('set-cookie') ?? '')![1]!
+    // Signed in with the owner's own key, the one `server.js owner` wrote.
     identity = fingerprint()
 
     const app = await page(server, '/')
@@ -184,31 +223,8 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     expect(app.text).toMatch(/--lv-link:#[0-9a-f]{6}/)
     expect(app.text).toMatch(/--toast-ink:#[0-9a-f]{6}/)
 
-    // The owner's refusal comes from the separate core process, via the same stream the browser uses.
-    const headers = { cookie, origin: server.base }
-    const signal = AbortSignal.timeout(10_000)
-    const stream = await fetch(`${server.base}/events`, { headers, signal })
-    expect(stream.status).toBe(200)
-    let refusal = ''
-    try {
-      for await (const { event, data } of events(stream.body!)) {
-        if (event === 'hello') {
-          const sent = await fetch(`${server.base}/rpc?c=${encodeURIComponent(data)}`, {
-            method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, signal,
-            body: JSON.stringify({ id: 1, method: 'leave' })
-          })
-          expect(sent.status).toBe(204)
-        } else if (event === 'message') {
-          const answer = JSON.parse(data)
-          if (answer.id !== 1) continue
-          refusal = answer.error
-          break
-        }
-      }
-    } finally {
-      await stream.body!.cancel()
-    }
-    expect(refusal).toMatch(/owner can't leave their own Acme Works|dono não sai do próprio Acme Works/)
+    // The app opens on a workspace named after the brand, over the same line the browser uses.
+    expect(await workspaceLabel(server)).toBe('Acme Works')
 
     const pub = JSON.parse((await page(server, '/brand.json', false)).text)
     expect(pub).toMatchObject({ name: 'Acme Works', custom: true, support: { url: 'https://help.acme.example/' }, legal: { terms: '/brand/legal/terms' } })
@@ -220,8 +236,8 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     const signedOut = await page(server, '/', false)
     expect(signedOut.status).toBe(401)
     expect(signedOut.text).toMatch(/^Acme Works: open the link/)
-    expect(signedOut.text).toContain('server.js link')
-    expect(signedOut.text).not.toContain('server.js pair')
+    expect(signedOut.text).toContain('server.js pair')
+    expect(signedOut.text).not.toContain('server.js link')
     const pairing = await page(server, '/?code=AAAAAAAAAAAAAAAAAAAAAAAA', false)
     expect(pairing.status).toBe(410)
     expect(pairing.text).toContain('<title>Acme Works</title>')
@@ -241,6 +257,7 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     expect(app.status).toBe(200)
     expect(app.text).toContain('<title>Globex Lab</title>')
     expect(app.text).toContain('--accent:#0f7b4f')
+    expect(await workspaceLabel(server)).toBe('Globex Lab')
     for (const path of ['/', '/brand.json', '/manifest.webmanifest', '/?invite=nothing&lang=en']) {
       const text = (await page(server, path)).text
       for (const word of ['Acme', '#1f5fbf', 'help.acme']) expect(text, `${path} still says ${word}`).not.toContain(word)
@@ -262,17 +279,10 @@ describe.skipIf(!existsSync(BUILT))('the built server under two brands and a ren
     const invite = await page(server, '/?invite=nothing', false)
     expect(invite.text).toMatch(/Te chamaram pra Orbit Desk|You were invited to Orbit Desk/)
     expect((await page(server, '/', false)).text).toMatch(/^Orbit Desk: open the link/)
-    // The same install: the same token, key and cookie name, and the browser still signed in.
+    expect(await workspaceLabel(server)).toBe('Orbit Desk')
+    // The same install: the same server key, owner key and cookie name, and the browser still signed in.
     expect(fingerprint()).toBe(identity)
     expect(cookie.startsWith('tucano=')).toBe(true)
     await server.stop()
   }, 120_000)
-
-  it('refuses to start with a brand that has a problem, and says which', async () => {
-    const server = await start(shipped, brand('broken', { name: 'Acme Works', support: { url: 'javascript:alert(1)' }, theme: { light: { accent: 'red', accentText: '#fff' } } }))
-    expect(await server.exited).toBe(1)
-    expect(server.output()).toContain('support.url must be an https address')
-    expect(server.output()).toContain('theme.light.accent must be a #rrggbb color')
-    expect(server.output()).not.toMatch(/Tucano server: http/)
-  }, 60_000)
 })

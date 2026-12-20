@@ -180,7 +180,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect(result, `${round}:\n${server.output()}`).toBe('listening')
       // The listening URL and the database identity can arrive in separate stdout chunks.
       await expect.poll(server.output).toContain(`installation ${alpha.identity.id}`)
-      // What the image's health check reads: 401 counts as healthy.
+      // The sign-in page is reachable before any browser has paired.
       const page = await fetch(`http://127.0.0.1:${server.port}/`)
       expect(page.status).toBe(401)
       const rpc = await fetch(`http://127.0.0.1:${server.port}/rpc?c=x`, { method: 'POST', body: '{}' })
@@ -270,12 +270,17 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(files(dir).sort()).toEqual(['restore', join('restore', 'ready.json'), 'server.key'].sort())
   }, 240_000)
 
-  it('refuses a PostgreSQL setting without its URL instead of starting on SQLite', async () => {
-    const dir = dataDir()
-    const { server, result } = await start(dir, { TUCANO_INSTALLATION_ID: alpha.identity.id })
-    expect(result).toBe(1)
-    expect(server.output()).toMatch(/without TUCANO_DATABASE_URL/)
-    expect(sqliteFiles(dir)).toEqual([])
+  it('refuses to start without its URL, there being no SQLite to start on, and writes nothing', async () => {
+    for (const [settings, said] of [
+      [{}, /TUCANO_DATABASE_URL is not set: the server keeps its installation in PostgreSQL only/],
+      [{ TUCANO_INSTALLATION_ID: alpha.identity.id }, /without TUCANO_DATABASE_URL/]
+    ] as const) {
+      const dir = dataDir()
+      const { server, result } = await start(dir, settings)
+      expect(result).toBe(1)
+      expect(server.output()).toMatch(said)
+      expect(files(dir)).toEqual(['server.key'])
+    }
   }, 240_000)
   it('activates the first owner of an empty installation once, with the key only in a file of its own', async () => {
     const settings = { ...emptySettings(), TUCANO_LOCALE: 'en' }
@@ -353,7 +358,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const dir = dataDir(alpha.secrets.serverKey)
     const link = await run(dir, settingsOf(alpha), ['link'])
     expect(link.code).toBe(1)
-    expect(link.out).toMatch(/PostgreSQL/)
+    expect(link.out).toMatch(/server token/)
     expect(link.out).not.toMatch(/token=/)
     const chosen = await start(dataDir(alpha.secrets.serverKey), { ...settingsOf(alpha), TUCANO_TOKEN: 'a-token-chosen-by-the-operator' })
     expect(chosen.result).toBe(1)
@@ -432,13 +437,17 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(events.status).toBe(200)
     expect(events.headers.get('content-type')).toBe('text/event-stream')
     line.abort()
-    for (const path of ['/folders', '/upload', '/doc/00000000-0000-0000-0000-000000000000/x']) {
-      const r = await fetch(at(server, path), { method: path === '/upload' ? 'POST' : 'GET', headers: withKey(browser) })
-      expect(r.status, path).toBe(503)
-      expect(await r.text(), path).toMatch(/PostgreSQL/)
+    // What needs the desktop's core is not served, signed in or not.
+    const NONE = '00000000-0000-0000-0000-000000000000'
+    for (const path of ['/folders', '/upload', `/doc/${NONE}/x`, `/artifact/${NONE}/x`, `/app/${NONE}/`, '/local/x', '/node/link', '/preview/5173/', '/mcp', '/oauth/callback?state=x', '/whatsapp/webhook', `/hook/${NONE}`]) {
+      for (const headers of [withKey(browser), {}]) {
+        const r = await fetch(at(server, path), { method: path === '/upload' || path === '/mcp' ? 'POST' : 'GET', headers, ...(path === '/mcp' ? { body: '{}' } : {}) })
+        expect(r.status, path).toBe(503)
+        expect(await r.text(), path).toMatch(/PostgreSQL/)
+      }
     }
     expect((await fetch(at(server, '/session'), { headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
-    expect((await fetch(at(server, '/mcp'), { method: 'POST', body: '{}' })).status).toBe(503)
+    expect((await fetch(at(server, '/pair/new'), { method: 'POST', headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
     await server.stop()
   }, 600_000)
 
@@ -503,6 +512,12 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       expect((await admin.query("SELECT count(*)::int AS n FROM people WHERE name LIKE 'Fulano %'")).rows[0]).toEqual({ n: 0 })
       expect((await betaPool.query('SELECT used_at FROM invites WHERE hash = $1', [hashSecret(foreign.code)])).rows).toEqual([{ used_at: null }])
 
+      // A role changed under a signed-in key counts on its next request: the server remembers no one.
+      await admin.query("UPDATE people SET role = 'admin' WHERE id = $1", [joined[0]!.id])
+      expect((await session(server, memberKey)).person?.role).toBe('admin')
+      await admin.query("UPDATE people SET role = 'member' WHERE id = $1", [joined[0]!.id])
+      expect((await session(server, memberKey)).person?.role).toBe('member')
+
       // Restarted: each key signs in again with the same role.
       await server.stop()
       server = await listening(dir, settingsOf(alpha))
@@ -535,17 +550,21 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const key = `p_${randomBytes(32).toString('base64url')}`
     await admin.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), FIXTURE.member, 'test', Date.now()])
     const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    const ready = async () => (await fetch(at(server, '/readyz'), { method: 'HEAD' })).status
     try {
+      expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
       await stopServer(alpha)
       try {
         expect((await session(server, key)).status).toBe(503)
         expect((await fetch(at(server, `/?invite=${'x'.repeat(30)}`))).status).toBe(503)
-        // The health check asks without a key: the server itself is up.
+        // The process is still up but cannot serve the installation.
+        expect(await ready()).toBe(503)
         expect((await fetch(at(server, '/'))).status).toBe(401)
       } finally {
         await startServer(alpha)
       }
+      expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
     } finally {
       await server.stop()

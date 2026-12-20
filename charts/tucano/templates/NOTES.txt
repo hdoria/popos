@@ -1,3 +1,5 @@
+This chart targets upstream Tucano with SQLite. For PopOS see docs/server.md.
+
 Tucano {{ .Chart.AppVersion }} is up ({{ .Release.Namespace }}).
 
 Sign a browser in:

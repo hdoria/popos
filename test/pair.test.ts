@@ -115,7 +115,7 @@ describe('a key of a device of its own', () => {
     const { people } = team()
     const { key } = people.deviceKey(null, 'phone')!
     const lookup = async (k: string) => ({ person: people.authenticate(k) })
-    const base = { ip: '1.2.3.4', doors: new Doors(), isOwnerToken: () => false, strongOwnerToken: true, lookup }
+    const base = { ip: '1.2.3.4', doors: new Doors(), lookup }
     const r = await signIn({ ...base, cookie: key })
     expect(r.status).toBe('person')
     expect(r.status === 'person' && r.person.role).toBe('owner')

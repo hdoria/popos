@@ -1,0 +1,42 @@
+// The rules of a new message in a conversation on PostgreSQL, a person's or an agent's, with no database: which
+// thread a reply goes in, who it is news to and who hears of it. PostgresChat applies them in the message's
+// transaction (chat.ts) and message-store.ts writes what they decide.
+import type { Conversation, Message, Person } from '../../shared/types'
+
+// A message written in a conversation: a person's or an agent's.
+export type NewMessage = Message & { author: { kind: 'person' | 'agent'; id: string } }
+
+// A message as the database holds it, for finding the thread a reply goes in.
+export interface StoredMessage {
+  conversationId: string
+  threadId: string | null
+  at: number
+}
+
+// Whether a person may see a message written `at` in a conversation, as People.visibleAt decides it: before the
+// history limit, a channel's messages are the owner's.
+export function visibleAt(person: Pick<Person, 'role'>, conv: Pick<Conversation, 'kind'>, at: number, limit: number): boolean {
+  return person.role === 'owner' || !limit || at >= limit || conv.kind !== 'channel'
+}
+
+// The thread a person's reply to `root` goes in: the thread `root` is in, or the one it starts. None when `root`
+// is not a message of this conversation that the person may see.
+export function threadOf(person: Pick<Person, 'role'>, conv: Conversation, rootId: string, root: StoredMessage | undefined, limit: number): string | undefined {
+  if (!root || root.conversationId !== conv.id || !visibleAt(person, conv, root.at, limit)) return undefined
+  return root.threadId ?? rootId
+}
+
+// Who a new message reaches, among those who read its conversation now: whoever may see a message of its moment.
+// It is shown to all of them, and is news (unread) to all of them but whoever wrote it and whoever has the
+// conversation open on a page. One who may not see it hears nothing of it, so no count goes up for a message they
+// can't open.
+export interface Addressees {
+  shown: Person[]
+  unread: string[]
+}
+
+export function addressees(message: NewMessage, conv: Conversation, readers: Person[], viewing: (personId: string) => boolean, limit: number): Addressees {
+  const writer = message.author.kind === 'person' ? message.author.id : undefined
+  const shown = readers.filter((q) => visibleAt(q, conv, message.at, limit))
+  return { shown, unread: shown.filter((q) => q.id !== writer && !viewing(q.id)).map((q) => q.id) }
+}
