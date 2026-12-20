@@ -87,7 +87,7 @@ it.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeps the chat but never dispa
       const replies = await back.replies.replies(me.id, conversationId)
       expect(replies.map((r) => r.reason ?? r.status).sort()).toEqual(['done', 'interrupted', 'interrupted'])
       // The copy cannot replay a decision that might already have taken effect on the original.
-      expect(replies.find((r) => r.proposal?.id === decision)?.proposal?.status).toBe('revoked')
+      expect(replies.find((r) => r.proposal?.id === decision)?.proposal).toMatchObject({ status: 'expired', state: 'expired' })
       await expect(back.tools.decide(me.id, decision, 'approved')).rejects.toThrow()
       expect((await back.chat.snapshot(me)).conversations.some((c) => c.name === 'meeting')).toBe(false)
       expect((await back.chat.attachmentFile(me, attachmentId))?.data.equals(bytes)).toBe(true)

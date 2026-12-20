@@ -382,7 +382,7 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       .where(inArray(agentReplies.status, ['pending', 'running']))
     // A decision made after the snapshot must not become available for a second approval.
     await db.update(toolApprovals)
-      .set({ status: 'revoked', decidedAt: now })
+      .set({ status: 'expired', decidedAt: now })
       .where(eq(toolApprovals.status, 'pending'))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
