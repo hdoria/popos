@@ -51,10 +51,12 @@ export class PostgresChannels {
     const asked = channelName(p.name) || channelName(typed ?? '')
     const out = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
+      // The names' turn first, then who the maker is: a channel made just before by the same person (and added to
+      // their picked channels) is one they read, so its #name is refused rather than numbered.
+      await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
       const at = await present(c, who.id)
       if (!(await permissionsIn(c, at.person.id)).includes('create_channels')) throw new Refusal(L('core.postgresChannels.youCantCreateChannels'))
       if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
-      await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
       const name = await freeName(c, at, asked, !!typed)
       const known = new Set(at.everyone.map((q) => q.id))
       const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined

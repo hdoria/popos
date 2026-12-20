@@ -12,7 +12,7 @@ import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { agentChat } from '../src/core/postgres/agent-chat'
-import { PostgresChannels } from '../src/core/postgres/channels'
+import { CHANNEL_NAMES_LOCK, PostgresChannels } from '../src/core/postgres/channels'
 import { type ChatDelivery, PostgresChat } from '../src/core/postgres/chat'
 import { openAiService } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -175,6 +175,27 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     const ida = await newcomer(s, 'Ida Ficticia')
     await s.channels.createChannel({ id: ida }, { name: 'da-ida', people: [] })
     expect((await sql.query('SELECT access FROM people WHERE id = $1', [ida])).rows[0].access).toBeNull()
+  }, 120_000)
+
+  it('refuses the second of two same-name channels a restricted maker asks for at once, reading them after the name lock', async () => {
+    const s = await server(alpha)
+    const ugo = await newcomer(s, 'Ugo Ficticio')
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [ugo, { mode: 'picked', sectors: [], agents: [], channels: [] }])
+    // Both requests read what they need before the names' turn comes: held from outside until both wait for it.
+    const hold = await sql.connect()
+    try {
+      await hold.query('SELECT pg_advisory_lock($1)', [CHANNEL_NAMES_LOCK])
+      const asked = [0, 1].map(() => s.channels.createChannel({ id: ugo }, { name: 'mesmo-nome' }).catch((e: Error) => e.message))
+      const waiting = async (): Promise<number> => (await sql.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1::bigint % 4294967296`, [CHANNEL_NAMES_LOCK])).rows[0]!.n
+      for (const end = Date.now() + 10_000; (await waiting()) < 2; await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error('the two requests never waited for the names')
+      await hold.query('SELECT pg_advisory_unlock($1)', [CHANNEL_NAMES_LOCK])
+      const out = await Promise.all(asked)
+      expect(out.filter((x) => x === "There's already a #mesmo-nome channel.")).toHaveLength(1)
+    } finally {
+      await hold.query('SELECT pg_advisory_unlock_all()')
+      hold.release()
+    }
+    expect((await sql.query(`SELECT name FROM conversations WHERE name LIKE 'mesmo-nome%' ORDER BY name`)).rows.map((r) => r.name)).toEqual(['mesmo-nome'])
   }, 120_000)
 
   it('reads create_channels and post from the database, whatever a page offers, and keeps reading when post goes', async () => {
