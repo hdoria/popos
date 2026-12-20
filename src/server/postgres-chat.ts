@@ -155,14 +155,10 @@ export class PostgresChatPages {
     for (const line of this.lines.values()) if (!personId || line.person === personId) tell(line, event)
   }
 
-  // This person's settings changed (their theme): each of their pages hears them as an opening would read them now.
-  async settingsChanged(personId: string): Promise<void> {
-    try {
-      const row = (await this.pool.query<{ name: string; prefs: Record<string, unknown> | null }>('SELECT name, prefs FROM people WHERE id = $1 AND removed_at IS NULL', [personId])).rows[0]
-      if (row) this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
-    } catch (error) {
-      this.log('settings', error)
-    }
+  // This person's settings changed (their theme): each of their pages hears them as an opening would read them from
+  // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
+  sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
+    this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
   }
 
   // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One

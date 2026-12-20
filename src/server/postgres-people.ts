@@ -93,12 +93,24 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
-  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are.
+  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are. Each
+  // save counts up `themeRev` under the row's lock, so saves of one person are numbered in the order they committed;
+  // their pages hear the settings that save wrote, and never an older save's after a newer one's, however late its
+  // answer comes back. No lock beyond the person's own row.
+  const sent = new Map<string, number>()
   on('setMyTheme', async (person, p) => {
     if (!isTheme(p.theme)) refuse('invalid')
-    const { rowCount } = await pool.query("UPDATE people SET prefs = prefs || jsonb_build_object('theme', $2::text) WHERE id = $1 AND removed_at IS NULL", [person.id, p.theme])
-    if (!rowCount) refuse('not-allowed')
-    await pages.settingsChanged(person.id)
+    const { rows } = await pool.query<{ name: string; prefs: Record<string, unknown> }>(
+      `UPDATE people SET prefs = prefs || jsonb_build_object('theme', $2::text, 'themeRev',
+         CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
+       WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
+      [person.id, p.theme]
+    )
+    const row = rows[0] ?? refuse('not-allowed')
+    const rev = Number(row.prefs['themeRev'])
+    if (rev <= (sent.get(person.id) ?? 0)) return
+    sent.set(person.id, rev)
+    pages.sendSettings(person.id, row)
   })
 }
 
