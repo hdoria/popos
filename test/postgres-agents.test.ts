@@ -746,8 +746,10 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       expect(fake.calls).toHaveLength(3)
     } finally {
       await s.replies.stop()
+      // pool.end() can resolve while idle clients are still disconnecting. Let PostgreSQL
+      // wait for them instead of terminating their connections during shutdown.
       await pool.end()
-      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+      await sql.query(`DROP DATABASE ${name}`)
     }
   }, 60_000)
 
@@ -768,7 +770,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await expect(old.query(`INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('a', 'A', 'Upper Case', 1, 1)`)).rejects.toMatchObject({ code: '23514' })
     } finally {
       await old.end()
-      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+      await sql.query(`DROP DATABASE ${name}`)
     }
   }, 60_000)
 })

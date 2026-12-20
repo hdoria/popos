@@ -429,7 +429,7 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
       await expect(old.query(`INSERT INTO roles (id, name, permissions, created_at, updated_at) VALUES ('r', 'Bad', '{administrator}', 1, 1)`)).rejects.toMatchObject({ code: '23514' })
     } finally {
       await old.end()
-      await sql.query(`DROP DATABASE ${name} WITH (FORCE)`)
+      await sql.query(`DROP DATABASE ${name}`)
     }
   }, 60_000)
 

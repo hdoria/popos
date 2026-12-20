@@ -80,6 +80,8 @@ const submit = async (): Promise<void> => {
   Object.assign(e, { key: 'Enter', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, isComposing: false, preventDefault: () => {} })
   await act(async () => {
     field.dispatchEvent(e)
+    // Enter starts the send without awaiting the attachment digest or the acknowledgement.
+    await expect.poll(() => draftFor(dm.id).read().sending).toBe(false)
   })
 }
 const shareOf = (): unknown => sent[0]?.[8]
