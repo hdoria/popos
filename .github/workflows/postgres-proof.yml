@@ -20,10 +20,13 @@ on:
       - 'src/core/policy-people.ts'
       - 'src/core/access-policy.ts'
       - 'src/shared/access.ts'
-      - 'src/server/people.ts'
-      - 'src/server/index.ts'
-      - 'src/server/postgres-mode.ts'
-      - 'src/server/postgres-chat.ts'
+      - 'src/server/**'
+      - 'src/core/restore-pending.ts'
+      - 'test/server-postgres-only.test.ts'
+      - 'scripts/check-runtime.mjs'
+      - 'electron.vite.config.ts'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
       - 'src/renderer/src/App.tsx'
       - 'src/renderer/src/components/Dialogs.tsx'
       - 'src/renderer/src/served.ts'
@@ -85,7 +88,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts --maxWorkers=2
+        run: npx vitest run test/server-postgres-only.test.ts test/postgres-*.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof
