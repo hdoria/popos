@@ -1,4 +1,6 @@
-# Usage data (telemetry)
+# Usage data in the upstream local core
+
+The PopOS PostgreSQL server and its desktop client omit the local core. They do not load this exporter or use `TUCANO_TELEMETRY_SECRET`. The following notes describe the earlier implementation preserved for tests.
 
 Tucano can send anonymous usage numbers to the people who make it, so they can see how many people use it,
 whether they come back, where the introduction loses them, which harnesses and models are used, how long
