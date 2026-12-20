@@ -25,7 +25,7 @@ import type { CoreEvent } from '../src/shared/rpc'
 import { checkTeamThread } from './helpers/message-routing'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { Message } from '../src/shared/types'
-import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, scratchDatabase, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const KEY = 'sk-test-not-a-real-key-0000'
@@ -710,9 +710,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
   }, 60_000)
 
   it('keeps the solo preference across a restart and uses team threads after a join', async () => {
-    const name = `solo_threads_${Date.now()}`
-    await sql.query(`CREATE DATABASE ${name}`)
-    const pool = new pg.Pool({ ...connection(alpha, 'admin'), database: name })
+    const { pool, drop } = await scratchDatabase(alpha, sql)
     const fake = fakeService(() => 'reply')
     const start = () => agentChat(pool, { revocations: revocationsOf(alpha), deliver: () => {}, service: fake.service })
     let s = start()
@@ -746,18 +744,12 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       expect(fake.calls).toHaveLength(3)
     } finally {
       await s.replies.stop()
-      // pool.end() can resolve while idle clients are still disconnecting. Let PostgreSQL
-      // wait for them instead of terminating their connections during shutdown.
-      await pool.end()
-      await sql.query(`DROP DATABASE ${name}`)
+      await drop()
     }
   }, 60_000)
 
   it('migrates a database of the earlier schema in place, keeping what it held', async () => {
-    const name = `agents_incremental_${Date.now()}`
-    await sql.query(`CREATE DATABASE ${name}`)
-    const old = new pg.Pool({ ...connection(alpha, 'admin'), database: name })
-    old.on('error', () => undefined)
+    const { pool: old, drop } = await scratchDatabase(alpha, sql)
     try {
       const all = loadMigrations()
       expect(all[5]).toMatchObject({ version: 6, name: 'agents' })
@@ -769,8 +761,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await expect(old.query(`INSERT INTO conversations (id, kind, name, owner, created_at) VALUES ('c-dm-2', 'dm', 'agent-legacy', 'p-owner', 2)`)).rejects.toMatchObject({ code: '23505' })
       await expect(old.query(`INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('a', 'A', 'Upper Case', 1, 1)`)).rejects.toMatchObject({ code: '23514' })
     } finally {
-      await old.end()
-      await sql.query(`DROP DATABASE ${name}`)
+      await drop()
     }
   }, 60_000)
 })

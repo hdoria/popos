@@ -233,6 +233,25 @@ export function connection(installation: ProofInstallation, role: 'admin' | 'app
   }
 }
 
+// A separate database on the proof server for a test that needs to start empty.
+export async function scratchDatabase(installation: ProofInstallation, admin: Pool): Promise<{ pool: Pool; drop: () => Promise<void> }> {
+  const name = `scratch_${randomBytes(12).toString('hex')}`
+  await admin.query(`CREATE DATABASE ${name}`)
+  const pool = new pg.Pool({ ...connection(installation, 'admin'), database: name })
+  const drop = async (): Promise<void> => {
+    await pool.end()
+    // pg-pool can finish draining before PostgreSQL sees the last disconnect. Check
+    // from the original database so cleanup never has to kill a closing connection.
+    const deadline = Date.now() + 15_000
+    while ((await admin.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1 LIMIT 1', [name])).rowCount) {
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for the scratch database to disconnect')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    await admin.query(`DROP DATABASE ${name}`)
+  }
+  return { pool, drop }
+}
+
 // Whether this installation's container runs; one with its name but not its labels is refused.
 async function containerState(installation: ProofInstallation): Promise<'running' | 'stopped' | 'missing'> {
   const format = `{{.State.Running}} {{index .Config.Labels "${LABEL}"}} {{index .Config.Labels "${INSTALLATION_LABEL}"}}`
