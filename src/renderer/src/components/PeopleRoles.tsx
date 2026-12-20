@@ -277,14 +277,6 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
   const [making, setMaking] = useState(false)
   const now = Date.now()
   const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
-  const renew = (i: PendingInvite): void =>
-    void call('renewInvite', { id: i.id }).then((r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(i.name ? { name: i.name } : {}), summary: summary(i.role, i.about) }), failed)
-  const revoke = (i: PendingInvite): void => {
-    const who = i.name?.trim() || i.about.trim()
-    void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
-      if (ok) void call('revokeInvite', { id: i.id }).catch(failed)
-    })
-  }
   return (
     <Card
       title={L('ui.peopleRoles.invites')}
@@ -313,16 +305,7 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {mayHandle(i) && (
-                    <>
-                      <button className="btn btn--sm" onClick={() => renew(i)}>
-                        {L('ui.invite.makeAnotherLink')}
-                      </button>
-                      <button className="btn btn--ghost btn--sm" onClick={() => revoke(i)}>
-                        {L('ui.invite.cancelInvite')}
-                      </button>
-                    </>
-                  )}
+                  {mayHandle(i) && <InviteActions invite={i} />}
                 </div>
               </div>
             )
@@ -331,6 +314,41 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
       )}
       {making && <InviteDialog admins={abilities(access).inviteAdmins} onClose={() => setMaking(false)} />}
     </Card>
+  )
+}
+
+// The row is keyed by invite id. A successful renewal replaces it, so keep this row disabled
+// until the list catches up. Otherwise Cancel can target the old link and leave the new one live.
+function InviteActions({ invite }: { invite: PendingInvite }): ReactNode {
+  const [busy, setBusy] = useState(false)
+  const retry = (e: unknown): void => {
+    setBusy(false)
+    failed(e)
+  }
+  const renew = (): void => {
+    setBusy(true)
+    void call('renewInvite', { id: invite.id }).then(
+      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about) }),
+      retry
+    )
+  }
+  const revoke = (): void => {
+    const who = invite.name?.trim() || invite.about.trim()
+    void confirmDialog({ title: L('ui.invite.cancelTheInviteFor', { name: who, hasName: !!who }), body: L('ui.invite.theLinkStopsWorking'), confirm: L('ui.invite.cancelInvite'), danger: true }).then((ok) => {
+      if (!ok) return
+      setBusy(true)
+      void call('revokeInvite', { id: invite.id }).catch(retry)
+    })
+  }
+  return (
+    <>
+      <button className="btn btn--sm" disabled={busy} onClick={renew}>
+        {L('ui.invite.makeAnotherLink')}
+      </button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={revoke}>
+        {L('ui.invite.cancelInvite')}
+      </button>
+    </>
   )
 }
 
