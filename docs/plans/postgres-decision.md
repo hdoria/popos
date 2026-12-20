@@ -41,7 +41,7 @@ Um teste automatizado com Vitest, executado à parte na base `e8958a57`, verific
 
 ## Desvios e riscos
 
-- **Medição.** Tudo rodou no processo de teste, com o PostgreSQL em Docker na mesma máquina e pool aquecido. A tabela da quarta execução vale para essa máquina e não indica o desempenho em produção. `opening.ts` e a migração `0003` não mudaram depois dessa execução.
+- **Medição.** A prova inicial mediu o núcleo com o pool aquecido. O código de `opening.ts` mudou desde então. A [medição pelo HTTP](#tempo-de-abertura-pelo-http) cobre o servidor com o pool aquecido e frio.
 - **Cobertura parcial.** A página usa os métodos anunciados em `postgres.methods`. Arquivos, documentos e conectores continuam fora dessa versão.
 - **Diferenças do SQLite.** O PostgreSQL mantém na mesma página as mensagens do mesmo milissegundo. Quando ainda há histórico visível, preserva o marcador `since` que o SQLite perde. Nos empates da 100ª resposta mais recente, os dois bancos podem escolher threads diferentes. Uma resposta cuja thread começa em outra conversa vem sem a mensagem original. O `sendMessage` responde depois do commit. A busca compara palavras no Node. Falta decidir quais dessas diferenças ficam.
 - **Registro de revogações.** A restauração recusa registros ausentes, incompletos ou de outra instalação. A prova pressupõe uma única instância escrevendo no registro. Uma versão antiga, inteira, pode omitir remoções posteriores à cópia. Antes do piloto, validar como proteger o registro e verificar se ele está atualizado fora da VPS.
@@ -60,14 +60,14 @@ Os testes reproduziram duas falhas na integração dos agentes. Uma aba podia re
 
 ### Tempo de abertura pelo HTTP
 
-Medição local no servidor `d5768174` com o teste de isolamento de `acc51fc5`. Mac com Apple M5 Max, 64 GiB, macOS 26.7.3, Node.js 24.22.3, Docker 29.5.2 em Colima com 4 CPUs e 7,74 GiB e PostgreSQL 18.7. Outros testes locais usaram a mesma máquina. Para repetir com Docker e as dependências instaladas, rode na raiz do repositório com Node.js 24.
+Medição local na árvore `db24475d`, que reúne o servidor de `d5768174` e os testes de isolamento de `acc51fc5`. Mac com Apple M5 Max, 64 GiB, macOS 26.7.3, Node.js 24.22.3, Docker 29.5.2 em Colima com 4 CPUs e 7,74 GiB e PostgreSQL 18.7. Outros testes locais usaram a mesma máquina. Para repetir com Docker e as dependências instaladas, rode na raiz do repositório com Node.js 24.
 
 ```sh
 npm run build
 POSTGRES_PROOF=1 POSTGRES_WEB_OPENING=1 npx vitest run test/postgres-web-opening.test.ts --reporter=verbose
 ```
 
-O [teste](../../test/postgres-web-opening.test.ts) mede do início de `GET /events` até a leitura da resposta JSON de `snapshot` pelo SSE. Inclui autenticação, `hello`, `POST /rpc` e a resposta da aplicação em HTTP local. O servidor já está ouvindo. Não inclui renderização, TLS, latência externa ou resposta de IA.
+O [teste](../../test/postgres-web-opening.test.ts) mede do início de `GET /events` até a leitura da resposta JSON de `snapshot` pelo SSE. O cliente HTTP do Node pede gzip, identifica-se como navegador e confere o cabeçalho de compressão da resposta. Inclui autenticação, `hello`, `POST /rpc` e a resposta da aplicação em HTTP local. O servidor já está ouvindo. Não inclui renderização, TLS, latência externa ou resposta de IA.
 
 O canal geral e o canal fechado do dono têm uma mensagem cada. As outras conversas são canais abertos com três mensagens cada. Em 100 conversas, o dono recebe 100 conversas e 296 mensagens. O membro recebe 99 e 295. Em 1.000, os totais são 1.000 e 2.996 para o dono, 999 e 2.995 para o membro. Cada abertura confere identidade, quantidades e acesso ao canal fechado e à sua mensagem.
 
@@ -75,14 +75,14 @@ Na série individual, cada abertura termina antes de a seguinte começar. Na sim
 
 | Conversas | Condição | Amostras por pessoa | Dono mediana (ms) | Dono p95 (ms) | Membro mediana (ms) | Membro p95 (ms) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | Individual, pool aquecido | 20 | 8,54 | 12,60 | 8,08 | 9,98 |
-| 100 | Simultânea, pool aquecido | 20 | 9,38 | 11,12 | 9,70 | 14,37 |
-| 100 | Simultânea, pool frio | 5 | 17,19 | 25,24 | 16,53 | 24,31 |
-| 1.000 | Individual, pool aquecido | 20 | 22,86 | 25,94 | 23,46 | 29,88 |
-| 1.000 | Simultânea, pool aquecido | 20 | 27,18 | 31,04 | 27,34 | 33,25 |
-| 1.000 | Simultânea, pool frio | 5 | 52,91 | 59,51 | 54,62 | 59,09 |
+| 100 | Individual, pool aquecido | 20 | 8,36 | 9,20 | 8,39 | 10,08 |
+| 100 | Simultânea, pool aquecido | 20 | 8,05 | 8,77 | 8,34 | 9,17 |
+| 100 | Simultânea, pool frio | 5 | 26,94 | 43,37 | 27,47 | 41,48 |
+| 1.000 | Individual, pool aquecido | 20 | 23,83 | 30,13 | 25,22 | 27,07 |
+| 1.000 | Simultânea, pool aquecido | 20 | 26,87 | 30,52 | 29,23 | 32,60 |
+| 1.000 | Simultânea, pool frio | 5 | 65,68 | 76,17 | 68,01 | 79,29 |
 
-Não testamos carga sustentada, mais de duas aberturas simultâneas, falha de rede, contenção entre empresas na mesma VPS ou recuperação operacional. Usar estes tempos como referência local. A escolha de recursos da VPS depende de uma medição no destino.
+Não testamos carga sustentada, mais de duas aberturas simultâneas, falha de rede, contenção entre empresas na mesma VPS ou recuperação operacional. Use estes tempos como referência local. A escolha de recursos da VPS depende de uma medição no destino.
 
 ## Reconstruir o núcleo?
 
@@ -122,7 +122,7 @@ Esta conta cobre o plano empresarial completo até o início do piloto com duas 
 - Com duas pessoas em tempo integral, A faz 2, 3, 9 e 10 em 11,5 a 21 semanas. B faz 6b, 5, 4, 7 e 8 em 10 a 20,5 semanas. Nos dois extremos das faixas, B termina 6b antes de A iniciar 9, e A termina 2 antes de B iniciar 4.
 - Nesse cenário, o piloto começa em **11,5 a 21 semanas**. Se os módulos ficarem em pontos diferentes das faixas, pode haver espera pelas dependências. Ainda falta medir o trabalho de operação e reuniões em uma VPS.
 
-**Validação do piloto.** Reservar mais 2 a 3 semanas de calendário para 10 dias úteis de uso por duas equipes, três reuniões de 30 minutos com 12 pessoas e um ensaio de restauração. São **13,5 a 24 semanas** no cenário com duas pessoas, sem contar correções. A liberação exige zero falhas de autorização. Aplicativos e importação de uma base SQLite ficam fora desta estimativa.
+**Validação do piloto.** Reserve mais 2 a 3 semanas de calendário para 10 dias úteis de uso por duas equipes, três reuniões de 30 minutos com 12 pessoas e um ensaio de restauração. São **13,5 a 24 semanas** no cenário com duas pessoas, sem contar correções. A liberação exige zero falhas de autorização. Aplicativos e importação de uma base SQLite ficam fora desta estimativa.
 
 ## ADRs do piloto
 

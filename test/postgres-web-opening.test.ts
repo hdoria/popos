@@ -20,8 +20,12 @@ async function open(base: string, key: string) {
   const headers = { origin: base, cookie: 'tucano=' + key }
   const signal = AbortSignal.timeout(20_000)
   const start = performance.now()
-  const stream = await fetch(base + '/events', { headers, signal })
+  const stream = await fetch(base + '/events', { headers: { ...headers, 'user-agent': 'Mozilla/5.0', 'accept-encoding': 'gzip' }, signal })
   if (!stream.ok || !stream.body) throw new Error('Could not connect to the event stream')
+  if (stream.headers.get('content-encoding') !== 'gzip') {
+    await stream.body.cancel()
+    throw new Error('Expected the compressed event stream used by browsers')
+  }
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
   try {
@@ -82,11 +86,17 @@ it.skipIf(!enabled)('measures a web opening with warm and empty PostgreSQL pools
       for (const [i, person] of people.entries()) {
         await admin.query('INSERT INTO person_keys (hash, person_id, created_at) VALUES ($1,$2,$3)', [hashSecret(keys[i]!), person, Date.now()])
       }
+      // Never echo server output or the generated database URL on failure.
       await expect.poll(async () => {
+        if (server.exitCode !== null || server.signalCode !== null) return 'server exited before listening: ' + (server.exitCode ?? server.signalCode)
         const page = await fetch(base).catch(() => undefined)
         await page?.body?.cancel()
-        return page?.status
-      }, { timeout: 30_000 }).toBe(401)
+        return page?.status ?? 'waiting'
+      }, { timeout: 30_000 }).not.toBe('waiting')
+      if (server.exitCode !== null || server.signalCode !== null) throw new Error('Server stopped before opening the chat (' + (server.exitCode ?? server.signalCode) + ')')
+      const anonymous = await fetch(base)
+      await anonymous.body?.cancel()
+      expect(anonymous.status).toBe(401)
       const connections = async () => (await admin.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = $1', [app.user])).rows[0].n as number
       console.log(process.version, (await admin.query('SHOW server_version')).rows[0].server_version)
       let existing = 2 // general and the owner's closed channel, one message each
