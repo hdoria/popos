@@ -6,7 +6,8 @@ COPY package.json package-lock.json ./
 COPY vendor ./vendor
 RUN ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
-RUN npm run build && rm out/main/index.js
+RUN npm run build && rm out/main/index.js \
+ && chmod a+r package.json && chmod -R a+rX out db/migrations config
 
 FROM node:24-slim
 WORKDIR /opt/tucano
