@@ -254,6 +254,10 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await typed.fill('Rascunho do mural')
     await owner.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
     await expect.poll(() => typed.getAttribute('readonly')).not.toBeNull()
+    // Clicking the channel already on screen again changes nothing: the field stays held.
+    await owner.locator('.sidebar').getByText('mural').click()
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await typed.getAttribute('readonly')).not.toBeNull()
     await typed.focus()
     await owner.keyboard.type(' e algo particular para o Bruno')
     await owner.keyboard.press('Enter')

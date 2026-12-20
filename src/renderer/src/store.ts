@@ -1447,14 +1447,15 @@ export async function openMade(make: () => Promise<string>): Promise<string> {
   set((s) => ({ ...s, leaving: from }))
   try {
     const id = await make()
-    if (mine === made && state.view === from) navigate({ kind: 'conversation', id })
+    // The same view, even if it was opened again meanwhile (a click on the channel already on screen).
+    if (mine === made && (from === null ? state.view === null : sameView(state.view, from))) navigate({ kind: 'conversation', id })
     return id
   } finally {
     if (mine === made) set((s) => ({ ...s, leaving: null }))
   }
 }
 // Whether the view on screen waits for a conversation being made from it.
-export const leavingView = (s: Pick<State, 'view' | 'leaving'>): boolean => s.leaving !== null && s.leaving === s.view
+export const leavingView = (s: Pick<State, 'view' | 'leaving'>): boolean => s.leaving !== null && sameView(s.view, s.leaving)
 
 // My conversation with a person, opened. On SQLite as it always was; on PostgreSQL through openMade.
 export async function openPair(personId: string): Promise<void> {
