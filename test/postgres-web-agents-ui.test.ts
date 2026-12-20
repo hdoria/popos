@@ -194,9 +194,10 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // assertion does not depend on how quickly this machine answers it.
     let releaseDm!: () => void
     const openingDm = new Promise<void>((resolve) => { releaseDm = resolve })
-    await member.route('**/rpc?*', async (route) => {
+    // Keep the origin guard active while the delay is removed, even for RPCs still in flight.
+    await member.context().route('**/rpc?*', async (route) => {
       if ((route.request().postDataJSON() as { method?: string } | null)?.method === 'openDm') await openingDm
-      await route.continue()
+      await route.fallback()
     })
     try {
       await member.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
@@ -211,7 +212,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     }
     await member.waitForFunction((was) => location.hash.startsWith('#/c/') && location.hash !== was, before)
     const dm = new URL(member.url()).hash
-    await member.unroute('**/rpc?*')
+    await member.context().unroute('**/rpc?*')
     expect((await admin.query("SELECT 1 FROM messages WHERE text LIKE 'Only for Lia%' OR text LIKE 'Rascunho do canal%'")).rows).toEqual([])
     await member.locator(`${FIELD}[placeholder="Mensagem pra Lia"]`).waitFor()
     for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)

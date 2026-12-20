@@ -245,9 +245,10 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
 
     // A slow answer to openPair. Meanwhile the field on screen takes no new words and sends nothing, keeping the draft
     // it had, so what is meant for the new conversation never lands in the channel; then the conversation opens.
-    await owner.route('**/rpc*', async (route) => {
+    // Keep the origin guard active while the delay is removed, even for RPCs still in flight.
+    await owner.context().route('**/rpc*', async (route) => {
       if ((route.request().postDataJSON() as { method?: string } | null)?.method === 'openPair') await new Promise((r) => setTimeout(r, 2_500))
-      await route.continue()
+      await route.fallback()
     })
     await owner.locator('.sidebar').getByText('mural').click()
     const typed = owner.locator(`${FIELD}[placeholder*="mural"]`)
@@ -283,7 +284,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await expect.poll(async () => (await admin.query(`SELECT count(*)::int AS n FROM conversations WHERE pair`)).rows[0].n).toBe(3)
     await say(owner, 'Ainda no geral')
     await expect.poll(async () => (await admin.query<{ name: string }>(`SELECT c.name FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.text = 'Ainda no geral'`)).rows).toEqual([{ name: 'geral' }])
-    await owner.unroute('**/rpc*')
+    await owner.context().unroute('**/rpc*')
     await owner.locator('.sidebar').getByText('mural').click()
     await owner.getByText('Bom dia no mural', { exact: true }).waitFor()
     expect(await owner.locator('body').innerText()).not.toMatch(/conversa so nossa|so entre nos/)
