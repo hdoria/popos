@@ -46,7 +46,7 @@ li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}small{c
 <main>
 <h1>${esc(t.title)}</h1>
 <p>${esc(t.lead)}</p>
-<form id="pair"><input id="link" aria-label="${esc(t.link)}" placeholder="${esc(t.link)}" autocomplete="off" spellcheck="false" required><button id="go" type="submit">${esc(t.connect)}</button></form>
+<form id="pair"><input id="link" type="password" aria-label="${esc(t.link)}" placeholder="${esc(t.link)}" autocomplete="off" spellcheck="false" required><button id="go" type="submit">${esc(t.connect)}</button></form>
 <div id="status" role="status" aria-live="polite"></div>
 <h2>${esc(t.servers)}</h2>
 <ul id="servers"></ul>

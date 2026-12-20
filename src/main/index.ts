@@ -50,7 +50,7 @@ let mainWindow: BrowserWindow | null = null
 function fromApp(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   const frame = event.senderFrame
   const ok = !!frame && frame === event.sender.mainFrame && !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && frame.url === CONNECT_URL
-  if (!ok) console.error('[main] ignored a message from', frame?.url ?? 'a closed frame')
+  if (!ok) console.error('[main] ignored a message from an untrusted or closed frame')
   return ok
 }
 

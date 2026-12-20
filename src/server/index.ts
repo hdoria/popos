@@ -212,9 +212,15 @@ const pairDoor: PairDoor = {
 // authorization, a routine's or WhatsApp's address): not served here.
 const notOnPostgresYet = (_req: IncomingMessage, res: ServerResponse): void =>
   void res.writeHead(503, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end('Not available on PostgreSQL yet: only the chat runs there so far.')
+// A URL can contain a pairing code and an error message can contain query parameters.
+function reportFailure(req: IncomingMessage, error: unknown): void {
+  const code = (error as { code?: unknown } | null)?.code
+  console.error('[server]', req.method, 'request failed', typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : '')
+}
+
 // The database failed while answering: said, never taken for a wrong key or a dead invite.
 const unavailable = (req: IncomingMessage, res: ServerResponse) => (e: unknown): void => {
-  console.error('[server]', req.method, e instanceof Error ? e.message : e)
+  reportFailure(req, e)
   if (!res.headersSent) res.writeHead(503, { ...BASE_HEADERS, 'retry-after': '5' }).end()
 }
 // What answers before sign-in: an invite's page and form, a pairing code, and signing in.
@@ -232,7 +238,7 @@ const server = createServer((req, res) => {
   try {
     handle(req, res)
   } catch (e) {
-    console.error('[server]', req.method, e instanceof Error ? e.message : e)
+    reportFailure(req, e)
     if (!res.headersSent) res.writeHead(400, BASE_HEADERS).end()
   }
 })
@@ -270,7 +276,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))
     })
     .catch((e: unknown) => {
-      console.error('[server]', req.method, e instanceof Error ? e.message : e)
+      reportFailure(req, e)
       if (!res.headersSent) res.writeHead(503, BASE_HEADERS).end()
     })
 }
