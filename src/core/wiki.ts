@@ -14,7 +14,7 @@ import { UserError } from '../shared/errors'
 import type { WikiChange, WikiFinding, WikiHit, WikiImport, WikiOp, WikiPage, WikiPageInfo, WikiSource, WikiVersion } from '../shared/types'
 import { unsynced } from './db'
 import type { ToolDef } from './gateway'
-import { clip } from './postgres/wiki-rules'
+import { clip } from './clip'
 
 export { clip }
 

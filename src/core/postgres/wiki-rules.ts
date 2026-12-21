@@ -5,12 +5,14 @@
 // rows, so nothing here reads or writes a file.
 import { createHash } from 'node:crypto'
 import { L, lang } from '../../shared/lang'
+import { clip, NAME_CHARACTERS, NAME_BYTES } from '../clip'
+export { clip } from '../clip'
 import { Refusal } from './refusal'
 
 export const WIKI_LIMITS = {
   pages: 5000, // pages in one installation's wiki
-  title: 120, // characters of a title (and 200 bytes)
-  titleBytes: 200,
+  title: NAME_CHARACTERS, // characters of a title (and 200 bytes)
+  titleBytes: NAME_BYTES,
   kind: 60, // characters of a kind
   body: 1_000_000, // characters of a body, as the door takes it (LIMITS.wikiSave)
   metaKeys: 30, // keys a frontmatter block may bring along
@@ -38,13 +40,6 @@ const INVISIBLE = /[\p{Cf}\p{Cc}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u280
 
 // A title as the wiki keeps it: one way of writing its letters (NFC), nothing invisible, single spaces.
 export const cleanTitle = (t: string): string => t.normalize('NFC').replace(/\s+/g, ' ').replace(INVISIBLE, '').trim()
-
-// At most `chars` characters and `bytes` bytes, never cutting a character in two.
-export function clip(s: string, chars: number = WIKI_LIMITS.title, bytes: number = WIKI_LIMITS.titleBytes): string {
-  let out = [...s].slice(0, chars).join('')
-  while (Buffer.byteLength(out) > bytes) out = [...out].slice(0, -1).join('')
-  return out.trim()
-}
 
 // What tells one page from another, as the SQLite wiki's file name does: the clean title with what a file name
 // can't hold made '-', no leading dots, case folded. " Title", "title", "A/b" for "A-b" and an NFD spelling are one
