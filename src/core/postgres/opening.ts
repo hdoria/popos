@@ -65,6 +65,7 @@ export interface ConversationRow {
   kind: 'channel' | 'dm'
   name: string
   closed: boolean
+  label: string | null
   topic: string | null
   summary?: string | null
   summary_at?: string | null
@@ -153,7 +154,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
-    `SELECT c.id, c.kind, c.name, c.closed, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
+    `SELECT c.id, c.kind, c.name, c.closed, c.label, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
             c.archived, c.kept_at, c.agent_ids, c.summary, c.summary_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
@@ -375,6 +376,7 @@ export function toConversation(r: ConversationRow): Conversation {
     id: r.id,
     kind: r.kind,
     name: r.name,
+    ...(r.label ? { label: r.label } : {}),
     ...(r.topic ? { topic: r.topic } : {}),
     ...(r.kind === 'dm' && r.summary != null ? { summary: r.summary, summaryAt: Number(r.summary_at) } : {}),
     ...(r.threads ? { threads: true } : {}),

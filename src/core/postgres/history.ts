@@ -12,7 +12,7 @@
 // A page and a thread carry each message's attachments' details (attachment-store.ts). One attachment's file, and a
 // text attachment's text, are read the same way, for whoever reads its message now (attachmentFile, attachmentText).
 //
-// Channels use their #name. Searches don't take the local core's 'busy' pause.
+// Searches don't take the local core's 'busy' pause.
 import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { visibleAgentIds } from '../../shared/access'
@@ -202,7 +202,7 @@ function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] 
   return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
 }
 
-const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids,
+const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids,
          coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
            FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
     FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id`
@@ -268,5 +268,5 @@ function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
     const other = conv.people?.find((q) => q.id !== r.person.id)?.id
     return (other && names.anyone.get(other)) || ''
   }
-  return conv.kind === 'channel' ? `#${conv.name}` : names.agents.get(conv.name) ?? ''
+  return conv.kind === 'channel' ? `#${conv.label || conv.name}` : names.agents.get(conv.name) ?? ''
 }

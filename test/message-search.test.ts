@@ -1,38 +1,7 @@
-// Channel labels and the synchronous search gate are specific to SQLite. The shared search
-// contracts run through the PostgreSQL page RPC in postgres-message-search.test.ts.
+// The synchronous search pause belongs to the reference core.
+// Search results and channel labels are covered by postgres-message-search.test.ts.
 import { describe, expect, it } from 'vitest'
-import { Db } from '../src/core/db'
-import { People } from '../src/core/people'
-import { SearchGate, searchMessages } from '../src/core/message-search'
-import type { Agent, Message, Person } from '../src/shared/types'
-
-const agent = (id: string): Agent => ({ id, name: id === 'lia' ? 'Lia' : id, handle: id, role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false })
-function team(): { db: Db; people: People; ana: Person; bia: Person } {
-  const db = new Db(':memory:')
-  db.renamePerson(db.ownerId(), 'Ana')
-  const people = new People(db)
-  const ana = db.owner()
-  const r = people.join(people.createInvite(ana, { role: 'member' }).code, 'Bia')
-  if (!('person' in r)) throw new Error(r.error)
-  db.saveAgent(agent('lia'))
-  return { db, people, ana, bia: r.person }
-}
-let n = 0
-const say = (db: Db, conversationId: string, text: string, author: Message['author'], at = Date.now() + n++): Message => {
-  const m: Message = { id: `m${n++}`, conversationId, author, text, at }
-  db.saveMessage(m)
-  return m
-}
-
-describe('searching the messages on SQLite', () => {
-  it('shows a channel by its chosen label', () => {
-    const { db, people, ana } = team()
-    db.createConversation({ id: 'g', kind: 'channel', name: 'fechamento-do-dia', members: ['lia'] })
-    db.setLabel('g', 'Fechamento do dia')
-    say(db, 'g', 'fechou em alta', { kind: 'agent', id: 'lia' })
-    expect(searchMessages(db, people, ana, 'fechou')[0]?.where).toBe('#Fechamento do dia')
-  })
-})
+import { SearchGate } from '../src/core/message-search'
 
 describe('searching the messages: it does not hold the core up', () => {
   it('held back by the same person\'s gap, it throws busy (never an empty list)', () => {

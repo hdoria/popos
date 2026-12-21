@@ -137,6 +137,7 @@ export const conversations = pgTable(
     name: text('name').notNull(),
     closed: boolean('closed').notNull().default(false),
     pair: boolean('pair').notNull().default(false),
+    label: text('label'),
     topic: text('topic'),
     archived: boolean('archived').notNull().default(false),
     keptAt: int8('kept_at'),
@@ -154,6 +155,7 @@ export const conversations = pgTable(
     check('conversations_agent_ids_check', sql.raw(`((cardinality(agent_ids) = 0) OR ((kind = 'channel'::text) AND (NOT pair)))`)),
     check('conversations_dm_summary', sql.raw(`(((summary IS NULL) AND (summary_at IS NULL)) OR ((kind = 'dm'::text) AND (summary IS NOT NULL) AND (summary_at IS NOT NULL) AND (length(summary) <= 20000)))`)),
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
+    check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
     check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
     check('conversations_threads_check', sql.raw(`((NOT threads) OR (NOT pair))`)),
     // 0006: one DM per person and agent.

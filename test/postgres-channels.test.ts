@@ -102,10 +102,14 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     }
 
     // Closed: its maker and the people picked; an id no one here has, and one of the other installation, are left out.
-    const closed = await s.channels.createChannel({ id: ana }, { name: 'diretoria', people: [bia, 'person-never-here', 'person-of-another-installation'] })
+    const label = 'Gestão e Finanças'
+    const closed = await s.channels.createChannel({ id: ana }, { name: 'diretoria', label: `  ${label}  `, people: [bia, 'person-never-here', 'person-of-another-installation'] })
     await s.chat.idle()
     expect((await sql.query('SELECT person_id FROM conversation_people WHERE conversation_id = $1 ORDER BY person_id', [closed])).rows.map((r) => r.person_id)).toEqual([ana, bia].sort())
-    for (const who of [ana, bia]) expect(heardOf(s, who, closed), who).toEqual([expect.objectContaining({ id: closed, people: expect.arrayContaining([expect.objectContaining({ id: ana }), expect.objectContaining({ id: bia })]) })])
+    for (const who of [ana, bia]) {
+      expect(heardOf(s, who, closed), who).toEqual([expect.objectContaining({ id: closed, name: 'diretoria', label, people: expect.arrayContaining([expect.objectContaining({ id: ana }), expect.objectContaining({ id: bia })]) })])
+      expect((await opened(s, who)).conversations.find(c => c.id === closed), who).toMatchObject({ name: 'diretoria', label })
+    }
     // The owner and an admin outside it: not its name, not its messages, not a search hit, not an event.
     await s.chat.sendMessage({ id: bia }, { conversationId: closed, text: 'Pauta reservada da diretoria' })
     await s.chat.idle()
@@ -116,6 +120,8 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
       const o = await opened(s, who)
       expect(o.ids, who).not.toContain(closed)
       expect(JSON.stringify(o), who).not.toContain('diretoria')
+      expect(JSON.stringify(o), who).not.toContain(label)
+      expect(JSON.stringify(s.heard.get(who) ?? []), who).not.toContain(label)
       expect(await s.chat.searchMessages({ id: who }, { q: 'reservada' }), who).toEqual([])
       expect(await why(s.chat.olderMessages({ id: who }, { conversationId: closed, before: Date.now() + 1 })), who).not.toBe('ok')
       expect(await why(s.chat.sendMessage({ id: who }, { conversationId: closed, text: 'entrando' })), who).not.toBe('ok')
@@ -125,11 +131,13 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     // A #name the person reads is refused; one only a closed channel they don't read has gets a number, without a word.
     expect(await why(s.channels.createChannel({ id: ana }, { name: 'diretoria' }))).toBe("There's already a #diretoria channel.")
     expect(await why(s.channels.createChannel({ id: bia }, { name: 'vendas-norte' }))).toBe("There's already a #vendas-norte channel.")
+    expect(await why(s.channels.createChannel({ id: bia }, { name: 'vendas-norte', label: 'A filial' }))).toBe("There's already a #vendas-norte channel.")
     const other = await s.channels.createChannel({ id: caio }, { name: 'diretoria' })
     expect((await sql.query('SELECT name FROM conversations WHERE id = $1', [other])).rows[0].name).toBe('diretoria-2')
     // Made from a typed label: numbered, never refused. With neither, refused.
     const labeled = await s.channels.createChannel({ id: bia }, { name: '', label: 'Vendas Norte' })
     expect((await sql.query('SELECT name FROM conversations WHERE id = $1', [labeled])).rows[0].name).toBe('vendas-norte-2')
+    expect((await opened(s, bia)).conversations.find(c => c.id === labeled)).toMatchObject({ name: 'vendas-norte-2', label: 'Vendas Norte' })
     expect(await why(s.channels.createChannel({ id: bia }, { name: '  ' }))).toBe('Give the channel a name.')
 
     // Two people asking for the same #name at once: one channel, and the other is told it exists.
@@ -317,7 +325,7 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
       const count = async (): Promise<number> => (await sql.query('SELECT count(*)::int AS n FROM conversations')).rows[0].n
       const before = await count()
       await expect(s.channels.openPair({ id: maya }, { personId: nico })).rejects.toThrow(/refused by the test/)
-      await expect(s.channels.createChannel({ id: maya }, { name: 'com-o-nico', people: [nico] })).rejects.toThrow(/refused by the test/)
+      await expect(s.channels.createChannel({ id: maya }, { name: 'com-o-nico', label: 'Reunião com Nico', people: [nico] })).rejects.toThrow(/refused by the test/)
       await s.chat.idle()
       expect(await count()).toBe(before)
       expect([...s.heard.values()].flat()).toEqual([])
@@ -335,11 +343,12 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     const a = await server(alpha)
     const b = await server(beta)
     const alphaBefore = await opened(b, FIXTURE.owner)
-    const closed = await a.channels.createChannel({ id: FIXTURE.owner }, { name: 'so-na-alpha', people: [FIXTURE.member] })
+    const closed = await a.channels.createChannel({ id: FIXTURE.owner }, { name: 'so-na-alpha', label: 'Só na Alpha', people: [FIXTURE.member] })
     const alphaPair = await a.channels.openPair({ id: FIXTURE.member }, { personId: FIXTURE.owner })
     // Beta, with the same people's ids, knows nothing of them, and its own pair is another one.
     expect(await opened(b, FIXTURE.owner)).toEqual(alphaBefore)
     expect(JSON.stringify(await opened(b, FIXTURE.member))).not.toContain('so-na-alpha')
+    expect(JSON.stringify(await opened(b, FIXTURE.member))).not.toContain('Só na Alpha')
     const betaPair = await b.channels.openPair({ id: FIXTURE.owner }, { personId: FIXTURE.member })
     expect(betaPair).not.toBe(alphaPair)
     const betaSql = new pg.Pool(connection(beta, 'admin'))
@@ -351,6 +360,7 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     // Another server of alpha, as after a restart: the same channel and pair, and opening the pair again is the same.
     const again = await server(alpha)
     expect((await opened(again, FIXTURE.member)).ids).toEqual(expect.arrayContaining([closed, alphaPair]))
+    expect((await opened(again, FIXTURE.member)).conversations.find(c => c.id === closed)).toMatchObject({ name: 'so-na-alpha', label: 'Só na Alpha' })
     expect(await again.channels.openPair({ id: FIXTURE.owner }, { personId: FIXTURE.member })).toBe(alphaPair)
   }, 120_000)
 

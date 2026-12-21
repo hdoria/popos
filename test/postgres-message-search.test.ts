@@ -6,6 +6,7 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { NewMessage } from '../src/core/message-routing'
 import { snippetOf } from '../src/core/message-snippet'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
@@ -90,6 +91,23 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('searching messages on Po
     expect(await search(owner, 'etf de bitcoin')).toEqual([
       { conversationId: general, messageId, where: '#alpha-general', author: 'Lia', snippet: text, at: now }
     ])
+  })
+
+  it('shows the current channel label or falls back to its name, without disclosing a hidden channel', async () => {
+    const channels = new PostgresChannels(pool, chat)
+    const name = 'fechamento-do-dia'
+    const id = await channels.createChannel({ id: owner }, { name, label: 'Fechamento do dia', agentIds: ['lia'] }, now - 10)
+    const hidden = await channels.createChannel({ id: owner }, { name: 'balanco', label: 'Balanço Interno', people: [] }, now - 10)
+    const messageId = await say('fechou em alta', { conversationId: id })
+    const privateId = await say('fechou o caixa', { conversationId: hidden, at: now - 1 })
+    const hit = { conversationId: id, messageId, where: '#Fechamento do dia', author: 'Lia', snippet: 'fechou em alta', at: now }
+    expect(await search(owner, 'fechou')).toMatchObject([hit, { messageId: privateId, where: '#Balanço Interno' }])
+    expect(await search(member, 'fechou')).toEqual([hit])
+    expect(await search(member, 'fechou', hidden)).toEqual([])
+    await channels.renameChannel({ id: owner }, { id, name, label: '  Último Pregão  ' })
+    expect(await search(member, 'fechou', id)).toEqual([{ ...hit, where: '#Último Pregão' }])
+    await channels.renameChannel({ id: owner }, { id, name, label: '' })
+    expect(await search(member, 'fechou')).toEqual([{ ...hit, where: '#fechamento-do-dia' }])
   })
 
   it('hides only the credit of an agent outside the reader\'s access', async () => {
