@@ -13,11 +13,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openingFor } from '../src/core/postgres/opening'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresChat, type ChatAgents, type ChatDelivery } from '../src/core/postgres/chat'
-import { PostgresAdministration } from '../src/core/postgres/administration'
+import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
-import { PostgresTasks } from '../src/core/postgres/tasks'
+import { PostgresTasks, preserveTaskDestination, taskFromRow } from '../src/core/postgres/tasks'
+import { transaction } from '../src/core/postgres/transaction'
 import { setLang } from '../src/shared/lang'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -34,6 +35,13 @@ const why = async (p: Promise<unknown>): Promise<string> => {
   }
   return 'ok'
 }
+
+it('presents a deleted destination as the original channel id on the board', () => {
+  const fields = { id: 'task', owner: 'person', title: 'Report', createdAt: 1, position: 0 }
+  expect(taskFromRow({
+    ...fields, notes: null, agentId: null, dueAt: null, conversationId: null, deletedConversationId: 'removed'
+  })).toEqual({ ...fields, conversationId: 'removed' })
+})
 
 describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
   let root = ''
@@ -133,6 +141,61 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
     expect(await s.tasks.save(ana, { id: kept.id, title: 'Outras palavras' })).toMatchObject({ title: 'Outras palavras', conversationId: open })
     expect(await why(s.tasks.save(ana, { id: kept.id, title: 'A', conversationId: open, agentId: lia, notes: 'x' }))).toBe('ok')
     expect(await s.tasks.save(ana, { id: kept.id, title: 'A', conversationId: '' })).not.toHaveProperty('conversationId')
+  })
+
+  it('keeps every owner’s tasks blocked after deletion until each one chooses an available destination', async () => {
+    const s = await server()
+    const id = await newcomer(s)
+    const agentId = await agent('lia-deleted')
+    const nextAgent = await agent('rui-deleted')
+    const removed = await channel([agentId])
+    const replacement = await channel([nextAgent])
+    const title = 'Report'
+    const draft = { title, agentId, conversationId: removed }
+    const task = await s.tasks.save(id, draft)
+    const another = await s.tasks.save(FIXTURE.owner, draft)
+    const kept = await s.tasks.save(id, { title, agentId: nextAgent, conversationId: replacement })
+    const destination = async () => (await sql.query('SELECT conversation_id, deleted_conversation_id FROM tasks WHERE id = $1', [task.id])).rows[0]
+    await expect(sql.query('DELETE FROM conversations WHERE id = $1', [removed])).rejects.toMatchObject({ code: '23503' })
+    await expect(sql.query('UPDATE tasks SET deleted_conversation_id = conversation_id WHERE id = $1', [task.id])).rejects.toMatchObject({ code: '23514' })
+    const erase = (abort: boolean) => transaction(s.pool, async c => {
+      await lockAdministration(c)
+      await preserveTaskDestination(c, removed)
+      await c.query('DELETE FROM conversations WHERE id = $1', [removed])
+      if (abort) return 'refused'
+    })
+    await erase(true)
+    expect(await destination()).toEqual({ conversation_id: removed, deleted_conversation_id: null })
+    await erase(false)
+    expect(await destination()).toEqual({ conversation_id: null, deleted_conversation_id: removed })
+    expect(await s.tasks.list(FIXTURE.owner)).toContainEqual(another)
+    expect(await s.tasks.list(id)).toEqual([kept, task])
+    expect(await s.tasks.save(id, { id: task.id, title, notes: 'Updated' })).toEqual({ ...task, notes: 'Updated' })
+    expect(await s.tasks.save(id, { ...task, notes: 'Edited again' })).toMatchObject({ conversationId: removed, notes: 'Edited again' })
+    // A board still showing the old channel clears it automatically on reassignment.
+    const reassign = { id: task.id, title, agentId: nextAgent, conversationId: '' }
+    expect(await s.tasks.save(id, reassign)).toMatchObject({ conversationId: removed, agentId: nextAgent })
+    expect(await s.tasks.save(id, reassign)).toMatchObject({ conversationId: removed, agentId: nextAgent })
+    expect(await why(s.tasks.save(id, { id: task.id, title, conversationId: 'unknown' }))).toBe(UNAVAILABLE)
+    expect(await destination()).toEqual({ conversation_id: null, deleted_conversation_id: removed })
+
+    const { chat, replies } = agentChat(s.pool, { revocations: revocationsOf(alpha), service: fake([]) })
+    await replies.start()
+    try {
+      expect(await why(chat.startTask({ id }, task.id))).toBe(UNAVAILABLE)
+      await untouched(id, task.id)
+      await s.tasks.save(id, { id: task.id, title, conversationId: replacement })
+      expect(await destination()).toEqual({ conversation_id: replacement, deleted_conversation_id: null })
+      expect(await chat.startTask({ id }, task.id)).toEqual({ conversationId: replacement })
+      expect(await why(chat.startTask({ id: FIXTURE.owner }, another.id))).toBe(UNAVAILABLE)
+      expect(await s.tasks.save(FIXTURE.owner, { id: another.id, title, conversationId: '' })).not.toHaveProperty('conversationId')
+      const dm = await chat.startTask({ id: FIXTURE.owner }, another.id)
+      expect(await count("SELECT 1 FROM conversations WHERE id = $1 AND kind = 'dm' AND owner = $2", [dm.conversationId, FIXTURE.owner])).toBe(1)
+      await replies.idle()
+      expect(await s.tasks.list(id)).toEqual([kept])
+    } finally {
+      await replies.stop()
+    }
   })
 
   it('counts the whole task body once and keeps the generated address out of the input budget', async () => {

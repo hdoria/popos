@@ -45,8 +45,16 @@ export const TASK_LIMITS = {
 
 type Row = typeof tasks.$inferSelect
 
+// Before deleting a conversation, in the same transaction under the exclusive
+// administration lock. Keep the destination on each board without a live FK.
+export async function preserveTaskDestination(c: PoolClient, conversationId: string): Promise<void> {
+  await drizzleOn(c).update(tasks).set({ conversationId: null, deletedConversationId: conversationId })
+    .where(eq(tasks.conversationId, conversationId))
+}
+
 // A row as the contract has it: unset fields left out.
 export function taskFromRow(row: Row): Task {
+  const conversationId = row.conversationId ?? row.deletedConversationId
   return {
     id: row.id,
     owner: row.owner,
@@ -55,7 +63,7 @@ export function taskFromRow(row: Row): Task {
     createdAt: row.createdAt,
     ...(row.notes ? { notes: row.notes } : {}),
     ...(row.agentId ? { agentId: row.agentId } : {}),
-    ...(row.conversationId ? { conversationId: row.conversationId } : {}),
+    ...(conversationId ? { conversationId } : {}),
     ...(row.dueAt ? { dueAt: row.dueAt } : {})
   }
 }
@@ -198,9 +206,15 @@ export class PostgresTasks {
       const seen = await this.seenAgents(c, actor)
       const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
       if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
-      const conversationId = a.conversationId === KEEP ? (prev?.conversationId ?? null) : a.conversationId
+      const agentChanged = agentId !== (prev?.agentId ?? null)
+      // A stale board may clear the channel automatically on reassignment.
+      // A retry can carry the same agent. Require a separate DM choice.
+      const keepDeleted = prev?.deletedConversationId != null && (
+        a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || (a.agentId !== KEEP && a.conversationId === CLEAR)
+      )
+      const conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
       // Checked when it or the agent changes: an edit of the words keeps a destination lost since, and the start refuses it.
-      if (conversationId && (conversationId !== prev?.conversationId || agentId !== (prev?.agentId ?? null))) {
+      if (conversationId && (conversationId !== prev?.conversationId || agentChanged)) {
         checkDestination(await conversationAt(c, conversationId), actor, await ownerIdIn(c), agentId)
       }
       const fields = {
@@ -208,6 +222,7 @@ export class PostgresTasks {
         notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
         agentId,
         conversationId,
+        deletedConversationId: keepDeleted ? prev.deletedConversationId : null,
         dueAt: a.dueAt === KEEP ? (prev?.dueAt ?? null) : a.dueAt
       }
       if (prev) {
@@ -292,6 +307,7 @@ export async function takeTask(c: PoolClient, actor: Person, ownerId: string, ta
       .where(and(eq(messageReceipts.personId, actor.id), eq(messageReceipts.clientId, clientId), sql`${messageReceipts.clientId} LIKE 'task %'`))
     return { kind: 'sent' as const, id: sent?.id ?? gone() }
   }
+  if (task.deletedConversationId !== null) unavailable()
   if (!online) refuse('core.postgresTasks.offline')
   const agentId = task.agentId ?? refuse('core.index.pickWhoDoesItBeforeStarting')
   const due = task.dueAt ? L('core.index.due') + ': ' + new Date(task.dueAt).toLocaleDateString(locale(), { timeZone: 'UTC', day: 'numeric', month: 'long' }) : undefined

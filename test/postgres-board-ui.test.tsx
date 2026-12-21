@@ -412,4 +412,28 @@ describe('the board on PostgreSQL', () => {
     await flush()
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
   })
+
+  it.each(['c-sumiu', 'c-guardado'])('keeps unavailable destination %s on reassignment until the person chooses the DM', async conversationId => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId })] })
+    await click(card('t1'))
+    await click(buttons('Lea')[0]!)
+    await flush()
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2' } }])
+    expect(card('t1').textContent).toContain(L('ui.board.channelUnavailable'))
+    expect(places()).toContain(conversationId)
+    await choose('')
+    expect(of('saveTask').at(-1)).toEqual({ task: { id: 't1', title: 'Tarefa t1', conversationId: '' } })
+    expect(card('t1').textContent).not.toContain(L('ui.board.channelUnavailable'))
+  })
+
+  it('preserves the SQLite board’s reassignment to a DM for a missing channel', async () => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-sumiu' })] })
+    setServed({})
+    await click(card('t1'))
+    await click(buttons('Lea')[0]!)
+    await flush()
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
+  })
 })
