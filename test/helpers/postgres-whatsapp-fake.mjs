@@ -14,7 +14,8 @@ if (process.env.TUCANO_WHATSAPP_DATABASE_URL !== expected || process.env.TUCANO_
 
 const send = event => process.stdout.write(JSON.stringify(event) + '\n')
 const scan = join(import.meta.dirname, 'scan')
-let phone
+const saved = join(import.meta.dirname, 'saved-phone')
+let phone = existsSync(saved) ? readFileSync(saved, 'utf8') : undefined
 const contact = { chat: '101@lid', name: 'Contato de teste' }
 const incoming = { event: 'message', chat: contact.chat, fromMe: false, ours: false }
 let state = 'disconnected'
@@ -34,7 +35,7 @@ setInterval(() => {
   send({ ...incoming, id: 'anchor', at, live: true, content: { type: 'text', text: 'Before permission' } })
 }, 25).unref()
 
-send({ event: 'ready', version: 'fixture', whatsmeow: 'none', linked: false })
+send({ event: 'ready', version: 'fixture', whatsmeow: 'none', linked: !!phone, phone })
 createInterface({ input: process.stdin }).on('line', line => {
   const { cmd, id, onlyLinked, chat, before } = JSON.parse(line)
   appendFileSync(join(import.meta.dirname, 'commands'), cmd + '\n')
@@ -55,6 +56,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       send({ ...incoming, id: 'earlier', at: at - 1000, live: false, content: { type: 'text', text: 'Requested history' } })
       return send({ event: 'history', type: 'ON_DEMAND', chats: 1, messages: 1 })
     case 'logout':
+      if (existsSync(saved)) unlinkSync(saved)
       state = 'disconnected'
       ok({ told: true })
       return send({ event: 'disconnected', reason: 'logged_out', detail: 'requested', loggedOut: true, reconnecting: false })
