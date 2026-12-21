@@ -299,7 +299,8 @@ export class AgentReplies implements ChatAgents {
     const conv = s.conversation
     if (conv.kind === 'dm') {
       const agent = await activeAgent(c, conv.name)
-      return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
+      // A stale tab may still have a composer open. Roll back the message, files and receipt together.
+      return agent && seesAgent(s.person, [], agent.id) ? [agent] : refuseAgent('not-found')
     }
     if (conv.pair) return []
     const assigned = s.routineAgentId ?? s.taskAgentId
@@ -399,12 +400,28 @@ export class AgentReplies implements ChatAgents {
     })
     if (!ended) return
     // Committed: the call in flight here ends, and only whoever asked hears of it.
-    const call = this.running.get(ended.id)
+    this.abort(ended.id)
+    this.tell(ended.requested_by, ended.conversation_id)
+  }
+
+  // The archive has committed. Abort only the requests it ended, even if the agent is already
+  // active again, and refresh each affected person's replies once per conversation.
+  archived(ended: { id: string; requestedBy: string; conversationId: string }[]): void {
+    const told = new Set<string>()
+    for (const { id, requestedBy, conversationId } of ended) {
+      this.abort(id)
+      const key = `${requestedBy} ${conversationId}`
+      if (!told.has(key)) this.tell(requestedBy, conversationId)
+      told.add(key)
+    }
+  }
+
+  private abort(id: string): void {
+    const call = this.running.get(id)
     if (call) {
-      this.cancelled.add(ended.id)
+      this.cancelled.add(id)
       call.abort()
     }
-    this.tell(ended.requested_by, ended.conversation_id)
   }
 
   // ---------- running ----------

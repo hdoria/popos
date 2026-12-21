@@ -27,8 +27,8 @@ import { drizzleOn } from './drizzle'
 import { agentQuestions, agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import { activeAgents } from './agent-rows'
-import { type AgentServiceState, type BoardReplyProgress, toAgent } from '../../shared/agents'
+import { visibleAgents } from './agent-rows'
+import type { AgentServiceState, BoardReplyProgress } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { dmOwner, peopleFor } from '../people-rules'
 import { permissionsIn } from './administration'
@@ -177,7 +177,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   }
   const lines = cut.map((id): Message => ({ id: `heritage:${id}`, conversationId: id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: limit }))
   const managesAgents = (await permissionsIn(db, person.id)).includes('manage_agents')
-  const agents = (await activeAgents(db)).filter((a) => seesAgent(person, [], a.id)).map((a) => toAgent(a, managesAgents))
+  const agents = await visibleAgents(db, person, managesAgents)
   // One indexed read for the whole sidebar, restricted to this person's visible DMs.
   const dms = conversations.filter((c) => c.kind === 'dm').map((c) => c.id)
   const pendingDms = dms.length ? (await db.query<{ conversation_id: string }>(

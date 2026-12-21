@@ -19,7 +19,7 @@ import { type HttpAnswer, openAiService, type Transport } from '../src/core/post
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
-import { type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
+import { AGENT_LIMITS, type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
 import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import { checkTeamThread } from './helpers/message-routing'
@@ -181,6 +181,133 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(audit.map((event) => event.kind).sort()).toEqual(['agent.created', 'agent.updated'])
     expect(JSON.stringify(audit)).not.toContain(SECRET_INSTRUCTIONS)
     expect(JSON.stringify((await sql.query(`SELECT * FROM activity WHERE kind LIKE 'agent.%'`)).rows)).not.toContain('INTERNAL-PLAYBOOK')
+  }, 60_000)
+
+  it('requires current management and visibility, keeps private history and fixed channels, and restores the same agent once', async () => {
+    const s = await server(alpha)
+    const owner = { id: FIXTURE.owner }
+    const [manager, reader] = [await newcomer(s), await newcomer(s)]
+    const bot = await s.agents.create(owner.id, { name: 'Retiring agent', instructions: SECRET_INSTRUCTIONS, wiki: 'read' })
+    const channels = new PostgresChannels(s.pool, s.chat)
+    const room = await channels.createChannel(owner, { name: 'archive-test', agentIds: [bot.id] })
+    const dm = await s.agents.openDm(reader, bot.id)
+    const sent = await s.chat.sendMessage({ id: reader }, { conversationId: dm.id, text: 'private history' })
+    await sql.query(`INSERT INTO routines (id, name, agent_id, conversation_id, owner, prompt, days, time, enabled, next_at, created_at)
+      VALUES ('auto', 'Report', $1, $2, $3, 'Write it', '[1]', '12:00', true, 42, 1)`, [bot.id, dm.id, reader])
+    const role = (await s.admin.createRole(owner.id, { name: 'Archive managers', permissions: ['manage_agents'] })).role
+    await s.admin.setPersonRoles(owner.id, manager, [role.id])
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [manager, { mode: 'picked', sectors: [], agents: [], channels: [] }])
+    await expect(s.agents.archive(manager, bot.id, true)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(s.agents.update(manager, bot.id, { name: 'Hidden' })).rejects.toMatchObject({ code: 'not-found' })
+    await expect(s.agents.archive(reader, bot.id, true)).rejects.toMatchObject({ code: 'not-allowed' })
+    await s.settle()
+    s.heard.clear()
+    await Promise.all([1, 2].map(() => s.agents.archive(owner.id, bot.id, true)))
+    await s.settle()
+    expect(s.heard.get(manager)).toBeUndefined()
+    const events = (id: string) => (s.heard.get(id) ?? []).flatMap((e) => e.type === 'agent' ? [e.agent] : [])
+    expect(events(reader)).toMatchObject([{ id: bot.id, archived: true, instructions: '' }])
+    expect(events(owner.id)).toMatchObject([{ id: bot.id, archived: true, instructions: SECRET_INSTRUCTIONS }])
+    const opening = await s.chat.snapshot({ id: reader })
+    expect(opening.agents.find((a) => a.id === bot.id)).toMatchObject({ archived: true, instructions: '' })
+    expect(opening.messages.some((m) => m.id === sent!.id)).toBe(true)
+    expect((await s.chat.snapshot(owner)).conversations.some((c) => c.id === dm.id)).toBe(false)
+    await expect(s.agents.openDm(reader, bot.id)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(s.chat.sendMessage({ id: reader }, { conversationId: dm.id, text: 'from an old tab' })).rejects.toMatchObject({ code: 'not-found' })
+    expect(await messagesIn(dm.id)).toHaveLength(1)
+    await expect(s.agents.update(owner.id, bot.id, { instructions: '' })).rejects.toMatchObject({ code: 'not-found' })
+    await expect(s.agents.create(owner.id, { name: 'Another', handle: bot.handle })).rejects.toMatchObject({ code: 'name-taken' })
+    await expect(s.agents.create(owner.id, { name: 'Rétiring Agent', handle: 'another' })).rejects.toMatchObject({ code: 'name-taken' })
+    await channels.setChannelMembers(owner, { id: room, agentIds: [] })
+    await sql.query('UPDATE people SET access = NULL WHERE id = $1', [manager])
+    await s.admin.setPersonRoles(owner.id, manager, [])
+    await expect(s.agents.archive(manager, bot.id, false)).rejects.toMatchObject({ code: 'not-allowed' })
+    await s.admin.setPersonRoles(owner.id, manager, [role.id])
+    await s.agents.archive(manager, bot.id, false)
+    await s.agents.archive(owner.id, bot.id, false)
+    await s.settle()
+    expect(events(reader).map((a) => a.archived)).toEqual([true, false])
+    expect((await s.agents.list(manager)).find((a) => a.id === bot.id)).toEqual(bot)
+    expect((await s.agents.openDm(reader, bot.id)).id).toBe(dm.id)
+    expect((await s.chat.snapshot(owner)).conversations.find((c) => c.id === room)?.members).toEqual([bot.id])
+    expect((await sql.query("SELECT enabled, next_at FROM routines WHERE id = 'auto'")).rows).toEqual([{ enabled: false, next_at: null }])
+    const audit = (await s.admin.audit(owner.id)).filter((e) => e.target === bot.id)
+    expect(audit.map((e) => e.kind).sort()).toEqual(['agent.archived', 'agent.created', 'agent.restored'])
+    expect(JSON.stringify(audit)).not.toContain(SECRET_INSTRUCTIONS)
+  }, 60_000)
+
+  it('ends running and queued replies permanently even on immediate restoration, including calls in channels', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service, limits: { running: 1, timeoutMs: 30_000 } })
+    const caller = { id: await newcomer(s) }
+    const bot = await s.agents.create(FIXTURE.owner, { name: 'Leave queue' })
+    const dm = await s.agents.openDm(caller.id, bot.id)
+    const running = await s.chat.sendMessage(caller, { conversationId: dm.id, text: 'slow' })
+    const call = await fake.next(1)
+    const mention = () => s.chat.sendMessage(caller, { conversationId: FIXTURE.general, text: '@leave-queue next' })
+    const queued = await mention()
+    await s.agents.archive(FIXTURE.owner, bot.id, true)
+    expect(call.aborted()).toBe(true)
+    expect(await repliesOf((await mention())!.id)).toEqual([])
+    await s.agents.archive(FIXTURE.owner, bot.id, false)
+    call.answer('late')
+    await s.settle()
+    expect(fake.calls).toHaveLength(1)
+    for (const m of [running, queued]) expect(await repliesOf(m!.id)).toMatchObject([{ status: 'refused', reason: 'revoked' }])
+    expect(await messagesIn(dm.id)).toHaveLength(1)
+  }, 60_000)
+
+  it('rolls back a failed archive, then closes the open proposal and clears the private draft permanently', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const caller = { id: await newcomer(s) }
+    const bot = await s.agents.create(FIXTURE.owner, { name: 'Decision helper' })
+    const dm = await s.agents.openDm(caller.id, bot.id)
+    const ask = async (name: string, args: unknown) => {
+      await s.chat.sendMessage(caller, { conversationId: dm.id, text: name })
+      const call = await fake.next(name === 'create_channel' ? 1 : 2)
+      call.reply(200, { status: 'completed', output: [{ type: 'function_call', id: 'fc_1', call_id: 'call_1', name, arguments: JSON.stringify(args), status: 'completed' }] })
+      await s.settle()
+      return (await s.replies.replies(caller.id, dm.id))[0]!
+    }
+    const proposal = (await ask('create_channel', { name: 'new-room' })).proposal!
+    const question = (await ask('ask_question', { questions: [{ question: 'Why?', kind: 'text', options: [] }] })).question!
+    await s.replies.changeQuestion(caller.id, question.messageId, { index: 0, answer: { text: 'private draft' } })
+    s.heard.clear()
+    await sql.query("ALTER TABLE activity ADD CONSTRAINT test_archive_failure CHECK (kind <> 'agent.archived') NOT VALID")
+    try {
+      await expect(s.agents.archive(FIXTURE.owner, bot.id, true)).rejects.toMatchObject({ code: '23514' })
+      await s.settle()
+      expect(s.heard.size).toBe(0)
+      expect((await s.agents.list(caller.id)).find((a) => a.id === bot.id)?.archived).toBe(false)
+      expect((await s.replies.replies(caller.id, dm.id))[0]?.question?.answers).toEqual([{ text: 'private draft' }])
+    } finally {
+      await sql.query('ALTER TABLE activity DROP CONSTRAINT test_archive_failure')
+    }
+    await s.agents.archive(FIXTURE.owner, bot.id, true)
+    await s.agents.archive(FIXTURE.owner, bot.id, false)
+    expect((await sql.query('SELECT status, answers FROM agent_questions WHERE id = $1', [question.id])).rows).toEqual([{ status: 'cancelled', answers: null }])
+    expect((await sql.query('SELECT status FROM tool_approvals WHERE id = $1', [proposal.id])).rows).toEqual([{ status: 'revoked' }])
+    await expect(s.tools.decide(caller.id, proposal.id, 'approved')).rejects.toThrow()
+    await expect(s.chat.answerQuestion(caller.id, question.messageId, 'late')).rejects.toThrow()
+    expect(await messagesIn(dm.id)).toHaveLength(4)
+  }, 60_000)
+
+  it('counts only active agents and serializes a restore against the last free place', async () => {
+    const { pool, drop } = await scratchDatabase(alpha, sql)
+    try {
+      await migrate(pool, loadMigrations())
+      await pool.query("INSERT INTO people (id, name, role, created_at) VALUES ('owner', 'Owner', 'owner', 1)")
+      const { agents } = agentChat(pool, { revocations: revocationsOf(alpha) })
+      const bot = await agents.create('owner', { name: 'Last place' })
+      await agents.archive('owner', bot.id, true)
+      await pool.query(`INSERT INTO agents (id, name, handle, created_at, updated_at)
+        SELECT 'bot' || n, 'bot' || n, 'bot' || n, 1, 1 FROM generate_series(1, $1::int) n`, [AGENT_LIMITS.agents - 1])
+      expect((await Promise.all([refusal(agents.archive('owner', bot.id, false)), refusal(agents.create('owner', { name: 'Competitor' }))])).sort()).toEqual(['limit', 'ok'])
+      expect((await agents.list('owner')).filter((a) => !a.archived)).toHaveLength(AGENT_LIMITS.agents)
+    } finally {
+      await drop()
+    }
   }, 60_000)
 
   it('talks in a DM only its person reads, with the answer where it was asked, counted unread and told to them alone', async () => {
