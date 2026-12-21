@@ -165,6 +165,7 @@ export interface State {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
@@ -223,6 +224,7 @@ let state: State = {
   node: null,
   ready: false,
   threadSeen: loadSeen(),
+  reportsRev: 0,
   wikiRev: 0,
   whatsappRev: 0,
   docsRev: 0,
@@ -780,8 +782,8 @@ function trackExpiry(inbox: Inbox): void {
 }
 
 // A conversation also arrives after every message and markRead. Only changes to its
-// destination or membership can change the routines this person sees.
-function routineAudienceChanged(next: Conversation): boolean {
+// destination or membership can change the routines or reports this person sees.
+function conversationAudienceChanged(next: Conversation): boolean {
   const was = state.conversations.find((c) => c.id === next.id)
   return !was || was.kind !== next.kind || was.name !== next.name || was.owner !== next.owner ||
     was.archived !== next.archived || was.pair !== next.pair || was.createdBy !== next.createdBy ||
@@ -797,7 +799,7 @@ function syncRoutines(e: CoreEvent): void {
   let keep: ((r: Routine) => boolean) | undefined
   switch (e.type) {
     case 'conversation':
-      if (!routineAudienceChanged(e.conversation)) return
+      if (!conversationAudienceChanged(e.conversation)) return
       keep = (r) => r.conversationId !== e.conversation.id
       break
     case 'conversation_removed':
@@ -891,7 +893,8 @@ function apply(e: CoreEvent): void {
         return { ...s, agents: s.agents.filter((a) => a.id !== e.id), navBack: s.navBack.filter(notGone), navForward: s.navForward.filter(notGone) }
       }
       case 'conversation': {
-        return { ...s, conversations: upsert(s.conversations, e.conversation) }
+        const changed = onPostgres() && conversationAudienceChanged(e.conversation)
+        return { ...s, conversations: upsert(s.conversations, e.conversation), reportsRev: changed ? s.reportsRev + 1 : s.reportsRev }
       }
       case 'store_catalog':
         setStore(e.items.map(fromData))
@@ -941,6 +944,7 @@ function apply(e: CoreEvent): void {
           conversations: left,
           ...(onPostgres() ? {
             artifacts: s.artifacts.filter(a => a.conversationId !== e.id),
+            reportsRev: s.reportsRev + 1,
             docsRev: s.docsRev + 1
           } : {}),
           miniApps: s.miniApps.filter((a) => a.conversationId !== e.id),
@@ -969,6 +973,7 @@ function apply(e: CoreEvent): void {
         const next = { ...s, invitesRev: s.invitesRev + 1 }
         if (!e.summaryFloor) return next
         next.summaryFloor = e.summaryFloor
+        if (onPostgres()) next.reportsRev++
         next.messages = { ...s.messages }
         for (const [id, list] of Object.entries(s.messages)) {
           if (list.some(m => m.threadSummary && m.at < e.summaryFloor!)) next.messages[id] = list.map(m => visibleSummary(next, m))
@@ -985,7 +990,7 @@ function apply(e: CoreEvent): void {
         }) }
       case 'people':
         // A demotion can revoke access to team folders without editing a folder.
-        return withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
+        return recheckReports(withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) }))
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
       case 'delegations':
@@ -999,8 +1004,38 @@ function apply(e: CoreEvent): void {
   if (e.type === 'browser') showFrame(e.view.lane, e.view.frame)
 }
 
+// The desktop can open without a roster. On PostgreSQL only a current owner or admin may read reports.
+export function reportAdmin(s: Pick<State, 'people' | 'you'>): boolean {
+  if (!onPostgres()) return amAdmin(s)
+  const role = youPerson(s)?.role
+  return role === 'owner' || role === 'admin'
+}
+
+// Key report components by this revision so a revoked conversation leaves no cached page or pending read.
+export function reportAccess(s: State, method: 'report' | 'usage' | 'executions'): number | null {
+  if (!onPostgres()) return 0
+  return serves(method) && reportAdmin(s) ? s.reportsRev : null
+}
+
+function reportAllowed(view: View, s: Pick<State, 'people' | 'you'>): boolean {
+  if (!onPostgres() || (view.kind !== 'report' && view.kind !== 'usage')) return true
+  return serves(view.kind) && reportAdmin(s) && (view.kind !== 'usage' || !view.executions || serves('executions'))
+}
+
+// A replacement opening or a change of role also invalidates back/forward entries and reads in progress.
+function recheckReports(s: State): State {
+  if (!onPostgres()) return s
+  const allowed = (v: View) => reportAllowed(v, s)
+  return {
+    ...s, reportsRev: s.reportsRev + 1,
+    view: !s.view || allowed(s.view) ? s.view : completoStart(s),
+    navBack: s.navBack.filter(allowed),
+    navForward: s.navForward.filter(allowed)
+  }
+}
+
 // A screen from the address, only if it's still there (a conversation that was removed, an agent gone).
-const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents'>): View | undefined => {
+const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents' | 'people' | 'you'>): View | undefined => {
   if (!view) return undefined
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
@@ -1010,6 +1045,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'documents') return serves('docs') ? view : undefined
   if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
+  if (view.kind === 'report' || view.kind === 'usage') return reportAllowed(view, s) ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
   return view
 }
@@ -1083,7 +1119,7 @@ export async function start(): Promise<void> {
     const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
     const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
     const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
-    return {
+    return recheckReports({
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
       ready: true,
       tasks: null,
@@ -1119,7 +1155,7 @@ export async function start(): Promise<void> {
       leaves: snap.leaves ?? [],
       people: snap.people,
       former: snap.former ?? []
-    }
+    })
   })
   // Once: the next time the app opens, it opens where it always does.
   const guest = snap.settings.onboarding?.guest
@@ -1329,6 +1365,7 @@ const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conve
 // (back to `from`) isn't a step either, and leaving it for somewhere else steps from `from`.
 export const navigate = (view: View): void =>
   set((s) => {
+    if (!reportAllowed(view, s)) return s
     const same = sameView(s.view, view)
     const opening = view.kind === 'tuca'
     const tuca = s.view?.kind === 'tuca' ? s.view : null

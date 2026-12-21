@@ -8047,7 +8047,7 @@ kbd {
   font-size: 13px;
   cursor: pointer;
 }
-.usage-receipt:hover {
+button.usage-receipt:hover {
   background: var(--hover);
 }
 .usage-receipt .num,
@@ -8056,8 +8056,10 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.usage-receipt--head {
+div.usage-receipt {
   cursor: default;
+}
+.usage-receipt--head {
   font-size: 11.5px;
   color: var(--text-3);
   padding-top: 8px;
@@ -9177,7 +9179,7 @@ kbd {
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
-.sheet .usage-receipt:hover {
+.sheet button.usage-receipt:hover {
   border-radius: 8px;
 }
 .sheet .usage-grid {
@@ -9597,7 +9599,7 @@ kbd {
   font-size: 12.5px;
   color: var(--text-3);
 }
-.rep-line__who:hover strong {
+button.rep-line__who:hover strong {
   text-decoration: underline;
   text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;

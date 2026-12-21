@@ -7,8 +7,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { L } from '../../../shared/lang'
 import { ENGINES } from '../../../shared/types'
 import { lentComputersOf } from '../lent'
-import { agentById, canDecide, modelById, navigate, openDialog, personName, useStore, windowless } from '../store'
-import { serves } from '../served'
+import { agentById, canDecide, modelById, navigate, openDialog, personName, reportAdmin, useStore, windowless } from '../store'
+import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 import { talkTo } from './PostgresAgents'
 import { agentChannels, agentNow, cardState, placeCard, scrollMovesAnchor, type AgentNow, type CardOpen, type CardOptions } from '../agent-card'
@@ -254,7 +254,7 @@ function AgentCard({ open }: { open: Open }): ReactNode {
           </button>
         )}
         {/* What it did, whoever asked (a person, a routine, another agent): Execuções, filtered to it. */}
-        {!pg && (
+        {(!onPostgres() || (reportAdmin({ people, you }) && serves('usage', 'executions'))) && (
           <button type="button" className="btn btn--sm btn--ghost" onClick={() => go(() => navigate({ kind: 'usage', executions: { agentId: agent.id, days: 7 } }))}>
             <Icon name="clock" size={13} /> {L('ui.agentCard.whatNameDid', { name: agent.name })}
           </button>

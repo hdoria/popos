@@ -3,7 +3,7 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { conversationTitle, agentById, amAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
@@ -554,7 +554,7 @@ const fold = (s: string): string =>
     .toLowerCase()
 
 // The report, the usage and the Loja are the admins' screens, as in the sidebar (the Loja, once it has something in it).
-export const PAGES = (admin = true): { label: string; view: View; icon: IconName }[] => {
+export const PAGES = (admin = !onPostgres() || reportAdmin(getState())): { label: string; view: View; icon: IconName }[] => {
   const settings = { label: L('ui.dialogs.settings'), view: { kind: 'settings' }, icon: 'gear' } as const
   if (onPostgres()) return [
     ...(serves('tasks', 'saveTask', 'removeTask') ? [{ label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' } as const] : []),
@@ -562,6 +562,9 @@ export const PAGES = (admin = true): { label: string; view: View; icon: IconName
     ...(serves('wiki') ? [{ label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' } as const] : []),
     ...(serves('docs') ? [{ label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' } as const] : []),
     ...(serves('listRoutines') ? [{ label: L('ui.dialogs.routines'), view: { kind: 'routines' }, icon: 'clock' } as const] : []),
+    ...(admin && serves('report') ? [{ label: L('ui.dialogs.report'), view: { kind: 'report' }, icon: 'report' } as const] : []),
+    ...(admin && serves('usage') ? [{ label: L('ui.usage.usage'), view: { kind: 'usage' }, icon: 'chart' } as const] : []),
+    ...(admin && serves('usage', 'executions') ? [{ label: L('ui.executions.executions'), view: { kind: 'usage', executions: {} }, icon: 'clock' } as const] : []),
     ...(serves('updateSettings') ? [settings] : [])
   ]
   return [
@@ -592,7 +595,7 @@ function hits(s: State): Hit[] {
     ...s.conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived).map((c): Hit => ({ key: c.id, label: `#${c.name}`, detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id }) })),
     ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => talkTo(a.id) })),
     ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
-    ...PAGES(amAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
+    ...PAGES(reportAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
     ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(getState().platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),
     // Making agents is the admins'.
     ...(amAdmin(s) && serves('ensureTuca', 'saveAgent')

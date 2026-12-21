@@ -3,7 +3,8 @@
 import { L, locale } from '../../../shared/lang'
 import { resetsIn, windowNow } from '../../../shared/quota-window'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { amAdmin, ENGINES, isTeam, loadUsage, modelInfo, navigate, receipts, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
+import { amAdmin, ENGINES, isTeam, loadUsage, modelInfo, navigate, receipts, reportAccess, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
+import { onPostgres, serves, serverTimeZone } from '../served'
 import { Executions, toExecutions } from './Executions'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
@@ -24,6 +25,7 @@ const resetAt = (at: number): string => {
 function whoOf(id: string, agents: Agent[]): { key: string; name: string; color: string } {
   const a = agents.find((x) => x.id === id)
   if (a && isTeam(a)) return { key: a.id, name: a.name, color: a.customColor ?? `var(--c-${a.color})` }
+  if (onPostgres()) return { key: id, name: L('ui.executions.deletedAgent'), color: 'var(--text-3)' }
   return { key: APP, name: L('ui.usage.behindTheScenes'), color: 'var(--text-3)' }
 }
 
@@ -44,6 +46,74 @@ function useBilling(u: UsageReport | null): { id: EngineId; label: string; statu
 }
 
 export function UsagePage(): ReactNode {
+  const access = useStore((s) => reportAccess(s, 'usage'))
+  if (access === null) return null
+  return onPostgres() ? <ReceiptUsage key={access} /> : <UsageAndLimits />
+}
+
+// Only the receipts this person may read. The agent's own counters, subscription and settings have no part here.
+function ReceiptUsage(): ReactNode {
+  const [u, setUsage] = useState<UsageReport | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const wanted = useStore((s) => s.view?.kind === 'usage' ? s.view.executions : undefined)
+  const agents = useStore((s) => s.agents)
+  const executions = serves('executions')
+  useEffect(() => {
+    let live = true
+    setUsage(null)
+    setFailed(false)
+    void loadUsage().then(
+      (usage) => live && setUsage(usage),
+      () => live && setFailed(true)
+    )
+    return () => { live = false }
+  }, [revision])
+
+  return (
+    <Sheet wide title={L('ui.usage.usage')} actions={
+      <button className="btn btn--ghost btn--sm" onClick={() => setRevision((v) => v + 1)}>
+        {L('ui.servers.refresh')}
+      </button>
+    }>
+      <p className="muted small">{L('ui.usage.visibleReceipts', { zone: serverTimeZone() ?? 'UTC' })}</p>
+      {failed ? (
+        <p role="alert" className="read-empty">{L('ui.peopleRoles.couldntLoad')}</p>
+      ) : !u ? (
+        <p className="read-empty">{L('ui.usage.doingTheMath')}</p>
+      ) : (
+        <>
+          {executions && <button className="btn btn--ghost btn--sm usage-jump" onClick={toExecutions}>{L('ui.usage.seeExecutions')}</button>}
+          <Month u={u} />
+          {u.replies > 0 && (
+            <div className="usage-grid">
+              <section className="read-group usage-card">
+                <h2>{L('ui.usage.byAgent')}</h2>
+                <div className="usage-list">
+                  {u.who.map((w) => {
+                    const agent = whoOf(w.id, agents)
+                    return (
+                      <div key={w.id} className="usage-list__row">
+                        <i style={{ background: agent.color }} />
+                        <span className="grow truncate">{agent.name}</span>
+                        <span className="muted small">{w.replies === 1 ? L('ui.report.n1Reply') : L('ui.report.repliesReplies', { replies: w.replies })}</span>
+                        <span className="mono small">{w.tokens ? tokens(w.tokens) : '—'}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+              <Models u={u} />
+            </div>
+          )}
+          {executions && <Executions key={JSON.stringify(wanted)} filter={wanted} />}
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+function UsageAndLimits(): ReactNode {
   const [u, setU] = useState<UsageReport | null>(null)
   // Recomputed whenever a reply lands with its receipt.
   const count = useStore((s) => receipts(s).length)
@@ -110,8 +180,11 @@ export function UsagePage(): ReactNode {
 function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactNode {
   const agents = useStore((s) => s.agents)
   const [hover, setHover] = useState<number | null>(null)
-  const name = cap(new Date(u.monthStart).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }))
-  const lastName = new Date(new Date(u.monthStart).setMonth(new Date(u.monthStart).getMonth() - 1)).toLocaleDateString(locale(), { month: 'long' })
+  const pg = onPostgres()
+  const timeZone = serverTimeZone()
+  const name = cap(new Date(u.monthStart).toLocaleDateString(locale(), { timeZone, month: 'long', year: 'numeric' }))
+  const previous = pg ? u.monthStart - 1 : new Date(u.monthStart).setMonth(new Date(u.monthStart).getMonth() - 1)
+  const lastName = new Date(previous).toLocaleDateString(locale(), { timeZone, month: 'long' })
 
   // Each day, stacked by who (biggest spender at the bottom), in the order of the month's totals.
   const order = [...new Set(u.who.map((w) => whoOf(w.id, agents).key))]
@@ -127,7 +200,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
   const legend = order.map((k) => (k === APP ? { key: k, name: L('ui.usage.behindTheScenes'), color: 'var(--text-3)' } : whoOf(k, agents)))
   const color = (k: string): string => legend.find((l) => l.key === k)?.color ?? 'var(--text-3)'
 
-  const delta = u.lastMonth ? Math.round(((u.total - u.lastMonth) / u.lastMonth) * 100) : undefined
+  const delta = u.lastMonth && (!pg || u.total) ? Math.round(((u.total - u.lastMonth) / u.lastMonth) * 100) : undefined
   const shown = hover !== null ? days[hover] : undefined
 
   return (
@@ -136,12 +209,12 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
         <div>
           <span className="usage-eyebrow">{name}</span>
           <div className="usage-month__total">
-            <strong>{tokens(u.total)}</strong>
+            <strong>{pg && !u.total ? '—' : tokens(u.total)}</strong>
             <span>tokens</span>
           </div>
           <span className="muted small">
             {delta === undefined ? (
-              L('ui.usage.firstMonthWithRecordedUsage')
+              pg ? (u.replies ? null : L('ui.usage.noReceipts')) : L('ui.usage.firstMonthWithRecordedUsage')
             ) : (
               <>
                 <span className={`usage-delta ${delta > 0 ? 'is-up' : 'is-down'}`}>
@@ -165,7 +238,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
         </dl>
       </div>
 
-      <div className="usage-chart" onMouseLeave={() => setHover(null)}>
+      {(!pg || u.total > 0) && <div className="usage-chart" onMouseLeave={() => setHover(null)}>
         <span className="usage-chart__peak">{tokens(peak)}</span>
         <div className="usage-chart__bars">
           {Array.from({ length: u.daysInMonth }, (_, i) => {
@@ -191,7 +264,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
         </div>
         {shown && hover !== null && (
           <div className={`usage-tip ${hover / u.daysInMonth > 0.6 ? 'is-left' : ''}`} style={{ '--x': `${((hover + 0.5) / u.daysInMonth) * 100}%` } as CSSProperties}>
-            <strong>{cap(new Date(u.monthStart + hover * DAY + DAY / 2).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' }))}</strong>
+            <strong>{cap(new Date(u.monthStart + hover * DAY + DAY / 2).toLocaleDateString(locale(), { timeZone, weekday: 'long', day: 'numeric', month: 'long' }))}</strong>
             <span className="usage-tip__total">{shown.total ? `${tokens(shown.total)} tokens` : L('ui.usage.noUsage')}</span>
             {[...shown.parts].reverse().map((p) => (
               <span key={p.key} className="usage-tip__row">
@@ -202,9 +275,9 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
-      {legend.length > 0 && (
+      {legend.length > 0 && (!pg || u.total > 0) && (
         <div className="usage-legend">
           {legend.map((l) => (
             <span key={l.key}>
@@ -455,10 +528,12 @@ const ordinal = (n: number): string => `${n}${n % 10 === 1 && n !== 11 ? 'st' : 
 
 function Models({ u }: { u: UsageReport }): ReactNode {
   const total = u.models.reduce((a, m) => a + m.tokens, 0)
-  const top = u.models.slice(0, 4)
-  const rest = u.models.slice(4).reduce((a, m) => a + m.tokens, 0)
+  const pg = onPostgres()
+  const top = pg ? u.models : u.models.slice(0, 4)
+  const rest = pg ? 0 : u.models.slice(4).reduce((a, m) => a + m.tokens, 0)
   const rows = [
     ...top.map((m) => {
+      if (pg) return { key: m.model, name: m.model, engine: '', tokens: m.tokens }
       const info = modelInfo(m.model)
       return { key: `${m.engine}:${m.model}`, name: info?.label ?? m.model, engine: ENGINES[m.engine]?.label ?? m.engine, tokens: m.tokens }
     }),
@@ -466,29 +541,28 @@ function Models({ u }: { u: UsageReport }): ReactNode {
   ]
   return (
     <section className="read-group usage-card">
-      <h2>{L('ui.usage.byModel')}</h2>
-      {total === 0 ? (
-        <p className="muted small">{L('ui.usage.noUsageThisMonth2')}</p>
-      ) : (
-        <>
-          <div className="usage-split">
-            {rows.map((r, i) => (
-              <i key={r.key} style={{ flexGrow: r.tokens, background: MODEL_COLORS[i] }} />
-            ))}
-          </div>
-          <div className="usage-list">
-            {rows.map((r, i) => (
-              <div key={r.key} className="usage-list__row">
-                <i style={{ background: MODEL_COLORS[i] }} />
-                <span className="grow truncate">
-                  {r.name} {r.engine && <span className="muted small">{r.engine}</span>}
-                </span>
-                <span className="mono small">{tokens(r.tokens)}</span>
-                <span className="muted small usage-list__pct">{percent(r.tokens / total)}</span>
-              </div>
-            ))}
-          </div>
-        </>
+      <h2>{pg ? L('ui.usage.byConfiguredModel') : L('ui.usage.byModel')}</h2>
+      {total === 0 && <p className="muted small">{pg ? L('ui.usage.noTokens') : L('ui.usage.noUsageThisMonth2')}</p>}
+      {total > 0 && (
+        <div className="usage-split">
+          {rows.map((r, i) => (!pg || r.tokens > 0) && (
+            <i key={r.key} style={{ flexGrow: r.tokens, background: MODEL_COLORS[i % MODEL_COLORS.length] }} />
+          ))}
+        </div>
+      )}
+      {(pg || total > 0) && (
+        <div className="usage-list">
+          {rows.map((r, i) => (
+            <div key={r.key} className="usage-list__row">
+              <i style={{ background: MODEL_COLORS[i % MODEL_COLORS.length] }} />
+              <span className="grow truncate" title={pg ? r.name : undefined}>
+                {r.name} {r.engine && <span className="muted small">{r.engine}</span>}
+              </span>
+              <span className="mono small">{pg && !r.tokens ? '—' : tokens(r.tokens)}</span>
+              <span className="muted small usage-list__pct">{pg && !r.tokens ? '—' : percent(r.tokens / total)}</span>
+            </div>
+          ))}
+        </div>
       )}
     </section>
   )
