@@ -70,7 +70,7 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 
 - **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
-- **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved in case they come back.
+- **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
 - **Renewing an invite** takes the old code back and issues a new one with the same role, name and description for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
 Each change returns, after the commit, what the server must do:

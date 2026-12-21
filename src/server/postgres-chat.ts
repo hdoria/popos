@@ -294,9 +294,15 @@ export class PostgresChatPages {
 
   // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
   // whose sign-in was checked before the removal committed opens nothing after this either.
-  closePerson(personId: string): void {
+  closePerson(personId: string, leaving = false): void {
     this.gone.add(personId)
-    for (const line of [...this.lines.values()]) if (line.person === personId) line.end()
+    for (const line of [...this.lines.values()]) {
+      if (line.person !== personId) continue
+      line.muted = true
+      // Only the acknowledgement of a voluntary departure may still go out.
+      if (leaving) setImmediate(line.end)
+      else line.end()
+    }
   }
 
   // One device of this person was disconnected (its key's removal committed): its lines hear nothing more from now
@@ -375,8 +381,12 @@ export class PostgresChatPages {
           return void this.sendOpening(line, person, id, call.params)
         }
         void this.answer(person, method, call.params, line.device).then(
-          (result) => line.send({ id, result }),
-          (error: unknown) => line.send({ id, error: this.said(method, error) })
+          (result) => {
+            if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
+          },
+          (error: unknown) => {
+            if (!line.muted) line.send({ id, error: this.said(method, error) })
+          }
         )
       },
       () => {
@@ -426,11 +436,12 @@ export class PostgresChatPages {
     try {
       for (let tries = 0; tries < OPENING_TRIES; tries++) {
         const got = await this.read(line, person, params)
+        if (line.muted) return
         if (got.access === line.access) return line.send({ id, result: got.value })
       }
       throw new Error('The opening kept changing while it was read')
     } catch (error) {
-      line.send({ id, error: this.said('snapshot', error) })
+      if (!line.muted) line.send({ id, error: this.said('snapshot', error) })
     } finally {
       release(line)
     }

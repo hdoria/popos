@@ -127,11 +127,14 @@ export interface PendingInvite {
   expired: boolean
 }
 
+export const ACTIVITY_PAGE_SIZE = 50
 export const AUDIT_KINDS = [
   'agent.created',
   'agent.updated',
   'person.joined',
   'person.removed',
+  'person.left',
+  'person.purged',
   'person.renamed',
   'person.role',
   'person.roles',

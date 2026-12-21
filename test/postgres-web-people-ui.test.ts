@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -221,7 +221,13 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // The member's page: their own access, the people, and nothing to administer.
     await openPeople(member)
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
-    expect(await card(member, 'Convites').count()).toBe(0)
+    await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
+    await card(owner, 'Quem saiu').waitFor()
+    for (const title of ['Atividade', 'Quem saiu', 'Convites']) expect(await card(member, title).count()).toBe(0)
+    for (const method of ['activity', 'removedPeople']) {
+      expect(ownerWatch.methods.has(method)).toBe(true)
+      expect(memberWatch.methods.has(method)).toBe(false)
+    }
     expect(await member.getByRole('button', { name: 'Remover' }).count()).toBe(0)
     expect(await card(member, 'Pessoas').innerText()).not.toContain('Gerenciar')
 
@@ -351,8 +357,30 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()
     for (const page of [member, second]) await page.getByText(/^Este aparelho foi desconectado de /).waitFor()
     await expect.poll(() => card(owner, 'Pessoas').innerText()).not.toContain('Bruno Ficticio')
+    for (const title of ['Quem saiu', 'Atividade']) {
+      await card(owner, title).getByRole('listitem').filter({ hasText: 'Bruno Ficticio' }).first().waitFor()
+    }
     const gone = await member.context().request.get(`${url()}/session`)
     expect(gone.status()).toBe(401)
+    // Only the owner can purge a former member. Leaving closes a second page too.
+    const departed = (name: string) => card(owner, 'Quem saiu').getByRole('listitem').filter({ hasText: name })
+    const purge = { name: 'Apagar dados privados' }
+    expect(await card(owner, 'Seu acesso').getByRole('button', { name: 'Sair da equipe' }).count()).toBe(0)
+    await departed('Bruno Ficticio').getByRole('button', purge).click()
+    await owner.locator('.modal').getByRole('button', { name: 'Apagar agora' }).click()
+    await departed('Bruno Ficticio').getByText('Dados privados apagados').waitFor()
+    expect(ownerWatch.methods.has('purgePerson')).toBe(true)
+    await card(adminPage, 'Quem saiu').waitFor()
+    expect(await card(adminPage, 'Quem saiu').getByRole('button', purge).count()).toBe(0)
+    const otherTab = await adminPage.context().newPage()
+    await otherTab.goto(url() + '/')
+    await otherTab.locator(FIELD).waitFor()
+    await card(adminPage, 'Seu acesso').getByRole('button', { name: 'Sair da equipe' }).click()
+    await adminPage.locator('.modal').getByRole('button', { name: 'Sair e apagar meus dados' }).click()
+    for (const page of [adminPage, otherTab]) await page.getByText(/^Este aparelho foi desconectado de /).waitFor()
+    await departed('Carla Ficticia').getByText('Dados privados apagados').waitFor()
+    expect(adminWatch.methods.has('leave')).toBe(true)
+    expect((await adminPage.context().request.get(url() + '/session')).status()).toBe(401)
     // Only the phone loses its key. The same person can still work on the wide screen.
     await phone.reload()
     const current = card(phone, 'Seus aparelhos').locator('.table__row', { hasText: '(este)' })

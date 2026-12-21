@@ -1,0 +1,60 @@
+// The caller holds the administration lock and has checked who may remove or purge.
+import { and, eq, isNotNull, isNull, ne } from 'drizzle-orm'
+import type { PoolClient } from 'pg'
+import { AdministrationRefusal } from '../../shared/administration'
+import { L } from '../../shared/lang'
+import { drizzleOn, type Tx } from './drizzle'
+import {
+  agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  messageReceipts, people, personalMemories, readState, routines, tasks, unread
+} from './schema'
+
+const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
+
+async function clearPersonalItems(db: Tx, id: string): Promise<void> {
+  await db.delete(personalMemories).where(eq(personalMemories.owner, id))
+  await db.delete(tasks).where(eq(tasks.owner, id))
+}
+
+// Ordinary removal keeps the DM transcript. A later purge can also cover older removals.
+export async function clearPrivateContext(c: PoolClient, id: string): Promise<void> {
+  const db = drizzleOn(c)
+  await db.update(conversations).set({ summary: null, summaryAt: null }).where(ownDms(id))
+  await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
+    FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
+  await clearPersonalItems(db, id)
+}
+
+export async function purgeRemoved(c: PoolClient, id: string, now: number): Promise<void> {
+  const db = drizzleOn(c)
+  const [removed] = await db.update(people)
+    .set({ purgedAt: now, prefs: {}, about: '', picture: null, access: null })
+    .where(and(eq(people.id, id), ne(people.role, 'owner'), isNotNull(people.removedAt), isNull(people.purgedAt)))
+    .returning({ id: people.id })
+  if (!removed) throw new AdministrationRefusal('not-found', L('core.people.onlyARemovedPersonsDataCan'))
+
+  // Keep the hashes so a browser with an old cookie still gets the signed-out response.
+  await c.query(`WITH keys AS (
+      DELETE FROM person_keys WHERE person_id = $1 RETURNING hash, person_id
+    ) INSERT INTO revoked_keys (hash, person_id, revoked_at)
+      SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING`, [id, now])
+
+  await clearPersonalItems(db, id)
+  await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
+  await db.delete(readState).where(eq(readState.personId, id))
+  await db.delete(unread).where(eq(unread.personId, id))
+  await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
+
+  // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
+  // In channels only the private direction for a retry goes. Published answers stay.
+  await db.delete(conversations).where(ownDms(id))
+  await db.update(agentReplies).set({ retryNote: null })
+    .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
+
+  // Documents reference their folders. A file moved to the team can still have private history.
+  await db.delete(documents).where(eq(documents.owner, id))
+  await db.delete(documentFolders).where(eq(documentFolders.owner, id))
+  await db.delete(documentFolderAccess).where(eq(documentFolderAccess.personId, id))
+  await db.delete(documentVersions).where(eq(documentVersions.privateTo, id))
+  await db.delete(documentEvents).where(eq(documentEvents.privateTo, id))
+}

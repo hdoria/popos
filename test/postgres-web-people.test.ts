@@ -119,6 +119,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const methods = (await owner.call<Snapshot>('snapshot', {})).postgres!.methods
     expect(methods).toEqual(expect.arrayContaining(['myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']))
     // Settings stay off: only the theme is this person's to change, not the whole settings screen.
+    expect(methods).toEqual(expect.arrayContaining(['activity', 'removedPeople', 'purgePerson', 'leave']))
     expect(methods).not.toContain('updateSettings')
 
     expect(await member.call<AccessView>('myAccess')).toEqual({ id: bruno.id, role: 'member', roles: [], permissions: ['post', 'talk_to_agents', 'dm_agents', 'create_channels'] })
@@ -285,6 +286,23 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect((await fetch(`${base()}/`, { headers })).status).toBe(401)
     // The others hear who is left.
     await waitFor('the owner to hear', () => owner.events().some((e) => e.type === 'people' && !e.people.some((p) => p.id === ines.id)))
+  })
+
+  it('acknowledges a voluntary departure, closes every open page and remembers the purge', async () => {
+    const alex = await enroll('Alex Ficticio', 'member')
+    const owner = await open(ownerKey)
+    const first = await open(alex.key)
+    const second = await open(alex.key)
+    const pending = await open(alex.key, true)
+    await expect(owner.call('leave')).rejects.toThrow()
+    await expect(first.call('purgePerson', { id: alex.id })).rejects.toThrow()
+    await expect(first.call('leave')).resolves.toBeUndefined()
+    await waitFor('all departing pages to close', () => first.ended() && second.ended() && pending.ended())
+    const headers = { cookie: `tucano=${alex.key}`, origin: base() }
+    for (const path of ['/events', '/session', '/']) expect((await fetch(base() + path, { headers })).status).toBe(401)
+    await expect(owner.call('purgePerson', { id: alex.id })).rejects.toThrow()
+    expect(await owner.call('removedPeople')).toContainEqual(expect.objectContaining({ id: alex.id, purgedAt: expect.any(Number) }))
+    expect(await owner.call('activity', { kind: 'person.left' })).toContainEqual(expect.objectContaining({ personId: alex.id, target: alex.id }))
   })
 
   it('updates photos on connected pages and keeps private tasks off other boards across restart', async () => {

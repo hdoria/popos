@@ -22,6 +22,7 @@ import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
 import { Card, Page } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { ExitButton, TeamHistory } from './TeamHistory'
 import { Icon } from './ui'
 import '../people-roles.css'
 
@@ -43,8 +44,9 @@ export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
-  const [access, setAccess] = useState<AccessView | null>(null)
-  const [view, setView] = useState<PeopleAndRoles | null>(null)
+  // A people event may be a demotion. Hide the history until access has been checked for this list.
+  const [loaded, setLoaded] = useState<{ access: AccessView; view: PeopleAndRoles; people: typeof people } | null>(null)
+  const { access, view } = loaded ?? {}
   const [invites, setInvites] = useState<PendingInvite[] | null>(null)
   const [error, setError] = useState(false)
   const [tries, setTries] = useState(0)
@@ -52,8 +54,8 @@ export function PeopleRolesPage(): ReactNode {
   useEffect(() => {
     let live = true
     void Promise.all([call('myAccess'), call('peopleAndRoles')]).then(
-      ([a, v]) => live && (setAccess(a), setView(v), setError(false)),
-      () => live && setError(true)
+      ([access, view]) => live && (setLoaded({ access, view, people }), setError(false)),
+      () => live && (setLoaded(null), setError(true))
     )
     return () => {
       live = false
@@ -79,7 +81,7 @@ export function PeopleRolesPage(): ReactNode {
         <ProfileCard />
         <AppearanceCard />
         <DevicesCard />
-        {error && !access && (
+        {error && (
           <p className="note note--error">
             {L('ui.peopleRoles.couldntLoad')}{' '}
             <button className="text-btn" onClick={() => setTries((n) => n + 1)}>
@@ -89,11 +91,12 @@ export function PeopleRolesPage(): ReactNode {
         )}
         {access && view && (
           <>
-            <YouCard access={access} />
+            <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
             <PeopleCard access={access} view={view} />
             {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
+            {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} owner={access.role === 'owner'} />}
           </>
         )}
       </div>
@@ -157,9 +160,9 @@ function DevicesCard(): ReactNode {
 
 // ---------- what I may do ----------
 
-function YouCard({ access }: { access: AccessView }): ReactNode {
+function YouCard({ access, canLeave }: { access: AccessView; canLeave: boolean }): ReactNode {
   return (
-    <Card title={L('ui.peopleRoles.yourAccess')} lead={L('ui.peopleRoles.whatYouCanDoHereNow')}>
+    <Card title={L('ui.peopleRoles.yourAccess')} lead={L('ui.peopleRoles.whatYouCanDoHereNow')} action={canLeave && <ExitButton kind="leave" />}>
       <div className="people-roles__you" data-testid="my-access">
         <p className="people-roles__line">
           <span className="muted small">{L('ui.peopleRoles.baseRole')}</span>
