@@ -40,9 +40,29 @@ The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_M
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
-The context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
+The initial context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
 Closing a channel keeps pending requests from people who keep access. A queued request still includes the message that called the agent. Other messages from before the channel closed stay out of its context. Removing a person and adding them back starts a new membership and cancels their earlier requests.
+
+## Looking up an earlier thread
+
+On an ordinary request, an agent can search other threads in the same DM or in a channel where
+the agent is pinned. This can send older messages to the AI service. A routine or a retry cannot
+use this search. The service can ask only on its first round. After a search with matches, it can
+open one of those matches by number. No further tools follow that read.
+
+A thread needs a person’s opening message and a reply. Both must precede the request and be
+visible to every current reader. The channel history limit and each active member's entry time
+and sequence apply to both messages. The search skips the calling thread, files, summaries,
+routine prompts, failure notices, tool proposals and agent questions. Changing who
+can read a result or editing a returned message can cancel the answer before publication.
+
+The server considers the latest 400 eligible replies, grouped by opening message. It ranks
+them by up to 12 distinct keywords of two or more letters or digits. It reads up to 4,000
+characters per message. Search results contain numbered previews. Opening a result sends
+the opening message and up to 11 recent replies in chronological order, starting with the
+newest replies when allocating space. The service receives text and author kinds without
+message or author IDs. Migration `0052_thread_lookups.sql` lets receipts record both operation names.
 
 ## Files sent to an agent
 
@@ -61,10 +81,12 @@ By default, agents cannot read the wiki or documents. A manager with `manage_age
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
-The server offers up to nine read operations according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
+The server chooses which read operations to offer according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
 
 | Operation | Result sent to the provider |
 | --- | --- |
+| `search_threads` | Up to 5 results, each with up to 240 characters from the opening and 240 from the latest eligible reply |
+| `read_thread` | One numbered result from this search, up to 8,000 characters of message text |
 | `search_memories` | Up to 5 of the caller's other [personal notes](postgres-private-context.md), at most 8,000 characters of text. This is available only as the first and only lookup in a top-level agent DM. |
 | `list_skills` | Up to 16 recipe names and short descriptions |
 | `read_skill` | Up to 12,000 characters of one recipe |

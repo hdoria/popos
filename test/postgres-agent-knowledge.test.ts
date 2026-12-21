@@ -336,6 +336,281 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(JSON.stringify(bodies)).not.toContain('former-title')
   })
 
+  describe('thread lookups', () => {
+    const search = () => read('search_threads', { query: 'atlas' })
+    const first = () => read('read_thread', { thread: '1' })
+    // Seed history without dispatching a reply for every person speaking in a DM.
+    async function post(conversation: string, person: string, text: string, thread?: string, at = Date.now()) {
+      const id = 'thread-message-' + (++serial)
+      await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+        VALUES ($1, $2, 'person', $3, $4, $5, $6)`, [id, conversation, person, text, at, thread ?? null])
+      return id
+    }
+
+    it('reads a published DM answer without exposing other DMs, attachments, summaries or the calling thread', async () => {
+      const { actor, agent, dm, ask } = await setup('cartographer', 'read')
+      const other = (await server.agents.openDm(owner, agent.id)).id
+      await post(other, owner, 'private detour', await post(other, owner, 'Atlas elsewhere'))
+      await new PostgresChannels(pool, server.chat).setThreads({ id: actor }, { conversationId: dm, on: true })
+      steps.push(() => read('unknown_tool'), () => read('create_channel', { name: 'atlas-plans' }))
+      expect(await ask({ text: 'Atlas failure' })).toMatchObject({ status: 'failed' })
+      expect(await ask({ text: 'Atlas proposal' })).toMatchObject({ status: 'done' })
+      const published = await ask({ text: 'Atlas route', files: [{ name: 'hidden-map.txt', data: data('hidden-map-data') }] })
+      expect(published.status).toBe('done')
+      for (const body of bodies) expect(names(body)).not.toContain('search_threads')
+      const summary = await pool.query(`UPDATE messages SET thread_summary = 'hidden-summary', thread_summary_at = at, thread_summary_until = at
+        WHERE id = (SELECT thread_id FROM messages WHERE id = $1)
+          AND EXISTS (SELECT 1 FROM message_attachments f WHERE f.message_id = messages.id)`, [published.answer_id])
+      expect(summary.rowCount).toBe(1)
+      const current = await post(dm, actor, 'Atlas today')
+      await post(dm, actor, 'Still discussing', current)
+      bodies = []
+      steps.push(async () => {
+        await post(dm, actor, 'too late', await post(dm, actor, 'Atlas after the request'))
+        return search()
+      }, first)
+      const reply = await ask({ threadId: current, text: 'Find the previous Atlas discussion' })
+      expect(reply.status).toBe('done')
+      expect(bodies).toHaveLength(3)
+      expect(names(bodies[0]!)).toEqual(expect.arrayContaining(['search_threads', 'wiki_index']))
+      expect(names(bodies[0]!)).not.toContain('read_thread')
+      expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas route', last: 'The final answer' }] })
+      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas route' }, { kind: 'agent', text: 'The final answer' }] })
+      expect(names(bodies[2]!)).toEqual([])
+      expect(JSON.stringify(bodies)).not.toMatch(/private detour|Atlas elsewhere|hidden-map|hidden-summary|too late|Atlas after the request/)
+      const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
+      expect(rows).toEqual([{ tool: 'search_threads', status: 'ok' }, { tool: 'read_thread', status: 'ok' }, { tool: null, status: 'ok' }])
+    })
+
+    it('ends tool use after an empty search and still publishes if the only unmatched reply disappears', async () => {
+      const { actor, dm, ask } = await setup('emptylookup', 'read')
+      const reply = await post(dm, actor, 'North', await post(dm, actor, 'Directions'))
+      steps.push(search, async () => {
+        const { rowCount } = await pool.query('DELETE FROM messages WHERE id = $1', [reply])
+        expect(rowCount).toBe(1)
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ threads: [] })
+      expect(names(bodies[1]!)).toEqual([])
+    })
+
+    it('includes roots and replies from the first invite onward in an open channel with no membership list', async () => {
+      const { actor, agent, ask } = await setup('openmapper')
+      const floor = Number((await pool.query('SELECT min(created_at) AS at FROM invites')).rows[0].at)
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, {
+        name: 'open-atlas', agentIds: [agent.id]
+      }, floor - 2)
+      const old = await post(id, owner, 'Atlas before invite', undefined, floor - 1)
+      await post(id, owner, 'Later on the old root', old, floor)
+      const current = await post(id, actor, 'Current discussion')
+      const request = { conversationId: id, threadId: current, text: '@openmapper find the route' }
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).not.toContain('search_threads')
+
+      const shared = await post(id, owner, 'Atlas at first invite', undefined, floor)
+      await post(id, owner, 'Backdated reply', shared, floor - 1)
+      await post(id, owner, 'Shared route', shared, floor)
+      steps.push(search, first)
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(result(bodies[2]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas at first invite', last: 'Shared route' }] })
+      expect(result(bodies[3]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas at first invite' }, { kind: 'person', text: 'Shared route' }] })
+      expect(JSON.stringify(bodies)).not.toMatch(/Atlas before invite|Later on the old root|Backdated reply/)
+    })
+
+    it('requires both root and reply to be strictly later than a reader’s entry without a sequence', async () => {
+      const { actor, agent, ask } = await setup('legacyreader')
+      const joined = Date.now()
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, {
+        name: 'legacy-entry', people: [actor, FIXTURE.member], agentIds: [agent.id]
+      }, joined)
+      const { rowCount } = await pool.query(`UPDATE conversation_people SET joined_after_seq = NULL
+        WHERE conversation_id = $1 AND person_id = $2 AND joined_at = $3 AND NOT kept_access`, [id, FIXTURE.member, joined])
+      expect(rowCount).toBe(1)
+      const old = await post(id, owner, 'Atlas at entry', undefined, joined)
+      await post(id, owner, 'Later on the old root', old, joined + 1)
+      const shared = await post(id, owner, 'Atlas after entry', undefined, joined + 1)
+      await post(id, owner, 'Reply at entry', shared, joined)
+      await post(id, owner, 'After entry', shared, joined + 1)
+      const current = await post(id, actor, 'Current discussion')
+      steps.push(search, first)
+      expect(await ask({ conversationId: id, threadId: current, text: '@legacyreader find the route' })).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas after entry', last: 'After entry' }] })
+      expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas after entry' }, { kind: 'person', text: 'After entry' }] })
+      expect(JSON.stringify(bodies)).not.toMatch(/Atlas at entry|Later on the old root|Reply at entry/)
+    })
+
+    it('uses the reader sequence as well as the clock for roots and replies at entry', async () => {
+      const { actor, agent, ask } = await setup('threadedge')
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, {
+        name: 'entry-edge', people: [actor], agentIds: [agent.id]
+      })
+      const old = await post(id, actor, 'Atlas before entry')
+      await server.chat.setChannelPeople({ id: owner }, { id, people: [owner, actor, FIXTURE.member] })
+      const after = await post(id, actor, 'Atlas at entry')
+      await post(id, owner, 'Later on the old root', old)
+      await post(id, owner, 'Shared', after)
+      const { rowCount } = await pool.query(`UPDATE messages m SET at = cp.joined_at
+        FROM conversation_people cp WHERE cp.person_id = $1 AND cp.conversation_id = $2
+        AND m.conversation_id = cp.conversation_id AND cp.joined_after_seq IS NOT NULL`, [FIXTURE.member, id])
+      expect(rowCount).toBeGreaterThanOrEqual(4)
+      steps.push(search)
+      expect(await ask({ conversationId: id, text: '@threadedge look up the route' })).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas at entry', last: 'Shared' }] })
+    })
+
+    it('keeps each message within the input limit even for supplementary characters', async () => {
+      const { actor, dm, ask } = await setup('widecharacters')
+      const supplementary = String.fromCodePoint(0x20000).repeat(3300)
+      const id = await post(dm, actor, 'Atlas' + supplementary)
+      await post(dm, actor, supplementary, id)
+      steps.push(search, first)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      for (const line of result(bodies[2]!).messages) {
+        expect(line.text.length).toBeLessThanOrEqual(4000)
+        expect(line.text).not.toMatch(/\p{Surrogate}/u)
+      }
+    })
+
+    it('limits ranking to 400 replies and twelve distinct keywords', async () => {
+      const { actor, dm, ask } = await setup('keywordbudget')
+      const old = await post(dm, actor, 'Atlas outside the window')
+      await post(dm, actor, 'Old reply', old)
+      const root = await post(dm, actor, 'Compass')
+      await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+        SELECT $1 || '-' || n, $2, 'person', $3, 'Stop ' || n, $4, $1
+        FROM generate_series(1, 400) AS n`, [root, dm, actor, Date.now()])
+      const query = Array.from({ length: 12 }, (_, i) => 'unrelated' + i).join(' ') + ' compass'
+      steps.push(search, () => answer, () => read('search_threads', { query }))
+      await ask()
+      await ask()
+      expect(result(bodies[1]!)).toEqual({ threads: [] })
+      expect(result(bodies[3]!)).toEqual({ threads: [] })
+    })
+
+    it('revokes a lookup when the channel unpins the agent and stops offering it on mentions', async () => {
+      const { actor, agent, ask } = await setup('routepin')
+      const channels = new PostgresChannels(pool, server.chat)
+      const id = await channels.createChannel({ id: owner }, { name: 'maproom', agentIds: [agent.id] })
+      await post(id, owner, 'North', await post(id, actor, 'Atlas'))
+      const request = { conversationId: id, text: '@routepin find the route' }
+      steps.push(search, async () => {
+        await channels.setChannelMembers({ id: owner }, { id, agentIds: [] })
+        return answer
+      })
+      expect(await ask(request)).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(names(bodies[1]!)).toEqual(['read_thread'])
+      await ask(request)
+      expect(names(bodies[2]!)).not.toContain('search_threads')
+    })
+
+    it('numbers at most five short previews and reads only the selected result', async () => {
+      const { actor, dm, ask } = await setup('atlasreader')
+      const pairs: { root: string; last: string }[] = []
+      for (let i = 1; i <= 6; i++) {
+        const topic = ('Atlas ' + i).padEnd(300, '.')
+        const last = ('Route ' + i).padEnd(300, '!')
+        pairs.push({ root: topic, last })
+        await post(dm, actor, last, await post(dm, actor, topic))
+      }
+      steps.push(search, () => read('read_thread', { thread: '2' }))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      const threads: { thread: string; root: string; last: string }[] = result(bodies[1]!).threads
+      expect(threads).toHaveLength(5)
+      expect(new Set(threads.map(hit => hit.root)).size).toBe(5)
+      for (const [i, hit] of threads.entries()) {
+        expect(hit).toEqual({ thread: String(i + 1), root: expect.stringMatching(/^Atlas [1-6]/), last: expect.stringMatching(/^Route [1-6]/) })
+        expect(hit.root.length).toBeLessThanOrEqual(240)
+        expect(hit.last.length).toBeLessThanOrEqual(240)
+      }
+      const selected = pairs.find(p => p.root.startsWith(threads[1]!.root) && p.last.startsWith(threads[1]!.last))!
+      expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: selected.root }, { kind: 'person', text: selected.last }] })
+    })
+
+    it('keeps the root and eleven most recent replies in order, within the text budget', async () => {
+      const { actor, dm, ask } = await setup('chronicle')
+      const topic = await post(dm, actor, 'Atlas')
+      const replies = Array.from({ length: 13 }, (_, i) => 'Stop ' + i)
+      for (const text of replies) await post(dm, actor, text, topic)
+      steps.push(search, first)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[2]!)).toEqual({ messages: ['Atlas', ...replies.slice(-11)].map(text => ({ kind: 'person', text })) })
+      for (const text of ['Earlier', 'Later', 'Latest']) await post(dm, actor, text.padEnd(3500, '.'), topic)
+      steps.push(search, first)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      const { messages } = result(bodies[5]!)
+      expect(messages[0]).toEqual({ kind: 'person', text: 'Atlas' })
+      expect(messages.at(-1)).toEqual({ kind: 'person', text: 'Latest'.padEnd(3500, '.') })
+      expect(messages.map((m: { text: string }) => m.text).join('').length).toBeLessThanOrEqual(8000)
+    })
+
+    it('limits the offer to the first ordinary round and refuses a slot outside this search', async () => {
+      const { actor, dm, agent, ask } = await setup('navigator', 'read')
+      const threadId = await post(dm, actor, 'Atlas')
+      await post(dm, actor, 'North', threadId)
+      await post(dm, actor, 'Atlas without replies')
+      await ask({ threadId })
+      expect(names(bodies[0]!)).not.toContain('search_threads')
+      steps.push(search, () => read('read_thread', { thread: '2' }))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[2]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas', last: 'The final answer' }] })
+      expect(result(bodies[3]!)).toEqual({ available: false })
+      expect(names(bodies[3]!)).toEqual([])
+      steps.push(() => read('wiki_index'))
+      await ask()
+      expect(names(bodies[5]!)).not.toContain('search_threads')
+      const routine = await new PostgresRoutines(pool).save(actor, {
+        name: 'Atlas review', agentId: agent.id, conversationId: dm, prompt: 'Review the route', schedule: { days: [1], time: '09:00' }, enabled: false
+      })
+      await server.chat.runRoutine({ id: actor }, routine.id)
+      await server.replies.idle()
+      steps.push(first)
+      const failed = await ask()
+      expect(failed).toMatchObject({ status: 'failed', reason: 'incomplete' })
+      await server.replies.retry(actor, failed.id)
+      await server.replies.idle()
+      expect(bodies).toHaveLength(9)
+      expect(names(bodies[7]!)).toContain('search_threads')
+      for (const i of [6, 8]) expect(names(bodies[i]!)).toEqual([])
+    })
+
+    it('drops the final answer if a read reply changes even when both previews stay the same', async () => {
+      const { actor, dm, ask } = await setup('routecheck')
+      const thread = await post(dm, actor, 'Atlas')
+      const middle = await post(dm, actor, 'Original route', thread)
+      await post(dm, actor, 'End of route', thread)
+      steps.push(search, first, async () => {
+        await pool.query('UPDATE messages SET text = $2 WHERE id = $1', [middle, 'Updated route'])
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(result(bodies[2]!).messages[1]).toEqual({ kind: 'person', text: 'Original route' })
+    })
+
+    it('protects a new closed-channel reader both during publication and on later searches by an older member', async () => {
+      const { actor, agent, ask } = await setup('pathfinder')
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, { name: 'routes', people: [actor], agentIds: [agent.id] })
+      const request = { conversationId: id, text: '@pathfinder find the route' }
+      const old = await post(id, owner, 'Atlas before entry')
+      await post(id, actor, 'Old directions', old)
+      steps.push(search, first, async () => {
+        await server.chat.setChannelPeople({ id: owner }, { id, people: [owner, actor, FIXTURE.member] })
+        return answer
+      })
+      expect(await ask(request)).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas before entry' }, { kind: 'person', text: 'Old directions' }] })
+      await post(id, actor, 'Atlas after entry, old root', old)
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(names(bodies[3]!)).not.toContain('search_threads')
+      await post(id, owner, 'Atlas public directions', await post(id, actor, 'Shared map'))
+      steps.push(search, first)
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(result(bodies[5]!)).toEqual({ threads: [{ thread: '1', root: 'Shared map', last: 'Atlas public directions' }] })
+      expect(result(bodies[6]!)).toEqual({ messages: [{ kind: 'person', text: 'Shared map' }, { kind: 'person', text: 'Atlas public directions' }] })
+    })
+  })
+
   describe('search_memories', () => {
     const coupon = 'O cupom da campanha é ZEBRA'
     const search = () => read('search_memories', { query: 'cupom campanha' })

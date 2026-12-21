@@ -20,6 +20,7 @@ import { sees } from './opening'
 import { NAME_LOCK } from './person-names'
 import { shareSkillsLock, skillScope } from './skills'
 import { skills } from './skills-schema'
+import { hasOtherThread, threadKnowledge } from './thread-lookups'
 import { searchWiki, WIKI_LOCK } from './wiki'
 import { likeAnywhere, pageKey, searchWords } from './wiki-rules'
 import { wikiPages } from './wiki-schema'
@@ -38,6 +39,7 @@ type Folder = Pick<DocFolder, 'id' | 'name'>
 export interface KnowledgeRead {
   call: ReadCall
   output: string
+  lines?: string[]
   notes?: Pick<Memory, 'id' | 'text'>[]
   pages?: Page[]
   recipes?: { id: string; updatedAt: number }[]
@@ -185,6 +187,9 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
 }
 
 export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next?: ReadCall, searchable: Memory[] = []) {
+  if (next?.name === 'search_threads' || next?.name === 'read_thread' || reads[0]?.call.name === 'search_threads') {
+    return threadKnowledge(c, a, reads, next)
+  }
   // The first call can search private notes. No other tool can supply the
   // query or use the result. Keep identifiers out of the provider's input.
   const privateChat = a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId
@@ -225,6 +230,7 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
   const offered: ReadTool[] = [...(a.agent.wiki === 'read' ? WIKI : []), ...(folders.length ? DOCS : [])]
   const db = drizzleOn(c)
   if (privateChat && !calls.length && searchable.length) offered.push('search_memories')
+  if (!calls.length && await hasOtherThread(c, a)) offered.push('search_threads')
   // First check assignment without loading texts or the audience in
   // installations where no agent uses a recipe.
   let scope = skillScope(db, a.agent.id, true)
