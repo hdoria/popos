@@ -218,6 +218,51 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     for (const text of ['draft-cedar', 'pending-only']) expect(JSON.stringify(bodies)).not.toContain(text)
   })
 
+  it('counts all readable direct files of a listed folder without counting trash, subfolders or pending files', async () => {
+    const { ask, folder, actor } = await setup('countfiles')
+    const f = await folder(true)
+    const nested = (await docs.saveFolder(owner, { parentId: f.id, name: 'Nested', rule: '' })).value
+    const add = (folderId: string, name: string) => docs.add(owner, { folderId, name, data: data('visible') })
+    const first = await add(f.id, 'first.txt')
+    await docs.addVersion(actor, { id: first.id, folderId: f.id, name: first.name, expectedVersion: first.version, data: data('hidden revision') })
+    for (let i = 0; i < 16; i++) await add(f.id, 'report-' + i + '.txt')
+    await add(nested.id, 'child.txt')
+    await docs.trash(owner, (await add(f.id, 'gone.txt')).id)
+    const pending = await docs.add(actor, { folderId: f.id, name: 'unapproved.txt', data: data('pending') })
+    expect(pending.status).toBe('review')
+    steps.push(() => read('docs_list', { folder: null }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const listing = result(bodies[1]!)
+    expect(listing.documents).toHaveLength(16)
+    expect(listing.folders).toContainEqual({ id: f.id, name: f.name, fileCount: 17 })
+    expect(JSON.stringify(listing)).not.toMatch(/unapproved|gone.txt|hidden revision/)
+  })
+
+  it('keeps a zero count valid when the requester submits a file for approval', async () => {
+    const { ask, folder, actor } = await setup('countpending')
+    const f = await folder(true)
+    steps.push(() => read('docs_list', { folder: null }), async () => {
+      const doc = await docs.add(actor, { folderId: f.id, name: 'draft.txt', data: data('not approved') })
+      expect(doc.status).toBe('review')
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'done' })
+    expect(result(bodies[1]!).folders).toContainEqual({ id: f.id, name: f.name, fileCount: 0 })
+  })
+
+  it('rechecks the reported file count before publishing even for a file outside the list of documents', async () => {
+    const { ask, folder } = await setup('countchange')
+    const f = await folder()
+    const child = (await docs.saveFolder(owner, { parentId: f.id, name: 'Child', rule: '' })).value
+    const doc = await docs.add(owner, { folderId: child.id, name: 'one.txt', data: data('visible') })
+    steps.push(() => read('docs_list', { folder: f.id }), async () => {
+      await docs.trash(owner, doc.id)
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+    expect(result(bodies[1]!)).toEqual({ folders: [{ id: child.id, name: child.name, fileCount: 1 }], documents: [] })
+  })
+
   it('matches unaccented words against approved filenames, summaries and text without matching the pending body', async () => {
     const { actor, ask, folder } = await setup('accent')
     const f = await folder(true)
@@ -262,7 +307,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(await ask()).toMatchObject({ status: 'done' })
     const listing = result(bodies[1]!)
     expect(listing).toEqual({
-      folders: [{ id: month.id, name: month.name }],
+      folders: [{ id: month.id, name: month.name, fileCount: 1 }],
       documents: [expect.objectContaining({ id: direct.id, name: direct.name, folder: target.id })]
     })
     expect(result(bodies[2]!)).toEqual(listing)
@@ -294,7 +339,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     const search = (folder: string) => read('docs_search', { folder, query: 'amber' })
     steps.push(() => read('docs_list', { folder: null }), () => read('docs_list', { folder: 'publico' }), () => search('publico'))
     expect(await ask()).toMatchObject({ status: 'done' })
-    expect(result(bodies[1]!).folders).toContainEqual({ id: shared.id, name: shared.name })
+    expect(result(bodies[1]!).folders).toContainEqual({ id: shared.id, name: shared.name, fileCount: 1 })
     expect(bodies).toHaveLength(4)
     for (const body of bodies.slice(2)) expect(result(body).documents).toEqual([expect.objectContaining({ id: visible.id })])
     const sent = JSON.stringify(bodies)
@@ -333,7 +378,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     })
     expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
     const sent = result(bodies[1]!)
-    if (tool === 'docs_list') expect(sent.folders).toEqual([{ id: child.id, name: child.name }])
+    if (tool === 'docs_list') expect(sent.folders).toEqual([{ id: child.id, name: child.name, fileCount: 1 }])
     else expect(sent.documents).toEqual([expect.objectContaining({ id: doc.id })])
     steps.push(() => read('docs_read', { document: doc.id }))
     expect(await ask()).toMatchObject({ status: 'done' })
@@ -969,7 +1014,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       return answer
     })
     expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
-    expect(result(bodies.at(-1)!).folders).toEqual([{ id: branch.id, name: 'Original label' }])
+    expect(result(bodies.at(-1)!).folders).toEqual([{ id: branch.id, name: 'Original label', fileCount: 0 }])
     steps.push(() => read('docs_read', { document: d.id }), async () => {
       await docs.trash(owner, d.id)
       return answer

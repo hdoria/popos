@@ -22,7 +22,7 @@ export const READ_TOOLS = {
   wiki_index: tool('wiki_index', 'List team wiki page titles and short summaries.', {}),
   wiki_search: tool('wiki_search', 'Find team wiki pages by words in their titles and text.', { query: 'string' }),
   wiki_read: tool('wiki_read', 'Read a team wiki page by its exact title.', { page: 'string' }),
-  docs_list: tool('docs_list', 'List the direct files and subfolders of a folder. With null, list visible roots and files across accessible folders.', { folder: 'folder' }),
+  docs_list: tool('docs_list', 'List direct files and subfolders. With null, list visible roots and files across accessible folders. Each folder’s fileCount counts all readable files directly inside it.', { folder: 'folder' }),
   docs_search: tool('docs_search', 'Search available files by words in their name or readable text, including readable subfolders.', { query: 'string', folder: 'folder' }),
   docs_read: tool('docs_read', 'Read a document by id, visible folder path and filename, or unique filename. Include the extension. Prefer an id from docs_list or docs_search.', { document: 'string' })
 }

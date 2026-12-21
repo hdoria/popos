@@ -1,6 +1,6 @@
 // Tool reads happen inside the dispatch transaction. An answer is published
 // only if every result the provider saw is still available to the same people.
-import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
@@ -35,7 +35,7 @@ const TEXT = 8000
 
 type Page = { key: string; hash: string }
 type File = { id: string; folder: string; name: string; version: number }
-type Folder = Pick<DocFolder, 'id' | 'name'>
+type Folder = Pick<DocFolder, 'id' | 'name'> & { fileCount: number }
 
 export interface KnowledgeRead {
   call: ReadCall
@@ -127,6 +127,16 @@ const versionColumns = {
   officialVersion: files.officialVersion, trashedAt: files.trashedAt
 }
 
+// Count direct files only. Apply the same approval and privacy checks as
+// the file list before counting, without its limit on individual results.
+async function fileCounts(db: Tx, ids: string[]): Promise<Map<string, number>> {
+  if (!ids.length) return new Map()
+  const rows = await db.select({ id: files.folderId, n: count() }).from(files).leftJoin(old, official)
+    .where(and(inArray(files.folderId, ids), isNull(files.trashedAt), readable))
+    .groupBy(files.folderId)
+  return new Map(rows.map(({ id, n }) => [id, n]))
+}
+
 function visibleParent(folder: DocFolder, allowed: Set<string>): string | undefined {
   return folder.parentId && allowed.has(folder.parentId) ? folder.parentId : undefined
 }
@@ -187,8 +197,10 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   if (call.name === 'docs_read') return { call, documents, output: documents[0] ? JSON.stringify(documents[0]) : missing }
   if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents }) }
   // A child may have its own access. Never expose an invisible parent's id or title.
-  const children = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
-    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS).map(({ id, name }) => ({ id, name }))
+  const listed = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
+    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS)
+  const counts = await fileCounts(db, listed.map(f => f.id))
+  const children = listed.map(({ id, name }) => ({ id, name, fileCount: counts.get(id) ?? 0 }))
   return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
 }
 
@@ -220,6 +232,9 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
       if (!current || current.name !== child.name || visibleParent(current, allowed) !== selectedFolder) return false
     }
   }
+  const listed = reads.flatMap(r => r.folders ?? [])
+  const counts = await fileCounts(db, [...new Set(listed.map(f => f.id))])
+  if (listed.some(f => (counts.get(f.id) ?? 0) !== f.fileCount)) return false
   const used = reads.flatMap(r => r.documents ?? [])
   if (!used.length) return true
   if (used.some(d => !allowed.has(d.folder))) return false
