@@ -1,7 +1,7 @@
 // Joins, profile edits and agent changes hold NAME_LOCK from the check through commit.
 // Removed people keep their names. An archived agent still owns its handle.
 import type { PoolClient } from 'pg'
-import { nameKey, personHandles } from '../people'
+import { nameKey, personHandles } from '../people-rules'
 import { drizzleOn } from './drizzle'
 import { agents, people } from './schema'
 

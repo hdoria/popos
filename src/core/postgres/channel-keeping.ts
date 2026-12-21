@@ -7,7 +7,7 @@
 // stays still reads it.
 import { L } from '../../shared/lang'
 import { inChannel, type Conversation, type Person } from '../../shared/types'
-import { channelEditError, mayEditChannel } from '../people'
+import { channelEditError, mayEditChannel } from '../people-rules'
 import { Refusal } from './refusal'
 
 type Channel = Pick<Conversation, 'id' | 'kind' | 'pair' | 'people' | 'createdBy' | 'archived'>

@@ -8,6 +8,8 @@
 import { L } from '../shared/lang'
 import { WORKLESS_LABELS } from '../shared/run-progress'
 import type { Run } from '../shared/types'
+// Read by the PostgreSQL chat too, which never loads this module: it lives in job-goal.ts.
+export { withoutGoal } from './job-goal'
 
 export const IDLE_STOP = 3 // replies in a row that moved nothing
 export const SAME_STOP = 3 // the same reply by the same agent, or the same request to the same agent
@@ -56,12 +58,6 @@ export const newJob = (j: Pick<Job, 'id' | 'conversationId' | 'text'> & Partial<
   done: [],
   ...j
 })
-
-// "/objetivo …" from before: it reads as the message itself, since every message now runs until it's done.
-export const withoutGoal = (typed: string): string => {
-  const m = /^\s*\/(objetivo|goal)\b\s*([\s\S]*)$/i.exec(typed)
-  return m ? m[2]!.trim() : typed
-}
 
 // The same reply, read loosely: spacing, case and punctuation don't make it a different one.
 const loose = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
