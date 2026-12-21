@@ -18,7 +18,7 @@
 // commits, `told` gets everyone who saw what changed before it or sees it after (someone who just lost a folder too),
 // and only then: a refusal, a rollback or a call that changed nothing tells no one.
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { L } from '../../shared/lang'
@@ -27,6 +27,7 @@ import type { Person, WikiSource } from '../../shared/types'
 import { effectiveAccess, seenByAll } from '../../shared/doc-access'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
+import { invites } from './schema'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
@@ -170,12 +171,13 @@ export class PostgresDocuments {
         if (!w.folders.some((f) => f.privateTo === me && f.parentId === null)) return undefined
         const ids = seen(w)
         const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => shownTo(w, visibleFolder(f, (id) => ids.has(id))))
+        const invited = await pendingMember(db, now)
         const forAll: string[] = []
         const can: DocsTree['can'] = {}
         const audience = audienceOf(w)
         for (const f of folders) {
           can[f.id] = may(w, f.id, 'edit') ? 'edit' : 'view'
-          if (!f.privateTo && sharedWithEveryone(w, f.id)) forAll.push(f.id)
+          if (!f.privateTo && sharedWithEveryone(w, f.id, invited)) forAll.push(f.id)
           if (!f.privateTo && can[f.id] === 'edit') f.audience = audience(f.id)
         }
         const docs = await db
@@ -548,7 +550,7 @@ export class PostgresDocuments {
     return this.write(actorId, async ({ db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
-      if (!d.team || !sharedWithEveryone(w, d.folderId)) return refuse(L('core.docs.onlyADocumentTheWholeTeam'))
+      if (!d.team || !sharedWithEveryone(w, d.folderId, await pendingMember(db, now))) return refuse(L('core.docs.onlyADocumentTheWholeTeam'))
       if (input.version !== d.version) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
       if (d.status === 'review' || d.status === 'draft') return refuse(L('core.docs.thisDocumentIsStillWaiting'))
       const revision = { documentId: d.id, documentVersion: d.version }
@@ -838,10 +840,19 @@ export class PostgresDocuments {
   }
 }
 
+// A new member cannot already have a named grant. A pending invitation therefore
+// requires a folder that all members can see. Administrators always see team folders.
+async function pendingMember(db: Tx, now: number): Promise<boolean> {
+  const [row] = await db.select({ role: invites.role }).from(invites)
+    .where(and(eq(invites.role, 'member'), isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, now))).limit(1)
+  return !!row
+}
+
 // Resolve inheritance once per folder rather than scanning the full tree
 // for every member of the team.
-function sharedWithEveryone(w: World, id: string): boolean {
+function sharedWithEveryone(w: World, id: string, invited: boolean): boolean {
   const resolved = { id, parentId: null, ...effectiveAccess(w.folders, id) }
+  if (invited && !resolved.access.everyone) return false
   return seenByAll([...w.people.values()], [resolved], id)
 }
 

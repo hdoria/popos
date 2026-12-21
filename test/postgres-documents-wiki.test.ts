@@ -92,6 +92,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('publishing a document to
     const share = (access: FolderAccess) => docs.saveFolder(owner, { id: top.id, name: top.name, rule: '', parentId: null, access })
     await share({ ...noAccess(), people: { [member]: 'edit' } })
     expect((await docs.tree(member)).forAll).toContain(inside.id)
+    // A pending administrator can read every team folder. An invited member cannot
+    // already have a named grant. Check before the invite is accepted or revoked.
+    const invitedAdmin = await admin.createInvite(owner, { role: 'admin' })
+    expect((await docs.tree(owner)).forAll).toContain(inside.id)
+    await admin.revokeInvite(owner, invitedAdmin.id)
+    const pending = await admin.createInvite(owner, { role: 'member' })
+    expect((await docs.tree(member)).forAll).not.toContain(inside.id)
+    await expect(docs.toWiki(member, selected(doc))).rejects.toThrow(L('core.docs.onlyADocumentTheWholeTeam'))
+    expect(await sent(doc)).toHaveLength(0)
+    await admin.revokeInvite(owner, pending.id)
+    expect((await docs.tree(member)).forAll).toContain(inside.id)
     const { code } = await admin.createInvite(owner, { role: 'member' })
     const joined = await new PostgresPeople(pool).join(code, 'Pessoa Convidada')
     if ('error' in joined) throw new Error(joined.error)

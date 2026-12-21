@@ -26,6 +26,8 @@ A inclusão só termina quando há texto para ler. A fonte fica com `status: 'do
 - A wiki guarda até 400.000 caracteres extraídos por arquivo e preserva todo o original. Cada nota e o texto das orientações podem ter até 1.000.000 de caracteres.
 - O conjunto de fontes da instalação pode ter até 10.000 itens e ocupar até 4 GiB, somando os textos e os originais. Esse espaço é contabilizado separadamente de Documentos.
 
+Enquanto houver um convite válido de membro ainda sem uso, a publicação de um documento exige que a pasta conceda leitura ou edição a todos. Concessões individuais não incluem quem ainda vai entrar. Um convite de administrador não muda a regra porque administradores já leem as pastas da equipe. A cópia fica na wiki, mesmo se a pasta original perder acesso mais tarde.
+
 ## Mensagens de canal
 
 O [servidor](../src/core/postgres/wiki-messages.ts) recebe apenas o identificador da mensagem. A pessoa precisa ter a permissão `post` e todos na instalação precisam conseguir ler a mensagem, inclusive membros desconectados ou com acesso limitado a alguns canais. A conferência inclui convites válidos ainda sem uso. Uma resposta de agente precisa estar concluída. O servidor verifica a situação da conta, a visibilidade do canal e o limite de histórico na mesma transação. A entrada de um convidado, o fechamento do canal e uma revogação de acesso aguardam a conclusão dessa verificação e da gravação.
