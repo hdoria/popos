@@ -75,6 +75,11 @@ describe('the PostgreSQL server and the SQLite core', () => {
     expect(chainsTo([...LEGACY, ...SQLITE], NEUTRAL)).toEqual([])
   })
 
+  it('keeps the pairing and phone tests independent of the legacy stores', () => {
+    const paths = ['pair', 'home-link', 'postgres-pair-link', 'postgres-devices'].map(name => join(ROOT, 'test', name + '.test.ts'))
+    expect(chainsTo([...LEGACY, ...SQLITE], paths)).toEqual([])
+  })
+
   it('keeps WhatsApp rules and adapters independent of the local stores', () => {
     const modules = ['tools', 'wire', 'media', 'cloud', 'link', 'qr', 'store-types']
     const paths = modules.map(name => join(ROOT, 'src/core/whatsapp', name + '.ts'))
