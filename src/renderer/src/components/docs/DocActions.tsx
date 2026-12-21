@@ -2,14 +2,17 @@
 // a folder's row and at the top of an open document; the windows it opens live here too.
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { docUrl, type Doc } from '../../../../shared/docs'
+import { docUrl, type Doc, type DocsTree } from '../../../../shared/docs'
+import type { Params } from '../../../../shared/rpc'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
-import { navigate, toast } from '../../store'
+import { getState, navigate, toast } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, type MenuItem } from '../Dialogs'
+import { Modal } from '../Modal'
 import { FolderPicker, NameDialog } from './doc-ui'
-import { pathText, useDocs } from './useDocs'
+import { copyAudience } from './SaveToDocs'
+import { folderOf, mayEdit, pathText, useDocs } from './useDocs'
 
 // Down to the computer. (The file itself is served at docUrl; the browser or the app saves it.)
 export function downloadDoc(doc: Pick<Doc, 'id' | 'name'>, version?: number): void {
@@ -43,11 +46,94 @@ function sendFile(doc: WikiFile): Promise<void> {
 }
 
 const extOf = (name: string): string => (name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')) : '')
+const baseOf = (name: string): string => name.slice(0, name.length - extOf(name).length)
+
+export function suggestedDestination(tree: DocsTree | null, doc: Doc): string | undefined {
+  const id = doc.filing?.suggestedFolderId
+  if (!onPostgres() || !tree || !id || !mayEdit(tree, id)) return
+  const folder = folderOf(tree, id)
+  if (folder && !folder.privateTo && folder.audience) return id
+}
+
+type Move = { doc: Doc; params: Params<'docMove'>; path: string; readers?: string }
+
+// Both Chegada and the file menu submit the version and audience that the person reviewed.
+export function useDocMove(tree: DocsTree | null, onMoved: (path: string) => void) {
+  const [review, setReview] = useState<Move | null>(null)
+  const submit = async (move: Move, name?: string): Promise<void> => {
+    await call('docMove', { ...move.params, ...(name ? { name } : {}) })
+    onMoved(move.path)
+    setReview(null)
+  }
+  const pick = async (doc: Doc, folderId: string): Promise<void> => {
+    const params: Params<'docMove'> = { id: doc.id, folderId }
+    if (!onPostgres()) return submit({ doc, params, path: tree ? pathText(tree, folderId) : '' })
+    // A folder just created in the picker may not yet be in the page's tree.
+    const current = tree && folderOf(tree, folderId) ? tree : await call('docs')
+    const from = folderOf(current, doc.folderId)
+    const into = folderOf(current, folderId)
+    if (!from || !into || !mayEdit(current, folderId) || (!into.privateTo && !into.audience)) throw new Error(L('ui.docs.documents.thatFileOrFolderIsntHere'))
+    params.version = doc.version
+    params.audience = into.audience
+    const move: Move = { doc, params, path: pathText(current, folderId) }
+    if (from.privateTo && !into.privateTo) move.readers = copyAudience(current, into, getState())
+    if (move.readers || doc.filing?.suggestedName) return setReview(move)
+    await submit(move)
+  }
+  return { pick, dialog: review && <MoveReview move={review} onSubmit={submit} onClose={() => setReview(null)} /> }
+}
+
+function MoveReview({ move, onSubmit, onClose }: { move: Move; onSubmit: (move: Move, name?: string) => Promise<void>; onClose: () => void }): ReactNode {
+  const { doc, path, readers } = move
+  const suggested = doc.filing?.suggestedName
+  const ext = extOf(doc.name)
+  const [name, setName] = useState(baseOf(doc.name))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const submit = (): void => {
+    if (busy) return
+    const base = name.trim()
+    const next = base.toLowerCase().endsWith(ext.toLowerCase()) ? base : base + ext
+    setBusy(true)
+    onSubmit(move, suggested && base !== baseOf(doc.name) ? next : undefined).catch((e: unknown) => (setError(message(e)), setBusy(false)))
+  }
+  return (
+    <Modal title={L('ui.docs.arrivalServer.review')} onClose={() => !busy && onClose()}>
+      <p className="modal__lead" style={{ overflowWrap: 'anywhere' }}>{L('ui.docs.arrivalServer.destination', { name: doc.name, path })}</p>
+      {readers && (
+        <>
+          <p className="modal__lead">{L('ui.docs.arrivalServer.share')}</p>
+          <p className="small modal__lead" style={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{readers}</p>
+        </>
+      )}
+      {suggested && (
+        <>
+          <label className="field">
+            <span className="small">{L('ui.docs.docActions.newName')} ({ext})</span>
+            <input value={name} maxLength={200} disabled={busy} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <button className="text-btn" style={{ overflowWrap: 'anywhere' }} disabled={busy} onClick={() => setName(baseOf(suggested))}>
+            {L('ui.docs.arrivalServer.useName', { name: suggested })}
+          </button>
+        </>
+      )}
+      {error && <p role="alert" className="note note--error">{error}</p>}
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" autoFocus disabled={busy} onClick={onClose}>{L('ui.docs.docUi.cancel')}</button>
+        <button className="btn btn--primary btn--sm" disabled={busy || (!!suggested && !name.trim())} onClick={submit}>
+          {readers ? L('ui.docs.arrivalServer.moveAndShare') : L('ui.docs.docArrivals.move')}
+        </button>
+      </footer>
+    </Modal>
+  )
+}
 
 export function useDocActions(onGone?: (doc: Doc) => void): { items: (doc: Doc, may: boolean, open?: () => void) => MenuItem[]; dialogs: ReactNode } {
   const { tree } = useDocs()
   const [renaming, setRenaming] = useState<Doc | null>(null)
   const [moving, setMoving] = useState<Doc | null>(null)
+  const move = useDocMove(tree, (path) => toast(L('ui.docs.docActions.movedToTheFolder', { pathText: path || L('ui.docs.docActions.folder'), hasTree: !!tree, pathText2: path || undefined })))
 
   const trash = (doc: Doc): void => {
     call('docTrash', { id: doc.id }).then(
@@ -86,7 +172,7 @@ export function useDocActions(onGone?: (doc: Doc) => void): { items: (doc: Doc, 
         <NameDialog
           title={L('ui.docs.docActions.renameFile')}
           label={L('ui.docs.docActions.newName')}
-          initial={renaming.name.slice(0, renaming.name.length - extOf(renaming.name).length)}
+          initial={baseOf(renaming.name)}
           confirm={L('ui.docs.docActions.rename')}
           onSubmit={async (name) => {
             const ext = extOf(renaming.name)
@@ -101,13 +187,12 @@ export function useDocActions(onGone?: (doc: Doc) => void): { items: (doc: Doc, 
           title={L('ui.docs.docActions.moveName', { name: moving.name })}
           confirm={L('ui.docs.docActions.moveHere')}
           current={moving.folderId}
-          onPick={async (folderId) => {
-            await call('docMove', { id: moving.id, folderId })
-            toast(L('ui.docs.docActions.movedToTheFolder', { pathText: tree ? pathText(tree, folderId) : L('ui.docs.docActions.folder'), hasTree: !!tree, pathText2: tree ? pathText(tree, folderId) : undefined }))
-          }}
+          suggest={suggestedDestination(tree, moving)}
+          onPick={(folderId) => move.pick(moving, folderId)}
           onClose={() => setMoving(null)}
         />
       )}
+      {move.dialog}
     </>
   )
   return { items, dialogs }

@@ -73,14 +73,15 @@ export function useDocUpload(): { sending: Sending[]; refused: Refusal[]; dismis
   return { sending, refused, dismiss: (key) => setRefused((r) => r.filter((x) => x.key !== key)), send }
 }
 
-// Files dropped for the Tuca to put away ("Chegada"): no folder chosen, she reads each one and picks. They
-// show as sent while they go up; after that the document itself says it is waiting to be put away.
-export function useInboxUpload(): { sending: Sending[]; refused: Refusal[]; dismiss: (key: number) => void; send: (files: File[]) => Promise<void> } {
+// Each file in Chegada gets its own choice before reading it. Other callers never opt into AI.
+type Arrival = { f: File; key: number }
+export function useInboxUpload({ review = false } = {}) {
   const [sending, setSending] = useState<Sending[]>([])
   const [refused, setRefused] = useState<Refusal[]>([])
+  const [queue, setQueue] = useState<Arrival[]>([])
   const seq = useRef(0)
   const send = async (files: File[]): Promise<void> => {
-    const ok: { f: File; key: number }[] = []
+    const ok: Arrival[] = []
     const no: Refusal[] = []
     for (const f of files) {
       const why = refusalFor(f)
@@ -88,18 +89,29 @@ export function useInboxUpload(): { sending: Sending[]; refused: Refusal[]; dism
       else ok.push({ f, key: ++seq.current })
     }
     if (no.length) setRefused((r) => [...r, ...no])
+    if (review && onPostgres()) return setQueue((q) => [...q, ...ok])
+    await upload(ok)
+  }
+  const upload = async (ok: Arrival[], consent = false): Promise<void> => {
     setSending((s) => [...s, ...ok.map(({ f, key }) => ({ key, name: f.name, folderId: '' }))])
     let sent = 0
     for (const { f, key } of ok) {
       try {
-        await call('docInboxAdd', { name: f.name, data: await base64(f) })
+        await call('docInboxAdd', { name: f.name, data: await base64(f), ...(consent ? { consent: true } : {}) })
         sent++
       } catch (e) {
         setRefused((r) => [...r, { key: ++seq.current, text: `${f.name}: ${message(e)}` }])
       }
       setSending((s) => s.filter((x) => x.key !== key))
     }
-    if (sent) toast(sent === 1 ? L('ui.docs.upload.receivedTucaIsAlreadyReading') : L('ui.docs.upload.sentFilesReceivedTucaIsAlready', { sent }))
+    if (sent) toast(onPostgres() ? L('ui.docs.arrivalServer.kept', { sent }) : sent === 1 ? L('ui.docs.upload.receivedTucaIsAlreadyReading') : L('ui.docs.upload.sentFilesReceivedTucaIsAlready', { sent }))
   }
-  return { sending, refused, dismiss: (key) => setRefused((r) => r.filter((x) => x.key !== key)), send }
+  // The catalogue accepts one request per person at a time. Wait for the reply before the next choice.
+  const next = sending.length ? undefined : queue[0]
+  const decide = (choice: 'cancel' | 'private' | 'suggest'): void => {
+    if (!next) return
+    setQueue((q) => q.filter((item) => item.key !== next.key))
+    if (choice !== 'cancel') void upload([next], choice === 'suggest')
+  }
+  return { sending, refused, dismiss: (key: number) => setRefused((r) => r.filter((x) => x.key !== key)), send, next, decide }
 }

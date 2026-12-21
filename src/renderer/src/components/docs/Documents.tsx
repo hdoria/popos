@@ -4,14 +4,15 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
+import { useAgentAccess } from '../../postgres-agents'
 import { call } from '../../rpc'
-import { serves } from '../../served'
+import { onPostgres, serves } from '../../served'
 import { amAdmin, navigate, toast, useStore, type View } from '../../store'
 import type { MenuState } from '../Dialogs'
 import { ContextMenu } from '../Dialogs'
 import { Icon } from '../ui'
 import { AskAnswer, SearchBox, useAsk } from './DocAsk'
-import { DocArrivals } from './DocArrivals'
+import { ArrivalConsent, DocArrivals } from './DocArrivals'
 import { DocFolderView } from './DocFolder'
 import { DocResults } from './DocResults'
 import { DocView } from './DocView'
@@ -42,8 +43,6 @@ export function DocumentsView(): ReactNode {
 // ---------- the home ----------
 
 function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessWords; upload: Upload; q?: string; lost: boolean }): ReactNode {
-  // On PostgreSQL each person keeps only their personal folder and what they make in it (docs/postgres-documents.md):
-  // no folders at the top, and no Chegada where docInboxAdd doesn't answer.
   const admin = useStore(amAdmin) && serves('docFolderSave')
   const arriving = serves('docInboxAdd')
   const [query, setQuery] = useState(q ?? '')
@@ -51,7 +50,8 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
   const [naming, setNaming] = useState(false)
   const [picked, setPicked] = useState<File[] | null>(null)
   const [dropping, setDropping] = useState(0)
-  const arrivals = useInboxUpload()
+  const arrivals = useInboxUpload({ review: true })
+  const service = useAgentAccess()?.service === 'available'
   const asking = useAsk('all')
   const input = useRef<HTMLInputElement>(null)
   const roots = childFolders(tree, null)
@@ -103,6 +103,7 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
         <Sending upload={upload} />
         {query.trim() ? (
           <>
+            {arriving && onPostgres() && <Sending upload={arrivals} />}
             <AskAnswer asking={asking} tree={tree} />
             {!asking.answering && <DocResults tree={tree} query={query.trim()} />}
           </>
@@ -145,6 +146,9 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
         </div>
       )}
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      {arriving && arrivals.next && (
+        <ArrivalConsent key={`${arrivals.next.key}-${service}`} name={arrivals.next.f.name} service={service} decide={arrivals.decide} />
+      )}
       <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={(e) => (setPicked([...(e.target.files ?? [])]), (e.target.value = ''))} />
       {naming && <NameDialog title={L('ui.docs.documents.newFolder')} label={L('ui.docs.documents.folderName')} confirm={L('ui.docs.documents.createFolder')} onSubmit={newFolder} onClose={() => setNaming(false)} />}
       {picked && picked.length > 0 && (
