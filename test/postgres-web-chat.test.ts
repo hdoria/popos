@@ -340,7 +340,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
     await expect(page.call('deleteConversation', { id: snap.conversations[0]!.id })).rejects.toThrow(/deleteConversation is not available on PostgreSQL yet/)
-    await expect(page.call('inbox')).rejects.toThrow(/not available on PostgreSQL yet/)
+    expect(await page.call('inbox')).toEqual(snap.inbox)
 
     // Talking there: the message reaches the page after its commit.
     const general = snap.conversations[0]!.id

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { openingFor } from '../src/core/postgres/opening'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresChat, type ChatAgents, type ChatDelivery } from '../src/core/postgres/chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
@@ -166,6 +167,30 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
     }
   })
 
+  it('keeps a pending request on the board when other messages push it off the first page', async () => {
+    const s = await server()
+    const id = await newcomer(s)
+    const agentId = await agent('holding')
+    const conversationId = await channel([agentId])
+    const task = await s.tasks.save(id, { title: 'Still pending', agentId, conversationId })
+    const { chat, replies } = agentChat(s.pool, { revocations: revocationsOf(alpha), deliver: () => {}, service: fake([]) })
+    try {
+      await replies.stop() // simulate a worker that has not taken this request yet
+      await chat.startTask({ id }, task.id)
+      await chat.sendMessage({ id: FIXTURE.owner }, { conversationId, text: 'A newer line' }, Date.now() + 60_000)
+      const mine = await openingFor(s.pool, { id }, 1)
+      const progress = mine.boardReplies.find(r => r.conversationId === conversationId)
+      expect(progress?.status).toBe('pending')
+      expect(mine.messages.find(m => m.id === progress?.requestId)?.text).toContain('Still pending')
+      const other = await openingFor(s.pool, { id: FIXTURE.owner }, 1)
+      expect(other.messages.some(m => m.id === progress?.requestId)).toBe(false)
+    } finally {
+      await replies.start()
+      await replies.idle()
+      await replies.stop()
+    }
+  })
+
   it('starts once in the channel, as her message naming the agent, with its request in the same transaction, even from two tabs or after a restart', async () => {
     const s = await server()
     const bia = await newcomer(s, 'Bia Canal')
@@ -189,6 +214,10 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
         { author_kind: 'agent', author_id: lia, text: 'Feito.' }
       ])
       expect(calls).toHaveLength(1)
+      const progress = (await openingFor(s.pool, { id: bia })).boardReplies.find((r) => r.conversationId === room)
+      expect(progress).toMatchObject({ agentId: lia, status: 'done' })
+      expect(progress?.threadId).toBe(progress?.requestId)
+      expect((await openingFor(s.pool, { id: FIXTURE.owner })).boardReplies.some((r) => r.conversationId === room)).toBe(false)
       expect(await count('SELECT 1 FROM tasks WHERE id = $1', [task.id])).toBe(0)
       expect(await count(`SELECT 1 FROM conversations WHERE kind = 'dm' AND owner = $1`, [bia])).toBe(0)
       expect(heard.filter((d) => d.event.type === 'tasks')).toEqual([{ to: bia, event: { type: 'tasks', for: bia } }])

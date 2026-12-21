@@ -32,6 +32,9 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
+import { paramsError } from '../shared/rpc-shapes'
+import { expireQuestions } from '../core/postgres/agent-questions'
+import { inboxFor } from '../core/postgres/inbox'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -142,6 +145,11 @@ export class PostgresChatPages {
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
+    this.methods.set('inbox', async ({ person, params, now }) => {
+      const wrong = paramsError('inbox', params)
+      if (wrong) throw new Refusal(wrong)
+      return inboxFor(pool, this.documents, person.id, now)
+    })
     this.methods.set('snapshot', async ({ person, params, now }) => this.snapshot(person, (await answerRpc(this.chat, person, 'snapshot', params, now)) as Opening))
     // Someone taken out of a conversation, from its commit on: an opening of theirs read before is read again, and
     // what their lines still hold of that conversation (queued before the commit, waiting for an opening) goes.
@@ -164,13 +172,21 @@ export class PostgresChatPages {
 
   // Once, before the server listens: replies a stopped server left with the service end as interrupted, and those
   // still waiting run.
-  start(): Promise<void> {
-    return this.replies.start()
+  private sweep?: NodeJS.Timeout
+
+  async start(): Promise<void> {
+    await expireQuestions(this.pool, Date.now())
+    await this.replies.start()
+    this.sweep = setInterval(() => {
+      void expireQuestions(this.pool, Date.now()).catch((e) => this.log('question-expiry', e))
+    }, 60_000)
+    this.sweep.unref()
   }
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
     this.stopping = true
+    clearInterval(this.sweep)
     for (const line of this.lines.values()) line.end()
     await Promise.all([this.replies.stop(), Promise.allSettled(this.active)])
   }
@@ -447,7 +463,9 @@ export class PostgresChatPages {
     const prefs = (await this.pool.query<{ prefs: Record<string, unknown> | null }>('SELECT prefs FROM people WHERE id = $1', [person.id])).rows[0]?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
-    return postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    snap.inbox = await inboxFor(this.pool, this.documents, person.id)
+    return snap
   }
 }
 
@@ -535,6 +553,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, dmReplies: opening.dmReplies } : {}) }
+    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

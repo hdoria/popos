@@ -6,6 +6,7 @@
 // Times are milliseconds since the epoch in bigint columns, read as numbers. Checks and partial index
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
+import type { Answer, Decision } from '../../shared/questions'
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, doublePrecision, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
@@ -464,7 +465,7 @@ export const personalMemories = pgTable(
   ]
 )
 
-const QUESTION_STATES = ['open', 'answered', 'declined', 'expired', 'replaced'] as const
+const QUESTION_STATES = ['open', 'answered', 'declined', 'expired', 'replaced', 'cancelled'] as const
 export const agentQuestions = pgTable(
   'agent_questions',
   {
@@ -476,6 +477,8 @@ export const agentQuestions = pgTable(
     messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
     question: text('question').notNull(),
     choices: jsonb('choices').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    decisions: jsonb('decisions').$type<Decision[]>(),
+    answers: jsonb('answers').$type<(Answer | null)[]>(),
     status: text('status', { enum: QUESTION_STATES }).notNull().default('open'),
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
     createdAt: int8('created_at').notNull(),
@@ -486,6 +489,9 @@ export const agentQuestions = pgTable(
     unique('agent_questions_reply_id_key').on(t.replyId),
     check('agent_questions_question_check', sql.raw('((length(question) >= 1) AND (length(question) <= 300))')),
     check('agent_questions_choices_check', sql.raw(`((jsonb_typeof(choices) = 'array'::text) AND (jsonb_array_length(choices) <= 4))`)),
+    check('agent_questions_decisions_check', sql.raw(`((jsonb_typeof(decisions) = 'array'::text) AND ((jsonb_array_length(decisions) >= 1) AND (jsonb_array_length(decisions) <= 4)))`)),
+    check('agent_questions_answers_check', sql.raw(`((answers IS NULL) OR ((decisions IS NOT NULL) AND (jsonb_typeof(answers) = 'array'::text) AND (jsonb_array_length(answers) = jsonb_array_length(decisions))))`)),
+    uniqueIndex('agent_questions_by_message').on(t.messageId),
     check('agent_questions_status_check', sql.raw(`(status = ANY (${textArray(QUESTION_STATES)}))`)),
     check('agent_questions_check', sql.raw(`((status = 'open'::text) = (closed_at IS NULL))`)),
     check('agent_questions_check1', sql.raw(`((status = ANY (ARRAY['answered'::text, 'declined'::text])) OR (answer_id IS NULL))`)),

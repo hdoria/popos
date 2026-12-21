@@ -45,12 +45,12 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
     .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId)))
-  return new Map(rows.map((r) => [r.replyId, viewOf(r, now)]))
+  return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now)]))
 }
 
 type Row = typeof toolApprovals.$inferSelect
 
-const viewOf = (r: Row, now: number): ToolProposalView => proposalView({ id: r.id, tool: r.tool, args: r.args, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
+export const proposalOfRow = (r: Row, now: number): ToolProposalView => proposalView({ id: r.id, tool: r.tool, args: r.args, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
 
 export interface ToolApprovalsOptions {
   // Where a committed change's events go (PostgresChat.announce).
@@ -112,6 +112,6 @@ export class ToolApprovals {
     } catch {
       // Committed: the decision stands whatever a listener does.
     }
-    return viewOf(out.row, now)
+    return proposalOfRow(out.row, now)
   }
 }

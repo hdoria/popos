@@ -65,7 +65,7 @@ export function AskCard({
 }): ReactNode {
   // A next-steps card is a to-do, not a menu: it says so, in every mode.
   const steps = questions.some(isNextSteps)
-  if (mode === 'answer') return <Answering id={id} questions={questions} saved={saved} badge={badge} byline={byline} steps={steps} extra={children} />
+  if (mode === 'answer') return <Answering key={id} id={id} questions={questions} saved={saved} badge={badge} byline={byline} steps={steps} extra={children} />
   return (
     <section className={`ask ask--${mode}${steps ? ' ask--steps' : ''}`} aria-label={badge}>
       <Head badge={badge} byline={byline} done={mode === 'done'} cancelled={cancelled} steps={steps} />
@@ -135,10 +135,33 @@ function Summary({ questions, answers, answeredInText, cancelled, closedAs }: { 
   )
 }
 
+function sameAnswer(a: Answer | null, b: Answer | null): boolean {
+  if (!a || !b) return a === b
+  return a.text === b.text && a.skipped === b.skipped && a.other === b.other &&
+    a.chosen?.length === b.chosen?.length && (a.chosen?.every((value, index) => value === b.chosen?.[index]) ?? true)
+}
+
 function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: string; questions: Decision[]; saved?: (Answer | null)[] | undefined; badge: string; byline?: string | undefined; steps?: boolean; extra?: ReactNode }): ReactNode {
   // Answers given here show at once, before the core echoes them back.
   const [answers, setAnswers] = useState<(Answer | null)[]>(() => questions.map((_, i) => saved?.[i] ?? null))
-  useEffect(() => setAnswers(questions.map((_, i) => saved?.[i] ?? null)), [saved])
+  // An earlier save can refresh the inbox or DM after the next click. Merge
+  // each local choice until the server echoes it, including a cleared choice.
+  const local = useRef(new Map<number, Answer | null>())
+  const save = (index: number, answer: Answer | null): void => {
+    local.current.set(index, answer)
+    answerDecision(id, index, answer)
+  }
+  useEffect(() => {
+    const merged = questions.map((_, i) => {
+      const remote = saved?.[i] ?? null
+      const pending = local.current.get(i)
+      if (pending === undefined) return remote
+      if (!sameAnswer(pending, remote)) return pending
+      local.current.delete(i)
+      return remote
+    })
+    setAnswers(merged)
+  }, [saved])
   const allAnswered = (list: (Answer | null)[]): boolean => firstUnanswered(questions, list) === -1
   const [step, setStep] = useState<Step>(() => {
     const unfinished = questions.findIndex((_, i) => drafts.has(draftKey(id, i))) // back where I was typing
@@ -150,10 +173,10 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   // Once used, moving to the next decision keeps the keyboard on the card.
   const [engaged, setEngaged] = useState(false)
 
-  const send = (): void => {
+  const send = (reviewed = answers): void => {
     if (sending) return
     setSending(true)
-    void submitDecisions(id).finally(() => setSending(false)) // it failed if the card is still here: it can go again
+    void submitDecisions(id, reviewed).finally(() => setSending(false)) // it failed if the card is still here: it can go again
   }
 
   // Dismissed: nothing is sent and the agent isn't woken. What was ticked or typed here goes with it.
@@ -170,10 +193,10 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
     if (!recommended || sending) return
     recommended.forEach((a, i) => {
       drafts.delete(draftKey(id, i))
-      answerDecision(id, i, a)
+      save(i, a)
     })
     setAnswers(recommended)
-    send()
+    send(recommended)
   }
   // With one decision, clicking the recommended option (already highlighted) is the same thing:
   // the button only earns its place when it answers several at once.
@@ -188,9 +211,9 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
     drafts.delete(draftKey(id, index))
     const next = answers.map((a, i) => (i === index ? answer : a))
     setAnswers(next)
-    answerDecision(id, index, answer)
+    save(index, answer)
     if (!answer) return
-    if (questions.length === 1) return send()
+    if (questions.length === 1) return send(next)
     const after = questions.findIndex((_, i) => i > index && !isAnswered(next[i]))
     setStep(after !== -1 ? after : allAnswered(next) ? 'review' : firstUnanswered(questions, next))
   }
@@ -205,7 +228,7 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
     const answer = draftAnswer(questions[step]!, draft)
     const next = answers.map((a, i) => (i === step ? answer : a))
     setAnswers(next)
-    answerDecision(id, step, answer)
+    save(step, answer)
     return next
   }
 
@@ -247,7 +270,7 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
         </div>
       )}
       {step === 'review' ? (
-        <Review takeFocus={engaged} questions={questions} answers={answers} onEdit={(i) => (setEngaged(true), setStep(i))} onSend={send} sending={sending} recommend={recommend} />
+        <Review takeFocus={engaged} questions={questions} answers={answers} onEdit={(i) => (setEngaged(true), setStep(i))} onSend={() => send()} sending={sending} recommend={recommend} />
       ) : (
         <DecisionStep key={step} draftId={draftKey(id, step)} question={questions[step]!} answer={answers[step] ?? null} last={questions.length === 1} takeFocus={engaged} onAnswer={(a) => commit(step, a)} recommend={recommend} />
       )}

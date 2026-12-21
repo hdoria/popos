@@ -5,6 +5,8 @@
 // waiting (refused, nothing written), a second question replacing the first, a restart and a stop. The AI service is
 // always a transport of the test's own (openAiService): nothing reaches OpenAI. These tests start real PostgreSQL
 // servers in Docker, so they run only with POSTGRES_PROOF=1.
+import { expireQuestions } from '../src/core/postgres/agent-questions'
+import { inboxFor } from '../src/core/postgres/inbox'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -148,6 +150,68 @@ describe.skipIf(!PROOF)('an agent question in a DM on PostgreSQL', () => {
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  const batch = () => ({ status: 'completed', output: [fn('ask_question', { questions: [
+    { question: 'Language?', kind: 'text', options: [] },
+    { question: 'Platforms?', kind: 'multiple', options: ['Web', 'Mobile'].map(label => ({ label, description: '', recommended: false })) }
+  ] })] })
+
+  it('keeps decisions for the caller across reloads and resumes once with all reviewed answers', async () => {
+    const fake = fakeService((_c, n) => n === 1 ? batch() : text('Ready.'))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const card = (await questionOf(s, ana, dm.id))!
+    expect(card.decisions).toHaveLength(2)
+    const inbox = (person: string) => inboxFor(s.pool, { waitingFor: async () => [] }, person)
+    const serverNow = card.expiresAt - 5_000
+    expect((await inboxFor(s.pool, { waitingFor: async () => [] }, ana, serverNow)).refreshInMs).toBe(5_000)
+    expect((await inbox(ana)).questions).toMatchObject([{ id: card.messageId, agentId: dm.name }])
+    expect((await inbox(FIXTURE.owner)).questions).toEqual([])
+    const id = card.messageId
+    const draft = { index: 0, answer: { text: ' TypeScript ' } }
+    expect(await outcome(s.replies.changeQuestion(FIXTURE.owner, id, draft))).toBe(CLOSED())
+    expect(await outcome(s.chat.answerQuestion(FIXTURE.owner, id, 'private'))).toBe(CLOSED())
+    await expect(s.replies.changeQuestion(ana, id, { index: 1, answer: { chosen: [2] } })).rejects.toThrow()
+    await s.replies.changeQuestion(ana, id, draft)
+    expect((await questionOf(s, ana, dm.id))?.answers).toEqual([{ text: 'TypeScript' }, null])
+    await expect(s.chat.answerQuestion(ana, id)).rejects.toThrow()
+    await s.replies.changeQuestion(ana, id, { index: 1, answer: { chosen: [0, 1] } })
+    const submit = () => s.chat.answerQuestion(ana, id)
+    await Promise.all([submit(), submit()])
+    await s.settle()
+    expect((await texts(dm.id)).filter(t => t.includes('TypeScript'))).toEqual(['person: - Language? → TypeScript\n- Platforms? → Web, Mobile'])
+    expect(fake.sent).toHaveLength(2)
+    expect((await stored(card.id)).status).toBe('answered')
+    expect((await inbox(ana)).questions).toEqual([])
+    expect((await sql.query('SELECT answers FROM agent_questions WHERE id=$1', [card.id])).rows[0].answers).toBeNull()
+    expect(await outcome(s.chat.answerQuestion(ana, id, 'changed'))).toBe(CONFLICT())
+    expect(await outcome(s.replies.changeQuestion(ana, id, draft))).toBe(CLOSED())
+  })
+
+  it('erases an abandoned draft at expiry even without a follow-up message', async () => {
+    const s = await server({ service: fakeService(() => batch()).service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const card = (await questionOf(s, ana, dm.id))!
+    await s.replies.changeQuestion(ana, card.messageId, { index: 0, answer: { text: 'Do not send' } })
+    await expireQuestions(s.pool, card.expiresAt)
+    expect((await sql.query('SELECT status, answers FROM agent_questions WHERE id=$1', [card.id])).rows[0]).toEqual({ status: 'expired', answers: null })
+  })
+
+  it('discards a partial answer quietly and refuses a stale card', async () => {
+    const fake = fakeService(() => batch())
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const q = (await questionOf(s, ana, dm.id))!
+    await s.replies.changeQuestion(ana, q.messageId, { index: 0, answer: { text: 'Private draft' } })
+    await s.replies.changeQuestion(ana, q.messageId, null)
+    expect(await stored(q.id)).toMatchObject({ status: 'cancelled', answer_id: null, closed: true })
+    expect(await outcome(s.chat.answerQuestion(ana, q.messageId, 'late'))).toBe(CLOSED())
+    expect((await texts(dm.id)).join(' ')).not.toContain('Private draft')
+    expect(fake.sent).toHaveLength(1)
+  })
 
   it('asks from a structured call, and resumes once with the answer sent from the card', async () => {
     const fake = fakeService((_call, i) => (i === 1 ? asking('Which month?', ['March', 'April'], 'I can make it.') : text('Here is the April report.')))

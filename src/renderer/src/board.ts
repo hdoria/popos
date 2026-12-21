@@ -3,7 +3,7 @@
 // with every reply that worked on it: the one that asked a question and the one after the answer, the one
 // that split it among the team and the one that put the parts together. Nothing is kept for it: it's
 // the messages, the requests handed on (delegations) and what waits on me (the inbox), as they are now.
-import type { DmReplyProgress } from '../../shared/agents'
+import type { BoardReplyProgress } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import { isTeam, type Agent, type Delegation, type Inbox, type Message, type Run } from '../../shared/types'
 import { canContinue } from '../../shared/run-progress'
@@ -52,7 +52,7 @@ export interface BoardCard {
 }
 
 export interface BoardInput {
-  dmReplies?: DmReplyProgress[]
+  boardReplies?: BoardReplyProgress[]
   you: string
   agents: Agent[]
   messages: Record<string, Message[]>
@@ -231,8 +231,8 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     out.push({ ...draft, column, state, ...(last ? { last } : {}), parts: kids, ...(endedAt ? { endedAt } : {}), ...(waitingOn ? { waitingOn } : {}), ...(parentOf.has(draft.id) ? { parent: parentOf.get(draft.id) } : {}) })
   }
   // The server tracks replies separately from messages. A card exists only while its
-  // request and agent are still visible. Opening one takes the person to the DM.
-  for (const r of input.dmReplies ?? []) {
+  // request and agent are still visible. Open the reply thread when the agent answered in one.
+  for (const r of input.boardReplies ?? []) {
     const m = byId.get(r.requestId)
     if (!m || m.conversationId !== r.conversationId || m.author.kind !== 'person' || m.author.id !== you || !team.has(r.agentId)) continue
     const answer = r.answerId ? byId.get(r.answerId) : undefined
@@ -240,13 +240,15 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     let column: Column = 'doing'
     let state: CardState = 'working'
     if (r.approvalUntil && r.approvalUntil > now) [column, state] = ['you', 'approval']
+    else if (r.questionUntil && r.questionUntil > now) [column, state] = ['you', 'question']
     else if (r.status === 'cancelled') [column, state] = ['done', 'stopped']
     else if (r.status === 'done') [column, state] = ['done', 'done']
     else if (r.status === 'failed' || r.status === 'refused') [column, state] = ['stuck', 'failed']
     const endedAt = column === 'done' || column === 'stuck' ? r.finishedAt ?? last?.at ?? m.at : undefined
     if (endedAt !== undefined && endedAt < start) continue
     out.push({
-      id: `dm:${m.id}`, agentId: r.agentId, conversationId: m.conversationId, requestId: m.id,
+      id: `reply:${m.id}:${r.agentId}`, agentId: r.agentId, conversationId: m.conversationId, requestId: m.id,
+      ...(r.threadId ? { threadId: r.threadId } : {}),
       by: asker(m), title: titleOf(m.text), at: m.at, column, state, parts: [],
       replies: last ? [last] : [], ...(last ? { last } : {}), ...(endedAt !== undefined ? { endedAt } : {})
     })

@@ -37,7 +37,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'decideApproval'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -83,6 +83,19 @@ export class PostgresAgentPages {
         }
       ],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
+      ['answerQuestion', async ({ person, params, now }) => {
+        const p = checked('answerQuestion', params)
+        await this.o.chat.answerQuestion(person.id, p.id, p.text, now)
+      }],
+      ['answerDecision', async ({ person, params, now }) => {
+        const p = checked('answerDecision', params)
+        await replies.changeQuestion(person.id, p.messageId, p, now)
+      }],
+      ['submitDecisions', async ({ person, params, now }) => {
+        const p = checked('submitDecisions', params)
+        await this.o.chat.answerQuestion(person.id, p.messageId, p.answers, now)
+      }],
+      ['cancelQuestion', async ({ person, params, now }) => replies.changeQuestion(person.id, checked('cancelQuestion', params).messageId, null, now)],
       ['cancelAgentReply', async ({ person, params, now }) => replies.cancel(person.id, checked('cancelAgentReply', params).id, now)],
       [
         'decideApproval',

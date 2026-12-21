@@ -9,6 +9,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import { serves } from '../served'
 import { agentById, sendMessage, useStore } from '../store'
+import { AskCard } from './Decisions'
 import { Icon } from './ui'
 
 export function AgentQuestionCard({ conversationId, question, agentId }: { conversationId: string; question: AgentQuestionView; agentId: string }): ReactNode {
@@ -21,6 +22,14 @@ export function AgentQuestionCard({ conversationId, question, agentId }: { conve
     return () => clearTimeout(timer)
   }, [question.expiresAt])
   if (!agent || expired) return null
+  if (question.decisions?.length && serves('answerDecision', 'submitDecisions', 'cancelQuestion')) {
+    return (
+      <div data-question={question.id}>
+        <AskCard mode="answer" id={question.messageId} questions={question.decisions} {...(question.answers ? { saved: question.answers } : {})}
+          badge={L('ui.agentQuestions.asks', { name: agent.name })} />
+      </div>
+    )
+  }
   const send = (text: string, intent: QuestionIntent): void => {
     if (sending) return
     setSending('sending')

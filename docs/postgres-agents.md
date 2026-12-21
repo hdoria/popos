@@ -55,24 +55,18 @@ Current limits:
 
 ## Questions in a DM
 
-In a person's DM, an agent can ask that person one question and wait for the answer. The code is in `src/shared/agent-questions.ts`, `src/core/postgres/agent-questions.ts` and `src/core/postgres/agent-replies.ts`. Migration `0017_agent_questions.sql` stores the questions.
+The service offers `ask_question` only in the caller's DM. A completed response can make one structured call with one to four questions of up to 200 characters each. A question accepts text, a single choice or multiple choices. Choices have up to three options. The same rules and card serve the original Tucano editor. The server can still read the single-question cards from migration 0017.
 
-- The request offers `ask_question` only in the DM of the person whose message called the agent, beside `create_channel` when they hold `create_channels`. A channel never gets it. The tool is strict and takes a `question` and a list of `choices`.
-- The worker reads only the structured `function_call` of a completed response. A response asks only with exactly one call, a question of 1 to 300 characters and at most 4 distinct choices of 1 to 80 characters. Anything else asks nothing.
-- The agent's message holds the question and its choices, after any text the response had. The question row is written in the same transaction as that message, through the same gate as an answer: the reply must still be `running` and the person must still be able to call the agent in their DM. The reply ends as `done`, so a question holds none of the person's three open replies. A question waits 24 hours. One question waits per person and DM. A new question ends the one before as `replaced`.
-- `agentReplies` returns the question on the reply that asked it, only to that person. The page shows an open question over the field, with a button for each choice and Decline.
-- An answer is a normal `sendMessage` in the DM. A choice sends its own words, and Decline sends a short line in the page's language. The card's send uses the `clientId` `agent-question:<id>:answer` or `agent-question:<id>:decline`. Sending again after a lost answer returns the first message and writes nothing more. A second answer with other words under the same id is refused as a conflict.
-- Typed text also answers the open question. The main field and the card return to the question’s thread. Text in another thread and starting a to-do from the board leave the question open. A late question for an older request stays in the transcript as replaced if the person has already sent a newer message.
-- The message's own transaction settles the question (`settleQuestion`) after the chat wrote the message and its receipt. The same transaction queues the reply that resumes, so the message, the answer and the reply commit together or not at all. A card's send for a question that no longer waits (answered, declined, replaced, expired, or someone else's) is refused, and nothing is written.
-- The resumed reply reads the question and the answer from the DM history, like any reply. Its instructions add one line that says the last message answers or declines the question. A restart changes nothing: the question, the answer and a pending reply are all rows.
-- A reply stopped while the service is answering writes no question, since every write checks that the reply is still `running`. Nothing about a question is logged, and its words go only to the person who asked, in a DM they already read.
+Migration 0026 adds the decisions and their draft answers. The reply message and the question commit together. One card waits per DM for up to 24 hours without occupying a queue slot. A new card replaces the previous one. If a newer message arrived while the model was working, the late question stays in the transcript without opening a card.
 
-Current limits:
+- Only the caller sees the card through `agentReplies`. Each `answerDecision` rechecks access and locks the question. The next opening resumes at the first unanswered decision. Drafts never enter the provider context. Closing a question clears its draft. The server clears expired drafts at startup and checks again every minute.
+- `submitDecisions` sends the answers reviewed on the page. The server validates each answer against the stored questions, formats a single message and sends it through the chat writer. `answerQuestion` accepts free text. The normal composer can also answer in that DM. Another thread, an attachment alone or a board task leaves the card open.
+- The message, receipt, closed card and new reply share a transaction. A retry with the same content returns the original result. A different answer under that receipt is refused. Lost access, a full queue or too much text rolls back the send. If the service is offline, an accepted answer closes the card without starting a reply.
+- `cancelQuestion` discards the draft without sending a message or calling the agent. The older Decline button sends its own line. Closing or replacing a card clears its draft. Startup and a sweep every minute clear drafts on expired cards. Closed cards refuse new answers. The page hides expired cards and the server checks expiry on read and on write.
 
-- Only the person who asked answers, and only in their DM. A channel has no questions.
-- Pick one of up to four options, type an answer or decline. There is no multi-question form.
-- The card disappears at expiry. The server checks the deadline on read and on the answer.
-- An archived agent cannot accept a card. Lost permission, an overlong message or a full queue rolls back the send and leaves the question open. With the service offline, an accepted answer closes the question without starting a reply.
+## Inbox
+
+The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. Decisions still go through the same handlers as in the conversation.
 
 ## Stopping a reply
 

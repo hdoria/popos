@@ -9,8 +9,21 @@ const call = (args: unknown, name = 'ask_question') => ({ name, arguments: typeo
 
 describe('an agent question', () => {
   it('is offered as a strict function tool with every property required', () => {
-    expect(QUESTION_SPEC).toMatchObject({ type: 'function', name: 'ask_question', strict: true, parameters: { required: ['question', 'choices'], additionalProperties: false } })
-    expect(Object.keys((QUESTION_SPEC.parameters as { properties: object }).properties).sort()).toEqual(['choices', 'question'])
+    expect(QUESTION_SPEC).toMatchObject({ type: 'function', name: 'ask_question', strict: true, parameters: { required: ['questions'], additionalProperties: false } })
+    expect(Object.keys((QUESTION_SPEC.parameters as { properties: object }).properties).sort()).toEqual(['questions'])
+  })
+
+  it('keeps a batch together, rejects invalid decisions and still reads the first card format', () => {
+    const options = ['Web', 'Mobile'].map(label => ({ label, description: '', recommended: false }))
+    const first = { question: 'Language?', kind: 'text', options: [] }
+    const second = { question: 'Platforms?', kind: 'multiple', options }
+    const read = (questions: unknown[]) => questionOf([call({ questions })])
+    const q = read([first, second])
+    expect(q?.decisions).toEqual([{ question: first.question, kind: 'text' }, { ...second, options: [{ label: 'Web' }, { label: 'Mobile' }] }])
+    expect(questionMessage(q!, 'a'.repeat(500), 90)).toContain('2. Platforms? (Web | Mobile)')
+    for (const bad of [[], [null], [first, first, first, first, first], [{ ...first, options }], [{ ...second, options: [options[0], options[0]] }], [{ ...second, extra: 1 }], [{ ...second, options: [false] }]]) {
+      expect(read(bad)).toBeUndefined()
+    }
   })
 
   it('reads one call with a question and up to four distinct choices, on one line each', () => {

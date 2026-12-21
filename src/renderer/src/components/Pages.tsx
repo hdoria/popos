@@ -121,6 +121,8 @@ import { CONNECTOR_TIMEOUT_DEFAULT_S, CONNECTOR_TIMEOUT_MAX_S, CONNECTOR_TIMEOUT
 import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
+import { onPostgres } from '../served'
+import { ToolProposalCard } from './PostgresToolApprovals'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
 import { ProposalCard } from './Tuca'
 import { confirmDeleteAgent, confirmDialog, ContextMenu, type MenuItem, type MenuState } from './Dialogs'
@@ -1921,7 +1923,7 @@ export function Field({ label, hint, error, group, children }: { label: string; 
 
 export function ApprovalsPage(): ReactNode {
   const team = useStore(teamMode)
-  if (team) return <InboxPage />
+  if (team || onPostgres()) return <InboxPage />
   return <MyApprovals />
 }
 
@@ -2222,7 +2224,8 @@ export function InboxPage(): ReactNode {
   // One answered by someone else while I was typing stays, with what I typed and who answered.
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]
-  const nothing = inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length === 0
+  const tools = inbox.toolProposals ?? []
+  const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length === 0
   const where = (conversationId: string | undefined, agentId: string): string => {
     const conv = conversations.find((c) => c.id === conversationId)
     const who = agents.find((x) => x.id === agentId)?.name
@@ -2241,9 +2244,22 @@ export function InboxPage(): ReactNode {
     </div>
   )
   return (
-    <Page title={L('ui.pages.forYou')} subtitle={L('ui.pages.approvalsQuestionsDocuments')} actions={<AlwaysRulesLink />}>
+    <Page title={L('ui.pages.forYou')} subtitle={L('ui.pages.approvalsQuestionsDocuments')} actions={onPostgres() ? null : <AlwaysRulesLink />}>
       {nothing && <NothingWaiting why={L('ui.pages.whenAnAgentNeedsYourApproval')} />}
       <HarnessNotices />
+      {tools.length > 0 && (
+        <>
+          <div className="caps-title">{L('ui.pages.approvalsApprovalscount', { approvalsCount: tools.length })}</div>
+          <div className="stack-list">
+            {tools.map(({ proposal, agentId, conversationId }) => (
+              <div key={proposal.id}>
+                {meta(conversationId, agentId, proposal.createdAt)}
+                <ToolProposalCard proposal={proposal} agentId={agentId} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       {inbox.approvals.length > 0 && (
         <>
           <div className="caps-title">{L('ui.pages.approvalsApprovalscount', { approvalsCount: inbox.approvals.length })}</div>

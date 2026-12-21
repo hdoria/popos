@@ -139,10 +139,10 @@ export function BoardPage(): ReactNode {
   const agents = useMemo(() => new Map(agentsAll.map((a) => [a.id, a])), [agentsAll])
   const convs = useMemo(() => new Map(conversations.map((c) => [c.id, c])), [conversations])
   const progress = useBoardReplies()
-  const dmReplies = useMemo(() => conversations.flatMap((c) => c.kind === 'dm' ? progress.get(c.id) ?? [] : []), [conversations, progress])
+  const boardReplies = useMemo(() => conversations.flatMap((c) => progress.get(c.id) ?? []), [conversations, progress])
   const cards = useMemo(
-    () => boardCards({ you, dmReplies, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000),
-    [you, dmReplies, agentsAll, messages, delegations, inboxRaw, people, me, former, minute]
+    () => boardCards({ you, boardReplies, agents: agentsAll, messages, delegations, inbox: inboxRaw, name: (id) => personName({ you, people, me, former }, id) }, minute * 60_000),
+    [you, boardReplies, agentsAll, messages, delegations, inboxRaw, people, me, former, minute]
   )
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   // One task, one card: a request split among agents shows once, in every view.
@@ -422,7 +422,10 @@ export function BoardPage(): ReactNode {
   const openCard = (id: string): void => {
     setFocus(id)
     const card = taskById.get(id)
-    if (pg && card) return away(() => navigate({ kind: 'conversation', id: card.conversationId }))
+    if (pg && card) return away(() => {
+      navigate({ kind: 'conversation', id: card.conversationId })
+      if (card.threadId) openThread(card.threadId, card.last?.id)
+    })
     if (id === open) return
     away(() => setOpen(id))
   }
@@ -886,7 +889,7 @@ function CardView({ c, ctx, focus, fresh, onOpen, onDecide, onCancel }: { c: Boa
     const asker = ctx.agents.get(q.agentId)
     const approval = q.state === 'approval' ? ctx.inbox.approvals.get(q.last?.run?.approvalId ?? '') : undefined
     const question = q.state === 'question' ? ctx.inbox.questions.get(q.last?.id ?? '') : undefined
-    const inChat = q.state === 'approval' && !approval
+    const inChat = (q.state === 'approval' && !approval) || (q.state === 'question' && !question && !q.last?.run)
     const text = inChat ? firstLine(q.last?.text ?? '') : approval ? approval.why || `${approval.connectorName} · ${approval.tool}` : (question?.decisions?.[0]?.question ?? question?.text ?? q.last?.run?.question ?? '')
     body = (
       <>

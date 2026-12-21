@@ -320,7 +320,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.getByRole('button', { name: 'Cancelar' }).click()
     await owner.setViewportSize({ width: 1280, height: 800 })
 
-    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'setThreads']
+    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'setThreads']
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

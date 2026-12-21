@@ -324,9 +324,9 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       expect(results[1]).toEqual(results[0])
       const { conversationId } = results[0]
       const own = await openingFor(s.pool, { id: who })
-      expect(own.dmReplies).toEqual([expect.objectContaining({ agentId, conversationId, status: 'done' })])
+      expect(own.boardReplies).toEqual([expect.objectContaining({ agentId, conversationId, status: 'done' })])
       const owner = await openingFor(s.pool, { id: FIXTURE.owner })
-      expect(owner.dmReplies.some((r) => r.conversationId === conversationId)).toBe(false)
+      expect(owner.boardReplies.some((r) => r.conversationId === conversationId)).toBe(false)
       expect(await s.tasks.list(who)).toEqual([])
       const written = (await sql.query('SELECT text FROM messages WHERE conversation_id = $1 ORDER BY seq', [conversationId])).rows
       expect(written).toEqual([{ text: expect.stringMatching(/^Fictional brief\n\nTwo lines\n\nDue/) }, { text: 'Noted.' }])

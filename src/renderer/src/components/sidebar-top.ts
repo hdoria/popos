@@ -87,7 +87,7 @@ export function setChannelHidden(id: string, hide: boolean, quiet = false): void
 // What waits on the person in an item that may come back by itself: Aprovações' approvals (Pra você's
 // whole inbox, with people), Conhecimento's suggested memories and proposed skills.
 export function useWaitingIn(): Partial<Record<TopItem, number>> {
-  const approvals = useStore((s) => (teamMode(s) ? inboxCount(s) : pendingApprovals(s).length + docsWaitingCount(s)))
+  const approvals = useStore((s) => (teamMode(s) || onPostgres() ? inboxCount(s) : pendingApprovals(s).length + docsWaitingCount(s)))
   const knowledge = useHubTabs('knowledge').reduce((n, t) => n + t.badge, 0)
   return { approvals, knowledge }
 }
