@@ -8,7 +8,7 @@
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { SEND_GAP_MS, type WhatsAppMediaKind, type WhatsAppStatus } from '../../shared/whatsapp'
-import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkHooks, type LinkMessage, type LinkOptions } from './link'
+import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkHooks, type LinkMessage, type LinkOptions, type PostgresLinkOptions } from './link'
 import { requestOf, typedLength, type Outgoing } from './qr-actions'
 import type { ChatPatch } from './store'
 import { cleanName, contactPatchOf, describe, downloadError, endText, keep, log, noop, quotedOf, sentenceOf, Unconfirmed } from './wire'
@@ -22,7 +22,7 @@ export type Link = Pick<
   'start' | 'stop' | 'connect' | 'logout' | 'sendText' | 'sendFile' | 'sendPoll' | 'react' | 'edit' | 'revoke' | 'markRead' | 'presence' | 'download' | 'requestHistory' | 'checkPhone' | 'contacts'
 >
 export type LinkFactory = (opts: LinkOptions, hooks: LinkHooks) => Link
-export const realLink: LinkFactory = (opts, hooks) => new WhatsAppLink(opts, hooks)
+export const realLink = (opts: PostgresLinkOptions, hooks: LinkHooks): Link => new WhatsAppLink(opts, hooks)
 
 // A person's pace: a pause between two sends of a number, and "typing…" for about as long as the words take.
 export interface Pace {
@@ -75,11 +75,12 @@ export interface QrHooks {
   change?(c: QrChange): void
 }
 
-export interface QrOptions {
-  dbPath: string // this number's session database
-  link?: LinkFactory
-  pace?: Pace
-}
+// The reference core can supply its test double. Only the server starts the
+// real program. It checks grants before converting a delivery into stored text.
+export type QrOptions = { pace?: Pace } & (
+  | { dbPath: string; link?: LinkFactory }
+  | { postgres: PostgresLinkOptions; expectedPhone?: string; receive(event: LinkEvent): void; loggedOut(): void }
+)
 
 export class QrDriver {
   private link?: Link
@@ -94,7 +95,7 @@ export class QrDriver {
   private readonly pace: Pace
 
   constructor(
-    private hooks: QrHooks,
+    private hooks: QrHooks | Pick<QrHooks, 'status'>,
     private opts: QrOptions
   ) {
     this.pace = opts.pace ?? PACE
@@ -111,9 +112,22 @@ export class QrDriver {
     this.phone = phone
     this.set({ status: 'connecting', error: undefined, qr: undefined, pairingCode: undefined })
     try {
-      const link = (this.link ??= (this.opts.link ?? realLink)({ dbPath: this.opts.dbPath }, { event: (e) => this.onEvent(e), exit: (i) => this.onExit(i), log: (line) => console.error('[whatsapp]', line) }))
-      await link.start()
+      const hooks: LinkHooks = { event: e => this.onEvent(e), exit: i => this.onExit(i), log: noop }
+      const link = (this.link ??= 'postgres' in this.opts
+        ? realLink({ ...this.opts.postgres, logLevel: 'none' }, hooks)
+        : this.opts.link?.({ dbPath: this.opts.dbPath }, hooks))
+      if (!link) return this.finish(L('core.whatsapp.qr.whatsappProgramIsntInstalled'))
+      const ready = await link.start()
       if (this.ended) return
+      if ('postgres' in this.opts) {
+        // Never reuse a device found in a slot assigned to another account.
+        const expected = this.opts.expectedPhone
+        if (ready.linked ? !expected || ready.phone !== expected : !!expected) {
+          if (!ready.linked) this.opts.loggedOut()
+          return this.finish(L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
+        }
+        if (expected) this.view.phone = expected
+      }
       const res = await link.connect(onlyLinked ? { onlyLinked: true } : phone ? { phone } : {})
       if (this.ended) return
       // Starting with no saved link: nothing to open, and the program has nothing to do.
@@ -121,7 +135,7 @@ export class QrDriver {
     } catch (e) {
       if (this.ended) return
       const notThere = e instanceof LinkError && e.code === 'spawn_failed'
-      if (!notThere) log(e)
+      if (!notThere && !('postgres' in this.opts)) log(e)
       await this.finish(notThere ? L('core.whatsapp.qr.whatsappProgramIsntInstalled') : L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
     }
   }
@@ -149,6 +163,18 @@ export class QrDriver {
   private onEvent(e: LinkEvent): void {
     if (this.ended) return
     try {
+      if ('postgres' in this.opts) {
+        if ((e.event === 'paired' || e.event === 'connected') && (!/^\d{5,20}$/.test(e.phone) ||
+          (this.view.phone && this.view.phone !== e.phone))) {
+          void this.finish(L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
+          return
+        }
+        if (e.event === 'disconnected' && e.loggedOut) this.opts.loggedOut()
+        if (e.event === 'message' || e.event === 'change' || e.event === 'contact') {
+          if (this.view.phone) this.opts.receive(e)
+          return
+        }
+      }
       switch (e.event) {
         case 'ready':
           // The program came back after dying while a link was being made: that link is lost.
@@ -188,7 +214,7 @@ export class QrDriver {
           return
         case 'contact': {
           const p = contactPatchOf(e)
-          if (p) this.hooks.chat(p)
+          if (p && 'chat' in this.hooks) this.hooks.chat(p)
           return
         }
         case 'history':
@@ -215,17 +241,20 @@ export class QrDriver {
       .then((cs) => {
         if (this.ended) return
         for (const c of cs) {
-          const p = contactPatchOf(c)
-          if (p) this.hooks.chat(p)
+          if ('postgres' in this.opts) this.opts.receive({ event: 'contact', ...c })
+          else if ('chat' in this.hooks) {
+            const p = contactPatchOf(c)
+            if (p) this.hooks.chat(p)
+          }
         }
       })
-      .catch(log)
+      .catch('postgres' in this.opts ? noop : log)
   }
 
   // ---------- what arrives ----------
 
   private incoming(m: LinkMessage): void {
-    if (!keep(m.chat) || !m.id) return // groups, status updates, channels and broadcasts are not conversations here
+    if (!('message' in this.hooks) || !keep(m.chat) || !m.id) return // groups, status updates, channels and broadcasts are not conversations here
     const text = describe(m.content)
     if (!text?.trim()) return
     const media = m.content.media
@@ -253,7 +282,7 @@ export class QrDriver {
   }
 
   private changed(c: LinkChange): void {
-    if (!keep(c.chat) || !c.target) return
+    if (!('change' in this.hooks) || !keep(c.chat) || !c.target) return
     const base = { chat: c.chat, target: c.target, fromMe: c.fromMe, at: c.at || Date.now() }
     if (c.kind === 'delete') this.hooks.change?.({ ...base, kind: 'delete' })
     else if (c.kind === 'reaction') this.hooks.change?.({ ...base, kind: 'reaction', emoji: c.emoji ?? '' })
@@ -356,6 +385,19 @@ export class QrDriver {
       if (e instanceof Unconfirmed || e instanceof UserError) throw e
       log(e)
       throw new UserError(L('core.whatsapp.qr.iCouldntCheckThatNumberOn'))
+    }
+  }
+
+  // A server must know when cleanup failed before it frees a slot. When the
+  // link is already stopped the caller can reopen the session just to unlink it.
+  async unlink(): Promise<{ told: boolean }> {
+    if (this.ended || !this.link) throw new LinkError('not_running', 'the link is not running')
+    this.ended = true
+    this.cancelWaits()
+    try {
+      return await this.link.logout()
+    } finally {
+      await this.link.stop()
     }
   }
 

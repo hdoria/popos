@@ -248,7 +248,9 @@ export async function backupInstallation(root: string, name: string, dir: string
         if (!named) throw new Error(`The database of ${name} names no revocation registry; prepare it first`)
         registry = named
         await options.onSnapshot?.()
-        await inContainer(installation, ['pg_dump', ...clientArgs(installation), '--format=custom', `--snapshot=${snapshot}`], { to: join(path, DUMP) })
+        // Session schemas contain linked device keys. Exclude them at the source. Naming
+        // public explicitly would ask pg_restore to create the target's default schema again.
+        await inContainer(installation, ['pg_dump', ...clientArgs(installation), '--exclude-schema=wa_*', '--format=custom', `--snapshot=${snapshot}`], { to: join(path, DUMP) })
         await client.query('COMMIT')
       } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined)

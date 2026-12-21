@@ -14,7 +14,6 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
-	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -75,7 +74,7 @@ type ConnectedEvent struct {
 type DisconnectedEvent struct {
 	Event        string `json:"event"` // "disconnected"
 	Reason       string `json:"reason"`
-	LoggedOut    bool   `json:"loggedOut"`    // the link is over and its keys are gone: only a new QR brings it back
+	LoggedOut    bool   `json:"loggedOut"`    // the link is over: only a new QR brings it back
 	Reconnecting bool   `json:"reconnecting"` // a temporary drop: this program is already trying again
 	Detail       string `json:"detail,omitempty"`
 	ExpiresInSec int64  `json:"expiresInSec,omitempty"` // temp_banned: how long WhatsApp said it lasts
@@ -91,12 +90,19 @@ type HistoryEvent struct {
 
 // ---------- the session ----------
 
+type deviceStore interface {
+	GetAllDevices(context.Context) ([]*store.Device, error)
+	NewDevice() *store.Device
+	ClearUnlinked(context.Context) error
+}
+
 type Session struct {
 	root context.Context
 	out  *Writer
 	log  waLog.Logger
-	db   *sqlstore.Container
+	db   deviceStore
 
+	linkMu   sync.Mutex // serialize pairing and logout across network and store calls
 	mu       sync.Mutex
 	cli      *whatsmeow.Client
 	state    string
@@ -107,7 +113,7 @@ type Session struct {
 	offGen  atomic.Int64
 }
 
-func NewSession(root context.Context, out *Writer, log waLog.Logger, db *sqlstore.Container) *Session {
+func NewSession(root context.Context, out *Writer, log waLog.Logger, db deviceStore) *Session {
 	return &Session{root: root, out: out, log: log, db: db, state: stateDisconnected, sent: newRecentSet(sentKept)}
 }
 
@@ -144,13 +150,41 @@ func (s *Session) live() (*whatsmeow.Client, error) {
 	return cli, nil
 }
 
-// Ready reports what the session database holds, right after start.
-func (s *Session) Ready(ctx context.Context) ReadyEvent {
-	ev := ReadyEvent{Event: "ready", Version: version, Whatsmeow: whatsmeowVersion()}
-	if dev, err := s.db.GetFirstDevice(ctx); err == nil && dev.ID != nil {
-		ev.Linked, ev.Phone = true, dev.ID.User
+// A schema belongs to one link. Only a successful, empty read means "unlinked".
+func (s *Session) readDevice(ctx context.Context) (*store.Device, error) {
+	devices, err := s.db.GetAllDevices(ctx)
+	if err != nil {
+		return nil, perr(codeFailed, "could not read the session database")
 	}
-	return ev
+	if len(devices) == 0 {
+		return nil, nil
+	}
+	if len(devices) != 1 || devices[0] == nil || devices[0].ID == nil || devices[0].ID.User == "" {
+		return nil, perr(codeFailed, "expected a single valid device for this number")
+	}
+	return devices[0], nil
+}
+
+func (s *Session) clearUnlinked(ctx context.Context) error {
+	if err := s.db.ClearUnlinked(ctx); err != nil {
+		return perr(codeFailed, "could not clear the previous link")
+	}
+	return nil
+}
+
+// Ready reports what the session database holds, right after start.
+func (s *Session) Ready(ctx context.Context) (ReadyEvent, error) {
+	dev, err := s.readDevice(ctx)
+	if err != nil {
+		return ReadyEvent{}, err
+	}
+	ev := ReadyEvent{Event: "ready", Version: version, Whatsmeow: whatsmeowVersion()}
+	if dev != nil {
+		ev.Linked, ev.Phone = true, dev.ID.User
+	} else if err := s.clearUnlinked(ctx); err != nil {
+		return ReadyEvent{}, err
+	}
+	return ev, nil
 }
 
 // ---------- connect, disconnect, logout ----------
@@ -164,18 +198,27 @@ type ConnectResult struct {
 // Connect starts the connection. Not linked yet: QR codes (or one pairing code, with phone) follow
 // as events. onlyLinked: the app is starting, so a number that never finished linking stays quiet.
 func (s *Session) Connect(phone string, onlyLinked bool) (ConnectResult, error) {
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cli != nil && s.state != stateDisconnected {
-		return ConnectResult{Linked: s.cli.Store.ID != nil, Started: false, State: s.state}, nil
-	}
-	dev, err := s.db.GetFirstDevice(s.root)
+	dev, err := s.readDevice(s.root)
 	if err != nil {
-		return ConnectResult{}, perr(codeFailed, "could not read the session database: %v", err)
+		return ConnectResult{}, err
 	}
-	linked := dev.ID != nil
-	if !linked && onlyLinked {
-		return ConnectResult{Linked: false, Started: false, State: stateDisconnected}, nil
+	linked := dev != nil
+	if s.cli != nil && s.state != stateDisconnected {
+		return ConnectResult{Linked: linked, Started: false, State: s.state}, nil
+	}
+	if !linked {
+		// WhatsApp may have removed the previous device since Ready.
+		if err := s.clearUnlinked(s.root); err != nil {
+			return ConnectResult{}, err
+		}
+		if onlyLinked {
+			return ConnectResult{Linked: false, Started: false, State: stateDisconnected}, nil
+		}
+		dev = s.db.NewDevice()
 	}
 	if s.cli != nil {
 		s.dropLocked()
@@ -263,6 +306,15 @@ func (s *Session) ended(cli *whatsmeow.Client, ev DisconnectedEvent) {
 		s.mu.Unlock()
 		return
 	}
+	if ev.LoggedOut {
+		// whatsmeow dispatches this event concurrently with Store.Delete. Only
+		// clear a verified empty store. Ready and Connect retry if deletion is pending.
+		ctx, cancel := context.WithTimeout(s.root, 5*time.Second)
+		defer cancel()
+		if err := s.clearUnlinked(ctx); err != nil {
+			s.log.Warnf("could not clear the previous link after remote logout")
+		}
+	}
 	s.dropLocked()
 	s.mu.Unlock()
 	ev.Event = "disconnected"
@@ -286,9 +338,19 @@ type LogoutResult struct {
 
 // Logout unlinks the number: WhatsApp drops it from the phone's devices and the keys here are erased.
 func (s *Session) Logout(ctx context.Context) (LogoutResult, error) {
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	// A successful client Logout also deletes its device, so check before calling it.
+	dev, err := s.readDevice(ctx)
+	if err != nil {
+		return LogoutResult{}, err
+	}
 	s.mu.Lock()
 	cli := s.cli
 	s.mu.Unlock()
+	if cli != nil && cli.Store.ID != nil && (dev == nil || *dev.ID != *cli.Store.ID) {
+		return LogoutResult{}, perr(codeFailed, "the linked device changed")
+	}
 	told := false
 	if cli != nil && cli.Store.ID != nil && cli.IsLoggedIn() {
 		lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -297,21 +359,19 @@ func (s *Session) Logout(ctx context.Context) (LogoutResult, error) {
 		if err == nil {
 			told = true
 		} else {
-			s.log.Warnf("logout request failed, erasing the keys anyway: %v", err)
+			s.log.Warnf("logout request failed, erasing the keys anyway")
 		}
 	}
 	s.mu.Lock()
 	s.dropLocked()
 	s.mu.Unlock()
-	// Whatever is left in the database (logout failed, or nothing was connected) goes too.
-	devs, err := s.db.GetAllDevices(ctx)
-	if err != nil {
-		return LogoutResult{}, perr(codeFailed, "could not read the session database: %v", err)
-	}
-	for _, d := range devs {
-		if err := d.Delete(ctx); err != nil {
-			return LogoutResult{}, perr(codeFailed, "could not erase the link: %v", err)
+	if dev != nil && !told {
+		if err := dev.Delete(ctx); err != nil {
+			return LogoutResult{}, perr(codeFailed, "could not erase the link")
 		}
+	}
+	if err := s.clearUnlinked(ctx); err != nil {
+		return LogoutResult{}, err
 	}
 	s.emit(DisconnectedEvent{Event: "disconnected", Reason: "logged_out", LoggedOut: true, Detail: "requested"})
 	return LogoutResult{Told: told}, nil
@@ -325,23 +385,22 @@ type StatusResult struct {
 	PushName string `json:"pushName,omitempty"`
 }
 
-func (s *Session) Status(ctx context.Context) StatusResult {
+func (s *Session) Status(ctx context.Context) (StatusResult, error) {
+	dev, err := s.readDevice(ctx)
+	if err != nil {
+		return StatusResult{}, err
+	}
 	s.mu.Lock()
-	cli, state := s.cli, s.state
-	s.mu.Unlock()
-	out := StatusResult{State: state}
-	if cli != nil {
-		if cli.Store.ID != nil {
-			out.Linked, out.Phone = true, cli.Store.ID.User
-			out.LID = cli.Store.GetLID().User
-			out.PushName = cli.Store.PushName
-		}
-		return out
-	}
-	if dev, err := s.db.GetFirstDevice(ctx); err == nil && dev.ID != nil {
+	defer s.mu.Unlock()
+	out := StatusResult{State: s.state}
+	if dev != nil {
 		out.Linked, out.Phone = true, dev.ID.User
+		if s.cli != nil {
+			out.LID = s.cli.Store.GetLID().User
+			out.PushName = s.cli.Store.PushName
+		}
 	}
-	return out
+	return out, nil
 }
 
 // Close ends everything (the program is stopping).
@@ -499,7 +558,6 @@ func (s *Session) onEvent(cli *whatsmeow.Client, evt any) {
 			s.emit(DisconnectedEvent{Event: "disconnected", Reason: "network", Reconnecting: true})
 		}
 	case *events.LoggedOut:
-		// whatsmeow already erased the keys.
 		s.ended(cli, DisconnectedEvent{Reason: "logged_out", LoggedOut: true, Detail: e.Reason.String()})
 	case *events.StreamReplaced:
 		s.ended(cli, DisconnectedEvent{Reason: "replaced", Detail: "the number was opened by another program with the same link"})

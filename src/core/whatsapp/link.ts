@@ -7,6 +7,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { INSTALLATION_ID } from '../postgres/revocations'
 
 // ---------- where the program is ----------
 
@@ -180,8 +181,15 @@ export interface LinkHooks {
   log?(line: string): void // its stderr, a line at a time
 }
 
+export interface PostgresLinkSession {
+  numberId: string
+  installationId: string
+  databaseUrl: string
+}
+
 export interface LinkOptions {
-  dbPath: string // this number's session database (the program creates it 0600)
+  dbPath: string // only for legacy QR factories and fakes; never passed to the program
+  session?: PostgresLinkSession
   bin?: string // default: resolveLinkBinary()
   binArgs?: string[] // before the program's own flags (tests run a script through node)
   logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'none'
@@ -192,6 +200,24 @@ export interface LinkOptions {
   stableMs?: number // alive this long: the next death starts the backoff from the first step again
   readyTimeoutMs?: number
   stopTimeoutMs?: number
+}
+
+export type PostgresLinkOptions = Omit<LinkOptions, 'dbPath'> & { session: PostgresLinkSession }
+
+const NUMBER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+// Drivers can include a connection string or just its credentials in diagnostics.
+function safeDiagnostics(url: URL): (line: string) => string {
+  const secrets = [url.username, url.password, ...url.searchParams.getAll('user'), ...url.searchParams.getAll('password')].filter(Boolean)
+  for (const part of [url.username, url.password]) {
+    if (!part.includes('%')) continue
+    try {
+      secrets.push(decodeURIComponent(part))
+    } catch {
+      return () => '[redacted]'
+    }
+  }
+  return (line) => /postgres(ql)?:\/\//i.test(line) || secrets.some((s) => line.includes(s)) ? '[redacted]' : line
 }
 
 const TIMEOUTS: Partial<Record<LinkCommand, number>> = {
@@ -215,6 +241,7 @@ interface Pending {
 }
 
 type Child = ChildProcessWithoutNullStreams
+type Ready = Extract<LinkEvent, { event: 'ready' }>
 
 export class WhatsAppLink {
   private child?: Child
@@ -224,12 +251,13 @@ export class WhatsAppLink {
   private failures = 0
   private restartTimer?: NodeJS.Timeout
   private startedAt = 0
-  private resume?: { onlyLinked: true } // a connect was asked: after a restart, the stored link is opened again
-  private readyWaiters: { resolve(e: Extract<LinkEvent, { event: 'ready' }>): void; reject(e: LinkError): void }[] = []
+  private resume?: { phone?: string }
+  private ready?: Ready
+  private readyWaiters: { arm(): void; resolve(e: Ready): void; reject(e: LinkError): void }[] = []
   private exited?: Promise<void>
 
   constructor(
-    private readonly opts: LinkOptions,
+    private readonly opts: LinkOptions | PostgresLinkOptions,
     private readonly hooks: LinkHooks
   ) {}
 
@@ -238,17 +266,29 @@ export class WhatsAppLink {
   }
 
   // Starts the program; resolves with its first `ready` event (whether the database holds a link).
-  start(): Promise<Extract<LinkEvent, { event: 'ready' }>> {
+  start(): Promise<Ready> {
+    if (this.stopping && this.child) return Promise.reject(new LinkError('stopped', 'the WhatsApp program is stopping'))
+    if (this.ready) return Promise.resolve(this.ready)
     this.stopping = false
     const ready = this.waitReady()
-    if (!this.child) this.spawnChild()
+    if (!this.child && !this.restartTimer) this.spawnChild()
     return ready
   }
 
-  private waitReady(): Promise<Extract<LinkEvent, { event: 'ready' }>> {
+  private waitReady(): Promise<Ready> {
     return new Promise((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined
       const waiter = {
-        resolve: (e: Extract<LinkEvent, { event: 'ready' }>) => {
+        // Backoff doesn't count against a replacement's startup time.
+        arm: () => {
+          if (timer) return
+          timer = setTimeout(() => {
+            this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter)
+            reject(new LinkError('no_answer', 'the WhatsApp program did not start in time'))
+          }, this.opts.readyTimeoutMs ?? 15_000)
+          timer.unref()
+        },
+        resolve: (e: Ready) => {
           clearTimeout(timer)
           resolve(e)
         },
@@ -257,32 +297,44 @@ export class WhatsAppLink {
           reject(e)
         }
       }
-      const timer = setTimeout(() => {
-        this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter)
-        reject(new LinkError('no_answer', 'the WhatsApp program did not start in time'))
-      }, this.opts.readyTimeoutMs ?? 15_000)
-      timer.unref()
+      if (!this.restartTimer) waiter.arm()
       this.readyWaiters.push(waiter)
     })
   }
 
+  private cannotStart(message: string): void {
+    this.failReady(new LinkError('spawn_failed', message))
+    this.hooks.exit?.({ code: null, signal: null })
+  }
+
   private spawnChild(): void {
+    const session = this.opts.session
+    if (!session) return this.cannotStart('a PostgreSQL session is required for WhatsApp')
+    const { numberId, installationId, databaseUrl } = session
+    if (typeof numberId !== 'string' || !NUMBER_ID.test(numberId)) return this.cannotStart('invalid WhatsApp number ID')
+    if (typeof installationId !== 'string' || !INSTALLATION_ID.test(installationId)) return this.cannotStart('invalid WhatsApp installation ID')
+    const url = typeof databaseUrl === 'string' && !/[\0\r\n]/.test(databaseUrl) ? URL.parse(databaseUrl) : null
+    if (url?.protocol !== 'postgres:' && url?.protocol !== 'postgresql:') return this.cannotStart('invalid PostgreSQL URL for WhatsApp')
     const bin = this.opts.bin ?? resolveLinkBinary()
-    if (!bin) {
-      this.failReady(new LinkError('spawn_failed', 'the WhatsApp program is not installed'))
-      this.hooks.exit?.({ code: null, signal: null })
-      return
-    }
-    const args = [...(this.opts.binArgs ?? []), '-db', this.opts.dbPath, '-log-level', this.opts.logLevel ?? 'warn', '-device-name', this.opts.deviceName ?? 'Tucano']
+    if (!bin) return this.cannotStart('the WhatsApp program is not installed')
+    const args = [...(this.opts.binArgs ?? []), '-number', numberId, '-installation', installationId, '-log-level', this.opts.logLevel ?? 'warn', '-device-name', this.opts.deviceName ?? 'Tucano']
+    if (args.some((arg) => /^--?db(?:=|$)/.test(arg) || arg.includes(databaseUrl))) return this.cannotStart('invalid WhatsApp arguments')
+    const safe = safeDiagnostics(url)
     let child: Child
     try {
-      child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
-    } catch (e) {
-      this.failReady(new LinkError('spawn_failed', `the WhatsApp program could not start: ${(e as Error).message}`))
-      this.hooks.exit?.({ code: null, signal: null })
-      return
+      // Keep the host's network trust and proxy setup without forwarding other
+      // installation credentials, database settings or runtime flags.
+      const env: NodeJS.ProcessEnv = { TUCANO_WHATSAPP_DATABASE_URL: databaseUrl }
+      for (const key of ['SystemRoot', 'windir', 'TEMP', 'TMP', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+        'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']) {
+        if (process.env[key]) env[key] = process.env[key]
+      }
+      child = spawn(bin, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    } catch {
+      return this.cannotStart('the WhatsApp program could not start')
     }
     this.child = child
+    for (const waiter of this.readyWaiters) waiter.arm()
     this.startedAt = Date.now()
     let spawned = false
     let gone = false
@@ -290,34 +342,53 @@ export class WhatsAppLink {
     this.exited = new Promise((r) => (resolveExit = r))
     child.once('spawn', () => (spawned = true))
     child.stdin.on('error', () => {}) // a write to a program that just died: its exit says what happened
-    createInterface({ input: child.stdout }).on('line', (line) => this.onLine(line))
-    createInterface({ input: child.stderr }).on('line', (line) => (this.hooks.log ? this.hooks.log(line) : console.error('[whatsapp]', line)))
-    const onGone = (code: number | null, signal: NodeJS.Signals | null, err?: Error): void => {
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      if (this.child === child && !this.stopping) this.onLine(line, safe)
+    })
+    createInterface({ input: child.stderr }).on('line', (line) => (this.hooks.log ? this.hooks.log(safe(line)) : console.error('[whatsapp]', safe(line))))
+    const onGone = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (gone) return
       gone = true
       resolveExit()
-      if (this.child === child) this.child = undefined
+      if (this.child !== child) return
+      this.child = undefined
+      this.ready = undefined
       this.rejectAll(this.stopping ? new LinkError('stopped', 'the WhatsApp program was stopped') : new LinkError('exited', 'the WhatsApp program ended'))
       // Never started (missing, not executable): trying again won't help.
       if (!spawned || this.stopping) {
-        this.failReady(new LinkError(spawned ? 'stopped' : 'spawn_failed', err ? `the WhatsApp program could not start: ${err.message}` : 'the WhatsApp program ended'))
+        this.failReady(new LinkError(spawned ? 'stopped' : 'spawn_failed', spawned ? 'the WhatsApp program ended' : 'the WhatsApp program could not start'))
         this.hooks.exit?.({ code, signal })
         return
       }
       if (Date.now() - this.startedAt >= (this.opts.stableMs ?? 60_000)) this.failures = 0
       const first = this.opts.restartFirstMs ?? 1_000
       const delay = Math.min(this.opts.restartMaxMs ?? 60_000, first * 2 ** Math.min(this.failures++, 16))
-      this.hooks.exit?.({ code, signal, restartInMs: delay })
       this.restartTimer = setTimeout(() => {
         this.restartTimer = undefined
         if (this.stopping || this.child) return
         this.spawnChild()
-        if (this.resume) void this.request('connect', this.resume).catch(() => {}) // its events say how it went
       }, delay)
       this.restartTimer.unref()
+      this.hooks.exit?.({ code, signal, restartInMs: delay })
     }
-    child.once('error', (err) => onGone(null, null, err))
+    child.once('error', () => onGone(null, null))
     child.once('exit', (code, signal) => onGone(code, signal))
+    if (this.resume) void this.resumeLink(child, this.resume)
+  }
+
+  // Only the connection is resumed. Requests open at exit, including unconfirmed sends, stay rejected.
+  private async resumeLink(child: Child, resume: { phone?: string }): Promise<void> {
+    try {
+      await this.waitReady()
+      if (this.child !== child || this.resume !== resume) return
+      const result = await this.connect({ onlyLinked: true })
+      if (result.linked && result.state !== 'disconnected') return
+    } catch {
+      // A timeout or refusal ends this attempt. A new process handles its own restart.
+    }
+    if (this.child !== child || this.resume !== resume) return
+    this.emit({ event: 'disconnected', reason: 'connect_failed', loggedOut: false, reconnecting: false })
+    if (!this.stopping) await this.stop()
   }
 
   private failReady(e: LinkError): void {
@@ -335,7 +406,15 @@ export class WhatsAppLink {
     }
   }
 
-  private onLine(line: string): void {
+  private emit(e: LinkEvent): void {
+    try {
+      this.hooks.event(e)
+    } catch {
+      console.error('[whatsapp] an event handler failed')
+    }
+  }
+
+  private onLine(line: string, safe: (line: string) => string): void {
     const text = line.trim()
     if (!text) return
     let msg: Record<string, unknown>
@@ -348,15 +427,22 @@ export class WhatsAppLink {
     if (typeof msg['event'] === 'string') {
       const e = msg as unknown as LinkEvent
       if (e.event === 'ready') {
+        if (this.ready) return
+        if (this.resume && (e.linked !== true || (this.resume.phone && e.phone !== this.resume.phone))) {
+          this.failReady(new LinkError('not_linked', 'the saved WhatsApp link is missing or has changed'))
+          return
+        }
+        this.ready = e
         const waiters = this.readyWaiters
         this.readyWaiters = []
         for (const w of waiters) w.resolve(e)
       }
-      try {
-        this.hooks.event(e)
-      } catch (err) {
-        console.error('[whatsapp] an event handler failed:', err instanceof Error ? err.message : err)
+      if (this.resume && (e.event === 'connected' || e.event === 'paired' || e.event === 'ready') && e.phone) this.resume.phone = e.phone
+      if (e.event === 'disconnected') {
+        if (!e.reconnecting) this.resume = undefined
+        if (e.detail) e.detail = safe(e.detail)
       }
+      this.emit(e)
       return
     }
     const id = msg['id']
@@ -370,15 +456,16 @@ export class WhatsAppLink {
       return
     }
     const err = (msg['error'] ?? {}) as { code?: string; message?: string; messageId?: string }
-    p.reject(new LinkError((err.code as LinkErrorCode) ?? 'failed', err.message ?? 'the WhatsApp program refused the request', err.messageId))
+    const code = err.code && safe(err.code) === err.code ? err.code as LinkErrorCode : 'failed'
+    p.reject(new LinkError(code, safe(err.message ?? 'the WhatsApp program refused the request'), err.messageId && safe(err.messageId)))
   }
 
   // Sends one request and waits for its one answer.
   request<C extends LinkCommand>(cmd: C, params: LinkCommands[C][0], timeoutMs?: number): Promise<LinkCommands[C][1]> {
     const child = this.child
-    if (!child || this.stopping) return Promise.reject(new LinkError(this.stopping ? 'stopped' : 'not_running', 'the WhatsApp program is not running'))
-    if (cmd === 'connect') this.resume = { onlyLinked: true }
+    if (!child || !this.ready || this.stopping) return Promise.reject(new LinkError(this.stopping ? 'stopped' : 'not_running', 'the WhatsApp program is not running'))
     if (cmd === 'logout' || cmd === 'disconnect') this.resume = undefined
+    if (cmd === 'connect') this.resume ??= { phone: this.ready.phone || (params as LinkCommands['connect'][0]).phone }
     const id = this.nextId++
     const ms = timeoutMs ?? this.opts.timeoutMs?.[cmd] ?? TIMEOUTS[cmd] ?? DEFAULT_TIMEOUT_MS
     return new Promise<LinkCommands[C][1]>((resolve, reject) => {

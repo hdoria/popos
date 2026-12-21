@@ -4,7 +4,7 @@
 // for people signing in again. A copy that is missing something is never made usable. The tests that start
 // PostgreSQL servers in Docker run only with POSTGRES_PROOF=1, as the PostgreSQL proof workflow does; the
 // checks of a copy that need no server run everywhere.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { linkSchema, provisionLink } from '../src/core/postgres/whatsapp-session'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
@@ -23,6 +24,8 @@ import { cleanProof, connection, defaultRevocations, discardRevocations, docker,
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const ROOM = FIXTURE.closed // alpha-board: a closed channel the owner looks after
+const numberId = randomUUID()
+const linkRole = linkSchema(numberId)
 const ROOM_NAME = 'alpha-board'
 
 type Who = 'owner' | 'ana' | 'tito' | 'bia' | 'duda'
@@ -227,6 +230,10 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     const alphaAdmin = admin(alpha)
     await alphaAdmin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [ids.duda, Date.now()])
 
+    // A linked device has keys and session data outside the application's schemas.
+    await alphaAdmin.query(`CREATE ROLE ${linkRole} LOGIN`)
+    await provisionLink(alphaAdmin, alpha.identity.id, numberId)
+    await alphaAdmin.query(`CREATE TABLE ${linkRole}.device (id text)`)
     before.summary = await summary(alphaAdmin)
     for (const who of SIGNING_IN) before.openings[who] = await source.opening(ids[who])
     const betaAdmin = admin(beta)
@@ -273,6 +280,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     // Everything as it was at the recovery point, and nothing after it, except the keys: none opens anything now.
     // Nothing was taken away after the copy, so nothing is taken away again.
     const backAdmin = admin(back)
+    expect((await backAdmin.query('SELECT to_regnamespace($1) AS session', [linkRole])).rows[0].session).toBeNull()
     expect(await summary(backAdmin)).toEqual({ ...before.summary, keys: [] })
     expect(restored.keysRevoked).toBe(before.summary['keys']!.length)
     expect(restored.reapplied).toEqual([])

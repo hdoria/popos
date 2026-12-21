@@ -55,7 +55,7 @@ func register(srv *Server, s *Session, stop func()) {
 		return nil, nil
 	})
 	srv.Handle("status", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		return s.Status(ctx), nil
+		return s.Status(ctx)
 	})
 	srv.Handle("connect", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := decode[struct {
@@ -683,17 +683,11 @@ func contactOf(r resolver, jid types.JID, c types.ContactInfo) Contact {
 
 // storeDevice: the linked device's stores (names and ids live in the database: no connection needed).
 func (s *Session) storeDevice(ctx context.Context) (*store.Device, error) {
-	s.mu.Lock()
-	cli := s.cli
-	s.mu.Unlock()
-	if cli != nil && cli.Store.ID != nil {
-		return cli.Store, nil
-	}
-	dev, err := s.db.GetFirstDevice(ctx)
+	dev, err := s.readDevice(ctx)
 	if err != nil {
-		return nil, perr(codeFailed, "could not read the session database: %v", err)
+		return nil, err
 	}
-	if dev.ID == nil {
+	if dev == nil {
 		return nil, perr(codeNotLinked, "no number is linked")
 	}
 	return dev, nil
@@ -706,7 +700,7 @@ func (s *Session) contacts(ctx context.Context, _ json.RawMessage) (any, error) 
 	}
 	all, err := dev.Contacts.GetAllContacts(ctx)
 	if err != nil {
-		return nil, perr(codeFailed, "could not read the contacts: %v", err)
+		return nil, perr(codeFailed, "could not read the contacts")
 	}
 	r := lidResolver{ctx: s.root, dev: dev}
 	byChat := map[string]Contact{}
@@ -754,7 +748,7 @@ func (s *Session) contactOne(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	c, err := dev.Contacts.GetContact(ctx, chat)
 	if err != nil {
-		return nil, perr(codeFailed, "could not read the contact: %v", err)
+		return nil, perr(codeFailed, "could not read the contact")
 	}
 	if !c.Found && chat.Server == types.DefaultUserServer {
 		// The name may be kept under the hidden id.
