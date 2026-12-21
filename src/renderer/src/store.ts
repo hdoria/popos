@@ -819,10 +819,11 @@ function trackExpiry(inbox: Inbox): void {
   // Use the server's deadline, not the device's wall clock. A delayed timer
   // can span several deadlines. Keep the next one active even on a slow read.
   const deadline = nextDeadline(inbox)
-  const due = Date.now() + inbox.refreshInMs
+  const due = performance.now() + inbox.refreshInMs
   expires = setTimeout(() => {
-    const remaining = expireInbox(state.inbox, deadline + Math.max(0, Date.now() - due))
+    const remaining = expireInbox(state.inbox, deadline + Math.max(0, performance.now() - due))
     set(s => ({ ...s, inbox: remaining }))
+    if (inboxClosed()) return
     trackExpiry(remaining)
     refreshInbox('keep')
   }, Math.max(1000, inbox.refreshInMs + 50))
