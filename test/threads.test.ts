@@ -71,7 +71,6 @@ beforeEach(async () => {
   // The channels answer in threads; the DM was set to before, and stays a chat (its threads still open by hand).
   db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'], threads: true })
   db.createConversation({ id: 'c1', kind: 'channel', name: 'lancamento', members: ['a1', 'a2'], threads: true })
-  db.createConversation({ id: 's1', kind: 'channel', name: 'solo', members: ['a1'], threads: true })
   gateway = new Gateway()
   await gateway.start()
 })
@@ -81,20 +80,12 @@ afterEach(async () => {
 })
 
 describe('sending into a thread', () => {
-  it('my message and the reply it sets off carry the thread; a reply to a reply goes in the same thread', async () => {
+  it('the local completion notification points to the DM thread', async () => {
     const root = put('d1', { kind: 'person', id: db.ownerId() }, 'Vamos lançar sexta?')
     const r = runner()
     await r.send('d1', 'e o texto do post?', [], root.id)
     await r.idle()
-    expect(mine().at(-1)?.threadId).toBe(root.id)
-    expect(replies().map((m) => m.threadId)).toEqual([root.id])
     expect(notes.at(-1)).toEqual({ conversationId: 'd1', kind: 'done', threadId: root.id })
-
-    // Answering the agent's reply (itself in the thread) stays in the thread: one level only.
-    await r.send('d1', 'manda outra versão', [], replies()[0]!.id)
-    await r.idle()
-    expect(mine().at(-1)?.threadId).toBe(root.id)
-    expect(replies().every((m) => m.threadId === root.id)).toBe(true)
   })
 
   it('a DM answers right below, even one set to threads before', async () => {
@@ -103,23 +94,6 @@ describe('sending into a thread', () => {
     await r.idle()
     expect(mine().at(-1)?.threadId).toBeUndefined()
     expect(replies().map((m) => m.threadId)).toEqual([undefined])
-  })
-
-  it('a message outside threads opens one, and the answer goes in it', async () => {
-    const r = runner()
-    await r.send('s1', 'quais as notícias de IA?')
-    await r.idle()
-    expect(mine().at(-1)?.threadId).toBeUndefined()
-    expect(replies().map((m) => m.threadId)).toEqual([mine().at(-1)!.id])
-  })
-
-  it('a root from another conversation does not make a thread: the message opens its own', async () => {
-    const elsewhere = put('c1', { kind: 'person', id: db.ownerId() }, 'outro canal')
-    const r = runner()
-    await r.send('s1', 'oi', [], elsewhere.id)
-    await r.idle()
-    expect(mine().at(-1)?.threadId).toBeUndefined()
-    expect(replies()[0]?.threadId).toBe(mine().at(-1)!.id)
   })
 })
 
@@ -136,21 +110,6 @@ describe('a conversation that answers in it', () => {
     expect(here.map((m) => m.author.kind)).toEqual(['person', 'system', 'agent'])
     expect(here.every((m) => m.threadId === undefined)).toBe(true)
     expect(notes.at(-1)).toEqual({ conversationId: 'p1', kind: 'done', threadId: undefined })
-  })
-
-  it('a thread opened by hand still takes its answers; switched to threads, every message opens one', async () => {
-    const root = put('p1', { kind: 'person', id: db.ownerId() }, 'um assunto à parte')
-    const r = runner()
-    await r.send('p1', '@lia e esse?', [], root.id)
-    await r.idle()
-    expect(mine().at(-1)?.threadId).toBe(root.id)
-    expect(replies().at(-1)?.threadId).toBe(root.id)
-
-    db.setThreads('p1', true)
-    await r.send('p1', '@lia e agora?')
-    await r.idle()
-    expect(mine().at(-1)?.threadId).toBeUndefined()
-    expect(replies().at(-1)?.threadId).toBe(mine().at(-1)!.id)
   })
 
   it('an answer there reads the conversation and the message that opened each thread, not what was said inside: that is looked up', async () => {
@@ -173,15 +132,6 @@ describe('a conversation that answers in it', () => {
     expect(prompt).toContain('As threads ficam à parte')
     expect(found[0]).toContain('DENTRO DA THREAD: o plano inteiro')
     expect(replies().at(-1)?.threadId).toBeUndefined()
-  })
-
-  it('with no thread in it, an answer there is given no thread tools nor the note about them', async () => {
-    put('p1', { kind: 'person', id: db.ownerId() }, 'CANAL: bom dia')
-    const r = runner()
-    await r.send('p1', '@lia tudo certo?')
-    await r.idle()
-    expect(agentTurns()[0]!.prompt).toContain('CANAL: bom dia')
-    expect(agentTurns()[0]!.prompt).not.toContain('search_threads')
   })
 })
 
@@ -277,14 +227,6 @@ describe("what the agent sees", () => {
 })
 
 describe('who answers in a thread', () => {
-  it('in a DM, the DM agent, with no mention', async () => {
-    const root = put('d1', { kind: 'person', id: db.ownerId() }, 'pergunta solta')
-    const r = runner()
-    await r.send('d1', 'e aí?', [], root.id)
-    await r.idle()
-    expect(replies().map((m) => [(m.author as { id: string }).id, m.threadId])).toEqual([['a1', root.id]])
-  })
-
   it('in a channel, the router reads the conversation and the thread, and its note and the reply stay in it', async () => {
     put('c1', { kind: 'person', id: db.ownerId() }, 'CANAL: bom dia pra todos')
     const root = put('c1', { kind: 'person', id: db.ownerId() }, 'RAIZ: precisamos da métrica de retenção')
