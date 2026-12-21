@@ -457,6 +457,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     const es = new EventSource('./events')
     stream = es
     let opened = false
+    es.addEventListener('reopen', restart)
     es.addEventListener('ping', () => {
       heard = Date.now()
       if (firstTaken && !loaded && ++beatsSince >= 3) startOver()

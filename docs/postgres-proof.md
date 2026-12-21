@@ -122,24 +122,24 @@ Across both installations, `verify` checks that ids, server keys, passwords, vol
 
 ## Accepting an invite
 
-`PostgresPeople` in `src/core/postgres/people.ts` makes, takes back and accepts invites with the rules and answers of `People` in `src/core/people.ts`, made asynchronous. `answerServer` in `src/core/postgres/server-messages.ts` answers the web server's `auth`, `invite-info` and `join` requests with the replies the server already reads from the SQLite core. The requests and replies are unchanged. Two small functions were moved out of the server's code into `src/server/people.ts`, so the tests use the same code as the server: `joinRequest` builds the request `/join` sends, and `signinOf` reads a sign-in's answer for `Signins`. The web server still runs on SQLite, and nothing starts it on PostgreSQL.
+`PostgresPeople` in `src/core/postgres/people.ts` delegates issuing and revoking invites to [PostgresAdministration](postgres-administration.md). It accepts valid codes and stores the [member's access](postgres-member-access.md). `answerServer` in `src/core/postgres/server-messages.ts` answers the web server's `auth`, `invite-info` and `join` requests. The tests use the server's `joinRequest` and `signinOf` helpers.
 
-Accepting an invite is one transaction:
+The server accepts an invite in one transaction.
 
-1. Lock the invite's row, if it is unused, not taken back and within its week.
+1. Take the administration lock, then lock the invite row if the code is unused, unrevoked and within its week. Recheck the issuer's permissions and each selected resource.
 2. Check the name under a transaction lock that every join takes, so two invites never give the same name.
-3. Write the person with their preferences, mark the invite used, write the person's key (its hash only) and the `person.joined` activity entry.
+3. Write the person with their access and preferences, mark the invite used, write the person's key (its hash only) and the `person.joined` activity entry.
 4. Commit. Only then is the `notify` listener told who joined. It never hears a key, a code or a hash.
 
-A second join of the same code waits on the row lock, then finds the invite spent. A failure at any step rolls everything back: the invite stays good for another try. An invite from another installation is not found: each installation has its own database.
+A second join with the same code waits for the first, then finds the invite spent. A failure rolls everything back, leaving the code unused. Each installation has its own database and refuses codes from another installation.
 
 The history limit is the creation time of the installation's first invite. Taking an invite back marks it instead of deleting it, so the first invite stays the first. `PostgresPeople.snapshot`, built by `openingFor` in `src/core/postgres/opening.ts`, returns who the person is, the people, and the conversations and messages they may read. It applies the SQLite rules: a closed channel is only for its people, whatever their role, a DM is only for its person, and channel messages from before the limit are only for the owner. It sends each conversation's first page, as [the chat opening](postgres-opening.md) describes. Each conversation carries the person's unread count, read in one query for all of them.
 
 An opening reads everything in one read-only `REPEATABLE READ` transaction on one connection, so all of its queries see the database as it was at the first one. It takes only the person's id from the caller. Their role and access come from that same snapshot, and a person who was removed, or was never there, gets an error and no data. If someone is taken out of a closed channel while an opening runs, that opening shows the channel as it was before. It brings nothing said there afterwards, and the next opening leaves the channel out.
 
-New members inherit the inviter's view mode, Leve or Completo, even if the inviter has since left. While the inviter is active, the invitation page shows their name and the welcome stores their name and id. After removal, both omit the inviter's identity. SQLite gives the owner's installation setting priority over their preferences. This proof has no settings store, so it reads the owner's preferences unless the installation supplies a value through `ownerViewMode` on `PostgresPeople`.
+New members inherit the inviter's view mode, Leve or Completo. The invitation page shows the inviter's name and the welcome stores their name and id. An invite from a removed person displays no team information and cannot be accepted. The owner's preferences supply their view mode unless the installation supplies a value through `ownerViewMode` on `PostgresPeople`.
 
-Not supported yet: an invite that brings a removed person back, or one that limits what the person sees. `createInvite` refuses both instead of making an invite that sees everything.
+An invite can grant selected agents and open channels. Bringing back a removed person is still unsupported.
 
 `test/postgres-invites.test.ts` checks, through the server's requests:
 
@@ -152,7 +152,7 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 - the new person's role, conversations and messages match the reference views, and the closed channel stays out of reach until they are added to it;
 - an opening that waits on the messages table while the person is taken out of a closed channel, and something is said there, brings none of it, and the next opening leaves the channel out;
 - an opening takes the role from the database, not from the caller, and a removed person gets no data;
-- the invite's page and the new person's preferences carry the Leve view of an owner and of an admin removed before the join, and name only an inviter still here. The owner's setting, when passed, wins over the owner's preferences.
+- the invite page and new member's preferences carry the Leve view of an active owner or admin. A stale invite from a removed admin is refused. The owner's setting, when passed, wins over the owner's preferences.
 
 ## Talking in a closed channel
 

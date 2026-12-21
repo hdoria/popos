@@ -62,6 +62,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   // After the commit: a removed person's pages end, every page reads its people (and so its access) again, and the
   // invites when any was made, taken back or renewed.
   const after = (effects: Effects, { invites, leaving }: { invites?: boolean; leaving?: boolean } = {}): void => {
+    if (effects.reopenFor) pages.reopenPerson(effects.reopenFor)
     for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
@@ -78,7 +79,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
-    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}) }, now)
+    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.access !== undefined ? { access: p.access } : {}) }, now)
     after(effects, { invites: true })
     return { id, code, expiresAt }
   })
@@ -99,6 +100,10 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   })
   on('deleteRole', async (person, p, now) => after(await admin.deleteRole(person.id, p.id, now)))
   // What is given and taken away, applied under the administration's lock to what holds now.
+  on('setPersonAccess', async (person, p, now) => {
+    if (!p.wasAccess) return refuse('invalid')
+    after(await admin.setPersonAccess(person.id, p.id, p.access, now, p.wasAccess))
+  })
   on('setPersonRoles', async (person, p, now) => after(await admin.changePersonRoles(person.id, p.id, { add: p.add, remove: p.remove }, now)))
   on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))

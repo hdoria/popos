@@ -121,10 +121,15 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
 // The roster in an opening and in a people event. Only pair labels need former members' names.
 // Keep pictures off the hot path: sending a message reads access, never the team's image data.
 export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
-  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; removed: boolean }>(
+  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; public_channels: string[]; removed: boolean }>(
     `SELECT id, name, role, about, access, CASE WHEN removed_at IS NULL THEN picture END AS picture,
-            removed_at IS NOT NULL AS removed
-       FROM people WHERE removed_at IS NULL OR $1 ORDER BY created_at, name`,
+            removed_at IS NOT NULL AS removed,
+            ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(p.access->'channels') = 'array' THEN p.access->'channels' ELSE '[]'::jsonb END
+                  ) grant_id
+                  JOIN conversations ch ON ch.id = grant_id
+                  WHERE ch.kind = 'channel' AND NOT ch.closed AND NOT ch.pair AND NOT ch.archived) AS public_channels
+       FROM people p WHERE removed_at IS NULL OR $1 ORDER BY created_at, name`,
     [includeFormerNames]
   )
   const everyone = rows.filter((r) => !r.removed).map((r): Person => ({
@@ -132,11 +137,17 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
     ...(r.picture ? { picture: r.picture } : {}),
     ...(r.access ? { access: r.access } : {})
   }))
-  return { everyone, names: new Map(rows.map((p) => [p.id, p.name])) }
+  // A grant can outlive a channel becoming private. Keep the stored scope
+  // for authorization, but never include a closed channel id in the editor.
+  const grants = new Map(rows.map(r => [r.id, r.public_channels]))
+  const roster = everyone.map(p => !p.access ? p : {
+    ...p, access: { ...p.access, channels: grants.get(p.id) ?? [] }
+  })
+  return { everyone, roster, names: new Map(rows.map((p) => [p.id, p.name])) }
 }
 
 async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  const { everyone, names } = await readProfiles(db, true)
+  const { everyone, roster, names } = await readProfiles(db, true)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
@@ -190,7 +201,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const seen = new Set(agents.map((a) => a.id))
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
-  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: peopleFor(person, roster), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as

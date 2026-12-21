@@ -414,14 +414,14 @@ export interface Api {
   joinedNoticeSeen(p: { personId: string }): void // the inbox's "<Nome> entrou no time" dismissed
   removePerson(p: { id: string }): void // access ends immediately and any open connections close
   setRole(p: { id: string; role: Exclude<Role, 'owner'> }): void
-  setPersonAccess(p: { id: string; access: PersonAccess }): void // what a member sees; admins and the owner always see everything
+  setPersonAccess(p: { id: string; access: PersonAccess; wasAccess?: PersonAccess }): void // what a member sees; admins and the owner always see everything
   purgePerson(p: { id: string }): void // only the owner may erase the private data of a person who is already gone
   // On PostgreSQL (src/server/postgres-people.ts): what I may do, the people and roles as I may read them, invites,
   // custom roles and what every member holds. Each is decided by the server with my permissions as they are now.
   myAccess(): AccessView
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
-  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string }): { id: string; code: string; expiresAt: number } // an admin's, only the owner
+  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; access?: PersonAccess }): { id: string; code: string; expiresAt: number } // an admin's, only the owner
   saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now

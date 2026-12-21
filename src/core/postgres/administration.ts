@@ -37,13 +37,15 @@ import {
   type RoleView,
   targetRefusal
 } from '../../shared/administration'
+import { EVERYTHING } from '../../shared/access'
 import { L } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
-import type { Role } from '../../shared/types'
+import type { PersonAccess, Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
-import { ownerError } from '../policy-people'
+import { isAdmin, ownerError } from '../policy-people'
 import { drizzleOn } from './drizzle'
+import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
@@ -59,11 +61,12 @@ const AUDIT_MAX = 500
 // Base roles' names, in the languages the app speaks: a custom role never reads as one of them.
 const RESERVED = new Set(['owner', 'admin', 'member', 'dono', 'administrador', 'membro', 'everyone', 'todos'])
 
-// What the server does once a change committed: the notices for personNotice (src/server/people.ts), and the invites
-// that stopped letting anyone in.
+// Once committed, the server can refresh people and channels, reconnect the person whose
+// conversation list changed, and show updated invitations.
 export interface Effects {
   summaryFloor?: number
   changedChannels?: string[]
+  reopenFor?: string
   notices: PersonNotice[]
   invitesRevoked: string[]
 }
@@ -76,6 +79,7 @@ interface HolderRow {
   id: string
   name: string
   role: Role
+  scoped: boolean
   granted: string[]
   members: string[]
 }
@@ -94,22 +98,23 @@ interface InviteRow {
   name: string | null
   about: string
   access: unknown
+  scoped: boolean
   created_by: string
   created_at: string
   expires_at: string
 }
 
-type Named = Holder & { name: string }
+type Named = Holder & { name: string; scoped: boolean }
 
 // Everyone with access now, with what each may do: their base role, what every member holds and their roles' keys.
 const HOLDERS = `
-  SELECT p.id, p.name, p.role,
+  SELECT p.id, p.name, p.role, p.access IS NOT NULL AS scoped,
     coalesce((SELECT array_agg(DISTINCT k) FROM person_roles pr JOIN roles r ON r.id = pr.role_id CROSS JOIN LATERAL unnest(r.permissions) AS k
       WHERE pr.person_id = p.id), '{}') AS granted,
     coalesce((SELECT permissions FROM member_permissions), '{}') AS members
   FROM people p WHERE p.removed_at IS NULL`
 
-const toHolder = (r: HolderRow): Named => ({ id: r.id, name: r.name, role: r.role, permissions: permissionsFor(r.role, [r.granted], r.members) })
+const toHolder = (r: HolderRow): Named => ({ id: r.id, name: r.name, role: r.role, scoped: r.scoped, permissions: permissionsFor(r.role, [r.granted], r.members) })
 
 const MESSAGES: Record<RefusalCode, () => string> = {
   'not-allowed': () => 'You may not do that.',
@@ -202,16 +207,45 @@ async function requireInviteSpace(c: PoolClient, now: number): Promise<void> {
   if (Number(open.rows[0]!.n) >= MAX_PENDING_INVITES) refuse('limit')
 }
 
-// Takes back the invites no one used yet whose maker may no longer invite (removed, or without invite_members), or
-// may no longer make that invite (an admin's, made by anyone but the owner). In the same transaction as the change
-// that took the permission away. A join holding one of them finishes first; one used by then stays used.
+// A role can authorize ordinary invitations. It cannot configure grants or let a restricted
+// member obtain another, unrestricted account. A promoted member's stored selection is dormant.
+function inviteRefusal(by: Named | undefined, role: InviteRow['role'], scoped: boolean): RefusalCode | undefined {
+  if (!by?.permissions.includes('invite_members')) return 'not-allowed'
+  if (role === 'admin' && by.role !== 'owner') return 'owner-only'
+  if (!isAdmin(by) && (by.scoped || scoped)) return 'not-allowed'
+}
+
+// SQL NULL is the legacy unrestricted invitation. A malformed grant, including JSON null,
+// is invalid even if it was stored by another version of the application.
+async function inviteAccess(c: PoolClient, actor: Named, role: InviteRow['role'], asked: unknown): Promise<PersonAccess | null> {
+  check(inviteRefusal(actor, role, asked !== undefined))
+  if (asked === undefined) return null
+  const next = await memberAccessIn(drizzleOn(c), actor, asked)
+  if (typeof next === 'string') refuse(next)
+  if (next.mode === 'all') return null
+  if (role !== 'member') refuse('invalid')
+  return next
+}
+
+// Under the administration lock when spending a code. The invite page gets the same check
+// in its read-only snapshot. A bad code and a grant that is no longer valid look alike.
+export async function validInvite(c: PoolClient, invite: Pick<InviteRow, 'role' | 'created_by' | 'scoped' | 'access'>): Promise<boolean> {
+  try {
+    await inviteAccess(c, await actorOf(c, invite.created_by), invite.role, invite.scoped ? invite.access : undefined)
+    return true
+  } catch (error) {
+    if (error instanceof AdministrationRefusal) return false
+    throw error
+  }
+}
+
+// Take back unused invites in the same transaction as a loss of permission or access.
 async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Named>, now: number): Promise<string[]> {
-  const pending = (await c.query<{ hash: string; role: Role; created_by: string }>('SELECT hash, role, created_by FROM invites WHERE used_at IS NULL AND revoked_at IS NULL')).rows
+  const pending = (await c.query<Pick<InviteRow, 'hash' | 'role' | 'created_by' | 'scoped'>>(
+    'SELECT hash, role, created_by, access IS NOT NULL AS scoped FROM invites WHERE used_at IS NULL AND revoked_at IS NULL'
+  )).rows
   const stale = pending
-    .filter((r) => {
-      const by = people.get(r.created_by)
-      return !by || !by.permissions.includes('invite_members') || (r.role === 'admin' && by.role !== 'owner')
-    })
+    .filter((r) => inviteRefusal(people.get(r.created_by), r.role, r.scoped))
     .map((r) => r.hash)
   if (!stale.length) return []
   const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2 WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
@@ -326,8 +360,9 @@ export class PostgresAdministration {
     return transaction(
       this.pool,
       async (c) => {
-        need(await actorOf(c, actorId), 'invite_members')
-        return pendingInvites(c, now)
+        const actor = await actorOf(c, actorId)
+        need(actor, 'invite_members')
+        return pendingInvites(c, now, isAdmin(actor))
       },
       READ
     )
@@ -481,8 +516,37 @@ export class PostgresAdministration {
     return { notices: changedBetween(before, after, [personId]), invitesRevoked }
   }
 
-  // Member ⇄ admin, the owner's alone. Either way the person starts with no custom role: nothing they held before
-  // comes back with a later change.
+  // Access is independent of custom permissions. The page sends the editable selection it
+  // saw. A concurrent edit or a channel the member just created must not be overwritten.
+  setPersonAccess(actorId: string, personId: string, access: PersonAccess, now = Date.now(), wasAccess?: PersonAccess): Promise<Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      if (!isAdmin(actor)) refuse('not-allowed')
+      if (!isId(personId) || personId.includes('\0') || personId.length > 200) refuse('invalid')
+      const target = await holder(c, personId)
+      check(targetRefusal(actor, target, 'manage_members'))
+      if (target!.role !== 'member') refuse('invalid', L('core.people.adminsAndTheOwnerAlwaysSee'))
+      const db = drizzleOn(c)
+      const current = target!.scoped
+        ? (await db.select({ access: peopleTable.access }).from(peopleTable).where(eq(peopleTable.id, personId)))[0]?.access
+        : EVERYTHING
+      if (!isMemberAccess(current)) refuse('invalid')
+      const next = await memberAccessIn(db, actor, access, current, wasAccess)
+      if (typeof next === 'string') refuse(next)
+      if (sameAccess(next, current)) return NONE
+      await db.update(peopleTable).set({ access: next.mode === 'picked' ? next : null }).where(eq(peopleTable.id, personId))
+      const invitesRevoked = next.mode === 'picked' ? await sweepInvites(c, actor.id, await holders(c), now) : []
+      await audit(c, {
+        actor: actor.id, kind: 'person.access', target: personId, at: now,
+        // Counts describe the reviewed selection, never retained hidden grants.
+        detail: { mode: access.mode, agents: access.agents.length, channels: access.channels.length }
+      })
+      return { notices: [{ type: 'person-changed', id: personId }], invitesRevoked, reopenFor: personId }
+    })
+  }
+
+  // Member ⇄ admin, the owner's alone. Custom roles are dropped either way. Keep the member's
+  // selection in place so it applies again on demotion. Base admins always see the whole team.
   setBaseRole(actorId: string, personId: string, role: Exclude<Role, 'owner'>, now = Date.now()): Promise<Effects> {
     return this.change(async (c) => {
       if (role !== 'admin' && role !== 'member') refuse('invalid', L('core.people.pickAdminOrMember'))
@@ -492,12 +556,12 @@ export class PostgresAdministration {
       check(targetRefusal(actor, target, 'manage_members'))
       if (actor.role !== 'owner') refuse('owner-only')
       if (target!.role === role) return NONE
-      await c.query('UPDATE people SET role = $2 WHERE id = $1', [personId, role])
+      const { rows } = await c.query<{ mode: string | null }>("UPDATE people SET role = $2 WHERE id = $1 RETURNING access->>'mode' AS mode", [personId, role])
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
       const after = await holders(c)
       const invitesRevoked = await sweepInvites(c, actor.id, after, now)
       await audit(c, { actor: actor.id, kind: 'person.role', target: personId, detail: { from: target!.role, to: role }, at: now })
-      return { notices: changedBetween(before, after, [personId]), invitesRevoked }
+      return { notices: changedBetween(before, after, [personId]), invitesRevoked, ...(rows[0]!.mode === 'picked' ? { reopenFor: personId } : {}) }
     })
   }
 
@@ -617,12 +681,12 @@ export class PostgresAdministration {
 
   // A new invite for a member, by whoever may invite, or for an admin, by the owner. Its code is shown once: only its
   // hash is kept, and is its id.
-  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; about?: string }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
+  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; access?: PersonAccess }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       if (p.role !== 'admin' && p.role !== 'member') refuse('invalid', L('core.people.pickAdminOrMember'))
-      if (p.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
+      const access = await inviteAccess(c, actor, p.role, p.access)
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
@@ -631,9 +695,9 @@ export class PostgresAdministration {
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       const invite = await c.query<{ first: boolean }>(
-        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
-        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt]
+        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access]
       )
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role }, at: now })
       return { id, code, expiresAt, ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
@@ -662,15 +726,15 @@ export class PostgresAdministration {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       const old =
-        (await c.query<InviteRow>('SELECT hash, role, name, about, access, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
+        (await c.query<InviteRow>('SELECT hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
         refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
-      if (old.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
+      const access = await inviteAccess(c, actor, old.role, old.scoped ? old.access : undefined)
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2 WHERE hash = $1', [inviteId, now])
-      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [id, old.role, old.name, old.about, old.access, actor.id, now, expiresAt])
+      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt])
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role }, at: now })
       return { id, code, expiresAt, notices: [], invitesRevoked: [inviteId] }
     })

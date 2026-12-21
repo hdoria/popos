@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'listRoutines', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -162,6 +162,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       const form = page.locator('.modal')
       await form.getByLabel('Nome').fill(name)
       if (role === 'Admin') await form.getByRole('radio', { name: /^Admin/ }).click()
+      else await form.locator('select').selectOption('all')
       await form.getByRole('button', { name: 'Criar convite' }).click()
       return copiedInvite(page)
     }
@@ -217,6 +218,31 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await row.getByRole('button', { name: 'Cancelar convite' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Cancelar convite' }).click()
     await expect.poll(() => card(owner, 'Convites').innerText()).not.toContain('Davi Ficticio')
+
+    // Cancelling leaves all channels available. Save a selection, inspect it
+    // in a fresh editor, then return to all before assigning a custom role.
+    const editAccess = card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Editar acesso' })
+    const editor = owner.locator('.access-dialog')
+    await editAccess.click()
+    await editor.locator('select').selectOption('picked')
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await editAccess.click()
+    expect(await editor.locator('select').inputValue()).toBe('all')
+    await editor.locator('select').selectOption('picked')
+    await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).check()
+    const saveSelection = async (): Promise<void> => {
+      const refreshed = member.waitForEvent('domcontentloaded')
+      await editor.getByRole('button', { name: 'Salvar' }).click()
+      await editor.waitFor({ state: 'hidden' })
+      await refreshed
+      await member.locator(FIELD).waitFor()
+    }
+    await saveSelection()
+    await editAccess.click()
+    expect(await editor.locator('select').inputValue()).toBe('picked')
+    expect(await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).isChecked()).toBe(true)
+    await editor.locator('select').selectOption('all')
+    await saveSelection()
 
     // The member's page: their own access, the people, and nothing to administer.
     await openPeople(member)

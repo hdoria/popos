@@ -45,6 +45,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return role ? L('ui.people.changedWhoSRoleToRole', { who, role }) : L('ui.teamHistory.updated')
     case 'person.roles':
       return L('ui.teamHistory.changedRoles', { who })
+    case 'person.access':
+      return L('ui.teamHistory.changedAccess', { who })
     case 'role.created':
       return L('ui.teamHistory.createdRole')
     case 'role.updated':

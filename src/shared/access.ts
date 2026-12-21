@@ -23,11 +23,11 @@ export const covers = (of: Pick<Person, 'delegateTo' | 'delegateUntil'> | undefi
 export function visibleAgentIds(p: Who | undefined, agents: AgentNode[]): Set<string> | undefined {
   if (!restricted(p)) return undefined
   const a = p!.access!
-  const ids = new Set<string>(a.agents)
+  const ids = new Set<string>(Array.isArray(a.agents) ? a.agents : [])
   // A sector reaches below its head only while that agent heads one (headsOf, as the tree is now):
   // one made an entry point since, or moved under another, is that agent alone, never the whole tree under it.
   const heads = new Set(headsOf(agents).map((h) => h.id))
-  for (const head of a.sectors) {
+  for (const head of Array.isArray(a.sectors) ? a.sectors : []) {
     if (!agents.some((x) => x.id === head && !x.archived)) continue
     ids.add(head)
     if (heads.has(head)) for (const r of reportsOf(agents, head)) ids.add(r.id)
@@ -45,11 +45,14 @@ export function sharedAccess(people: Who[], agents: AgentNode[]): PersonAccess |
   if (!cut.length) return undefined
   const seen = cut.map((p) => visibleAgentIds(p, agents)!)
   const both = <T,>(lists: T[][]): T[] => lists.reduce((a, b) => a.filter((x) => b.includes(x)))
-  return { mode: 'picked', sectors: [], agents: both(seen.map((s) => [...s])), channels: both(cut.map((p) => p.access!.channels)) }
+  return { mode: 'picked', sectors: [], agents: both(seen.map((s) => [...s])), channels: both(cut.map((p) => selectedChannels(p))) }
 }
 
+// A malformed list must never grant access through a substring match.
+const selectedChannels = (p: Who): string[] => Array.isArray(p.access?.channels) ? p.access.channels : []
+
 // Whether this person sees a channel (a DM is decided by its owner and agent elsewhere).
-export const seesChannel = (p: Who | undefined, channelId: string): boolean => !restricted(p) || p!.access!.channels.includes(channelId)
+export const seesChannel = (p: Who | undefined, channelId: string): boolean => !restricted(p) || selectedChannels(p!).includes(channelId)
 
 // "Vê tudo" / "Vê 2 agentes · 1 canal", for the people list.
 export function accessSummary(p: Who | undefined, agents: AgentNode[], channels: Pick<Conversation, 'id'>[]): string {

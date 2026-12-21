@@ -208,16 +208,18 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     expect(await there.people.inviteOpen(foreign.code)).toBe(true)
     expect(joined(await ask(there.people, fromApp(foreign.code, 'Foreign Flor'))).person).toMatchObject({ name: 'Foreign Flor' })
 
-    // A member makes no invite at all. An invite that would see less, or bring someone back, is refused here
-    // rather than made into one that sees everything.
+    // A member without permission cannot invite. A selection is honored or refused in full.
     const member = (await here.people.person(FIXTURE.member))!
     await expect(here.people.createInvite(member, { role: 'member' })).rejects.toThrow()
     const invites = await count('SELECT 1 FROM invites')
     const picked = { mode: 'picked' as const, sectors: [], agents: [], channels: [FIXTURE.general] }
-    await expect(here.people.createInvite(by, { role: 'member', access: picked })).rejects.toThrow(/not supported/)
+    await expect(here.people.createInvite(by, { role: 'member', access: { ...picked, sectors: ['unknown'] } })).rejects.toMatchObject({ code: 'invalid' })
     await expect(here.people.createInvite(by, { role: 'member', restore: FIXTURE.member })).rejects.toThrow(/not supported/)
-    await expect(here.people.createInvite(by, { role: 'member', access: null } as never)).rejects.toThrow(/not supported/)
+    await expect(here.people.createInvite(by, { role: 'member', access: null } as never)).rejects.toMatchObject({ code: 'invalid' })
     expect(await count('SELECT 1 FROM invites')).toBe(invites)
+    const limited = await here.people.createInvite(by, { role: 'member', access: picked })
+    expect(await here.people.inviteInfo(limited.code)).toMatchObject({ access: 'picked' })
+    await here.people.revokeInvite(by, hashSecret(limited.code))
 
     expect(await count('SELECT 1 FROM people')).toBe(people)
     expect(await count('SELECT 1 FROM person_keys')).toBe(keys)
@@ -253,7 +255,8 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
 
   it("signs the person in again with their key after PostgreSQL restarts, on new connections and a new sign-in", async () => {
     const first = await server(alpha)
-    const { code } = await first.people.createInvite(await owner(first.people), { role: 'member' })
+    const access = { mode: 'picked' as const, sectors: [], agents: [], channels: [] }
+    const { code } = await first.people.createInvite(await owner(first.people), { role: 'member', access })
     const { key, person } = joined(await ask(first.people, fromForm(code, 'Sam Souza')))
     await close(first.pool)
 
@@ -263,8 +266,8 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     const again = await server(alpha)
     const signins = signinsOf(again.people)
     const back = await signins.person(key!)
-    expect(back).toMatchObject({ id: person!.id, name: 'Sam Souza', role: 'member' })
-    expect((await again.people.snapshot(back!)).you).toBe(person!.id)
+    expect(back).toMatchObject({ id: person!.id, name: 'Sam Souza', role: 'member', access })
+    expect(await again.people.snapshot(back!)).toMatchObject({ you: person!.id, conversations: [], messages: [] })
     // A key that was never handed out opens nothing.
     expect(await signins.person(`p_${'x'.repeat(43)}`)).toBeUndefined()
     await close(again.pool)
@@ -413,12 +416,11 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       prefs: { viewMode: prefs.viewMode, ...(prefs.onboarding?.guest?.by ? { by: names[prefs.onboarding.guest.by] ?? 'someone' } : {}), byId: !!prefs.onboarding?.guest?.byId }
     })
 
-    it('inherits Leve but names the inviter only while they still belong to the installation', async () => {
+    it('inherits Leve from active inviters and refuses a code left over after its maker was removed', async () => {
       const { pool, people } = await server(alpha)
       const pgOwner = await owner(people)
-      const postgresSide = async (by: Person, name: string, before?: () => Promise<unknown>): Promise<Inviter> => {
+      const postgresSide = async (by: Person, name: string): Promise<Inviter> => {
         const { code } = await people.createInvite(by, { role: 'member' })
-        await before?.()
         const info = await people.inviteInfo(code)
         const out = await people.join(code, name, Date.now(), { lang: 'en' })
         if (!('person' in out)) throw new Error(out.error)
@@ -435,11 +437,17 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       const adminCode = (await people.createInvite(pgOwner, { role: 'admin' })).code
       const pgAdmin = joined(await ask(people, fromApp(adminCode, 'Ana Admin'))).person!
       await admin.query(`UPDATE people SET prefs = prefs || '{"viewMode":"leve"}' WHERE id = $1`, [pgAdmin.id])
-      const postgresByRemoved = await postgresSide(pgAdmin, 'Rui Removido', () => admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [pgAdmin.id, Date.now()]))
+      const postgresByAdmin = await postgresSide(pgAdmin, 'Rui Ativo')
+      const pending = await people.createInvite(pgAdmin, { role: 'member' })
+      // Reproduce the old SQLite case by bypassing the normal sweep on removal.
+      // PostgreSQL deliberately rejects even this stale code before showing the team.
+      await admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [pgAdmin.id, Date.now()])
+      expect(await people.inviteInfo(pending.code)).toEqual({})
+      expect(await people.join(pending.code, 'Rui Removido')).toHaveProperty('error')
       await close(pool)
 
       expect(postgresByOwner).toStrictEqual({ info: { role: 'member', by: 'owner', leve: true }, prefs: { viewMode: 'leve', by: 'owner', byId: true } })
-      expect(postgresByRemoved).toStrictEqual({ info: { role: 'member', leve: true }, prefs: { viewMode: 'leve', byId: false } })
+      expect(postgresByAdmin).toStrictEqual({ info: { role: 'member', by: 'admin', leve: true }, prefs: { viewMode: 'leve', by: 'admin', byId: true } })
     }, 120_000)
   })
 })

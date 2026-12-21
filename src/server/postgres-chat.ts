@@ -81,6 +81,7 @@ interface Line {
   muted: boolean
   session: ChatSession
   send: (wire: Wire) => void
+  reopen: () => void
   end: () => void
   waiting: boolean
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
@@ -250,10 +251,10 @@ export class PostgresChatPages {
     }
     try {
       const changed = this.picturesDuringRoster = new Map<string, string | null>()
-      const { everyone } = await readProfiles(this.pool)
+      const { everyone, roster } = await readProfiles(this.pool)
       if (!current()) return
       // A picture event may have reached the page while this older roster was being read.
-      for (const p of everyone) {
+      for (const p of roster) {
         const picture = changed.get(p.id)
         if (picture === null) delete p.picture
         else if (picture !== undefined) p.picture = picture
@@ -261,7 +262,7 @@ export class PostgresChatPages {
       delete this.picturesDuringRoster
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, everyone) })
+        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, roster) })
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
@@ -299,6 +300,14 @@ export class PostgresChatPages {
   // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
   sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
     this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
+  }
+
+  // Gaining or losing conversations invalidates the whole snapshot, including
+  // held events. Reconnect every tab with its existing device key.
+  reopenPerson(personId: string): void {
+    for (const line of [...this.lines.values()]) {
+      if (line.person === personId) line.reopen()
+    }
   }
 
   // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One
@@ -348,7 +357,13 @@ export class PostgresChatPages {
       // What it had open stops counting as read; its person looks at what their latest page left has open.
       this.sessions.close(session).catch((e: unknown) => this.log('viewing', e))
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, end: close, access: 0, waiting: true, holding: 1, held: [] }
+    // Don't wait for EventSource's automatic retry. An old tab would keep
+    // displaying the previous scope and making calls on a retired line.
+    const reopen = (): void => {
+      if (!closed) stream.write('event: reopen\ndata: \n\n')
+      close()
+    }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [] }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.

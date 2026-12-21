@@ -125,6 +125,7 @@ export interface PendingInvite {
   createdAt: number
   expiresAt: number
   expired: boolean
+  canRenew?: false
 }
 
 export const ACTIVITY_PAGE_SIZE = 50
@@ -138,6 +139,7 @@ export const AUDIT_KINDS = [
   'person.left',
   'person.purged',
   'person.renamed',
+  'person.access',
   'person.role',
   'person.roles',
   'role.created',
