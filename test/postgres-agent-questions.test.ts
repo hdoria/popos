@@ -163,9 +163,9 @@ describe.skipIf(!PROOF)('an agent question in a DM on PostgreSQL', () => {
     const { dm } = await ask(s, ana)
     const card = (await questionOf(s, ana, dm.id))!
     expect(card.decisions).toHaveLength(2)
-    const inbox = (person: string) => inboxFor(s.pool, { waitingFor: async () => [] }, person)
+    const inbox = (person: string) => inboxFor(s.pool, { waitingFor: async () => [], datesFor: async () => [] }, person)
     const serverNow = card.expiresAt - 5_000
-    expect((await inboxFor(s.pool, { waitingFor: async () => [] }, ana, serverNow)).refreshInMs).toBe(5_000)
+    expect((await inboxFor(s.pool, { waitingFor: async () => [], datesFor: async () => [] }, ana, serverNow)).refreshInMs).toBe(5_000)
     expect((await inbox(ana)).questions).toMatchObject([{ id: card.messageId, agentId: dm.name }])
     expect((await inbox(FIXTURE.owner)).questions).toEqual([])
     const id = card.messageId

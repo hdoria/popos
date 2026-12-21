@@ -14,7 +14,7 @@ import { agentQuestions, agentReplies, agents, conversationPeople, conversations
 import { proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
 
-export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitingFor'>, id: string, now = Date.now()): Promise<Inbox> {
+export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitingFor' | 'datesFor'>, id: string, now = Date.now()): Promise<Inbox> {
   const result = await transaction(pool, async (c) => {
     const me = await presentPerson(c, id) ?? refuseAgent('not-allowed')
     const admin = me.role === 'owner' || me.role === 'admin'
@@ -74,5 +74,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     const documents = await docs.waitingFor(id)
     if (documents.length) result.inbox.documents = documents
   }
+  const dates = await docs.datesFor(id, now)
+  if (dates?.length) result.inbox.docDates = dates
   return result.inbox
 }

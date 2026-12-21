@@ -23,7 +23,7 @@ import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docSaveArtifact', 'docByArtifact', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial', 'docToWiki'] as const satisfies readonly Method[]
+export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docInboxAdd', 'docUnfile', 'docDateDismiss', 'docRemind', 'docSaveArtifact', 'docByArtifact', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial', 'docToWiki'] as const satisfies readonly Method[]
 
 export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, o: DocumentsOptions = {}): PostgresDocuments {
   // The store calls this once a write committed, with everyone whose view of Documentos changed.
@@ -35,6 +35,14 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   pages.register('docFolderSave', async ({ person, params, now }) => (await docs.saveFolder(person.id, checked('docFolderSave', params), now)).value)
   pages.register('docFolderRemove', async ({ person, params }) => void (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)))
   pages.register('docAdd', async ({ person, params, now }) => docs.add(person.id, checked('docAdd', params), now))
+  pages.register('docInboxAdd', async ({ person, params, now }) => docs.arrive(person.id, checked('docInboxAdd', params), now))
+  pages.register('docUnfile', async ({ person, params, now }) => (await docs.unfile(person.id, checked('docUnfile', params), now)).value)
+  pages.register('docDateDismiss', async ({ person, params }) => docs.dismissDate(person.id, checked('docDateDismiss', params).id))
+  pages.register('docRemind', async ({ person, params, now }) => {
+    const result = await docs.remind(person.id, checked('docRemind', params), now)
+    pages.tell({ type: 'routines_changed' }, person.id)
+    return result
+  })
   pages.register('docSaveArtifact', async ({ person, params, now }) => docs.saveFromArtifact(person.id, checked('docSaveArtifact', params), now))
   pages.register('docByArtifact', async ({ person, params }) => {
     checked('docByArtifact', params)
@@ -51,7 +59,7 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   })
   pages.register('docMove', async ({ person, params, now }) => {
     const p = checked('docMove', params)
-    return (await docs.move(person.id, p.id, p.folderId, p.name, now)).value
+    return (await docs.move(person.id, p.id, p.folderId, p.name, now, { version: p.version, audience: p.audience })).value
   })
   pages.register('docRename', async ({ person, params, now }) => {
     const p = checked('docRename', params)

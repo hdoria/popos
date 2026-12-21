@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
+import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
@@ -35,7 +36,10 @@ import { readableAttachments } from './history'
 import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversation, type AttachmentSource } from './document-attachments'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
 import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
-import { documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
+import { conversationAt } from './chat'
+import type { AgentService } from './openai-responses'
+import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
+import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
@@ -126,6 +130,7 @@ export interface Changed<T> {
 }
 
 export interface DocumentsOptions {
+  service?: AgentService
   limits?: Partial<Limits>
   // The text of a PDF, Word or Excel file (src/core/wiki-extract.ts extractFile); a failure keeps the file without text.
   extract?: (name: string, data: Buffer) => Promise<string>
@@ -152,6 +157,7 @@ interface Ctx {
 }
 
 interface Upload {
+  arrival?: boolean
   name: string
   data: Buffer
   summary?: string
@@ -165,6 +171,8 @@ function checkUpload(w: World, folderId: string, copy?: { audience?: string }): 
 }
 
 export class PostgresDocuments {
+  private readonly cataloguing = new Set<string>()
+  private readonly service?: AgentService
   private readonly limits: Limits
   private readonly extract: (name: string, data: Buffer) => Promise<string>
   private readonly told: (personIds: string[]) => void
@@ -173,6 +181,7 @@ export class PostgresDocuments {
     private readonly pool: Pool,
     o: DocumentsOptions = {}
   ) {
+    this.service = o.service
     this.limits = { ...DOC_LIMITS, ...o.limits }
     this.extract = o.extract ?? noExtract
     this.told = o.told ?? (() => undefined)
@@ -201,10 +210,17 @@ export class PostgresDocuments {
           .from(documents)
           .where(inArray(documents.folderId, [...ids]))
           .orderBy(desc(documents.updatedAt), asc(documents.id))
-        return { folders, docs: docs.map(docFromRow), dates: [], can, forAll }
+        const files = docs.map(docFromRow)
+        const dates = await withArrivals(db, w, files)
+        return { folders, docs: files, dates, can, forAll }
       })
     const tree = await read()
     if (tree) return tree
+    await this.ensureRoot(actorId, now)
+    return (await read()) ?? notAllowed()
+  }
+
+  private async ensureRoot(actorId: string, now: number): Promise<void> {
     await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
@@ -213,7 +229,6 @@ export class PostgresDocuments {
         .values({ id: randomUUID(), owner: actor.id, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), this.limits.rule), createdAt: now, createdBy: actor.id })
         .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
     })
-    return (await read()) ?? notAllowed()
   }
 
   // A new folder (no id) or one changed: its name, what it is for, where it is and who sees it.
@@ -383,6 +398,60 @@ export class PostgresDocuments {
     return this.addFile(actorId, folderId, { name, data, summary: p['summary'] as string | undefined }, now)
   }
 
+  // Store privately first. A declined, unavailable or failed suggestion leaves
+  // the file where it is. No suggestion can publish it to a shared folder.
+  async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now()): Promise<Doc> {
+    const name = cleanFileName(p.name) || notAKind()
+    const data = decodeUpload(p.data)
+    const service = p.consent === true ? this.service : undefined
+    if (service) {
+      if (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.running) return refuse(L('core.documentCatalogue.busy'))
+      this.cataloguing.add(actor)
+    }
+    const abort = new AbortController()
+    try {
+      await this.ensureRoot(actor, now)
+      const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
+      const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now)
+      if (!service) return doc
+      const started = await this.write(actor, async ({ c, db, w }) =>
+        same(await startCatalogue(c, db, w, doc, service, abort.signal, now)))
+      const proposal = await started.value?.response
+      if (!proposal) return doc
+      const kept = await this.write(actor, async ({ c, db, w }) =>
+        same(await keepProposal(c, db, w, doc, proposal)))
+      if (kept.value) this.told([actor])
+      return doc
+    } finally {
+      abort.abort()
+      if (service) this.cataloguing.delete(actor)
+    }
+  }
+
+  datesFor(actor: string, now = Date.now()) {
+    return this.read(actor, async ({ db, w }) => upcomingDates(db, w, now))
+  }
+
+  async dismissDate(actor: string, id: string): Promise<void> {
+    await this.write(actor, async ({ c, db, w }) => same(await decideDate(c, db, w, idOf(id) ?? docGone(), undefined, Date.now())))
+    this.told([actor])
+  }
+
+  async remind(actor: string, p: Params<'docRemind'>, now = Date.now()): Promise<{ routineId: string }> {
+    const conversationId = idOf(p.conversationId) ?? invalid()
+    if (p.consent !== true) return invalid()
+    if (!this.service) return refuse(L('core.postgresTasks.offline'))
+    const result = await transaction(this.pool, async c => {
+      await shareAdministration(c)
+      const person = await this.actor(c, actor)
+      const dm = await conversationAt(c, conversationId, 'FOR SHARE') ?? docGone()
+      await lockDocs(c)
+      return await decideDate(c, drizzleOn(c), await loadWorld(c, person), idOf(p.id) ?? docGone(), dm, now) ?? invalid()
+    })
+    this.told([actor])
+    return result
+  }
+
   async docByArtifact(actorId: string): Promise<Record<string, { docId: string; folderId: string }>> {
     return this.read(actorId, async ({ db, c, me, w }) => {
       const links = await readableAttachments(c, me, await linkedDocuments(db, w))
@@ -436,6 +505,12 @@ export class PostgresDocuments {
         .insert(documents)
         .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash, data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
         .returning(META)
+      if (upload.arrival) {
+        if (team || folderId !== personalRoot(w)) return invalid()
+        await db.insert(documentArrivals).values({
+          documentId: id, personId: me, version: 1, arrivedAt: now, note: L('core.documentCatalogue.kept')
+        })
+      }
       if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
       await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
       return { value: docFromRow(row!), touched: [folderId] }
@@ -473,6 +548,7 @@ export class PostgresDocuments {
       const [row] = await db.update(documents).set({ ...content, version: revision, updatedBy: me, updatedAt: now, ...status })
         .where(and(eq(documents.id, id), eq(documents.version, d.version))).returning(META)
       if (!row) return refuse(L('core.postgresDocuments.changed'))
+      await db.delete(documentArrivals).where(eq(documentArrivals.documentId, id))
       await db.insert(documentEvents).values({
         documentId: id, revision, at: now, byPerson: me, privateTo: d.owner,
         action: 'upload' in source ? 'version' : 'reverted', detail: 'upload' in source ? '' : String(source.n)
@@ -554,8 +630,12 @@ export class PostgresDocuments {
   // Needs a change of both folders. This is the only way a file changes hands: its person moving their personal file into
   // a team folder gives it to the team (what happened before stays theirs to read); a team file goes to someone's
   // personal folder only when no one else still here sees it.
-  move(actorId: string, docId: unknown, folderId: unknown, newName?: unknown, now = Date.now()): Promise<Changed<Doc>> {
-    return this.relocate(actorId, docId, idOf(folderId) ?? folderGone(), newName, now)
+  move(actorId: string, docId: unknown, folderId: unknown, newName?: unknown, now = Date.now(), expected?: Pick<Params<'docMove'>, 'version' | 'audience'>): Promise<Changed<Doc>> {
+    return this.relocate(actorId, docId, idOf(folderId) ?? folderGone(), newName, now, expected)
+  }
+
+  unfile(actor: string, p: Params<'docUnfile'>, now = Date.now()): Promise<Changed<Doc>> {
+    return this.relocate(actor, p.id, undefined, undefined, now, { ...p, unfile: true })
   }
 
   // Under another name of the same kind, in its folder.
@@ -564,7 +644,7 @@ export class PostgresDocuments {
   }
 
   // `to`: its folder when left out.
-  private relocate(actorId: string, docId: unknown, to: string | undefined, newName: unknown, now: number): Promise<Changed<Doc>> {
+  private relocate(actorId: string, docId: unknown, to: string | undefined, newName: unknown, now: number, expected?: { version?: number; audience?: string; unfile?: boolean }): Promise<Changed<Doc>> {
     const id = idOf(docId) ?? docGone()
     if (newName !== undefined && typeof newName !== 'string') invalid()
     const asked = newName === undefined ? undefined : cleanFileName(newName as string) || invalid()
@@ -574,12 +654,21 @@ export class PostgresDocuments {
       const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
       if (asked !== undefined && docKind(asked) !== d.kind) return notAKind()
-      const into = to ?? d.folderId
+      if (expected && expected.version === undefined) return invalid()
+      if (expected && d.version !== expected.version) return refuse(L('core.postgresDocuments.changed'))
+      if (expected?.unfile) {
+        const [filed] = await db.select().from(documentArrivals).where(and(eq(documentArrivals.personId, me),
+          eq(documentArrivals.documentId, id), eq(documentArrivals.version, d.version)))
+        if (!filed) return docGone()
+      }
+      const into = expected?.unfile ? personalRoot(w) : to ?? d.folderId
       if (!w.rows.has(into) || !may(w, into, 'view')) return folderGone()
       if (!may(w, into, 'edit')) return notAllowed()
       const name = asked ?? d.name
       if (into === d.folderId && name === d.name) return same(docFromRow(d))
       const team = isTeam(w, into)
+      if (team && expected && !expected.audience) return invalid()
+      if (team && expected && expected.audience !== audienceOf(w)(into)) return refuse(L('core.postgresDocuments.audienceChanged'))
       if (team !== d.team) {
         if (!team) {
           // Into someone's personal folder: only when no one else still here sees it where it is.
@@ -597,7 +686,7 @@ export class PostgresDocuments {
       if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', byPerson: me, privateTo, folderId: into, revision: team && !d.team ? d.version : null })
       if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept, byPerson: me, privateTo })
       return { value: docFromRow(row!), touched: [d.folderId, into] }
-    })
+    }, expected ? 'move' : undefined)
   }
 
   // Publishing a file copies its bytes to a team source. Check the editor and current audience
@@ -791,13 +880,13 @@ export class PostgresDocuments {
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
   // before it or sees one after it is told.
-  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | AttachmentSource): Promise<Changed<T>> {
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
       const db = drizzleOn(c)
       // Same order as agent reads. A join can change the folder or wiki audience.
-      if (mode && mode !== 'publish') await lockSourceConversation(db, mode.conversationId)
+      if (typeof mode === 'object') await lockSourceConversation(db, mode.conversationId)
       if (mode) await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
       if (mode === 'publish') await lockWiki(db)
       await lockDocs(c)
