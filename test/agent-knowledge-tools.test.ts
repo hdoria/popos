@@ -61,6 +61,15 @@ describe('knowledge tools', () => {
     }
   })
 
+  it('accepts a file reference with its folders, up to 1,400 characters', () => {
+    const document = 'a'.repeat(1396) + '.txt'
+    const open = (document: string) => readCall([call('docs_read', { document })], offered)
+    expect(open(document)).toEqual({ name: 'docs_read', document })
+    expect(open(document + 'a')).toBeUndefined()
+    expect(open('  Projects/Brief.md  ')).toEqual({ name: 'docs_read', document: 'Projects/Brief.md' })
+    expect(open('folder/\nfile.md')).toBeUndefined()
+  })
+
   it('trims folder ids consistently when listing and searching', () => {
     expect(readCall([call('docs_search', { folder: ' f1 ', query: ' txt ' })], offered)).toEqual({ name: 'docs_search', folder: 'f1', query: 'txt' })
   })

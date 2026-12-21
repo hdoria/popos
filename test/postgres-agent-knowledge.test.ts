@@ -209,6 +209,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     steps.push(() => read('docs_search', { folder: null, query: 'birch' }))
     await ask()
     expect(result(bodies.at(-1)!).documents).toContainEqual(expect.objectContaining({ id: d.id, excerpt: 'official-birch' }))
+    const draft = await docs.add(actor, { folderId: f.id, name: 'pending.txt', data: data('pending-only') })
+    expect(draft.status).toBe('review')
+    steps.push(() => read('docs_read', { document: f.name + '/' + d.name }), () => read('docs_read', { document: draft.name }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    expect(result(bodies.at(-2)!)).toEqual(result(bodies[3]!))
+    expect(result(bodies.at(-1)!)).toEqual({ available: false })
+    for (const text of ['draft-cedar', 'pending-only']) expect(JSON.stringify(bodies)).not.toContain(text)
   })
 
   it('lists one folder by id or path and searches its readable descendants by full path or unique suffix', async () => {
@@ -312,6 +319,64 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     steps.push(() => read('docs_read', { document: doc.id }))
     expect(await ask()).toMatchObject({ status: 'done' })
     expect(result(bodies.at(-1)!)).toMatchObject({ id: doc.id, text: 'annual report' })
+  })
+
+  describe('docs_read references', () => {
+    const open = (document: string) => () => read('docs_read', { document })
+    const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
+    const put = (folderId: string, text: string) => docs.add(owner, { folderId, name: 'Balanço.md', data: data(text) })
+
+    it('resolves a path or unique name among readable live files and never guesses between visible copies', async () => {
+      const { actor, ask, folder } = await setup('ledger')
+      const top = await folder()
+      const area = await child(top.id, 'Operações')
+      const blocked = (await docs.saveFolder(owner, { parentId: top.id, name: 'Restricted', rule: '',
+        access: { ...noAccess(), people: { [actor]: 'view' } } })).value
+      const doc = await put(area.id, 'current balance')
+      const hidden = await put(blocked.id, 'hidden balance')
+      const trash = await put((await child(top.id, 'Archive')).id, 'deleted balance')
+      await docs.trash(owner, trash.id)
+      const path = top.name + '/OPERACOES/bALANCO.MD'
+      steps.push(open(doc.id), open(path), open('balanco.md'))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      const byId = result(bodies[1]!)
+      expect(byId).toMatchObject({ id: doc.id, name: doc.name, text: 'current balance' })
+      expect(result(bodies[2]!)).toEqual(byId)
+      expect(result(bodies[3]!)).toEqual(byId)
+
+      const other = await put(top.id, 'other balance')
+      steps.push(open('balanco.md'), open('Restricted/Balanço.md'), open('missing.md'))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false })
+      steps.push(open(doc.id), open(path), open(top.name + '/Balanço.md'))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies.at(-3)!)).toEqual(byId)
+      expect(result(bodies.at(-2)!)).toEqual(byId)
+      expect(result(bodies.at(-1)!)).toMatchObject({ id: other.id, text: 'other balance' })
+      for (const value of [hidden.id, trash.id, 'hidden balance', 'deleted balance']) expect(JSON.stringify(bodies)).not.toContain(value)
+    })
+
+    it.each(['rename', 'duplicate path', 'duplicate name'])('revokes a stale reference after a %s but still reads by id', async change => {
+      const { ask, folder } = await setup('ledger-' + change.replace(' ', '-'))
+      const top = await folder()
+      const area = await child(top.id, 'Revisões')
+      const doc = await put(area.id, 'original balance')
+      const ref = change === 'duplicate name' ? doc.name : 'revisoes/balanco.md'
+      steps.push(open(ref), async () => {
+        if (change === 'rename') await docs.saveFolder(owner, { ...area, name: 'Closed' })
+        else {
+          const other = await child(top.id, 'Other')
+          await put(change === 'duplicate path' ? (await child(other.id, area.name)).id : other.id, 'competing balance')
+        }
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      const sent = result(bodies[1]!)
+      expect(sent).toMatchObject({ id: doc.id, text: 'original balance' })
+      steps.push(open(doc.id))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies.at(-1)!)).toEqual(sent)
+    })
   })
 
   it('uses personal documents only for this send in the caller’s DM, including on retry', async () => {

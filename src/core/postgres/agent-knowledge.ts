@@ -4,7 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
-import { resolveDocFolder, type DocFolder } from '../../shared/docs'
+import { looseName, resolveDocFolder, type DocFolder } from '../../shared/docs'
 import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
 import { rankMemories } from '../memory-search'
 import type { Asked } from './agent-access'
@@ -130,6 +130,21 @@ function visibleParent(folder: DocFolder, allowed: Set<string>): string | undefi
   return folder.parentId && allowed.has(folder.parentId) ? folder.parentId : undefined
 }
 
+// Names are unique only within the readable selection. Match metadata first
+// so neither a draft nor an ambiguous match supplies a body to the service.
+async function namedDocument(db: Tx, ref: string, allowed: Set<string>, folders: DocFolder[]) {
+  const parts = ref.split(/[/›>]/).map(s => s.trim()).filter(Boolean)
+  const name = looseName(parts.pop() ?? '')
+  if (!name) return
+  const folder = parts.length ? resolveDocFolder(parts.join('/'), allowed, folders) : undefined
+  if (parts.length && !folder) return
+  const scope = folder ? eq(files.folderId, folder.id) : inArray(files.folderId, [...allowed])
+  const rows = await db.select({ id: files.id, name: files.name }).from(files).leftJoin(old, official)
+    .where(and(scope, isNull(files.trashedAt), readable))
+  const matches = rows.filter(row => looseName(row.name) === name)
+  return matches.length === 1 ? matches[0]!.id : undefined
+}
+
 async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCall, { name: 'docs_list' | 'docs_search' | 'docs_read' }>): Promise<KnowledgeRead> {
   const ref = call.name === 'docs_read' ? null : call.folder
   const allowed = new Set(folders.map(f => f.id))
@@ -145,10 +160,9 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   const scope = and(
     inArray(files.folderId, ids), isNull(files.trashedAt),
     readable,
-    call.name === 'docs_read' ? eq(files.id, call.document) : undefined,
     q ? or(ilike(files.name, q), ilike(summary, q), ilike(body, q)) : undefined
   )
-  const rows = await db.select({
+  const load = (id?: string) => db.select({
     ...versionColumns,
     summary: sql<string>`left(${summary}, 200)`,
     ...(call.name === 'docs_read' ? {
@@ -157,7 +171,12 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
       excerpt: sql<string | null>`substring(${body} from greatest(1, strpos(lower(${body}), lower(${call.query})) - 60) for 200)`
     } : {})
   }).from(files).leftJoin(old, official)
-    .where(scope).orderBy(asc(files.name), asc(files.id)).limit(ITEMS)
+    .where(and(scope, id === undefined ? undefined : eq(files.id, id))).orderBy(asc(files.name), asc(files.id)).limit(ITEMS)
+  let rows = await load(call.name === 'docs_read' ? call.document : undefined)
+  if (call.name === 'docs_read' && !rows.length) {
+    const id = await namedDocument(db, call.document, allowed, folders)
+    if (id) rows = await load(id)
+  }
   const documents = rows.flatMap(row => {
     const version = readableVersion(row)
     if (!version) return []
@@ -183,6 +202,9 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
   const visible = new Map(folders.map(f => [f.id, f]))
   const allowed = new Set(visible.keys())
   for (const { call, selectedFolder, documents, folders: children } of reads) {
+    if (call.name === 'docs_read' && documents?.[0] && call.document !== documents[0].id) {
+      if (await namedDocument(db, call.document, allowed, folders) !== documents[0].id) return false
+    }
     if (call.name !== 'docs_list' && call.name !== 'docs_search') continue
     if (selectedFolder) {
       if (!call.folder || resolveDocFolder(call.folder, allowed, folders)?.id !== selectedFolder) return false

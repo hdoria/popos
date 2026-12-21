@@ -24,7 +24,7 @@ export const READ_TOOLS = {
   wiki_read: tool('wiki_read', 'Read a team wiki page by its exact title.', { page: 'string' }),
   docs_list: tool('docs_list', 'List the direct files and subfolders of a folder. With null, list visible roots and files across accessible folders.', { folder: 'folder' }),
   docs_search: tool('docs_search', 'Search available files by words in their name or readable text, including readable subfolders.', { query: 'string', folder: 'folder' }),
-  docs_read: tool('docs_read', 'Read text from a document by id from docs_list or docs_search.', { document: 'string' })
+  docs_read: tool('docs_read', 'Read a document by id, visible folder path and filename, or unique filename. Include the extension. Prefer an id from docs_list or docs_search.', { document: 'string' })
 }
 
 export type ReadTool = keyof typeof READ_TOOLS
@@ -68,6 +68,6 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
     case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined
     case 'docs_list': return folder(args.folder) ? { name, folder: args.folder?.trim() ?? null } : undefined
     case 'docs_search': return folder(args.folder) && value(args.query, 200) ? { name, folder: args.folder?.trim() ?? null, query: args.query.trim() } : undefined
-    case 'docs_read': return value(args.document, 128) ? { name, document: args.document.trim() } : undefined
+    case 'docs_read': return value(args.document, 1400) ? { name, document: args.document.trim() } : undefined
   }
 }
