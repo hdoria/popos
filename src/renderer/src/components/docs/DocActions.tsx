@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { docUrl, type Doc } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { serves } from '../../served'
 import { navigate, toast } from '../../store'
 import { message } from '../Invite'
 import type { MenuItem } from '../Dialogs'
@@ -58,7 +59,7 @@ export function useDocActions(onGone?: (doc: Doc) => void): { items: (doc: Doc, 
   const items = (doc: Doc, may: boolean, open?: () => void): MenuItem[] => [
     ...(open ? ([{ label: L('ui.docs.docActions.open'), icon: 'eye', onClick: open }] as MenuItem[]) : []),
     { label: L('ui.docs.docActions.download'), icon: 'down', onClick: () => downloadDoc(doc) },
-    ...(doc.trashedAt ? [] : ([{ label: L('ui.docs.docActions.sendToTheWiki'), icon: 'book', onClick: () => sendToWiki(doc, !!tree?.forAll.includes(doc.folderId)) }] as MenuItem[])),
+    ...(doc.trashedAt || !serves('docToWiki') ? [] : ([{ label: L('ui.docs.docActions.sendToTheWiki'), icon: 'book', onClick: () => sendToWiki(doc, !!tree?.forAll.includes(doc.folderId)) }] as MenuItem[])),
     ...(may
       ? ([
           { label: L('ui.docs.docActions.rename'), icon: 'edit', onClick: () => setRenaming(doc) },

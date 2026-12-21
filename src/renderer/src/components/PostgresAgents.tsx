@@ -2,7 +2,8 @@
 // (name, @handle, instructions) for whoever may manage agents, and what a conversation says of the replies its
 // person asked for: waiting, being written, failed or cancelled, and when this server has no AI service. The server
 // decides each of these; the page only says what it heard. A reply still waiting or being written has a stop button
-// for its person (cancelAgentReply); once the server says it is cancelled, its line goes, since they did it.
+// for its person (cancelAgentReply); once the server says it is cancelled, its line goes, since they did it. A question
+// the agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
@@ -13,6 +14,7 @@ import { serves } from '../served'
 import { agentById, openDm, toast, useStore } from '../store'
 import { message } from './Invite'
 import { Modal } from './Modal'
+import { AgentQuestions } from './PostgresAgentQuestions'
 import { ToolProposals } from './PostgresToolApprovals'
 import { Icon } from './ui'
 import '../postgres-agents.css'
@@ -128,6 +130,7 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   return (
     <>
       <ToolProposals replies={replies} />
+      <AgentQuestions conversationId={conversationId} replies={replies} />
       <ReplyLines replies={replies} offline={access.service === 'unavailable'} dmAgent={dmAgent} />
     </>
   )

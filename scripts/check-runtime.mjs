@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 const dir = 'out/main'
-for (const name of ['server.js', 'index.js']) {
+for (const name of ['server.js', 'index.js', 'read-document.js']) {
   if (!statSync(join(dir, name)).isFile()) throw new Error('Missing build output ' + name)
 }
 for (const name of readdirSync(dir, { recursive: true })) {

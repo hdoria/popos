@@ -3,7 +3,7 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { conversationTitle, agentById, amAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { conversationTitle, agentById, amAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
@@ -259,7 +259,8 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
 // Who is in the channel: a row per agent, on or off, saved together.
 // Who reads a channel: everyone, or only the people picked (the owner and the admins too, unless they are in
 // it). Whoever looks after it changes this; anyone in a closed one may leave, and its keeper says who looks
-// after it next. The same rules Leve's groups have (components/leve/team/Group.tsx).
+// after it next, or hands it to them and stays. The same rules Leve's groups have (components/leve/team/Group.tsx).
+// Leaving and handing over show only where the server answers them (served.ts).
 function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: () => void }): ReactNode {
   const people = useStore((s) => s.people)
   const you = useStore((s) => s.you)
@@ -279,6 +280,9 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   // Whoever saves it stays in it: closing someone else's open channel doesn't shut them out of it.
   const save = (): void => void setChannelPeople(conv.id, everyone ? null : [you, ...picked]).then(onClose, fail)
   const rest = inIt.filter((p) => p !== you)
+  const leaves = serves('leaveChannel')
+  const passes = keeper && rest.length > 0 && serves('passChannel')
+  const pass = (): void => void passChannel(conv.id, next).then(onClose, fail)
   const leave = (): void =>
     void leaveChannel(conv.id, keeper && rest.length ? next : undefined).then(() => {
       onClose()
@@ -316,11 +320,11 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
           )
         })}
       </div>
-      {conv.people && inIt.includes(you) && (
+      {conv.people && inIt.includes(you) && (leaves || passes) && (
         <div className="field">
           {keeper && rest.length > 0 && (
             <label className="field">
-              <span className="muted small">{L('ui.dialogs.toLeavePickWhoLooksAfter')}</span>
+              <span className="muted small">{L('ui.dialogs.chooseChannelKeeper')}</span>
               <select value={next} onChange={(e) => setNext(e.target.value)}>
                 {rest.map((p) => (
                   <option key={p} value={p}>
@@ -330,12 +334,17 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
               </select>
             </label>
           )}
-          {rest.length === 0 && <span className="muted small">{L('ui.dialogs.onlyYouAreHereLeavingSets')}</span>}
+          {passes && (
+            <button className="btn btn--ghost btn--sm" disabled={!next} onClick={pass}>
+              {L('ui.leve.team.group.passItToChosen', { chosen: people.find((x) => x.id === next)?.name ?? '' })}
+            </button>
+          )}
+          {leaves && rest.length === 0 && <span className="muted small">{L('ui.dialogs.onlyYouAreHereLeavingSets')}</span>}
         </div>
       )}
       {error && <p className="field__error">{error}</p>}
       <footer className="modal__foot">
-        {conv.people && inIt.includes(you) && (
+        {conv.people && inIt.includes(you) && leaves && (
           <button className="btn btn--ghost btn--sm" style={{ color: 'var(--danger)' }} onClick={leave}>
             {rest.length ? L('ui.dialogs.leaveTheChannel') : L('ui.dialogs.setTheChannelAside')}
           </button>

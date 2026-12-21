@@ -8,6 +8,7 @@ import { accessInWords, effectiveAccess, mayApprove } from '../../../../shared/d
 import { headsOf } from '../../../../shared/org'
 import type { Routine } from '../../../../shared/types'
 import { call } from '../../rpc'
+import { serves } from '../../served'
 import { personName, useStore, type Agent, type State } from '../../store'
 import { message } from '../Invite'
 
@@ -58,6 +59,7 @@ export function useSavedArtifacts(): Record<string, { docId: string; folderId: s
   const [saved, setSaved] = useState<Record<string, { docId: string; folderId: string }>>({})
   useEffect(() => {
     let alive = true
+    if (!serves('docByArtifact')) return
     void once(links, rev, () => call('docByArtifact')).then((m) => alive && setSaved(m ?? {}), () => {})
     return () => {
       alive = false

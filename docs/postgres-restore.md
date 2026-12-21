@@ -26,6 +26,8 @@ A copy holds the database as it was at one point. Restoring it alone would bring
 
 Recovery compares revocation ids with the rows in `channel_revocations`. It reapplies each registry entry missing from the snapshot, even if the change committed while the backup was running. The comparison works when two changes have the same timestamp.
 
+A departure can name the next keeper of a closed channel. After each revocation, the restore honours that choice only if the successor still reads the restored channel. When the keeper has gone and the successor joined after the copy, the earliest active reader takes over. The person id breaks ties on join time. An empty channel stays inaccessible. The restore never grants access to appoint a keeper.
+
 ## One recovery point
 
 The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares MD5 digests of each table's rows in text order to check for accidental changes. For tables with binary columns, it sorts and combines the individual row digests to avoid concatenating file contents. It also checks the dump in 64 KiB chunks. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
@@ -55,6 +57,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
+   - Expire open questions in private chats. A person may already have answered them after the copy.
    - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
@@ -151,7 +154,7 @@ With `POSTGRES_PROOF=1`, `test/postgres-restore-revocation.test.ts` checks that 
 
 - Bia leaves the closed channel before the copy. Caio leaves once the copy's snapshot is exported, before the copy is written. After the copy, Tito is let into the closed channel, the open channel is closed with only the owner and Ana in it, an invite is spent and another is taken back. Duda was removed from the installation before the copy.
 - The registry is not in the copy, and each installation has its own.
-- The restore runs while the original server is stopped and its directory is unreadable. It reapplies Caio's removal and the change that made the open channel private. Tito stays out of the closed channel because he joined it after the snapshot.
+- The restore runs while the original server is stopped and its directory is unreadable. It reapplies Caio's removal and the change that made the open channel private. Tito stays out of the closed channel because he joined it after the snapshot. A separate handover test checks both a successor present in the copy and a later arrival. In the latter case Ana keeps the channel.
 - The keys of the copy open nothing, the three invites let no one in, and the history limit stays.
 - With new keys, Bia and Caio are refused the closed channel's history, threads, reads, messages and replies, as someone else's conversation. Searching it finds nothing, their openings leave it out and they hear none of its events. Tito gets the same for the channel closed after the copy. Ana reads, searches and writes in both, and only the channels' people hear of it.
 - A new key is made only for a person still here. When its delivery fails, no key is made.

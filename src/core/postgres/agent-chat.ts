@@ -1,7 +1,7 @@
 // The chat of an installation on PostgreSQL with its agents (docs/postgres-agents.md): what the server makes once,
 // instead of a PostgresChat alone. Its chat writes people's messages and calls the agents they name, `agents` makes
 // and changes agents and opens DMs, `replies` answers, and `tools` takes the decisions on what answers proposed
-// (tool-approvals.ts). Without a service, people talk and agents don't answer.
+// (tool-approvals.ts). Questions an agent asks in a DM are answered by that DM's next message (agent-questions.ts). Without a service, people talk and agents don't answer.
 //
 //   const { chat, agents, replies } = agentChat(pool, { revocations, deliver, service: openAiService(process.env) })
 //   await replies.start() // once the migrations ran, before taking connections
@@ -14,8 +14,8 @@ import { PostgresChat, type PostgresChatOptions } from './chat'
 import { ToolApprovals } from './tool-approvals'
 
 export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & AgentRepliesOptions): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
-  const { service, limits, tools: toolLimits, changed, ...chatOptions } = options
-  const replies = new AgentReplies(pool, { ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(changed ? { changed } : {}) })
+  const { service, limits, tools: toolLimits, questions, changed, ...chatOptions } = options
+  const replies = new AgentReplies(pool, { ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.

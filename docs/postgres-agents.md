@@ -6,7 +6,7 @@ This module stores agents, private conversations and pending replies for one ins
 
 - Creating and editing an agent and reading its instructions require `manage_agents`. The administration log records ids and the names of changed fields.
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
-- In a channel, mention an agent by handle. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+- In a team channel, mention an agent by handle. When the installation has just one person and the channel has one fixed agent, a message without a mention calls that agent. Both conditions must still hold at dispatch and publication. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 
 ## Where the answer goes
 
@@ -16,7 +16,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals). A provider request still sends the agent instructions and conversation text to OpenAI. It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals) and [Questions in a DM](#questions-in-a-dm). A provider request sends the agent instructions and conversation text to OpenAI. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
@@ -47,11 +47,32 @@ An agent can propose one tool, `create_channel`. Nothing runs until the person w
 
 Current limits:
 
-- `create_channel` is the only tool. It takes no topic, agents or other people.
+- `create_channel` is the only tool that runs something. It takes no topic, agents or other people. The other tool, `ask_question`, only asks (see [Questions in a DM](#questions-in-a-dm)).
 - No result goes back to the model. The worker never sends a `function_call_output`, and the conversation shows the outcome only on the requester's card.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - Expiry is checked on read and on decision. No job sweeps stale proposals.
 - The SQLite approval cards, inbox and history do not list these proposals. They appear only over the composer of the conversation where they were asked.
+
+## Questions in a DM
+
+In a person's DM, an agent can ask that person one question and wait for the answer. The code is in `src/shared/agent-questions.ts`, `src/core/postgres/agent-questions.ts` and `src/core/postgres/agent-replies.ts`. Migration `0017_agent_questions.sql` stores the questions.
+
+- The request offers `ask_question` only in the DM of the person whose message called the agent, beside `create_channel` when they hold `create_channels`. A channel never gets it. The tool is strict and takes a `question` and a list of `choices`.
+- The worker reads only the structured `function_call` of a completed response. A response asks only with exactly one call, a question of 1 to 300 characters and at most 4 distinct choices of 1 to 80 characters. Anything else asks nothing.
+- The agent's message holds the question and its choices, after any text the response had. The question row is written in the same transaction as that message, through the same gate as an answer: the reply must still be `running` and the person must still be able to call the agent in their DM. The reply ends as `done`, so a question holds none of the person's three open replies. A question waits 24 hours. One question waits per person and DM. A new question ends the one before as `replaced`.
+- `agentReplies` returns the question on the reply that asked it, only to that person. The page shows an open question over the field, with a button for each choice and Decline.
+- An answer is a normal `sendMessage` in the DM. A choice sends its own words, and Decline sends a short line in the page's language. The card's send uses the `clientId` `agent-question:<id>:answer` or `agent-question:<id>:decline`. Sending again after a lost answer returns the first message and writes nothing more. A second answer with other words under the same id is refused as a conflict.
+- Typed text also answers the open question. The main field and the card return to the question’s thread. Text in another thread and starting a to-do from the board leave the question open. A late question for an older request stays in the transcript as replaced if the person has already sent a newer message.
+- The message's own transaction settles the question (`settleQuestion`) after the chat wrote the message and its receipt. The same transaction queues the reply that resumes, so the message, the answer and the reply commit together or not at all. A card's send for a question that no longer waits (answered, declined, replaced, expired, or someone else's) is refused, and nothing is written.
+- The resumed reply reads the question and the answer from the DM history, like any reply. Its instructions add one line that says the last message answers or declines the question. A restart changes nothing: the question, the answer and a pending reply are all rows.
+- A reply stopped while the service is answering writes no question, since every write checks that the reply is still `running`. Nothing about a question is logged, and its words go only to the person who asked, in a DM they already read.
+
+Current limits:
+
+- Only the person who asked answers, and only in their DM. A channel has no questions.
+- Pick one of up to four options, type an answer or decline. There is no multi-question form.
+- The card disappears at expiry. The server checks the deadline on read and on the answer.
+- An archived agent cannot accept a card. Lost permission, an overlong message or a full queue rolls back the send and leaves the question open. With the service offline, an accepted answer closes the question without starting a reply.
 
 ## Stopping a reply
 
@@ -82,11 +103,11 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
 | `createAgent({ name, handle?, instructions? })` | Makes an agent | `manage_agents` |
 | `updateAgent({ id, name?, handle?, instructions? })` | Changes its name, handle or instructions | `manage_agents` |
-| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed | anyone who reads it |
+| `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
 
-Talking to an agent needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
+Talking to an agent, and answering its question, needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
@@ -100,8 +121,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts --maxWorkers=1
-npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
+npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

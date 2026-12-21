@@ -209,11 +209,18 @@ async function ensureHome(path: string, id: string, name: string): Promise<Proof
     }
     writeFileSync(join(home, SECRETS_FILE), JSON.stringify(secrets, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
   }
-  if (!lstat(join(home, INSTALLATION_FILE))) {
-    const stored: StoredInstallation = { id: randomUUID(), port: await freePort() }
-    writeFileSync(join(home, INSTALLATION_FILE), JSON.stringify(stored, null, 2) + '\n', { flag: 'wx' })
+  if (lstat(join(home, INSTALLATION_FILE))) {
+    const installation = readInstallation(path, id, name)
+    await ensureServer(installation)
+    return installation
   }
-  return readInstallation(path, id, name)
+  // Publish the port only after Docker has bound it. A failed publish may pick another port.
+  const stored: StoredInstallation = { id: randomUUID(), port: await freePort() }
+  const installation = proofInstallation(path, id, name, stored, readJson<ProofSecrets>(join(home, SECRETS_FILE)))
+  await ensureServer(installation)
+  stored.port = installation.port
+  writeFileSync(join(home, INSTALLATION_FILE), JSON.stringify(stored, null, 2) + '\n', { flag: 'wx' })
+  return installation
 }
 
 // The installations of the proof in `root`: both, or those named (a restored root holds only its own).
@@ -278,8 +285,19 @@ export async function ownedContainer(installation: ProofInstallation): Promise<v
 
 export async function ensureServer(installation: ProofInstallation): Promise<void> {
   const state = await containerState(installation)
-  if (state === 'running') return
-  if (state === 'stopped') return startServer(installation)
+  if (state !== 'missing') {
+    // A previous run may have stopped after creating the labelled container, before publishing its port.
+    if (!lstat(join(installation.home, INSTALLATION_FILE))) {
+      const binding = await docker(['container', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', installation.container])
+      const value = JSON.parse(binding)?.['5432/tcp']?.[0]
+      const port = Number(value?.HostPort)
+      if (value?.HostIp !== '127.0.0.1' || !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Expected a local PostgreSQL port')
+      installation.port = port
+      if (state === 'running') await waitReady(installation)
+    }
+    if (state === 'stopped') await startServer(installation)
+    return
+  }
   const labels = ['--label', `${LABEL}=${installation.proofId}`, '--label', `${INSTALLATION_LABEL}=${installation.name}`]
   await docker(['volume', 'create', ...labels, installation.volume])
   const owner = await docker(['volume', 'inspect', '--format', `{{index .Labels "${LABEL}"}}`, installation.volume])
@@ -440,7 +458,6 @@ export function claimRegistry(admin: Pool, installation: ProofInstallation, dir:
 }
 
 async function prepareInstallation(installation: ProofInstallation, revocations: string): Promise<number[]> {
-  await ensureServer(installation)
   const admin = new pg.Pool(connection(installation, 'admin'))
   admin.on('error', () => undefined)
   try {

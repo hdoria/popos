@@ -29,8 +29,9 @@ import { eq, inArray } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people'
+import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
-import { agentReplies, toolApprovals } from '../../src/core/postgres/schema'
+import { agentQuestions, agentReplies, toolApprovals } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -370,6 +371,7 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
           )
           await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
         }
+        await ensureKeeper(c, r.conversationId, r.at, r.keeper)
       }
       await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
       reapplied.push(r.id)
@@ -384,6 +386,10 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
     await db.update(toolApprovals)
       .set({ status: 'expired', decidedAt: now })
       .where(eq(toolApprovals.status, 'pending'))
+    // A restored question may already have received an answer on the original server.
+    await db.update(agentQuestions)
+      .set({ status: 'expired', closedAt: now })
+      .where(eq(agentQuestions.status, 'open'))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])

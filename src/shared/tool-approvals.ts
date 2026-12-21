@@ -24,7 +24,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName
+  name: ToolName | 'ask_question' // ask_question: src/shared/agent-questions.ts
   description: string
   parameters: Record<string, unknown>
   strict: true

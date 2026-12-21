@@ -149,6 +149,7 @@ import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { toolName } from '../../../shared/tool-aliases'
+import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
@@ -204,7 +205,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const conv = useStore((s) => s.conversations.find((c) => c.id === id))
   // On PostgreSQL (postgres-agents.ts): an agent's settings are its editor, for whoever manages agents.
   const agentAccess = useAgentAccess()
-  const editsChannel = useStore((s) => !!conv && canEditChannel(s, conv))
+  const editsChannel = useStore((s) => !!conv && canEditChannel(s, conv) && s.agents.some(isTeam))
   const title = useStore((s) => (conv ? conversationTitle(s, conv) : ''))
   // An archived agent stays in the channel for when it comes back, but it isn't in
   // the room: out of the stack, the count and the @ list. A DM still shows whose it is.
@@ -370,7 +371,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="clock" size={14} /> {L('ui.conversation.routineshereRoutines', { routinesHere })}
               </button>
             )}
-            {serves('summarizeNow') && (
+            {serves('editSummary') && (!onPostgres() || conv.kind === 'dm') && (
               <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
                 <Icon name="book" size={14} /> {L('ui.conversation.summary')}
               </button>
@@ -587,7 +588,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }, [shown, agents, members])
   const editsChannel = useStore((s) => {
     const c = s.conversations.find((x) => x.id === conversationId)
-    return !!c && canEditChannel(s, c)
+    return !!c && serves('setChannelMembers') && canEditChannel(s, c) && s.agents.some(isTeam)
   })
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
@@ -2128,7 +2129,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
         <strong className="side-panel__title">{L('ui.conversation.thread')}</strong>
         <span className="side-panel__where">{L('ui.conversation.inTitle', { title })}</span>
         <span className="grow" />
-        {root && (
+        {root && serves('summarizeThreadNow') && (
           <button
             className={`icon-btn ${showSummary ? 'is-active' : ''}`}
             title={L('ui.conversation.whatThisThreadHasCovered')}
@@ -2324,7 +2325,24 @@ function DraftCard({ text }: { text: string }): ReactNode {
 function SummaryPanel({ conv, messages, onClose }: { conv: Conversation; messages: Message[]; onClose: () => void }): ReactNode {
   // The agents read it as the conversation so far: a channel's is written by whoever manages it.
   const editable = useStore((s) => conv.kind !== 'channel' || canEditChannel(s, conv))
+  const access = useAgentAccess()
   const since = messages.filter((m) => m.author.kind !== 'system' && m.text.trim() && m.at > (conv.summaryUntil ?? 0)).length
+  if (onPostgres()) {
+    return (
+      <SummaryBox
+        title={L('ui.conversation.conversationSummary')}
+        summary={conv.summary ?? ''}
+        at={conv.summaryAt}
+        ready={since > 0 && access?.service === 'available' && serves('summarizeNow')}
+        notYet={access?.service === 'available' ? L('ui.conversation.privateSummaryEmpty') : L('ui.postgresAgents.serviceOffMention')}
+        empty=""
+        hint={L('ui.conversation.privateSummaryHint')}
+        onSummarize={() => call('summarizeNow', { conversationId: conv.id })}
+        onSave={(text) => editSummary(conv.id, text)}
+        onClose={onClose}
+      />
+    )
+  }
   return (
     <SummaryBox
       title={L('ui.conversation.conversationSummary')}
@@ -2370,7 +2388,7 @@ function SummaryBox(p: {
   notYet: string // why not, when there isn't
   empty: string
   hint: string
-  onSummarize: () => void
+  onSummarize: () => void | Promise<void>
   onSave?: (text: string) => void // none: read only (a channel someone else manages)
   onClose: () => void
 }): ReactNode {
@@ -2382,7 +2400,7 @@ function SummaryBox(p: {
     const t = setTimeout(() => setAsked(null), 120_000) // give up waiting; the core logs failures
     return () => clearTimeout(t)
   }, [asked])
-  const busy = asked !== null && (p.at ?? 0) < asked
+  const busy = asked !== null && (onPostgres() || (p.at ?? 0) < asked)
   const changed = text.trim() !== (p.summary ?? '').trim()
 
   return (
@@ -2393,11 +2411,12 @@ function SummaryBox(p: {
         <span className="grow" />
         <button
           className="btn btn--sm"
-          disabled={busy || !p.ready}
+          disabled={busy || !p.ready || (onPostgres() && changed)}
           title={p.ready ? undefined : p.notYet}
           onClick={() => {
             setAsked(Date.now())
-            p.onSummarize()
+            const response = p.onSummarize()
+            if (response) void response.catch((e: unknown) => toast(e instanceof Error ? e.message : L('ui.store.iCouldntSummarizeTheConversation'))).finally(() => setAsked(null))
           }}
         >
           {busy ? L('ui.conversation.summarizing') : L('ui.conversation.summarizeNow')}
@@ -2406,7 +2425,7 @@ function SummaryBox(p: {
           <Icon name="x" size={14} />
         </button>
       </div>
-      {p.summary !== undefined || changed ? <textarea rows={6} value={text} readOnly={!p.onSave} onChange={(e) => setText(e.target.value)} /> : <p className="muted small">{p.empty}</p>}
+      {p.summary !== undefined || changed ? <textarea rows={6} maxLength={20_000} aria-label={p.title} value={text} readOnly={!p.onSave || (onPostgres() && busy)} onChange={(e) => setText(e.target.value)} /> : <p className="muted small">{p.empty}</p>}
       <div className="row row--between">
         <span className="hint">{p.hint}</span>
         {changed && p.onSave && (

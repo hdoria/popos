@@ -244,7 +244,7 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     const answers = new Map<Method, (call: { person: { id: string }; params: unknown; now: number }) => Promise<unknown>>()
     const pages = { chat: s.chat, register: (m: Method, f: never) => void answers.set(m, f) } as unknown as PostgresChatPages
     serveChannels(pages, s.pool)
-    expect([...answers.keys()].sort()).toEqual(['createChannel', 'openPair', 'renameChannel', 'setThreads', 'setTopic'])
+    expect([...answers.keys()].sort()).toEqual(['createChannel', 'leaveChannel', 'openPair', 'passChannel', 'renameChannel', 'restoreChannel', 'setChannelMembers', 'setThreads', 'setTopic'])
     const jon = await newcomer(s, 'Jon Ficticio')
     const id = (await answers.get('createChannel')!({ person: { id: jon }, params: { name: 'do-jon' }, now: Date.now() })) as string
     await answers.get('renameChannel')!({ person: { id: jon }, params: { id, name: 'do-jon-novo' }, now: Date.now() })

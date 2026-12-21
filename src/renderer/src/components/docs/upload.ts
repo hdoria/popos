@@ -2,15 +2,15 @@
 // reads it, and says where it is while it goes. The core checks again; this only spares the wait.
 import { useRef, useState } from 'react'
 import { L } from '../../../../shared/lang'
-import { acceptsDoc, DOC_EXTENSIONS, MAX_DOC_BYTES, type Doc } from '../../../../shared/docs'
+import { acceptsDoc, DOC_EXTENSIONS, MAX_DOC_BYTES, MAX_SERVER_DOC_BYTES, type Doc } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { onPostgres } from '../../served'
 import { toast } from '../../store'
 import { message } from '../Invite'
 import { sendToWiki } from './DocActions'
 
 export const ACCEPT = DOC_EXTENSIONS.join(',') // for the file picker
 const MEDIA = /\.(mp4|mov|avi|mkv|webm|m4v|mp3|wav|m4a|aac|flac|ogg)$/i
-const MAX_MB = Math.round(MAX_DOC_BYTES / 1024 / 1024)
 
 export interface Sending {
   key: number
@@ -26,7 +26,8 @@ export interface Refusal {
 export function refusalFor(f: Pick<File, 'name' | 'size'>): string | null {
   if (MEDIA.test(f.name)) return L('ui.docs.upload.nameVideoAndAudioAreNotKept', { name: f.name })
   if (!acceptsDoc(f.name)) return L('ui.docs.upload.nameThisKindOfFileDoesnt', { name: f.name })
-  if (f.size > MAX_DOC_BYTES) return L('ui.docs.upload.nameTheFileIsLargerThanMaxmb', { name: f.name, maxMb: MAX_MB })
+  const limit = onPostgres() ? MAX_SERVER_DOC_BYTES : MAX_DOC_BYTES
+  if (f.size > limit) return L('ui.docs.upload.nameTheFileIsLargerThanMaxmb', { name: f.name, maxMb: limit / 1024 / 1024 })
   if (f.size === 0) return L('ui.docs.upload.nameTheFileIsEmpty', { name: f.name })
   return null
 }

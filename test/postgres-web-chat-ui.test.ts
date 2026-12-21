@@ -194,7 +194,9 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       expect(w.errors, who).toEqual([])
       const sidebar = await page.locator('.sidebar').innerText()
       // The agents' section only for whoever may make one (the owner): a member sees it once there are agents.
-      const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Conhecimento', 'Operação', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
+      const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Operação', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
+      expect(sidebar, who).toContain('Conhecimento')
+      expect(await page.locator('.stack__add, .messages--empty button').count(), who).toBe(0)
       for (const word of absent) expect(sidebar, `${who}: ${word}`).not.toContain(word)
       expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
       // Pictures and files go with messages on PostgreSQL (test/postgres-message-attachments-web.test.ts).

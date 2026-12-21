@@ -6,6 +6,7 @@ import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { SidebarPart } from '../../../shared/onboarding'
 import { amAdmin, navigate, pendingMemories, useStore, type View } from '../store'
+import { onPostgres, serves } from '../served'
 import { InHub } from './hub-context'
 import { useSidebarParts } from './Missions'
 
@@ -58,6 +59,11 @@ export function useHubTabs(hub: HubId): Tab[] {
     usage: admin && parts.shows('usage')
   }
   const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
+  if (onPostgres() && hub === 'knowledge') {
+    return TABS.knowledge
+      .filter((t) => (t === 'memory' && serves('addMemory')) || (t === 'documents' && serves('docs')))
+      .map((tab) => ({ tab, label: tabLabel(tab), badge: badges[tab] ?? 0, fresh: false }))
+  }
   const open = TABS[hub].some((t) => shows[t] || t === current)
   const allowed: Record<HubTab, boolean> = { memory: true, wiki: true, skills: true, documents: true, routines: true, report: admin, usage: admin }
   return TABS[hub]
@@ -103,7 +109,7 @@ export function Hub({ tab, children }: { tab: HubTab; children: ReactNode }): Re
       <div className="hub__drag" />
       <header className="hub__head">
         <h1 className="hub__title">{title}</h1>
-        <p className="hub__lede">{hubLede(hub)}</p>
+        <p className="hub__lede">{onPostgres() && hub === 'knowledge' ? L('ui.hubs.personalKnowledge') : hubLede(hub)}</p>
         <nav className="hub__tabs" role="tablist" aria-label={title} onKeyDown={keys}>
           {tabs.map((t) => (
             <button

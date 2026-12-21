@@ -18,7 +18,8 @@
 // channel while an opening runs gets that channel as it was before, and the next opening leaves it out.
 // The agents are those the person sees (src/core/postgres/agents.ts), as the Tucano's screens read them, with
 // their instructions only for whoever may manage agents.
-// Not here yet: the routines themselves, and what a message carries beyond its author, text, time and thread
+// A channel set aside by its last person (channel-keeping.ts) stays in that person's opening, marked `archived`, as
+// on SQLite: the app lists it apart, to bring back. Not here yet: the routines themselves, and what a message carries beyond its author, text, time and thread
 // (a reply's steps, a routine's schedule). docs/postgres-opening.md compares it with SQLite.
 import type { Pool, PoolClient } from 'pg'
 import { and, eq, sql } from 'drizzle-orm'
@@ -27,10 +28,11 @@ import { agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import { type AgentRecord, type AgentServiceState, type DmReplyProgress, toAgent } from '../../shared/agents'
-import type { Agent, ChannelPerson, Conversation, Message, Person, PersonAccess, Role } from '../../shared/types'
+import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
 import { dmOwner } from '../people'
 import { permissionsIn } from './administration'
+import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -48,6 +50,7 @@ export interface Opening {
   since?: Record<string, number>
   // The agents this person sees.
   agents: Agent[]
+  memories?: Memory[]
   // Read in the same snapshot that decides whether the instructions above are visible.
   managesAgents: boolean
   pendingDms: string[]
@@ -62,11 +65,17 @@ export interface ConversationRow {
   name: string
   closed: boolean
   topic: string | null
+  summary?: string | null
+  summary_at?: string | null
   threads: boolean
   pair: boolean
   owner: string | null
   created_by: string | null
   created_at: string
+  // 0016: set aside by its last person, when it last changed keepers, and its fixed agents.
+  archived: boolean
+  kept_at: string | null
+  agent_ids: string[]
   people: ChannelPerson[]
 }
 
@@ -110,6 +119,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const limit = await historyLimit(db)
   const { rows } = await db.query<ConversationRow>(
     `SELECT c.id, c.kind, c.name, c.closed, c.topic, c.threads, c.pair, c.owner, c.created_by, c.created_at,
+            c.archived, c.kept_at, c.agent_ids, c.summary, c.summary_at,
             coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
               FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
        FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id
@@ -118,7 +128,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const conversations = rows
     .map(toConversation)
     .filter((c) => sees(person, c, ownerId))
-    .map((c) => pairLabel(c, person.id, names))
+    .map((c) => forReader(c, person, names))
   const ids = conversations.map((c) => c.id)
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
@@ -154,7 +164,8 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const visible = new Set(dms)
   const requests = messages.filter((m) => visible.has(m.conversationId) && m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
   const dmReplies = await dmProgress(db, person.id, requests)
-  return { dmReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  const memories = await memoriesOf(db, person.id)
+  return { ...(memories.length ? { memories } : {}), dmReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as
@@ -269,10 +280,13 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
   return rows
 }
 
-// A conversation between two people is named after the other one, as pairLabelFor in src/core/access-policy.ts.
-export function pairLabel(c: Conversation, viewerId: string, names: Map<string, string>): Conversation {
-  if (!c.pair) return c
-  const other = c.people?.find((p) => p.id !== viewerId)?.id
+// Openings and events use the same projection. Keep hidden agents pinned in storage without giving out their ids.
+export function forReader(c: Conversation, viewer: Person, names: Map<string, string>): Conversation {
+  if (!c.pair) {
+    if (c.kind === 'dm' || !c.members.length || !restricted(viewer)) return c
+    return { ...c, members: c.members.filter((id) => seesAgent(viewer, [], id)) }
+  }
+  const other = c.people?.find((p) => p.id !== viewer.id)?.id
   const name = other ? names.get(other) : undefined
   return name ? { ...c, label: name, name } : c
 }
@@ -311,14 +325,17 @@ export function toConversation(r: ConversationRow): Conversation {
     kind: r.kind,
     name: r.name,
     ...(r.topic ? { topic: r.topic } : {}),
+    ...(r.kind === 'dm' && r.summary != null ? { summary: r.summary, summaryAt: Number(r.summary_at) } : {}),
     ...(r.threads ? { threads: true } : {}),
-    // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel has none: any agent
-    // its people see is called there by @handle.
-    members: r.kind === 'dm' ? [r.name] : [],
+    // A DM's one member is its agent, as on SQLite (its name holds the agent's id); a channel's are the agents fixed
+    // there (setChannelMembers), and any other agent its people see is called there by @handle.
+    members: r.kind === 'dm' ? [r.name] : [...(r.agent_ids ?? [])],
     ...(r.owner ? { owner: r.owner } : {}),
     ...(r.created_by ? { createdBy: r.created_by } : {}),
     ...(r.closed ? { people: r.people.map((p) => ({ id: p.id, since: Number(p.since) })) } : {}),
     ...(r.closed && r.pair ? { pair: true } : {}),
+    ...(r.archived ? { archived: true } : {}),
+    ...(r.kept_at !== null && r.kept_at !== undefined ? { keptAt: Number(r.kept_at) } : {}),
     createdAt: Number(r.created_at)
   }
 }

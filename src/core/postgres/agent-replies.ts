@@ -25,6 +25,11 @@
 // transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
 // says runs anything, and no answer runs a tool.
 //
+// Questions (src/core/postgres/agent-questions.ts): in the DM of whoever asked, a call also carries ask_question. An
+// answer with one valid call writes the agent's message with the question, and the question with it, in the answer's
+// transaction. A message of theirs in that DM answers or declines the question waiting there in its own transaction,
+// with the reply it queues; that reply reads the question and the answer from the conversation, after any restart.
+//
 // Files (src/shared/agent-files.ts): a reply sends the pictures and PDFs of the message that called it only when that
 // person asked for it on that message, in a DM, within AGENT_FILES; checked when the message is written, and read
 // again from that message alone, under the dispatch's own checks, when the call starts. Never a file of an earlier
@@ -54,14 +59,17 @@ import {
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
+import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questionOf, type QuestionLimits } from '../../shared/agent-questions'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { type Asked, canInvoke, stillAsked } from './agent-access'
+import { answeredBy, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { drizzleOn } from './drizzle'
+import { privateContext } from './memories'
 import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
@@ -75,6 +83,7 @@ export interface AgentRepliesOptions {
   service?: AgentService
   limits?: Partial<AgentLimits>
   tools?: Partial<ToolLimits>
+  questions?: Partial<QuestionLimits>
   // Told once a change to a reply committed (queued, with the service, ended): whose it is and where. Must not
   // throw or wait; the server reads the person's replies again (src/server/postgres-agents.ts).
   changed?: (personId: string, conversationId: string) => void
@@ -128,6 +137,7 @@ export class AgentReplies implements ChatAgents {
   private chat?: PostgresChat
   private readonly limits: AgentLimits
   private readonly toolLimits: ToolLimits
+  private readonly questionLimits: QuestionLimits
   private stopped = false
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
@@ -146,6 +156,7 @@ export class AgentReplies implements ChatAgents {
   ) {
     this.limits = { ...AGENT_LIMITS, ...options.limits }
     this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
+    this.questionLimits = { ...QUESTION_LIMITS, ...options.questions }
   }
 
   // The chat its answers are written through: the one it was given to as `agents`.
@@ -161,6 +172,7 @@ export class AgentReplies implements ChatAgents {
 
   async sent(c: PoolClient, s: SentMessage, now: number): Promise<void> {
     const agents = await this.called(c, s)
+    if (s.question && !agents.length) throw new Refusal(L('core.agentQuestions.closed'))
     if (!agents.length) return
     if (!(await canInvoke(c, s.conversation, s.person.id))) refuseAgent('not-allowed')
     if (s.message.text.length > this.limits.input) refuseAgent('too-long')
@@ -170,6 +182,13 @@ export class AgentReplies implements ChatAgents {
       if (!s.message.text) refuseAgentFiles('needs-text')
       const files = agentFiles(s.message.attachments ?? [])
       if (!files.ok) refuseAgentFiles(files.reason)
+    }
+    // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
+    // send for a question no longer waiting refuses the message. Recorded even without a service: it was answered.
+    if (s.question) {
+      await settleQuestion(c, s.question, s.message.id, now)
+      // The closed card must disappear on every page even when the service is now offline.
+      this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
     }
     // A file without a prompt stays in the chat even when a service is available.
     if (!s.message.text || !this.options.service) return
@@ -212,7 +231,12 @@ export class AgentReplies implements ChatAgents {
     }
     if (conv.pair) return []
     const handles = mentionedHandles(s.message.text)
-    if (!handles.length) return []
+    if (!handles.length) {
+      // In a team, ordinary messages stay between people. Never guess between multiple agents.
+      if (s.team || conv.members.length !== 1 || !s.message.text || conv.archived) return []
+      const agent = await activeAgent(c, conv.members[0])
+      return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
+    }
     const candidates = await database(
       drizzleOn(c)
         .select({ id: agents.id, handle: agents.handle })
@@ -236,10 +260,13 @@ export class AgentReplies implements ChatAgents {
         if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE conversation_id = $1 AND requested_by = $2 ORDER BY created_at DESC, id`, [conversationId, person.id])
         if (!rows.length) return []
-        const proposals = await proposalsOn(c, person.id, conversationId, Date.now())
+        const now = Date.now()
+        const proposals = await proposalsOn(c, person.id, conversationId, now)
+        const questions = await questionsOn(c, person.id, conversationId, now)
         return rows.map((r) => {
           const proposal = proposals.get(r.id)
-          return { ...toView(r), ...(proposal ? { proposal } : {}) }
+          const question = questions.get(r.id)
+          return { ...toView(r), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) }
         })
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
@@ -381,15 +408,18 @@ export class AgentReplies implements ChatAgents {
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running') return 'ended' as const
       const service = this.options.service
-      if (!service) return { response: undefined, offered: [] as ToolName[] }
+      if (!service) return { response: undefined, offered: [] as ToolName[], asks: false }
       const request = await this.request(c, row, a)
       if (!request) return undefined
       // Only what this person could run now, read with everything else this call sends.
       const offered = await offeredTools(c, a.person.id)
+      // A question only to whoever asked, in their own DM.
+      const asks = a.conversation.kind === 'dm'
       if (this.stopped || call.signal.aborted) return undefined
       // Start the transport while access changes are excluded. Only await the network after
       // the transaction returns the connection, so a slow provider never holds these locks.
-      return { response: this.ask(service, { ...request, tools: offered.map((t) => TOOL_SPECS[t]) }, call), offered, dm: a.conversation.kind === 'dm' }
+      const tools = [...offered.map((t) => TOOL_SPECS[t]), ...(asks ? [QUESTION_SPEC] : [])]
+      return { response: this.ask(service, { ...request, tools }, call), offered, asks, dm: a.conversation.kind === 'dm' }
     })
     if (this.stopped || dispatched === 'ended') return
     if (!dispatched) return this.end(row, 'refused', 'revoked')
@@ -402,7 +432,10 @@ export class AgentReplies implements ChatAgents {
     // One structured call of a tool offered in this call, or none: the answer is then a fixed note, never the
     // service's words, which could claim it already ran. Calls that make no proposal leave only the text.
     const proposal = outcome.calls ? proposalOf(outcome.calls, dispatched.offered) : undefined
-    if (proposal) return this.answer(row, proposalNote(proposal, !!dispatched.dm), 'done', undefined, Date.now(), proposal)
+    if (proposal) return this.answer(row, proposalNote(proposal, !!dispatched.dm), 'done', undefined, Date.now(), { proposal })
+    // A question, in the asker's DM: its own words, with what the answer said before it.
+    const question = dispatched.asks && outcome.calls ? questionOf(outcome.calls, this.questionLimits) : undefined
+    if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
     if (!outcome.text) return this.fail(row, 'empty')
     const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
     await this.answer(row, text, 'done')
@@ -432,16 +465,22 @@ export class AgentReplies implements ChatAgents {
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
   // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), proposal?: Proposal): Promise<void> {
+  // With a question, only in their DM, and the question is written with the message.
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { proposal?: Proposal; question?: Question } = {}): Promise<void> {
+    const { proposal, question } = carries
+    const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        if (open?.status !== 'running' || !(await stillAsked(c, row))) return false
+        const a = open?.status === 'running' ? await stillAsked(c, row) : undefined
+        if (!a) return false
+        if (question && a.conversation.kind !== 'dm') return false
         return !proposal || (await offeredTools(c, row.requested_by)).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5 WHERE id = $1', [row.id, status, reason ?? null, message.id, now])
-        if (proposal) await insertProposal(c, { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }, proposal, now, this.toolLimits)
+        if (proposal) await insertProposal(c, reply, proposal, now, this.toolLimits)
+        if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }
     const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(row.thread_id ? { threadId: row.thread_id } : {}) }, gate, now)
@@ -501,10 +540,22 @@ export class AgentReplies implements ChatAgents {
       if (!files || calling?.role !== 'user') return undefined
       calling.files = files
     }
+    if (!channel && !a.requestThreadId) {
+      const background = await privateContext(c, a.person.id, conv.summary, this.limits.context - used)
+      if (background) input.unshift({ role: 'user', text: background })
+    }
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.`, a.agent.instructions].filter(Boolean).join('\n\n')
+    // The last message answered or declined a question this agent asked here (agent-questions.ts).
+    const settled = conv.kind === 'dm' ? await answeredBy(c, row.request_id, a.agent.id) : undefined
+    const after =
+      settled === 'declined'
+        ? ' The last message declines the question you asked: go on without that answer, and do not ask it again.'
+        : settled === 'answered'
+          ? ' The last message comes after the question you asked: read it as their answer, unless it is about something else.'
+          : ''
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.${after}`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input }
   }
 

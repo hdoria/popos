@@ -11,6 +11,7 @@ import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDa
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
   artifactUrl,
+  isTeam,
   asSaid,
   type TucaLeave,
   type Account,
@@ -895,6 +896,8 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
   if (view.kind === 'people') return peoplePageServed() ? view : undefined
+  if (view.kind === 'memory') return serves('addMemory') ? view : undefined
+  if (view.kind === 'documents') return serves('docs') ? view : undefined
   if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
   return view
@@ -1373,7 +1376,7 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string } = {}): Promise<void> {
   const id = await call('createChannel', { name, ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
-  set((s) => ({ ...s, dialog: serves('setChannelMembers') ? { kind: 'members', id } : null }))
+  set((s) => ({ ...s, dialog: serves('setChannelMembers') && s.agents.some(isTeam) ? { kind: 'members', id } : null }))
 }
 
 // The Tuca and his DM, made if missing.
@@ -1633,8 +1636,17 @@ export const decideApproval = async (id: string, decision: 'approved' | 'refused
 }
 
 const memoryFailed = (): string => L('ui.store.iCouldntSaveTheMemory')
-export const addMemory = (scope: MemoryScope, text: string): void => void fire(memoryFailed(), 'addMemory', { scope, text })
-export const editMemory = (id: string, text: string): void => void fire(memoryFailed(), 'editMemory', { id, text })
+async function saveMemory(request: Promise<void>): Promise<boolean> {
+  try {
+    await request
+    return true
+  } catch (e) {
+    if (!state.coreDown) toast(`${memoryFailed()} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+    return false
+  }
+}
+export const addMemory = (scope: MemoryScope, text: string): Promise<boolean> => saveMemory(call('addMemory', { scope, text }))
+export const editMemory = (id: string, text: string): Promise<boolean> => saveMemory(call('editMemory', { id, text }))
 export const confirmMemory = (id: string): void => void fire(memoryFailed(), 'confirmMemory', { id })
 export const decideMemory = (id: string, accept: boolean): void => void fire(memoryFailed(), 'decideMemory', { id, accept })
 export const forgetMemory = (id: string, reason?: string): void => void fire(L('ui.store.iCouldntForgetTheMemory'), 'forgetMemory', { id, reason })

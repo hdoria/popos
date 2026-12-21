@@ -32,6 +32,7 @@ export interface ChannelRevocation {
   conversationId: string
   removed: string[]
   members: string[]
+  keeper?: string // successor chosen on departure, when there was a handover
   at: number
 }
 
@@ -56,7 +57,8 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) =
 
 function validRevocation(r: unknown): r is ChannelRevocation {
   const v = r as Partial<ChannelRevocation> | null
-  return !!v && typeof v.id === 'string' && v.id.length > 0 && typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) && Number.isFinite(v.at)
+  return !!v && typeof v.id === 'string' && v.id.length > 0 && typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) &&
+    (v.keeper === undefined || (v.members.includes(v.keeper) && !v.removed.includes(v.keeper))) && Number.isFinite(v.at)
 }
 
 // The lines of a registry, its closing line added.
