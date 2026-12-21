@@ -2,7 +2,7 @@
 
 In People and roles, the owner and administrators can review changes to the installation and see who left in the last 30 days. Both views are read-only.
 
-The server identifies the reader from the session. For each request, including each new page, it checks the reader’s active base role and `manage_members` permission in the same read-only `REPEATABLE READ` transaction as the results. A member who holds `manage_members` through a [custom role](postgres-administration.md#permissions) cannot open either view. Once a removal or demotion commits, the next request sees that change.
+The server identifies the reader from the session. For each request, including each new page, it checks the reader’s active base role in the same read-only `REPEATABLE READ` transaction as the results. A member who holds `manage_members` through a [custom role](postgres-administration.md#permissions) cannot open either view. Once a removal or demotion commits, the next request sees that change.
 
 ## Activity
 
@@ -14,6 +14,8 @@ The server identifies the reader from the session. For each request, including e
 For the next page, keep the filters and send the last entry’s `at` as `before` and its `id` as `beforeId`. The server orders both fields descending. This lets a page end midway through a millisecond without losing the remaining entries. Sending only `before` requests entries strictly earlier than that millisecond.
 
 Only actions in [AUDIT_KINDS](../src/shared/administration.ts) appear. Each entry contains the event ID, time in milliseconds, kind and actor ID when available. Actions on people can include the affected person’s ID. Joins, invites and base role changes can include the base roles involved. The response omits invite codes and hashes, permission lists, custom role IDs, free text and conversation contents.
+
+Each page uses its own snapshot. Reload the list to pick up entries that committed while you were paging through it.
 
 ## Recent departures
 

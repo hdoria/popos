@@ -2,7 +2,7 @@
 import { and, between, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { Pool } from 'pg'
-import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS, permissionsFor } from '../../shared/administration'
+import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS } from '../../shared/administration'
 import type { Params, Result } from '../../shared/rpc'
 import type { ActivityEntry } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
@@ -39,7 +39,7 @@ export class PostgresTeamHistory {
       const db = drizzleOn(c)
       const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, reader), isNull(people.removedAt)))
       // Only the base role matters here. Even a member granted manage_members cannot open the team log.
-      if (!person || !isAdmin(person) || !permissionsFor(person.role, [], []).includes('manage_members')) throw new Refusal(adminError())
+      if (!person || !isAdmin(person)) throw new Refusal(adminError())
       return load(db)
     }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
   }
