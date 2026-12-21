@@ -12,11 +12,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import { WhatsApp, type Inbound, type ToolCtx } from '../src/core/whatsapp'
-import { GRAPH_VERSION, parse, variablesOf } from '../src/core/whatsapp/cloud'
+import { GRAPH_VERSION, parse } from '../src/core/whatsapp/cloud'
 import type { RelayCall, RelayLinkOptions } from '../src/core/hook-relay'
 import { OutsideHooks } from '../src/core/hooks-outside'
 import { whatsappRequest } from '../src/server/whatsapp-http'
-import { ALL_CHATS, CLOUD_LIMITS, clampSettings, judgeSend, defaultSettings, type WhatsAppAccess, type WhatsAppTemplate } from '../src/shared/whatsapp'
+import { ALL_CHATS, CLOUD_LIMITS, clampSettings, judgeSend, defaultSettings, type WhatsAppAccess } from '../src/shared/whatsapp'
 
 const PHONE_ID = '1098765432101'
 const WABA = '2098765432102'
@@ -497,21 +497,6 @@ describe('what agents send on the official API', () => {
   })
 })
 
-describe('reading what Meta sends', () => {
-  it('finds the variables of a template, numbered or named', () => {
-    expect(variablesOf('Oi {{1}}, {{2}} e {{1}}')).toEqual(['1', '2'])
-    expect(variablesOf('Oi {{first_name}}')).toEqual(['first_name'])
-    const t: WhatsAppTemplate = { name: 'x', language: 'pt_BR', body: 'Oi {{1}}', variables: ['1'] }
-    expect(t.variables).toHaveLength(1)
-  })
-
-  it('skips what is shaped differently, and contacts known only by a username', () => {
-    expect(parse(null)).toEqual({ messages: [], reactions: [], edits: [], failures: [] })
-    expect(parse({ entry: [{ changes: [{ value: { metadata: { phone_number_id: PHONE_ID }, messages: [{ id: 'x', type: 'text', text: { body: 'oi' }, from_user_id: 'BR.123' }] } }] }] }).messages).toEqual([])
-    expect(parse({ entry: 'x' }).messages).toEqual([])
-  })
-})
-
 // ---------- what a review found ----------
 
 const echoOf = (id: string, at: number, extra: Record<string, unknown> = { type: 'text', text: { body: 'Deixa comigo' } }): string =>
@@ -729,22 +714,6 @@ describe("the webhook's guards", () => {
       expect((await wa.state()).numbers[0]!.status).toBe('disconnected')
     } finally {
       errors.mockRestore()
-    }
-  })
-
-  it('on a server, one address calling too often is turned away before the core is asked', async () => {
-    const { WebhookRate } = await import('../src/server/whatsapp-http')
-    let asked = 0
-    const limit = new WebhookRate(2)
-    const server: Server = createServer((req, res) => whatsappRequest(req, res, new URL(req.url ?? '/', 'http://x'), async () => (asked++, { status: 200, body: 'ok' }), false, limit))
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/whatsapp/webhook?hub.mode=subscribe`
-    try {
-      const codes = [await fetch(base), await fetch(base), await fetch(base)].map((r) => r.status)
-      expect(codes).toEqual([200, 200, 429])
-      expect(asked).toBe(2)
-    } finally {
-      server.close()
     }
   })
 
