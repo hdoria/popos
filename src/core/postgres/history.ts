@@ -139,16 +139,27 @@ export interface AttachmentFile {
 export function attachmentFile(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<AttachmentFile | undefined> {
   return read(pool, async (c) => {
     const found = await attachmentAt(c, id)
-    if (!found) return undefined
-    const r = await reader(c, who.id).catch((error: unknown) => {
-      if (error instanceof Refusal) return undefined
-      throw error
-    })
-    if (!r) return undefined
-    const conv = await conversationAt(c, found.conversationId)
-    if (!conv || !sees(r.person, conv, r.ownerId) || !visibleAt(r.person, conv, found.at, r.limit)) return undefined
+    if (!found || !(await readableAttachments(c, who.id, [found])).length) return undefined
     const data = await attachmentData(c, id)
     return data && { name: found.name, kind: found.kind, mime: found.mime, data }
+  })
+}
+
+// Downloads, copies and the chat's links to documents use the same message visibility rule.
+// Check all referenced conversations together in the caller's transaction.
+export async function readableAttachments<T extends { conversationId: string; at: number }>(c: PoolClient, personId: string, files: T[]): Promise<T[]> {
+  if (!files.length) return []
+  const r = await reader(c, personId).catch((error: unknown) => {
+    if (error instanceof Refusal) return undefined
+    throw error
+  })
+  if (!r) return []
+  const ids = [...new Set(files.map((file) => file.conversationId))]
+  const { rows } = await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = ANY($1) GROUP BY c.id`, [ids])
+  const readable = new Map(rows.map(toConversation).filter((conv) => sees(r.person, conv, r.ownerId)).map((conv) => [conv.id, conv]))
+  return files.filter((file) => {
+    const conv = readable.get(file.conversationId)
+    return conv && visibleAt(r.person, conv, file.at, r.limit)
   })
 }
 

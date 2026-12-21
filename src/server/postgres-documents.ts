@@ -1,6 +1,6 @@
 // Documentos as a signed-in page calls them on PostgreSQL (src/core/postgres/documents.ts, docs/postgres-documents.md):
 // each person's personal folder and the folders they make in it, the team's folders, and the files in all of them.
-// Registered on the chat's pages: docs, docFolderSave, docFolderRemove, docAdd, docAddVersion, docRestoreVersion,
+// Registered on the chat's pages: docs, docFolderSave, docFolderRemove, docAdd, docSaveArtifact, docByArtifact, docAddVersion, docRestoreVersion,
 // docMove, docRename, docTrash, docRestore, docPurge, docText, docHistory, docSearch, and approval in the team's folders:
 // docDecide and docMakeOfficial. The params are checked at the door as on SQLite; what the
 // signed-in person may see or change is decided in the database, from their id alone. After a change commits, the pages
@@ -23,7 +23,7 @@ import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial', 'docToWiki'] as const satisfies readonly Method[]
+export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docSaveArtifact', 'docByArtifact', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial', 'docToWiki'] as const satisfies readonly Method[]
 
 export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, o: DocumentsOptions = {}): PostgresDocuments {
   // The store calls this once a write committed, with everyone whose view of Documentos changed.
@@ -35,6 +35,11 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   pages.register('docFolderSave', async ({ person, params, now }) => (await docs.saveFolder(person.id, checked('docFolderSave', params), now)).value)
   pages.register('docFolderRemove', async ({ person, params }) => void (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)))
   pages.register('docAdd', async ({ person, params, now }) => docs.add(person.id, checked('docAdd', params), now))
+  pages.register('docSaveArtifact', async ({ person, params, now }) => docs.saveFromArtifact(person.id, checked('docSaveArtifact', params), now))
+  pages.register('docByArtifact', async ({ person, params }) => {
+    checked('docByArtifact', params)
+    return docs.docByArtifact(person.id)
+  })
   pages.register('docAddVersion', async ({ person, params, now }) => docs.addVersion(person.id, checked('docAddVersion', params), now))
   pages.register('docRestoreVersion', async ({ person, params, now }) => {
     return docs.restoreVersion(person.id, checked('docRestoreVersion', params), now)

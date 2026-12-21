@@ -260,7 +260,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   docFolderSave: { id: 's?', parentId: 's|null', name: 's', rule: 's', access: 'o|null?', needsApproval: 'b?' },
   docFolderRemove: { id: 's' },
   docAdd: { folderId: 's', name: 's', data: 's', summary: 's?' },
-  docSaveArtifact: { artifactId: 's', folderId: 's' },
+  docSaveArtifact: { artifactId: 's', folderId: 's', consent: 'b?', audience: 's?' },
   docMove: { id: 's', folderId: 's', name: 's?' },
   docRename: { id: 's', name: 's' },
   docTrash: { id: 's' },

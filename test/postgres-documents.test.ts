@@ -247,7 +247,8 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     expect(await why(call(gil, 'docRename', { id: doc.id, name: 5 }))).not.toBe('ok')
     expect(await why(call(hana, 'docTrash', { id: doc.id }))).toBe("That document doesn't exist, or you don't have access to it.")
     expect(await call(gil, 'docRename', { id: doc.id, name: 'pela-pagina.txt' })).toMatchObject({ id: doc.id })
-    expect(methods.has('docByArtifact')).toBe(false)
+    expect(methods.has('docByArtifact')).toBe(true)
+    expect(methods.has('docSaveArtifact')).toBe(true)
     await settle()
     expect(told).toEqual([])
 

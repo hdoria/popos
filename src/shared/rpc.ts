@@ -353,7 +353,7 @@ export interface Api {
   docFolderSave(p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccessInput | null; needsApproval?: boolean }): DocFolder // no id: makes one; access left out keeps it, null follows the parent; needsApproval left out keeps it (access and approval: owner and admins only)
   docFolderRemove(p: { id: string }): void // an empty one
   docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
-  docSaveArtifact(p: { artifactId: string; folderId: string }): Promise<Doc> // keeps a file an agent showed in the chat; one kept already comes back as is
+  docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy
   docMove(p: { id: string; folderId: string; name?: string }): Doc
   docRename(p: { id: string; name: string }): Doc
   docTrash(p: { id: string }): Doc
