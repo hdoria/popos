@@ -1,2 +1,4 @@
 .DS_Store
 values.local.yaml
+# Render tests (test/render.sh), not part of the package.
+test/

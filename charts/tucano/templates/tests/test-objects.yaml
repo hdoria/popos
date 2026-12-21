@@ -1,5 +1,5 @@
 {{- if eq (int .Values.replicaCount) 1 }}
-{{- /* Every object the chart renders exists and is where it should be. */}}
+{{- /* Every object the chart renders exists and is where it should be. It reads no Secret. */}}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -32,22 +32,18 @@ spec:
           value: {{ .Release.Namespace | quote }}
         - name: NAME
           value: {{ include "tucano.fullname" . | quote }}
-        - name: SECRET
-          value: {{ include "tucano.secretName" . | quote }}
-        - name: PORT
-          value: {{ include "tucano.port" . | quote }}
+        - name: INSTALLATION
+          value: {{ include "tucano.installationId" . | quote }}
         - name: SERVICE_PORT
           value: {{ .Values.service.port | quote }}
         - name: SANAME
           value: {{ include "tucano.serviceAccountName" . | quote }}
-        - name: PVC
-          value: {{ printf "%s-%s-0" (include "tucano.dataVolumeName" .) (include "tucano.fullname" .) | quote }}
+        - name: STATE_PVC
+          value: {{ include "tucano.pvcName" (dict "volume" "state" "root" .) | quote }}
+        - name: REVOCATIONS_PVC
+          value: {{ include "tucano.pvcName" (dict "volume" "revocations" "root" .) | quote }}
         - name: EXPECT_GATEWAY
           value: {{ .Values.gateway.enabled | quote }}
-        - name: EXPECT_OTEL
-          value: {{ .Values.otel.sidecar.enabled | quote }}
-        - name: EXPECT_OTEL_SECRET
-          value: {{ include "tucano.otelSidecarHeaders" . | default "false" | quote }}
         - name: HOME
           value: /tmp
       volumeMounts:
@@ -67,27 +63,18 @@ spec:
           eq "ready replicas" "$(k get statefulset "$NAME" -o jsonpath='{.status.readyReplicas}')" 1
           [ -n "$(slices "$NAME")" ] || fail "service has no endpoints"
           [ -n "$(slices "$NAME-headless")" ] || fail "headless service has no endpoints"
-          eq "TUCANO_PORT in the configmap" "$(k get configmap "$NAME" -o jsonpath='{.data.TUCANO_PORT}')" "$PORT"
+          eq "TUCANO_INSTALLATION_ID in the configmap" "$(k get configmap "$NAME" -o jsonpath='{.data.TUCANO_INSTALLATION_ID}')" "$INSTALLATION"
+          eq "TUCANO_REVOCATIONS in the configmap" "$(k get configmap "$NAME" -o jsonpath='{.data.TUCANO_REVOCATIONS}')" /revocations
+          [ -z "$(k get configmap "$NAME" -o jsonpath='{.data.TUCANO_TOKEN}')" ] || fail "TUCANO_TOKEN in the configmap"
           eq "service port" "$(k get service "$NAME" -o jsonpath='{.spec.ports[?(@.name=="http")].port}')" "$SERVICE_PORT"
-          [ -n "$(k get secret "$SECRET" -o jsonpath='{.data.token}')" ] || fail "secret $SECRET has no token"
           k get serviceaccount "$SANAME" >/dev/null || fail "serviceaccount missing"
-          eq "PVC phase" "$(k get pvc "$PVC" -o jsonpath='{.status.phase}')" Bound
+          eq "state PVC phase" "$(k get pvc "$STATE_PVC" -o jsonpath='{.status.phase}')" Bound
+          eq "revocations PVC phase" "$(k get pvc "$REVOCATIONS_PVC" -o jsonpath='{.status.phase}')" Bound
           if [ "$EXPECT_GATEWAY" = "true" ]; then
             k get httproute "$NAME" >/dev/null || fail "httproute missing"
             eq "httproute accepted" "$(k get httproute "$NAME" -o jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}')" True
           fi
-          if [ "$EXPECT_OTEL" = "true" ]; then
-            k get configmap "$NAME-otel" >/dev/null || fail "otel configmap missing"
-            eq "OTEL_EXPORTER_OTLP_ENDPOINT" \
-              "$(k get statefulset "$NAME" -o jsonpath='{.spec.template.spec.containers[?(@.name=="tucano")].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")].value}')" \
-              http://127.0.0.1:4318
-            [ "$(k get statefulset "$NAME" -o jsonpath='{.spec.template.spec.containers[?(@.name=="otel-collector")].name}')" = otel-collector ] \
-              || fail "otel sidecar missing"
-            if [ "$EXPECT_OTEL_SECRET" = "true" ]; then
-              [ -n "$(k get secret "$NAME-otel" -o jsonpath='{.data.header-0}')" ] || fail "otel secret missing or empty"
-            fi
-          fi
-          echo "OK: statefulset, services, configmap, secret, serviceaccount, pvc, gateway=$EXPECT_GATEWAY, otel=$EXPECT_OTEL"
+          echo "OK: statefulset, services, configmap, serviceaccount, both pvcs, gateway=$EXPECT_GATEWAY"
   volumes:
     - name: tmp
       emptyDir: {}

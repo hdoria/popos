@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Renders the chart with fictional values (minimal.yaml, full.yaml) and checks what it must render
+# and what it must refuse. Needs helm; touches no cluster. Run from anywhere:
+#   charts/tucano/test/render.sh
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+chart=$(dirname "$here")
+failures=0
+fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+ok() { echo "ok: $1"; }
+
+render() { helm template t "$chart" "$@" 2>&1; }
+# Each line, leading spaces dropped, so a check reads like the YAML it looks for.
+has() { printf '%s\n' "$1" | sed 's/^ *//' | grep -Fxq -- "$2"; }
+count() { printf '%s\n' "$1" | sed 's/^ *//' | grep -Fxc -- "$2" || true; }
+
+helm lint "$chart" -f "$here/minimal.yaml" >/dev/null && ok "lint minimal" || fail "lint minimal"
+helm lint "$chart" -f "$here/full.yaml" >/dev/null && ok "lint full" || fail "lint full"
+
+# --- What the minimal values render.
+out=$(render -f "$here/minimal.yaml") || { echo "$out"; fail "minimal render"; out=""; }
+expect() { if has "$out" "$1"; then ok "$2"; else fail "$2 (missing: $1)"; fi; }
+refute() { if printf '%s\n' "$out" | grep -Fq -- "$1"; then fail "$2 (found: $1)"; else ok "$2"; fi; }
+version=$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$chart/Chart.yaml")
+expect "image: registry.example.com/tucano:$version" "image tag defaults to appVersion"
+expect "replicas: 1" "one replica"
+expect "- name: TUCANO_DATABASE_URL" "database URL in the env"
+expect "name: example-database" "database URL from the existing Secret"
+expect "key: url" "database URL from its key"
+refute "TUCANO_DATABASE_MIGRATION_URL" "no migration URL unless asked"
+refute "TUCANO_OPENAI_API_KEY" "no OpenAI key unless asked"
+refute "TUCANO_TOKEN:" "no token in the ConfigMap"
+refute "name: TUCANO_TOKEN" "no token in the env"
+refute "kind: Secret" "the chart makes no Secret"
+refute "postgres://" "no database URL in the render"
+refute "otel" "no OpenTelemetry pieces"
+expect 'TUCANO_INSTALLATION_ID: "example-1"' "installation id in the ConfigMap"
+expect 'TUCANO_DATA: "/state"' "data directory at /state"
+expect 'TUCANO_REVOCATIONS: "/revocations"' "registry at /revocations"
+expect 'TUCANO_HOST: "0.0.0.0"' "listens on every address"
+expect 'TUCANO_PORT: "7337"' "port 7337"
+expect "mountPath: /state" "state volume mounted"
+expect "mountPath: /revocations" "revocations volume mounted"
+[ "$(count "$out" "- metadata:")" = 2 ] && ok "two volume claims" || fail "two volume claims"
+expect "name: state" "state claim"
+expect "name: revocations" "revocations claim"
+expect "enableServiceLinks: false" "no service links in the env"
+expect "tcpSocket:" "startup and liveness on the port"
+printf '%s\n' "$out" | grep -Fq "/readyz',{method:'HEAD'}" && ok "readiness is HEAD /readyz" || fail "readiness is HEAD /readyz"
+printf '%s\n' "$out" | grep -Fq "r.status===204" && ok "readiness wants 204" || fail "readiness wants 204"
+expect "port: http" "probes on the named port"
+
+# The connection test: anonymous GETs, no Secret, no token.
+test_pod=$(printf '%s\n' "$out" | awk '/^# Source: tucano\/templates\/tests\/test-connection.yaml/{p=1;next} /^# Source:/{p=0} p')
+[ -n "$test_pod" ] || fail "connection test rendered"
+printf '%s\n' "$test_pod" | grep -Fq 'secretKeyRef' && fail "connection test reads a Secret" || ok "connection test reads no Secret"
+printf '%s\n' "$test_pod" | grep -Eq 'TUCANO_TOKEN|token=' && fail "connection test sends a token" || ok "connection test sends no token"
+printf '%s\n' "$test_pod" | grep -Fq '"$BASE/"' && ok "connection test GETs /" || fail "connection test GETs /"
+printf '%s\n' "$test_pod" | grep -Fq '= "401"' && ok "connection test wants 401" || fail "connection test wants 401"
+rbac=$(printf '%s\n' "$out" | awk '/^# Source: tucano\/templates\/tests\/test-rbac.yaml/{p=1;next} /^# Source:/{p=0} p')
+printf '%s\n' "$rbac" | grep -Fq '"secrets"' && fail "test Role reads Secrets" || ok "test Role reads no Secret"
+
+# --- What the full values render.
+out=$(render -f "$here/full.yaml") || { echo "$out"; fail "full render"; out=""; }
+expect "image: registry.example.com/tucano:9.9.9" "image tag override"
+expect "- name: TUCANO_DATABASE_MIGRATION_URL" "migration URL when asked"
+expect "key: migration-url" "migration URL from its key"
+expect "- name: TUCANO_OPENAI_API_KEY" "OpenAI key when asked"
+expect "name: example-openai" "OpenAI key from its Secret"
+expect 'TUCANO_OPENAI_MODEL: "example-model"' "OpenAI model"
+expect 'TUCANO_INSTALLATION_NAME: "Example"' "installation name"
+expect 'TUCANO_URL: "https://tucano.example.com"' "public URL"
+expect 'TUCANO_TRUST_PROXY: "1"' "trust proxy"
+expect "kind: HTTPRoute" "HTTPRoute"
+expect 'storage: "2Gi"' "state size"
+expect 'storage: "512Mi"' "revocations size"
+expect 'storageClassName: "example-class"' "storage class"
+
+# --- What the chart must refuse.
+refuse() {
+  local why=$1; shift
+  if out=$(render "$@"); then fail "refuses $why (it rendered)"; else ok "refuses $why: $(printf '%s\n' "$out" | grep -m1 -i 'error' | cut -c1-160)"; fi
+}
+min=(-f "$here/minimal.yaml")
+refuse "no image repository" "${min[@]}" --set image.repository=
+refuse "no installation id" "${min[@]}" --set installation.id=
+refuse "an installation id with an underscore" "${min[@]}" --set installation.id=example_1
+refuse "an installation id over 64 characters" "${min[@]}" --set installation.id=$(printf 'a%.0s' $(seq 65))
+refuse "no database Secret" "${min[@]}" --set database.existingSecret=
+refuse "two replicas" "${min[@]}" --set replicaCount=2
+refuse "TUCANO_TOKEN in config" "${min[@]}" --set config.TUCANO_TOKEN=x
+refuse "a database URL in config" "${min[@]}" --set config.TUCANO_DATABASE_URL=postgres://example
+refuse "a migration URL in config" "${min[@]}" --set config.TUCANO_DATABASE_MIGRATION_URL=postgres://example
+refuse "an OpenAI key in config" "${min[@]}" --set config.TUCANO_OPENAI_API_KEY=x
+refuse "TUCANO_REVOCATIONS in config" "${min[@]}" --set config.TUCANO_REVOCATIONS=/state/r
+refuse "TUCANO_DATA in config" "${min[@]}" --set config.TUCANO_DATA=/data
+refuse "the SQLite chart's auth.token" "${min[@]}" --set auth.token=x
+refuse "the SQLite chart's otel" "${min[@]}" --set otel.endpoint=http://collector.example:4318
+refuse "a trust proxy that is not 0 or 1" "${min[@]}" --set-string config.TUCANO_TRUST_PROXY=yes
+refuse "a gateway without parentRefs" "${min[@]}" --set gateway.enabled=true
+
+if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed"; exit 1; fi
+echo "all checks passed"

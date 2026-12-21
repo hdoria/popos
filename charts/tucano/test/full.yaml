@@ -1,0 +1,33 @@
+# Fictional values: every optional piece on.
+image:
+  repository: registry.example.com/tucano
+  tag: "9.9.9"
+installation:
+  id: example-1
+  name: Example
+database:
+  existingSecret: example-database
+  urlKey: url
+  migrationUrlKey: migration-url
+openai:
+  existingSecret: example-openai
+  apiKeyKey: api-key
+  model: example-model
+config:
+  TUCANO_URL: https://tucano.example.com
+  TUCANO_TRUST_PROXY: "1"
+  TUCANO_LOCALE: en
+gateway:
+  enabled: true
+  parentRefs:
+    - name: example-gateway
+  hostnames:
+    - tucano.example.com
+persistence:
+  state:
+    storageClassName: example-class
+    accessModes: [ReadWriteOnce]
+    size: 2Gi
+  revocations:
+    accessModes: [ReadWriteOnce]
+    size: 512Mi

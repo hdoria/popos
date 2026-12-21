@@ -1,25 +1,30 @@
-# Tucano on a server. The app is one Node process over one SQLite database in one
-# volume (docs/server.md): scale up, not out. Every optional object is off by default.
+# Tucano's PostgreSQL server (docs/server.md) on Kubernetes: one pod, one PostgreSQL database
+# of the installation's own outside the cluster's chart, and two volumes apart from each other
+# (the data directory and the revocation registry). Scale up, not out.
 #
-# Values are lowerCamelCase; the keys under `config` are env var names, which the
-# server reads as-is (src/server/index.ts).
+# The database URLs and the OpenAI key never go in these values: they come from Secrets you
+# create (README.md, "Secrets"). The chart makes no Secret and generates no token: this server
+# has none (TUCANO_TOKEN stops it).
 
 # nameOverride overrides the chart name in resource names.
 nameOverride: ""
 # fullnameOverride overrides the whole generated name.
 fullnameOverride: ""
 
-# image is the container image; tag defaults to Chart.appVersion.
+# image is the server image built from this repository's Dockerfile. There is no default
+# repository: the upstream image runs SQLite and cannot start this server. tag defaults to
+# Chart.appVersion.
 image:
-  repository: ghcr.io/eduwxyz/tucano
+  repository: ""
   tag: ""
   pullPolicy: IfNotPresent
 
-# replicaCount is 1, or 0 to stop the pod and keep its volume. More is refused: each replica
-# gets its own volume, so a second pod is a second, independent Tucano behind the same Service.
+# replicaCount is 1, or 0 to stop the pod and keep its volumes. More is refused: one server
+# claims the installation's revocation registry, and sessions and event streams live in its
+# memory.
 replicaCount: 1
 
-# service is the ClusterIP Service in front of the pod.
+# service is the ClusterIP Service in front of the pod. The container always listens on 7337.
 service:
   type: ClusterIP
   port: 7337
@@ -33,40 +38,68 @@ serviceAccount:
   labels: {}
   automount: false
 
-# persistence is the data volume: database, memory, agents' files, harness logins, key.
+# installation names this installation in its database and its revocation registry.
+installation:
+  # id is TUCANO_INSTALLATION_ID: 1 to 64 letters, digits or hyphens. Required, and the same
+  # at every start: the database refuses another one.
+  id: ""
+  # name is TUCANO_INSTALLATION_NAME. Keep it as it was at the first start, even if unset:
+  # the revocation registry is named after it.
+  name: ""
+
+# database points at the installation's PostgreSQL through a Secret you manage.
+database:
+  # existingSecret is the Secret's name. Required.
+  existingSecret: ""
+  # urlKey holds TUCANO_DATABASE_URL (postgres://app-role:…@host:5432/database), the role the
+  # running server reads and writes rows with.
+  urlKey: url
+  # migrationUrlKey, when set, holds TUCANO_DATABASE_MIGRATION_URL in the same Secret: a role
+  # that may change the schema, used at start to migrate, record the installation and claim the
+  # revocation registry. Empty uses urlKey's URL for that too.
+  migrationUrlKey: ""
+
+# openai is the optional key agents answer with. Without it people talk and agents don't answer.
+openai:
+  # existingSecret is the Secret's name; empty leaves TUCANO_OPENAI_API_KEY unset.
+  existingSecret: ""
+  apiKeyKey: api-key
+  # model is TUCANO_OPENAI_MODEL; empty is the server's default.
+  model: ""
+
+# config is the rest of the server's environment. Empty strings are left out. Only these keys
+# are accepted (values.schema.json): the database, the installation, the key, the data and
+# registry paths, the host and the port belong to the chart, and TUCANO_TOKEN stops the server.
+config:
+  # TUCANO_URL is the address people open, which `pair` and invites print.
+  TUCANO_URL: ""
+  # TUCANO_TRUST_PROXY is "1" behind a proxy that sets X-Forwarded-For (gateway.enabled).
+  TUCANO_TRUST_PROXY: ""
+  # TUCANO_LOCALE is "pt" (the server's default) or "en".
+  TUCANO_LOCALE: ""
+  TZ: UTC
+
+# persistence is two volumes, never one: the data directory (/state: server.key, pairing
+# codes, owner.key until you delete it) and the revocation registry (/revocations). Back each
+# up apart from the other and from the database (docs/server.md).
 persistence:
-  metadata:
-    name: data
-    labels: {}
-    annotations: {}
-  spec:
+  state:
     storageClassName: ""
     accessModes:
       - ReadWriteOnce
-    resources:
-      requests:
-        storage: 10Gi
-
-# config is what the server reads from the environment. Empty strings are left out (false
-# and 0 are kept); an empty TUCANO_PORT is 7337.
-# Theme, agent names, harnesses, router and connections are NOT here: they live in
-# tucano.db/engines.json inside the volume and are set from Settings in the app.
-config:
-  TUCANO_HOST: 0.0.0.0
-  TUCANO_PORT: "7337"
-  TUCANO_DATA: /home/tucano/.tucano-server
-  TUCANO_URL: ""
-  TUCANO_TRUST_PROXY: ""
-  TZ: UTC
-
-# auth.token is a token of your own; empty generates one and keeps it across upgrades.
-# auth.existingSecret points at a Secret you manage, with key `token`.
-auth:
-  token: ""
-  existingSecret: ""
+    size: 1Gi
+    labels: {}
+    annotations: {}
+  revocations:
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+    labels: {}
+    annotations: {}
 
 # gateway is the HTTPRoute (Gateway API). Set config.TUCANO_URL and
-# config.TUCANO_TRUST_PROXY when it is on.
+# config.TUCANO_TRUST_PROXY: "1" when it is on.
 gateway:
   enabled: false
   annotations: {}
@@ -74,49 +107,17 @@ gateway:
   hostnames: []
   path: /
 
-# otel is where the app's traces go. It sends OTLP/HTTP and serves no /metrics of its
-# own (docs/server.md, "Traces with OpenTelemetry"), so this is the observability path.
-#
-# The app's own OTEL_EXPORTER_OTLP_ENDPOINT is filled by the chart: the sidecar's
-# loopback when it is on, `endpoint` when it is off. `endpoint` is the backend, which
-# the chart cannot guess:
-#
-#   sidecar   endpoint   app sends to           collector does
-#   off       ""         nothing                -
-#   off       set        endpoint               -
-#   on        ""         127.0.0.1:4318         derive spanmetrics only
-#   on        set        127.0.0.1:4318         forward to endpoint + spanmetrics
-otel:
-  # endpoint is the backend's base address, e.g. http://tempo.monitoring:4318.
-  # Empty means no traces leave the pod (with the sidecar on, metrics are still
-  # derived locally on :8889).
-  endpoint: ""
-  # serviceName is OTEL_SERVICE_NAME: what the backend groups these traces under.
-  serviceName: tucano
-  # headers are the backend's, written as OTEL_EXPORTER_OTLP_HEADERS: comma-separated
-  # key=value, percent-encoded ("authorization=Bearer%20key,team=platform"). Each entry
-  # splits on its first "=". Sidecar off: the app gets the string as is, and its SDK decodes
-  # it. Sidecar on: the chart decodes names and values (printable ASCII only) for the
-  # collector, which alone gets them, from a Secret (<release>-otel); the app sends to the
-  # loopback with none (docs/server.md).
-  headers: ""
-  # sidecar runs an OpenTelemetry Collector in the pod, which is what makes the app's
-  # endpoint automatic and gives you spanmetrics without a /metrics in the app.
-  sidecar:
-    enabled: false
-    image: otel/opentelemetry-collector-contrib:0.166.0
-    resources: {}
-
 # podLabels and podAnnotations are added to the pod.
 podLabels: {}
 podAnnotations: {}
 
-# podSecurityContext is the pod-level security context.
+# podSecurityContext is the pod-level security context. 10001 is the image's own user.
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 10001
   runAsGroup: 10001
   fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault
 
@@ -127,17 +128,26 @@ securityContext:
   capabilities:
     drop: ["ALL"]
 
-# livenessProbe and readinessProbe run the image's own HEALTHCHECK (a 401 without the
-# token means the server answers); only the timings are configurable.
+# The probes (README.md, "Probes"):
+# - startupProbe waits for the port. The server migrates and claims its registry before it
+#   listens, so a first start or an upgrade with migrations can take a while.
+# - livenessProbe checks the port only: a database outage makes the pod not ready, never
+#   restarts it.
+# - readinessProbe is the image's HEALTHCHECK, HEAD /readyz from loopback: 204 when a query on
+#   the application pool succeeds. The server answers that path only from loopback, so it runs
+#   inside the container.
+startupProbe:
+  enabled: true
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 120
 livenessProbe:
   enabled: true
-  initialDelaySeconds: 60
-  periodSeconds: 30
-  timeoutSeconds: 5
-  failureThreshold: 4
+  periodSeconds: 20
+  timeoutSeconds: 3
+  failureThreshold: 3
 readinessProbe:
   enabled: true
-  initialDelaySeconds: 30
   periodSeconds: 15
   timeoutSeconds: 5
   failureThreshold: 3
@@ -150,7 +160,7 @@ affinity: {}
 # resources are the container's requests and limits.
 resources:
   requests:
-    cpu: 250m
-    memory: 512Mi
+    cpu: 100m
+    memory: 256Mi
   limits:
-    memory: 4Gi
+    memory: 1Gi

@@ -1,19 +1,31 @@
-This chart targets upstream Tucano with SQLite. For PopOS see docs/server.md.
+Tucano {{ .Chart.AppVersion }} (PostgreSQL), installation {{ include "tucano.installationId" . }}, is starting in {{ .Release.Namespace }}.
 
-Tucano {{ .Chart.AppVersion }} is up ({{ .Release.Namespace }}).
+At its first start the server migrates the database, records the installation and starts its
+revocation registry. Watch it with:
 
-Sign a browser in:
+  kubectl -n {{ .Release.Namespace }} logs -f {{ include "tucano.fullname" . }}-0
 
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "tucano.fullname" . }} 7337:{{ .Values.service.port }}
-  kubectl -n {{ .Release.Namespace }} exec {{ include "tucano.fullname" . }}-0 -- node out/main/server.js link
+Activate the owner once, then sign a browser in:
+
+  kubectl -n {{ .Release.Namespace }} exec {{ include "tucano.fullname" . }}-0 -- node out/main/server.js owner "Example Owner"
+  kubectl -n {{ .Release.Namespace }} exec {{ include "tucano.fullname" . }}-0 -- node out/main/server.js pair
+
+`owner` writes the owner's key to {{ include "tucano.statePath" . }}/owner.key. Keep it in a password manager, then delete it:
+
+  kubectl -n {{ .Release.Namespace }} exec {{ include "tucano.fullname" . }}-0 -- rm {{ include "tucano.statePath" . }}/owner.key
 {{- if .Values.gateway.enabled }}
 
 HTTPRoute: {{ .Values.gateway.path }}{{ with .Values.gateway.hostnames }} on {{ . | join ", " }}{{ end }}
-Keep config.TUCANO_URL at that address and config.TUCANO_TRUST_PROXY at "1", so links
-print the right address and wrong tokens are counted per visitor.
+Keep config.TUCANO_URL at that address and config.TUCANO_TRUST_PROXY at "1".
+{{- else }}
+
+Reach it locally:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "tucano.fullname" . }} 7337:{{ .Values.service.port }}
 {{- end }}
 
 Check the release:  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
 
-Everything (database, memory, agents' files, harness logs, key) lives in the data volume
-({{ include "tucano.dataVolumeName" . }}-{{ include "tucano.fullname" . }}-0); keep it with the release.
+Back up, each apart from the others: the database, the data volume
+({{ include "tucano.pvcName" (dict "volume" "state" "root" .) }}) and the revocation registry
+({{ include "tucano.pvcName" (dict "volume" "revocations" "root" .) }}).

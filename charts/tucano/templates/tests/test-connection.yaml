@@ -1,5 +1,6 @@
 {{- if eq (int .Values.replicaCount) 1 }}
-{{- /* The server answers and its token works: 401 without it, 302 with it. */}}
+{{- /* Anonymous, no token and no Secret: the server answers through the Service, as this build does
+before sign-in (docs/server.md, "What answers"). */}}
 apiVersion: v1
 kind: Pod
 metadata:
@@ -13,6 +14,7 @@ metadata:
 spec:
   restartPolicy: Never
   automountServiceAccountToken: false
+  enableServiceLinks: false
   securityContext:
     runAsNonRoot: true
     runAsUser: 10001
@@ -28,25 +30,23 @@ spec:
         capabilities:
           drop: ["ALL"]
       env:
-        - name: HOST
-          value: {{ include "tucano.fullname" . }}
-        - name: PORT
-          value: {{ .Values.service.port | quote }}
-        - name: TUCANO_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "tucano.secretName" . }}
-              key: token
+        - name: BASE
+          value: {{ printf "http://%s:%v" (include "tucano.fullname" .) .Values.service.port | quote }}
       command:
         - /bin/sh
         - -c
         - |-
           set -eu
           fail() { echo "FAIL: $1"; exit 1; }
-          code=$(curl -s -o /dev/null -w '%{http_code}' "http://$HOST:$PORT/")
-          [ "$code" = "401" ] || fail "without a token: expected 401, got $code"
-          # --get --data-urlencode: the token goes percent-encoded, so "+" or "&" in it survive.
-          code=$(curl -s -o /dev/null -w '%{http_code}' --get --data-urlencode "token=$TUCANO_TOKEN" "http://$HOST:$PORT/")
-          [ "$code" = "302" ] || fail "with a token: expected 302, got $code"
-          echo "OK: 401 without a token, 302 with one"
+          status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          # GET / without a key: 401, even while the database is down.
+          code=$(status "$BASE/")
+          [ "$code" = "401" ] || fail "GET / without a key: expected 401, got $code"
+          # The public brand: this is the PostgreSQL server's build, not the upstream SQLite one.
+          code=$(status "$BASE/brand.json")
+          [ "$code" = "200" ] || fail "GET /brand.json: expected 200, got $code"
+          # The readiness path answers only from the pod's loopback.
+          code=$(status -I "$BASE/readyz")
+          [ "$code" = "404" ] || fail "HEAD /readyz from outside the pod: expected 404, got $code"
+          echo "OK: 401 on /, 200 on /brand.json, 404 on /readyz from outside"
 {{- end }}

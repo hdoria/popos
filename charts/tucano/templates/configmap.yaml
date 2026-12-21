@@ -1,3 +1,5 @@
+{{- /* The server's environment that is not secret. The database URLs and the OpenAI key come from
+Secrets in the StatefulSet, never from here. */ -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -5,10 +7,19 @@ metadata:
   labels:
     {{- include "tucano.labels" . | nindent 4 }}
 data:
+  TUCANO_HOST: "0.0.0.0"
+  TUCANO_PORT: {{ include "tucano.containerPort" . | quote }}
+  TUCANO_DATA: {{ include "tucano.statePath" . | quote }}
+  TUCANO_REVOCATIONS: {{ include "tucano.revocationsPath" . | quote }}
+  TUCANO_INSTALLATION_ID: {{ include "tucano.installationId" . | quote }}
+  {{- with .Values.installation.name }}
+  TUCANO_INSTALLATION_NAME: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.openai.model }}
+  TUCANO_OPENAI_MODEL: {{ . | quote }}
+  {{- end }}
   {{- range $k, $v := .Values.config }}
-  {{- if eq $k "TUCANO_PORT" }}
-  {{ $k }}: {{ include "tucano.port" $ | quote }}
-  {{- else if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}
-  {{ $k }}: {{ $v | quote }}
+  {{- if not (or (kindIs "invalid" $v) (eq (toString $v) "")) }}
+  {{ $k }}: {{ $v | toString | quote }}
   {{- end }}
   {{- end }}
