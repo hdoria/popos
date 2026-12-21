@@ -1538,15 +1538,30 @@ export function setMyLanguage(language: Settings['language']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
 }
 
-// Toggle at once here. Other tabs keep their own folds until the complete settings event arrives.
+// A settings event or a snapshot replaces the whole list. Until then, replay just the clicks
+// that haven't failed, in click order, even if two refusals arrive in the opposite order.
+type FoldChange = { key: string; marked: boolean }
+let folds: { saved: Settings['folded']; shown: Settings['folded']; clicks: Set<FoldChange> } | undefined
+
 export function setMyFold(key: string, marked: boolean): void {
-  const previous = state.settings.folded
-  const other = (previous ?? []).filter(f => f !== key)
-  const folded = marked ? [...other, key] : other
-  set(s => ({ ...s, settings: { ...s.settings, folded } }))
-  void call('setMyFold', { key, marked }).catch((e: unknown) => {
-    // A later click or a fresh snapshot takes precedence over this failed save.
-    if (state.settings.folded === folded) set(s => ({ ...s, settings: { ...s.settings, folded: previous } }))
+  const saved = state.settings.folded
+  if (!folds || folds.shown !== saved) folds = { saved, shown: saved, clicks: new Set() }
+  const batch = folds
+  const click = { key, marked }
+  const show = () => {
+    let folded = batch.saved
+    for (const change of batch.clicks) {
+      const rest = (folded ?? []).filter(f => f !== change.key)
+      folded = change.marked ? [...rest, change.key] : rest
+    }
+    batch.shown = folded
+    set(s => ({ ...s, settings: { ...s.settings, folded } }))
+  }
+  batch.clicks.add(click)
+  show()
+  void call('setMyFold', click).catch((e: unknown) => {
+    batch.clicks.delete(click)
+    if (folds === batch && state.settings.folded === batch.shown) show()
     if (!state.coreDown) toast(`${L('ui.store.iCouldntSaveTheSetting')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
   })
 }

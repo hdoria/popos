@@ -114,6 +114,23 @@ it('undoes a refused fold without overwriting a newer settings event', async () 
   expect(store.getState().settings.folded).toEqual(['section:agents'])
 })
 
+it.each([
+  ['Pessoas', 0], ['Pessoas', 1], ['Canais', 0], ['Canais', 1]
+] as const)('undoes two refused clicks, second on %s and failure %i arriving first', async (second, first) => {
+  await act(async () => root.render(<Sidebar />))
+  const refuse: Array<(error: Error) => void> = []
+  const pending = () => new Promise<undefined>((_, reject) => { refuse.push(reject) })
+  write.mockImplementationOnce(pending).mockImplementationOnce(pending)
+  await click(fold('Canais'))
+  await click(fold(second))
+  await act(async () => refuse[first]!(new Error('Unavailable')))
+  expect(expanded('Canais')).toBe(first === 0 ? 'false' : 'true')
+  await act(async () => refuse[1 - first]!(new Error('Unavailable')))
+  expect(expanded('Canais')).toBe('false')
+  expect(expanded('Pessoas')).toBe('true')
+  expect(store.getState().settings.folded).toEqual(settings.folded)
+})
+
 it('keeps the theme and tab-only folding on servers without the new methods', async () => {
   setServed({ postgres: { methods: older } })
   expect(store.peoplePageServed()).toBe(true)
