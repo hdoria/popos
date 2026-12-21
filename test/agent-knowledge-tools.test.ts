@@ -5,12 +5,12 @@ const offered = Object.keys(READ_TOOLS) as (keyof typeof READ_TOOLS)[]
 const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) })
 
 describe('knowledge tools', () => {
-  it('offers nine strict read tools with every argument required and no place to set access', () => {
-    expect(offered.sort()).toEqual(['docs_list', 'docs_read', 'docs_search', 'list_skills', 'read_skill', 'search_memories', 'wiki_index', 'wiki_read', 'wiki_search'])
+  it('offers eleven strict read tools with every argument required and no place to set access', () => {
+    expect(offered.sort()).toEqual(['docs_list', 'docs_read', 'docs_search', 'list_skills', 'read_skill', 'read_thread', 'search_memories', 'search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
     for (const [name, spec] of Object.entries(READ_TOOLS)) {
       expect(spec).toMatchObject({ name, type: 'function', strict: true, parameters: { type: 'object', additionalProperties: false } })
       expect(spec.parameters.required).toEqual(Object.keys(spec.parameters.properties))
-      for (const key of spec.parameters.required) expect(['page', 'document', 'query', 'folder', 'skill']).toContain(key)
+      for (const key of spec.parameters.required) expect(['page', 'document', 'query', 'folder', 'skill', 'thread']).toContain(key)
     }
   })
 
@@ -18,6 +18,7 @@ describe('knowledge tools', () => {
     for (const [name, args] of [
       ['list_skills', { query: '' }], ['read_skill', { skill: 'review' }],
       ['search_memories', { query: 'cupom campanha' }],
+      ['search_threads', { query: 'reunião' }], ['read_thread', { thread: '2' }],
       ['wiki_index', {}], ['wiki_search', { query: 'Novidades' }], ['wiki_read', { page: 'A equipe' }],
       ['docs_list', { folder: null }], ['docs_list', { folder: 'f1' }],
       ['docs_search', { query: 'orçamento', folder: null }], ['docs_read', { document: 'a1' }]
@@ -26,6 +27,29 @@ describe('knowledge tools', () => {
       expect(readCall([call(name, args)], [])).toBeUndefined()
       expect(readCall([call(name, { ...args, owner: 'other' })], offered)).toBeUndefined()
     }
+  })
+
+  it('searches by keyword only and accepts only the five exact string keys for a thread', () => {
+    const keys = ['1', '2', '3', '4', '5']
+    expect(READ_TOOLS.read_thread.parameters.properties).toMatchObject({ thread: { type: 'string', enum: keys } })
+    for (const thread of keys) {
+      const request = call('read_thread', { thread })
+      expect(readCall([request], ['read_thread'])).toEqual({ name: 'read_thread', thread })
+      expect(readCall([request], ['search_threads'])).toBeUndefined()
+    }
+    for (const thread of [null, 1, true, {}, ['1'], '', '0', '6', '01', '1 ', ' 1', '1\n', 'msg-1']) {
+      expect(readCall([call('read_thread', { thread })], offered)).toBeUndefined()
+    }
+    for (const query of ['x', ' reunião ', 'a'.repeat(200)]) {
+      expect(readCall([call('search_threads', { query })], ['search_threads'])).toEqual({ name: 'search_threads', query: query.trim() })
+    }
+    for (const query of [null, 1, '', '  ', 'a\nb', 'a\u0000b', 'a'.repeat(201)]) {
+      expect(readCall([call('search_threads', { query })], offered)).toBeUndefined()
+    }
+    for (const request of [
+      call('search_threads', {}), call('read_thread', {}),
+      call('search_threads', { query: 'x', conversationId: 'c1' }), call('read_thread', { thread: '1', messageId: 'm1' })
+    ]) expect(readCall([request], offered)).toBeUndefined()
   })
 
   it('trims folder ids consistently when listing and searching', () => {

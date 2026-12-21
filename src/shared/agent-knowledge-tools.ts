@@ -1,12 +1,12 @@
 // These tools read a bounded portion of the installation's knowledge. Identity,
 // permissions, audience and the version to read come from the server.
-type Argument = 'string' | 'folder'
-function tool<N extends string>(name: N, description: string, args: Record<string, Argument>) {
-  const properties = Object.fromEntries(Object.entries(args).map(([key, kind]) => [
-    key, kind === 'folder'
-      ? { type: ['string', 'null'], description: 'A folder id returned by docs_list, or null for all available folders.' }
-      : { type: 'string' }
-  ]))
+const ARGUMENTS = {
+  string: { type: 'string' },
+  folder: { type: ['string', 'null'], description: 'A folder id returned by docs_list, or null for all available folders.' },
+  thread: { type: 'string', enum: ['1', '2', '3', '4', '5'], description: 'A result key returned by search_threads in this reply.' }
+}
+function tool<N extends string>(name: N, description: string, args: Record<string, keyof typeof ARGUMENTS>) {
+  const properties = Object.fromEntries(Object.entries(args).map(([key, kind]) => [key, ARGUMENTS[kind]]))
   return {
     type: 'function' as const, name, description, strict: true as const,
     parameters: { type: 'object', properties, required: Object.keys(args), additionalProperties: false }
@@ -15,6 +15,8 @@ function tool<N extends string>(name: N, description: string, args: Record<strin
 
 export const READ_TOOLS = {
   search_memories: tool('search_memories', 'Find up to five more of the current user’s saved personal notes by keyword. This ends tool use for this reply.', { query: 'string' }),
+  search_threads: tool('search_threads', 'Find up to five other threads by keyword in the current conversation only.', { query: 'string' }),
+  read_thread: tool('read_thread', 'Read one thread in the current conversation using its key from search_threads. This ends tool use for this reply.', { thread: 'thread' }),
   list_skills: tool('list_skills', 'Find assigned team recipes by name or description. Use an empty query to list up to 16 recipes.', { query: 'string' }),
   read_skill: tool('read_skill', 'Read an assigned team recipe using its exact name from list_skills.', { skill: 'string' }),
   wiki_index: tool('wiki_index', 'List team wiki page titles and short summaries.', {}),
@@ -28,6 +30,8 @@ export const READ_TOOLS = {
 export type ReadTool = keyof typeof READ_TOOLS
 export type ReadCall =
   | { name: 'search_memories'; query: string }
+  | { name: 'search_threads'; query: string }
+  | { name: 'read_thread'; thread: string }
   | { name: 'list_skills'; query: string }
   | { name: 'read_skill'; skill: string }
   | { name: 'wiki_index' }
@@ -57,7 +61,9 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
     case 'read_skill': return value(args.skill, 40) && /^[a-z0-9-]+$/.test(args.skill) ? { name, skill: args.skill } : undefined
     case 'wiki_index': return { name }
     case 'search_memories':
+    case 'search_threads':
     case 'wiki_search': return value(args.query, 200) ? { name, query: args.query.trim() } : undefined
+    case 'read_thread': return typeof args.thread === 'string' && ARGUMENTS.thread.enum.includes(args.thread) ? { name, thread: args.thread } : undefined
     case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined
     case 'docs_list': return folder(args.folder) ? { name, folder: args.folder?.trim() ?? null } : undefined
     case 'docs_search': return folder(args.folder) && value(args.query, 200) ? { name, folder: args.folder?.trim() ?? null, query: args.query.trim() } : undefined
