@@ -53,7 +53,7 @@ describe("the model's thinking on screen", () => {
   })
 
   // The block follows the stream at its end only: someone reading a passage further up keeps that
-  // place while the rest arrives below it (scripts/screens-thinking.mjs proves it in the window).
+  // place while the rest arrives below it.
   it('counts the end as where the person is reading, not where the stream stopped', () => {
     const box = (scrollTop: number): { scrollHeight: number; scrollTop: number; clientHeight: number } => ({ scrollHeight: 900, scrollTop, clientHeight: 240 })
     // At the end, and inside the last line: the block keeps taking what arrives.

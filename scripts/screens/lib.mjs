@@ -1,27 +1,11 @@
-// The one screenshot harness. A story file imports this and its own steps, and nothing else: the
-// Electron launch, the temporary database, the fake engines, the viewport, the frames directory, the
-// error collection and frames.json are shared by the migrated stories.
-//
-//   import { openApp, until, shot, measure, writeFrames, close } from './screens/lib.mjs'
-//
-//   export const size = '1440x900'
-//   export default async function story(t) {
-//     await until(t.win, '.sidebar')
-//     const rows = measure(t.win, '.sidebar .section')
-//     rows[0].frame = await shot(t, '01-rest')
-//     writeFrames(t.out, rows)
-//     await close(t)
-//   }
-//
-// `node scripts/screens.mjs <area> [--out <dir>] [--size WxH] [--tag before|after]` runs it. Read
-// docs/screens-harness.md before writing a new one.
+// A screenshot story uses the same disposable desktop client and HTTP bridge
+// as the benchmarks. Both the profile and the server belong to one run.
+// See docs/screens-harness.md for the command and the frame manifest.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron as electron } from 'playwright'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 /** The checkout this library belongs to. A story runs against its build. */
@@ -58,11 +42,7 @@ const run = {
   allowErrors: []
 }
 
-const sessions = new Set()
-// Every session this run opened, closed or not: a story that restarts the app still has errors from
-// the first window, and the runner has to see them after the story ends.
-const everySession = []
-const tempDirs = new Set()
+const errors = []
 
 /** What the runner tells the library about this run. A story never has to call it. */
 export function setRun(patch = {}) {
@@ -81,8 +61,6 @@ export function parseSize(size) {
   return { width: Number(found[1]), height: Number(found[2]) }
 }
 
-const sizeText = (size) => `${size.width}x${size.height}`
-
 /** A frame directory: the one named, else the runner's, else `frames/<area>/<tag>` in the checkout. */
 function outDir(out, tag = run.tag ?? 'after', area = run.area ?? 'scratch') {
   const wanted = out ?? run.out ?? join(ROOT, 'frames', area, tag)
@@ -91,25 +69,7 @@ function outDir(out, tag = run.tag ?? 'after', area = run.area ?? 'scratch') {
   return full
 }
 
-// A story says `shot(t, '01-rest')` with a session, or `shot(win, '01-rest')` with the page. Both
-// need the session for the frames directory and the frame list, so a page remembers its own.
-const byPage = new WeakMap()
-
-const sessionOf = (target) => {
-  if (!target) return null
-  if (sessions.has(target)) return target
-  return byPage.get(target) ?? null
-}
-
-// A session, or a page: a story that launched its own window, or a test standing in for one, hands
-// over the page itself.
-const pageOf = (target) => {
-  if (!target) return null
-  if (sessions.has(target)) return target.win
-  return typeof target.evaluate === 'function' ? target : null
-}
-
-const describe = (target) => (sessions.has(target) ? 'session' : 'page')
+const pageOf = target => typeof target?.evaluate === 'function' ? target : null
 
 // Assembled in the page, so nothing here re-implements a box in Node: `measure` is the only
 // measurement primitive, and this is its browser side. Exported because a unit test can run it
@@ -134,62 +94,22 @@ export function measureInPage({ selector, props = [] }) {
   return rows
 }
 
-/**
- * Launches the built app and hands back a session. Everything a story needs to look at a screen:
- * a window at the requested viewport, a database of its own, the fake engines, and the errors.
- *
- * Pass `data` to keep a database across two launches (a story that restarts the app, or seeds rows
- * between runs); otherwise it is a fresh temp folder that goes away when the run ends.
- */
-export async function openApp(options = {}) {
-  const size = run.size ?? options.size ?? '1440x900'
-  const viewport = parseSize(size)
-  const tag = options.tag ?? run.tag ?? 'after'
-  const out = outDir(options.out, tag)
-  const data = options.data ? resolve(options.data) : mkdtempSync(join(tmpdir(), 'tucano-screens-'))
-  if (!options.data) tempDirs.add(data)
-  const env = {
-    ...process.env,
-    TUCANO_DATA: data,
-    TUCANO_SEED: String(options.seed ?? 1),
-    TUCANO_LOCALE: options.locale ?? 'en-US',
-    ...options.env
+// Keep the CLI and DOM-free measurement tests independent of the desktop build.
+export async function withApp(fixture, capture) {
+  const viewport = parseSize(run.size ?? '1440x900')
+  const { desktop } = await import('../lib/bench-desktop.mjs')
+  const client = await desktop(resolve(ROOT, run.app ?? '.'), fixture)
+  try {
+    return await client.run(async page => {
+      page.on('console', message => {
+        if (message.type() === 'error') errors.push(message.text())
+      })
+      await page.setViewportSize(viewport)
+      return capture(page)
+    })
+  } finally {
+    client.close()
   }
-  if (options.fake !== false) env.TUCANO_FAKE_ENGINES = '1'
-  // A story that is run from a shell that is itself an Electron (a test runner, a harness) inherits
-  // these two, and the app then never starts as an app.
-  delete env.ELECTRON_RUN_AS_NODE
-  delete env.ELECTRON_RENDERER_URL
-  const app = options.app ?? run.app ?? ROOT
-  // Its own Electron profile too, so an installed Tucano that is open never takes this one over.
-  const profile = options.profile === false ? [] : [`--user-data-dir=${join(data, 'electron')}`]
-  // A checkout is launched as `.` inside it; an installed build is handed over as an executable.
-  const packaged = /\.(exe|app|AppImage)$/i.test(app) || (existsSync(app) && !statSync(app).isDirectory())
-  const launch = packaged
-    ? { executablePath: resolve(app), args: profile, env }
-    : { args: ['.', ...profile], cwd: resolve(app), env }
-  const running = await electron.launch(launch)
-  const win = await running.firstWindow()
-  const errors = []
-  win.on('pageerror', (error) => errors.push(String(error)))
-  win.on('console', (message) => message.type() === 'error' && errors.push(message.text()))
-  await win.setViewportSize(viewport)
-  const session = {
-    app: running,
-    win,
-    data,
-    out,
-    size: sizeText(viewport),
-    tag,
-    errors,
-    frames: [],
-    closed: false,
-    ownsData: !options.data
-  }
-  byPage.set(win, session)
-  sessions.add(session)
-  everySession.push(session)
-  return session
 }
 
 /**
@@ -197,16 +117,14 @@ export async function openApp(options = {}) {
  * instead of the whole window, which is what a sidebar or a channel frame is.
  */
 export async function shot(target, name, element) {
-  const session = sessionOf(target)
   const page = pageOf(target)
-  if (!page) throw new Error(`shot: nothing to photograph for ${describe(target)} ${JSON.stringify(name)}`)
-  const dir = session?.out ?? outDir()
+  if (!page) throw new Error(`shot: nothing to photograph for page ${JSON.stringify(name)}`)
+  const dir = outDir()
   const file = join(dir, `${name}.png`)
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   const capture = { path: file, animations: 'disabled', caret: 'hide' }
   if (element) await page.locator(element).first().screenshot(capture)
   else await page.screenshot(capture)
-  session?.frames.push(file)
   run.frames = [...(run.frames ?? []), file]
   return file
 }
@@ -338,53 +256,10 @@ export function writeFrames(out, rows, meta = {}) {
   return file
 }
 
-/**
- * Closes the app: the window and the Electron process, even when the story threw. The database
- * folder stays until the run ends, because a story that restarts the app on the same database closes
- * it on purpose, and a locked temp folder on the second launch is worse than a late delete.
- */
-export async function close(target) {
-  const session = sessionOf(target)
-  if (!session || session.closed) return
-  session.closed = true
-  sessions.delete(session)
-  byPage.delete(session.win)
-  try {
-    await session.app.close()
-  } catch {
-    // An app that is already gone is closed enough, and a story that threw must not fail here too.
-  }
-}
-
-/** Closes everything a run still has open, for the runner's `finally`. */
-export async function closeAll() {
-  for (const session of [...sessions]) await close(session)
-}
-
-/** Removes the temp databases this process made. Called by the runner, and again at process exit. */
-export function cleanup() {
-  for (const dir of tempDirs) {
-    try {
-      if (process.platform === 'win32') {
-        execFileSync('powershell.exe', ['-NoProfile', '-File', join(HERE, 'recycle.ps1'), '-Path', dir], { stdio: 'pipe' })
-      } else {
-        execFileSync('gio', ['trash', dir], { stdio: 'pipe' })
-      }
-      tempDirs.delete(dir)
-    } catch {
-      console.error(`screens: could not recycle temporary data at ${dir}`)
-    }
-  }
-}
-
-process.once('exit', cleanup)
-
-/** Every page error and console error this run saw, from every window it opened. */
 export function runErrors() {
-  return everySession.flatMap((session) => session.errors)
+  return [...errors]
 }
 
-/** The frames and the frames.json files this run wrote, in the order it wrote them. */
 export function runOutput() {
   return { frames: run.frames ?? [], framesJson: run.writes ?? [] }
 }

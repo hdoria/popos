@@ -1,4 +1,4 @@
-import type { ElectronApplication, Locator, Page } from 'playwright'
+import type { Locator, Page } from 'playwright'
 
 export interface ScreenRun {
   area: string | null
@@ -12,21 +12,6 @@ export interface ScreenRun {
   frames?: string[]
   writes?: string[]
 }
-
-export interface ScreenSession {
-  app: ElectronApplication
-  win: Page
-  data: string
-  out: string
-  size: string
-  tag: string
-  errors: string[]
-  frames: string[]
-  closed: boolean
-  ownsData: boolean
-}
-
-export type ScreenTarget = ScreenSession | Page
 
 export interface ScreenBox {
   x: number
@@ -65,26 +50,16 @@ export function setRun(patch?: Partial<ScreenRun>): void
 export function runInfo(): ScreenRun & { lib: string; libSha256: string }
 export function parseSize(size: string): { width: number; height: number }
 export function measureInPage(input: { selector: string; props?: string[] }): Array<Omit<ScreenMeasurement, 'selector'>>
-export function openApp(options?: {
-  size?: string
-  out?: string
-  tag?: string
-  data?: string
-  seed?: number
-  locale?: string
-  env?: Record<string, string>
-  fake?: boolean
-  app?: string
-  profile?: boolean
-}): Promise<ScreenSession>
-export function shot(target: ScreenTarget, name: string, element?: string): Promise<string>
-export function settle(target: ScreenTarget, ms?: number): Promise<void>
-export function until(target: ScreenTarget, selector: string, options?: { nth?: number; state?: 'visible' | 'attached' | 'hidden' | 'detached'; timeout?: number }): Promise<Locator>
-export function idle(target: ScreenTarget, options?: { step?: number; quiet?: number; timeout?: number; ms?: number }): Promise<void>
-export function measure(target: ScreenTarget, selector: string, props?: string[], options?: { optional?: boolean }): Promise<ScreenMeasurement[]>
+export function withApp<T>(fixture: {
+  channels: string[]
+  messages?: unknown[]
+  calls: Record<string, (...args: never[]) => unknown>
+}, capture: (page: Page) => Promise<T>): Promise<T>
+export function shot(target: Page, name: string, element?: string): Promise<string>
+export function settle(target: Page, ms?: number): Promise<void>
+export function until(target: Page, selector: string, options?: { nth?: number; state?: 'visible' | 'attached' | 'hidden' | 'detached'; timeout?: number }): Promise<Locator>
+export function idle(target: Page, options?: { step?: number; quiet?: number; timeout?: number; ms?: number }): Promise<void>
+export function measure(target: Page, selector: string, props?: string[], options?: { optional?: boolean }): Promise<ScreenMeasurement[]>
 export function writeFrames(out: string, rows: Array<Partial<ScreenMeasurement> & { selector: string }>, meta?: ScreenMeta): string
-export function close(target: ScreenTarget): Promise<void>
-export function closeAll(): Promise<void>
-export function cleanup(): void
 export function runErrors(): string[]
 export function runOutput(): { frames: string[]; framesJson: string[] }

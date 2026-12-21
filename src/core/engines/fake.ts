@@ -12,7 +12,7 @@ import type { Engine, EngineEvent, Turn } from './types'
 // What makes a reply hand work on, continue a request or pass an answer on (see each branch below).
 const HANDS = /(?:delegue|hand) (?:a|à|ao|pr[ao]|to) @?[\w-]+(?: (?:em|in) #[\w-]+)?: [^\n]+|^continue (?:com|with) @?[\w-]+: .+|^repasse: .+/im
 
-// Deterministic engine for tests and screenshots. Never spawns anything, but
+// Deterministic engine for tests. Never spawns anything, but
 // behaves like the real ones where it matters: it routes when given the
 // router prompt, and calls ask_user through the gateway when asked to ask.
 // `sessions`: it takes kept sessions like Claude Code does, and `released` gets the ones let go;
@@ -338,9 +338,8 @@ export function fakeEngine(id: Engine['id'], opts: { delayMs?: number; reply?: (
         for (const command of [first!, then].filter(Boolean)) await callTool(turn.mcpUrl, 'bash', { command })
         reply = L('core.engines.fake.iRanTheSqlThroughTheSkill')
       } else if (turn.mcpUrl && /sem pressa com a skill `([\w-]+)`/i.test(last)) {
-        // A run that is still working when the person steers it: a step, a pause long enough to write
-        // in (TUCANO_FAKE_HOLD_MS), then a second call, which is where the steer is handed over. Only
-        // the fake engine holds: it is how the steer pill can be shown at all (screens-steer-pill.mjs).
+        // The pause (TUCANO_FAKE_HOLD_MS) gives the person time to steer the run.
+        // The second call picks up the steer.
         const [, nome] = /sem pressa com a skill `([\w-]+)`/i.exec(last)!
         await callTool(turn.mcpUrl, 'read_skill', { name: nome })
         await new Promise((ok) => setTimeout(ok, Number(process.env['TUCANO_FAKE_HOLD_MS'] ?? 6000)))
@@ -380,9 +379,7 @@ export function fakeEngine(id: Engine['id'], opts: { delayMs?: number; reply?: (
           .map((l) => l.trim().slice(2).split(':')[0]!.trim())
         reply = L('core.engines.fake.iWentOnFromThereDoneWere', { done: done.join(', ') })
       } else if (turn.mcpUrl && /lembre e procure:/i.test(last)) {
-        // A memory written and then searched, then a hold: two real steps behind a reply, and a pause
-        // long enough for the app to be killed between them (scripts/e2e-kill-restart.mjs). Neither
-        // call needs a computer, so this runs on any host the app runs on.
+        // Pause after both tool calls so the run can be interrupted before the reply.
         const texto = /lembre e procure:\s*(.+)/is.exec(last)![1]!.trim()
         await callTool(turn.mcpUrl, 'remember', { text: texto, about: 'user' })
         await callTool(turn.mcpUrl, 'search_memories', { query: texto })

@@ -88,11 +88,21 @@ send time, streaming delay and frame intervals. Sends go through the HTTP and ev
 Streaming events enter the renderer directly. The server supplies fixed replies and uses no database.
 Use the [opening proof](postgres-opening.md) to measure queries against PostgreSQL.
 
+## Capturing the chat
+
+On a visible desktop, run `npm run build` and then `node scripts/screens.mjs server-chat`. On Linux,
+use a disposable, unlocked Secret Service keyring as in the [benchmark](#measuring-the-desktop).
+The screenshot uses the same HTTP and event stream bridge. A temporary Electron profile pairs with
+a sample server on loopback that serves fixed messages without a database.
+
+For the former local desktop's 43 screenshot scripts, `e2e-kill-restart.mjs`, `e2e-connector-icon-paste.mjs`
+and `seed-no-limit.mjs`, see `scripts/` at `b77583c7`, the last revision before the switch to a server client.
+`screens-toast-skin.mjs` and `screens-steer-field-width.mjs` still run independently in Chromium.
+
 ## Limits
 
-- The scripts in `scripts/` that launch `electron .` to drive the local core (`qa-background.mjs`, `screens-*.mjs`,
-  `e2e-*.mjs`) now get the client. The core's own behaviour stays covered by the vitest suites that
-  import `src/core` from source.
+- Scripts such as `scripts/qa-background.mjs` that launch `electron .` to drive the local core now get the
+  client. Vitest suites import `src/core` from source to exercise the core directly.
 - The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-link.ts`, `home-phone-net.ts`, `self-signed.ts`,
   `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `background-qa.ts`, `notification-batch.ts`) and
   `src/preload/index.ts` stay as source for their tests. The entry no longer imports them.

@@ -157,9 +157,7 @@ describe('continuing a reply the app cut', () => {
   })
 })
 
-// The join between the two halves: what startup does to a run the app died under, and whether the rule
-// the button reads then offers to go on. The same pair is driven end to end, with the app killed for
-// real, by scripts/e2e-kill-restart.mjs.
+// Check how startup recovers an interrupted run and when the button offers to continue it.
 describe('a run the app died under, read at the next startup', () => {
   it('comes back interrupted with its steps kept, and goes on when a tool call had come back', () => {
     const prompt = put('d1', { kind: 'person', id: db.ownerId() }, 'guarde e procure a preferência do time')
