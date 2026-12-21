@@ -135,6 +135,44 @@ it('rereads on inbox hints and revokes on people before accepting only the lates
   expect(card()).toBeNull()
 })
 
+it('recovers a new arrival on an idle page after failed reads without restoring a revoked inbox', async () => {
+  vi.useFakeTimers()
+  try {
+    await show()
+    read.mockRejectedValueOnce(new Error('Offline')).mockRejectedValueOnce(new Error('Still offline'))
+      .mockResolvedValueOnce({ ...empty, joined: [{ personId: other.id, at: 65 }] })
+    await news({ type: 'people', people: [me, other] })
+    expect(card()).toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(card()).toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(4000))
+    expect(card()?.textContent).toContain(other.name)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('cancels the retry when a newer inbox arrives or the page reopens', async () => {
+  vi.useFakeTimers()
+  try {
+    await show()
+    for (const reopen of [false, true]) {
+      read.mockRejectedValueOnce(new Error('Offline'))
+      await news({ type: 'inbox' })
+      if (reopen) await show()
+      else await news({ type: 'inbox', inbox })
+      await act(async () => vi.advanceTimersByTimeAsync(60_000))
+      expect(card()?.textContent).toContain(guest.name)
+    }
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('keeps a later arrival by the same person when an earlier dismissal finally completes', async () => {
   await show()
   let finish!: () => void
