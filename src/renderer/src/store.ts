@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { ThoughtCache, type RetainedThought } from './thoughts'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from '../../shared/harness-keys'
 import { L, setLang } from '../../shared/lang'
+import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
 import type { HermesPreview } from '../../shared/hermes-import'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
@@ -791,7 +792,7 @@ let inboxRead = 0
 let expires: ReturnType<typeof setTimeout> | undefined
 let inboxRetry: ReturnType<typeof setTimeout> | undefined
 const inboxClosed = () => state.coreDown || window.tucano.isSignedOut?.()
-function refreshInbox(keepJoined = false, retryIn = 2000): void {
+function refreshInbox(onFailure: 'clear' | 'joined' | 'keep' = 'clear', retryIn = 2000): void {
   clearTimeout(inboxRetry)
   if (inboxClosed()) return
   const read = ++inboxRead
@@ -803,20 +804,27 @@ function refreshInbox(keepJoined = false, retryIn = 2000): void {
     // A failed dismissal is retryable even if the follow-up read also fails.
     // Revocation events clear the inbox before reading, so never restore old grants here.
     if (read !== inboxRead || inboxClosed()) return
-    set((s) => ({ ...s, inbox: { approvals: [], questions: [], ...(keepJoined && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
+    if (onFailure !== 'keep') {
+      set(s => ({ ...s, inbox: { approvals: [], questions: [], ...(onFailure === 'joined' && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
+    }
     // An arrival can be the last event on an idle page. A fresh read, push or snapshot cancels the retry.
-    inboxRetry = setTimeout(() => refreshInbox(keepJoined, Math.min(60_000, retryIn * 2)), retryIn)
+    inboxRetry = setTimeout(() => refreshInbox(onFailure, Math.min(60_000, retryIn * 2)), retryIn)
   })
 }
 
 function trackExpiry(inbox: Inbox): void {
   clearTimeout(inboxRetry)
   clearTimeout(expires)
-  if (inbox.refreshInMs !== undefined) expires = setTimeout(() => {
-    // A pending refresh cannot extend the lifetime of a notice or decision.
-    if (inboxClosed()) return
-    set(s => ({ ...s, inbox: { approvals: [], questions: [] } }))
-    refreshInbox()
+  if (inbox.refreshInMs === undefined) return
+  // Use the server's deadline, not the device's wall clock. A delayed timer
+  // can span several deadlines. Keep the next one active even on a slow read.
+  const deadline = nextDeadline(inbox)
+  const due = Date.now() + inbox.refreshInMs
+  expires = setTimeout(() => {
+    const remaining = expireInbox(state.inbox, deadline + Math.max(0, Date.now() - due))
+    set(s => ({ ...s, inbox: remaining }))
+    trackExpiry(remaining)
+    refreshInbox('keep')
   }, Math.max(1000, inbox.refreshInMs + 50))
 }
 
@@ -2125,7 +2133,7 @@ export async function joinedNoticeSeen(personId: string): Promise<void> {
     await call('joinedNoticeSeen', { personId })
   } catch (error) {
     if (opening !== historyOpening) return
-    refreshInbox(true)
+    refreshInbox('joined')
     throw error
   }
   // Remove just this arrival, even if the person left and joined again during the call.
