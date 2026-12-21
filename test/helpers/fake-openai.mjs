@@ -24,6 +24,13 @@ globalThis.fetch = async (input, init = {}) => {
     body.tools.every((t) => t.strict === true && (t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
+  if (asked === 'Pergunte sobre o projeto') {
+    const questions = [
+      { question: 'Qual linguagem?', kind: 'text', options: [] },
+      { question: 'Qual plataforma?', kind: 'single', options: ['Web', 'Desktop'].map(label => ({ label, description: '', recommended: false })) }
+    ]
+    return Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'ask_question', arguments: JSON.stringify({ questions }) }] })
+  }
   if (asked === 'Pergunte o mês') {
     if (!names.includes('ask_question') || !body.input[0].content.includes('nota pessoal fictícia') || !body.input[0].content.includes('resumo de exemplo')) throw new Error('Missing question or background')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'ask_question',

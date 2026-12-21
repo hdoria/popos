@@ -29,7 +29,7 @@ The board shows a destination the person can no longer use as unavailable, on th
 
 ## Following the work
 
-The board shows the person's agent replies for private requests in the current message window. On reload it reads the status for requests in the opening, in the same snapshot. A card opens the DM for decisions and cancellation. Finished and stopped work stays under Done for the current day. Cancelling a reply keeps the request in the chat. A to-do started in a channel is followed in that channel: the board does not list channel requests yet. If a provider already received it, the call may still incur a charge.
+The board follows the person's own requests in DMs and channels. A card opens the conversation and the thread of the reply. A reload includes pending work, open questions and approval requests even when newer messages filled the first page. Only requests the caller can still read and agents they can still see get cards. Finished work in the current message window stays under Done for the day. Stopping a reply keeps the request in the chat. The provider may still charge for a call it already received.
 
 ## Whose list it is
 

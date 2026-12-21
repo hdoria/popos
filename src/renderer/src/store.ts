@@ -81,7 +81,7 @@ import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, forgetAgentReplies, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -750,6 +750,24 @@ function withSettings(s: State, settings: Settings): State {
   return withMe({ ...s, settings })
 }
 
+let inboxRead = 0
+let expires: ReturnType<typeof setTimeout> | undefined
+function refreshInbox(): void {
+  const read = ++inboxRead
+  void call('inbox').then((inbox) => {
+    if (read !== inboxRead) return
+    set((s) => ({ ...s, inbox }))
+    trackExpiry(inbox)
+  }, () => {
+    if (read === inboxRead) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
+  })
+}
+
+function trackExpiry(inbox: Inbox): void {
+  clearTimeout(expires)
+  if (inbox.refreshInMs !== undefined) expires = setTimeout(refreshInbox, Math.max(1000, inbox.refreshInMs + 50))
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -761,6 +779,13 @@ function apply(e: CoreEvent): void {
   if (e.type === 'agent_access' && !e.access.manage) {
     set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
   }
+  if (onPostgres() && serves('inbox')) {
+    // A revocation can change the audience without changing the document or question.
+    const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
+    if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
+    if (lost || e.type === 'docs' || e.type === 'agent_replies') refreshInbox()
+  }
+  if (e.type === 'conversation_removed') forgetAgentReplies(e.id)
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
@@ -948,8 +973,11 @@ export async function start(): Promise<void> {
   await connect(apply)
   const snap = await call('snapshot')
   setServed(snap)
+  inboxRead++
+  clearTimeout(expires)
+  if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
-  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.dmReplies)
+  setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -1133,7 +1161,7 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
 // How many things wait on me (approvals I decide, questions, cards members sent).
 // Documents waiting for my yes and dates found in them: they count on my own too, where there is no "Pra você".
 export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
-export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
+export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
 
 export function conversationTitle(s: State, c: Conversation): string {
   // Between two people, it is called by the other one's name.
@@ -1568,10 +1596,21 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   }
 }
 
+// Each save may finish after the next click. Preserve their order per card and
+// submit the answers the person reviewed, even if another page changed a draft.
+const saving = new Map<string, Promise<void>>()
+function afterDraft(id: string, fn: () => Promise<void>): Promise<void> {
+  const previous = saving.get(id)
+  const job = previous ? previous.then(fn) : fn()
+  saving.set(id, job)
+  return job.finally(() => { if (saving.get(id) === job) saving.delete(id) })
+}
 export const answerDecision = (messageId: string, index: number, answer: Answer | null): void =>
-  void fire(L('ui.store.iCouldntSaveTheAnswer'), 'answerDecision', { messageId, index, answer })
-export const cancelQuestion = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntCancelTheQuestion'), 'cancelQuestion', { messageId })
-export const submitDecisions = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId })
+  void afterDraft(messageId, () => fire(L('ui.store.iCouldntSaveTheAnswer'), 'answerDecision', { messageId, index, answer }))
+export const cancelQuestion = (messageId: string): Promise<void> =>
+  afterDraft(messageId, () => fire(L('ui.store.iCouldntCancelTheQuestion'), 'cancelQuestion', { messageId }))
+export const submitDecisions = (messageId: string, answers?: (Answer | null)[]): Promise<void> =>
+  afterDraft(messageId, () => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId, ...(answers ? { answers } : {}) }))
 
 // The person is writing: the core gets what will answer ready. Once in a while per place, and
 // nobody needs to hear if it didn't work. `opened`: they only opened it (the agent's kept session

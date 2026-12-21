@@ -24,13 +24,13 @@
 import type { Pool, PoolClient } from 'pg'
 import { and, eq, sql } from 'drizzle-orm'
 import { drizzleOn } from './drizzle'
-import { agentReplies, toolApprovals } from './schema'
+import { agentQuestions, agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import { type AgentRecord, type AgentServiceState, type DmReplyProgress, toAgent } from '../../shared/agents'
+import { type AgentRecord, type AgentServiceState, type BoardReplyProgress, toAgent } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { peopleFor } from '../access-policy'
-import { dmOwner } from '../people'
+import { dmOwner } from '../people-rules'
 import { permissionsIn } from './administration'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
@@ -54,7 +54,7 @@ export interface Opening {
   // Read in the same snapshot that decides whether the instructions above are visible.
   managesAgents: boolean
   pendingDms: string[]
-  dmReplies: DmReplyProgress[]
+  boardReplies: BoardReplyProgress[]
   // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
   agentService?: AgentServiceState
 }
@@ -133,7 +133,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
   const pages = await firstPages(db, ids, page, limit)
-  const picked = await pagedMessages(db, pages, page, limited, limit)
+  const picked = await pagedMessages(db, pages, page, limited, limit, person.id)
   const cut = [...new Set(picked.filter((m) => m.hidden).map((m) => m.conversation_id))]
   // Each with the details of its pictures and files, never their bytes (attachment-store.ts).
   const messages = await withAttachments(db, picked.filter((m) => !m.hidden).map(toMessage))
@@ -161,26 +161,30 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
        AND status IN ('pending', 'running') AND conversation_id = ANY($2::text[])`,
     [person.id, dms]
   )).rows.map((r) => r.conversation_id) : []
-  const visible = new Set(dms)
-  const requests = messages.filter((m) => visible.has(m.conversationId) && m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
-  const dmReplies = await dmProgress(db, person.id, requests)
+  // Use the same request set the page can read, including threads in channels.
+  const requests = messages.filter((m) => m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
+  const seen = new Set(agents.map((a) => a.id))
+  const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
-  return { ...(memories.length ? { memories } : {}), dmReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  return { ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as
 // one array parameter so even a large installation stays under the bind parameter limit.
-async function dmProgress(c: PoolClient, personId: string, requests: string[]): Promise<DmReplyProgress[]> {
+async function boardProgress(c: PoolClient, personId: string, requests: string[]): Promise<BoardReplyProgress[]> {
   if (!requests.length) return []
   const r = agentReplies
   const p = toolApprovals
+  const q = agentQuestions
   return drizzleOn(c)
     .select({
       conversationId: r.conversationId, requestId: r.requestId, agentId: r.agentId,
-      status: r.status, answerId: r.answerId, finishedAt: r.finishedAt, approvalUntil: p.expiresAt
+      status: r.status, answerId: r.answerId, finishedAt: r.finishedAt, approvalUntil: p.expiresAt,
+      threadId: r.threadId, questionUntil: q.expiresAt
     })
     .from(r)
     .leftJoin(p, and(eq(p.replyId, r.id), eq(p.requestedBy, personId), eq(p.status, 'pending')))
+    .leftJoin(q, and(eq(q.replyId, r.id), eq(q.requestedBy, personId), eq(q.status, 'open')))
     .where(and(eq(r.requestedBy, personId), sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`))
 }
 
@@ -225,7 +229,7 @@ interface PickedRow extends MessageRow {
 
 // The first pages' messages, in the order they were written. A message from before the limit in a channel in
 // `limited` comes back as `hidden`, with its conversation only: not its id, author, text, time or thread.
-async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, limited: string[], limit: number): Promise<PickedRow[]> {
+async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, limited: string[], limit: number, personId: string): Promise<PickedRow[]> {
   const { rows } = await db.query<PickedRow>(
     `WITH pages AS (SELECT * FROM unnest($1::text[], $2::bigint[]) AS p(id, edge)),
      -- Every root goes with the conversation it was picked in, and only a message of that conversation, or
@@ -253,6 +257,18 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
               asks.conversation_id
          FROM asks
      ),
+     -- A busy channel can push pending work off the first page. Include the
+     -- caller's own open requests and decisions, under the same visibility cut.
+     waiting AS (
+       SELECT id FROM agent_replies WHERE requested_by = $6 AND status IN ('pending', 'running')
+       UNION SELECT reply_id FROM agent_questions WHERE requested_by = $6 AND status = 'open' AND expires_at > $7
+       UNION SELECT reply_id FROM tool_approvals WHERE requested_by = $6 AND status = 'pending' AND expires_at > $7
+     ),
+     work AS (
+       SELECT m.id, m.conversation_id FROM waiting w JOIN agent_replies r ON r.id = w.id
+         JOIN messages m ON m.conversation_id = r.conversation_id AND m.id IN (r.request_id, r.answer_id)
+        WHERE r.requested_by = $6 AND r.conversation_id = ANY($1)
+     ),
      roots AS (
        SELECT id, conversation_id FROM timeline
        UNION SELECT id, conversation_id FROM threads
@@ -261,7 +277,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
      ),
      picked AS (
        SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
-        WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
+        WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
        UNION
        SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
         WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
@@ -275,7 +291,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN 0 ELSE at END AS at,
             CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id
        FROM marked ORDER BY marked.at, marked.seq`,
-    [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit]
+    [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
   return rows
 }

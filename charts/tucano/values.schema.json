@@ -13,9 +13,6 @@
     "image": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "repository"
-      ],
       "properties": {
         "repository": {
           "type": "string"
@@ -34,7 +31,8 @@
     },
     "replicaCount": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 1
     },
     "service": {
       "type": "object",
@@ -75,35 +73,97 @@
         }
       }
     },
+    "installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9-]{1,64})?$"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        },
+        "urlKey": {
+          "type": "string",
+          "pattern": "^[-._a-zA-Z0-9]+$"
+        },
+        "migrationUrlKey": {
+          "type": "string",
+          "pattern": "^([-._a-zA-Z0-9]+)?$"
+        }
+      }
+    },
+    "openai": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        },
+        "apiKeyKey": {
+          "type": "string",
+          "pattern": "^[-._a-zA-Z0-9]+$"
+        },
+        "model": {
+          "type": "string"
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "TUCANO_URL": {
+          "type": "string",
+          "pattern": "^(https?://[^\\s]+)?$"
+        },
+        "TUCANO_TRUST_PROXY": {
+          "enum": [
+            "",
+            "0",
+            "1"
+          ]
+        },
+        "TUCANO_LOCALE": {
+          "enum": [
+            "",
+            "pt",
+            "en"
+          ]
+        },
+        "TZ": {
+          "type": "string"
+        }
+      }
+    },
     "persistence": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "metadata": {
+        "state": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {
-            "name": {
-              "type": "string",
-              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-            },
-            "labels": {
-              "type": "object"
-            },
-            "annotations": {
-              "type": "object"
-            }
-          }
-        },
-        "spec": {
-          "type": "object",
-          "additionalProperties": false,
+          "required": [
+            "accessModes",
+            "size"
+          ],
           "properties": {
             "storageClassName": {
               "type": "string"
             },
             "accessModes": {
               "type": "array",
+              "minItems": 1,
               "items": {
                 "enum": [
                   "ReadWriteOnce",
@@ -113,32 +173,52 @@
                 ]
               }
             },
-            "resources": {
+            "size": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$"
+            },
+            "labels": {
+              "type": "object"
+            },
+            "annotations": {
               "type": "object"
             }
           }
-        }
-      }
-    },
-    "config": {
-      "type": "object",
-      "additionalProperties": {
-        "type": [
-          "string",
-          "number",
-          "boolean"
-        ]
-      }
-    },
-    "auth": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "type": "string"
         },
-        "existingSecret": {
-          "type": "string"
+        "revocations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accessModes",
+            "size"
+          ],
+          "properties": {
+            "storageClassName": {
+              "type": "string"
+            },
+            "accessModes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "enum": [
+                  "ReadWriteOnce",
+                  "ReadOnlyMany",
+                  "ReadWriteMany",
+                  "ReadWriteOncePod"
+                ]
+              }
+            },
+            "size": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$"
+            },
+            "labels": {
+              "type": "object"
+            },
+            "annotations": {
+              "type": "object"
+            }
+          }
         }
       }
     },
@@ -165,7 +245,8 @@
           }
         },
         "path": {
-          "type": "string"
+          "type": "string",
+          "pattern": "^/"
         }
       }
     },
@@ -176,10 +257,32 @@
       "type": "object"
     },
     "podSecurityContext": {
-      "type": "object"
+      "type": "object",
+      "properties": { "fsGroupChangePolicy": { "enum": ["OnRootMismatch", "Always"] } }
     },
     "securityContext": {
       "type": "object"
+    },
+    "startupProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "periodSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "failureThreshold": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     },
     "livenessProbe": {
       "type": "object",
@@ -187,10 +290,6 @@
       "properties": {
         "enabled": {
           "type": "boolean"
-        },
-        "initialDelaySeconds": {
-          "type": "integer",
-          "minimum": 0
         },
         "periodSeconds": {
           "type": "integer",
@@ -212,10 +311,6 @@
       "properties": {
         "enabled": {
           "type": "boolean"
-        },
-        "initialDelaySeconds": {
-          "type": "integer",
-          "minimum": 0
         },
         "periodSeconds": {
           "type": "integer",
@@ -245,36 +340,6 @@
     },
     "resources": {
       "type": "object"
-    },
-    "otel": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "endpoint": {
-          "type": "string"
-        },
-        "serviceName": {
-          "type": "string"
-        },
-        "headers": {
-          "type": "string"
-        },
-        "sidecar": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "image": {
-              "type": "string"
-            },
-            "resources": {
-              "type": "object"
-            }
-          }
-        }
-      }
     }
   }
 }

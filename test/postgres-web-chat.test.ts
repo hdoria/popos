@@ -340,7 +340,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
     await expect(page.call('deleteConversation', { id: snap.conversations[0]!.id })).rejects.toThrow(/deleteConversation is not available on PostgreSQL yet/)
-    await expect(page.call('inbox')).rejects.toThrow(/not available on PostgreSQL yet/)
+    expect(await page.call('inbox')).toEqual(snap.inbox)
 
     // Talking there: the message reaches the page after its commit.
     const general = snap.conversations[0]!.id
@@ -579,11 +579,14 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       } finally {
         await startServer(alpha)
       }
-      await waitFor('the database back', async () => ((await ownerPage.call<Snapshot>('snapshot', {}).catch(() => undefined))?.you ?? '') === FIXTURE.owner, 30_000)
+      await expect(server.exited).resolves.toBe(1)
+      const recovered = await listening(dir, settingsOf(alpha, { TUCANO_REVOCATIONS: registries }))
+      const reconnected = await openPage(recovered, ownerKey)
+      expect((await reconnected.call<Snapshot>('snapshot', {})).you).toBe(FIXTURE.owner)
+      await reconnected.close()
+      await recovered.stop()
       expect(sqliteFiles(dir)).toEqual([])
-      await member.close()
-      await ownerPage.close()
-      await server.stop()
+      await waitFor('both old streams to end', () => member.ended() && ownerPage.ended())
     }, 600_000)
   })
 

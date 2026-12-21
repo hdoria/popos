@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocFolder, DocKind, DocsTree } from '../../../../shared/docs'
 import { parseActor } from '../../../../shared/docs'
-import { accessInWords, effectiveAccess, mayApprove } from '../../../../shared/doc-access'
+import { accessInWords, approvalNeeded, effectiveAccess, mayApprove } from '../../../../shared/doc-access'
 import { headsOf } from '../../../../shared/org'
-import type { Routine } from '../../../../shared/types'
+import type { Role, Routine } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { onPostgres, serves } from '../../served'
 import { personName, useStore, type Agent, type State } from '../../store'
@@ -134,11 +134,36 @@ export function useRoutineOf(id: string | null | undefined): Routine | undefined
   return useStore((s) => (id ? s.routines.find((r) => r.id === id) : undefined))
 }
 
-// Whether I am the one who says yes to what waits in this folder. Alone (no people list), I am the owner.
+// Whether I am the one who says yes to what waits in this folder. Alone (no people list), I am the owner. On
+// PostgreSQL only people save, so the owner and the admins decide in a team folder and an editor's save waits for
+// them (src/core/postgres/document-approvals.ts); elsewhere whoever may change the folder decides too.
+export function mayDecide(tree: DocsTree, who: Me, folderId: string): boolean {
+  if (!onPostgres()) return mayApprove(who, tree.folders, folderId)
+  return (who.role === 'owner' || who.role === 'admin') && tree.folders.some((f) => f.id === folderId) && !effectiveAccess(tree.folders, folderId).privateTo
+}
+
+// Whether a draft, or a file that waits, may be made to count as it is: where approval is asked, by whoever decides;
+// elsewhere, by whoever may change the folder.
+export function mayMakeOfficial(tree: DocsTree, who: Me, folderId: string): boolean {
+  if (!onPostgres() || approvalNeeded(tree.folders, folderId)) return mayDecide(tree, who, folderId)
+  return mayEdit(tree, folderId)
+}
+
+type Me = { id: string; role: Role }
+function useMe(): Me {
+  const id = useStore((s) => s.you)
+  const role: Role = useStore((s) => s.people.find((p) => p.id === id)?.role ?? 'owner')
+  return { id, role }
+}
+
 export function useMayApprove(tree: DocsTree | null, folderId: string): boolean {
-  const you = useStore((s) => s.you)
-  const role = useStore((s) => s.people.find((p) => p.id === you)?.role ?? 'owner')
-  return !!tree && mayApprove({ id: you, role }, tree.folders, folderId)
+  const me = useMe()
+  return !!tree && mayDecide(tree, me, folderId)
+}
+
+export function useMayMakeOfficial(tree: DocsTree | null, folderId: string): boolean {
+  const me = useMe()
+  return !!tree && mayMakeOfficial(tree, me, folderId)
 }
 
 // ---------- words ----------

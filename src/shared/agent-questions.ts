@@ -8,6 +8,7 @@
 // questionClientId gives, so sending it again writes it once, and a second, different answer to the same question is
 // refused. Any other message of theirs in that DM while the question waits answers it too, since the agent reads it
 // next. Each answer starts the agent's next reply, which reads the question and the answer from the conversation.
+import { MAX_OPTIONS, MAX_QUESTIONS, MAX_QUESTION_LENGTH, parseQuestions, questionsAsText, type Answer, type Decision } from './questions'
 import type { FunctionTool, ToolCall } from './tool-approvals'
 
 export const QUESTION_TOOL = 'ask_question'
@@ -26,16 +27,31 @@ export type QuestionLimits = { [K in keyof typeof QUESTION_LIMITS]: number }
 export const QUESTION_SPEC: FunctionTool = {
   type: 'function',
   name: QUESTION_TOOL,
-  description:
-    'Asks the person you are talking with one short question and waits for their answer, which comes as their next message. Use it only when you cannot go on without their decision. ' +
-    `The question has at most ${QUESTION_LIMITS.question} characters, in their language. Offer up to ${QUESTION_LIMITS.choices} short choices when they fit, or none for a free answer. They can always answer in their own words or decline.`,
+  description: `Ask the caller for up to ${MAX_QUESTIONS} decisions in their language. Each question has at most ${MAX_QUESTION_LENGTH} characters. Use an empty options list for free text or up to ${MAX_OPTIONS} short options for a choice. Wait for their reply.`,
   parameters: {
     type: 'object',
     properties: {
-      question: { type: 'string', description: 'One short, direct question.' },
-      choices: { type: 'array', items: { type: 'string', description: 'A short choice, as it shows on its button.' }, description: 'Up to four choices, or an empty list for a free answer.' }
+      questions: {
+        type: 'array', items: {
+          type: 'object',
+          properties: {
+            question: { type: 'string' },
+            kind: { type: 'string', enum: ['text', 'single', 'multiple'] },
+            options: {
+              type: 'array', items: {
+                type: 'object',
+                properties: { label: { type: 'string' }, description: { type: 'string' }, recommended: { type: 'boolean' } },
+                required: ['label', 'description', 'recommended'],
+                additionalProperties: false
+              }
+            }
+          },
+          required: ['question', 'kind', 'options'],
+          additionalProperties: false
+        }
+      }
     },
-    required: ['question', 'choices'],
+    required: ['questions'],
     additionalProperties: false
   },
   strict: true
@@ -45,12 +61,28 @@ export const QUESTION_SPEC: FunctionTool = {
 export interface Question {
   question: string
   choices: string[]
+  decisions?: Decision[]
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
-// The question an answer asks, or none: exactly one call, of ask_question, with only a question of 1 to 300 characters
-// and up to four distinct choices of 1 to 80 characters. Anything else asks nothing.
+// The strict provider schema is also enforced on the response. parseQuestions is
+// shared with the original card, which otherwise trims excess options.
+function validDecision(item: unknown): boolean {
+  if (!item || typeof item !== 'object' || Object.keys(item).length !== 3) return false
+  const { kind, options } = item as Record<string, unknown>
+  if (!Array.isArray(options) || options.length > MAX_OPTIONS || (kind === 'text' && options.length)) return false
+  const labels = new Set<string>()
+  for (const option of options) {
+    if (!option || typeof option !== 'object' || Object.keys(option).length !== 3 ||
+      typeof option.label !== 'string' || typeof option.description !== 'string' || typeof option.recommended !== 'boolean') return false
+    const label = oneLine(option.label).toLowerCase()
+    if (labels.has(label)) return false
+    labels.add(label)
+  }
+  return true
+}
+
 export function questionOf(calls: readonly ToolCall[], limits: QuestionLimits = QUESTION_LIMITS): Question | undefined {
   if (calls.length !== 1 || calls[0]!.name !== QUESTION_TOOL) return undefined
   let args: unknown
@@ -60,6 +92,12 @@ export function questionOf(calls: readonly ToolCall[], limits: QuestionLimits = 
     return undefined
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  if ('questions' in args) {
+    if (Object.keys(args).length !== 1 || !Array.isArray(args.questions) || args.questions.length > MAX_QUESTIONS || !args.questions.every(validDecision)) return undefined
+    const parsed = parseQuestions(args)
+    return 'error' in parsed ? undefined : { question: parsed.questions[0]!.question, choices: [], decisions: parsed.questions }
+  }
+  // Accept responses already in flight at the upgrade.
   const { question, choices } = args as { question?: unknown; choices?: unknown }
   if (Object.keys(args).length !== 2 || typeof question !== 'string' || !Array.isArray(choices)) return undefined
   const asked = oneLine(question)
@@ -77,21 +115,23 @@ export function questionOf(calls: readonly ToolCall[], limits: QuestionLimits = 
 // The agent's message that asks: what it wrote with the call, if anything, then the question and its choices. The
 // conversation keeps it, so the question reads the same after the card is gone, and the agent reads it next time.
 export function questionMessage(q: Question, said: string, max: number): string {
-  const asked = [q.question, ...q.choices.map((c) => `- ${c}`)].join('\n')
-  const before = said.trim()
+  const asked = q.decisions ? questionsAsText(q.decisions) : [q.question, ...q.choices.map((c) => `- ${c}`)].join('\n')
+  const before = q.decisions ? said.trim().slice(0, Math.max(0, max - asked.length - 2)) : said.trim()
   const text = before && !before.includes(q.question) ? `${before}\n\n${asked}` : asked
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 }
 
 // open: waiting. answered: a message of whoever asked came after it. declined: they declined it from the card.
 // expired: past its time. replaced: the agent asked another before this one was answered.
-export type QuestionStatus = 'open' | 'answered' | 'declined' | 'expired' | 'replaced'
+export type QuestionStatus = 'open' | 'answered' | 'declined' | 'expired' | 'replaced' | 'cancelled'
 
 // A question as whoever asked follows it, on the reply that asked it (AgentReplyView.question).
 export interface AgentQuestionView {
   id: string
   question: string
   choices: string[]
+  decisions?: Decision[]
+  answers?: (Answer | null)[]
   status: QuestionStatus
   messageId: string // the agent's message that asks it
   answerId?: string // their message that answered or declined it
@@ -102,13 +142,14 @@ export interface AgentQuestionView {
 
 // A question still open past its time reads as expired, whatever the row says.
 export function questionView(
-  r: { id: string; question: string; choices: string[]; status: QuestionStatus; messageId: string; answerId: string | null; createdAt: number; expiresAt: number; closedAt: number | null },
+  r: { id: string; question: string; choices: string[]; decisions?: Decision[] | null; answers?: (Answer | null)[] | null; status: QuestionStatus; messageId: string; answerId: string | null; createdAt: number; expiresAt: number; closedAt: number | null },
   now: number
 ): AgentQuestionView {
   return {
     id: r.id,
     question: r.question,
     choices: r.choices,
+    ...(r.decisions && r.status === 'open' && now < r.expiresAt ? { decisions: r.decisions, answers: r.answers ?? [] } : {}),
     status: r.status === 'open' && now >= r.expiresAt ? 'expired' : r.status,
     messageId: r.messageId,
     ...(r.answerId ? { answerId: r.answerId } : {}),

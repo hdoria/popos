@@ -41,7 +41,7 @@ import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN 
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
-import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
+import { cleanAnswer, formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
 import { chimeIn, ROUTER_HISTORY, route, routerTurn, screenHandoff } from './router'
@@ -296,26 +296,6 @@ export const NEXT_STEPS: ToolDef = {
 
 // A DM's person saying the agent may ask someone else ("sim", "pode", "yes"); anything else is a no.
 const YES = /^\s*(sim|s|pode( sim)?|ok(ay)?|claro|autorizo|yes|y|sure|go ahead)\b/i
-
-// What the card sent for one decision, as kept: only what that kind of decision takes, options that
-// exist, text cut short. Anything else (not an answer at all): undefined.
-const ANSWER_TEXT_MAX = 10_000
-function cleanAnswer(question: Decision, raw: Answer): Answer | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined
-  // A next-steps card has no Skip: that would wake the agent to say nothing. Cancel closes it quietly.
-  if (raw.skipped === true) return isNextSteps(question) ? undefined : { skipped: true }
-  const str = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, ANSWER_TEXT_MAX) : '')
-  if (question.kind === 'text') {
-    const text = str(raw.text)
-    return text ? { text } : undefined
-  }
-  const count = question.options?.length ?? 0
-  const chosen = Array.isArray(raw.chosen) ? [...new Set(raw.chosen)] : []
-  if (chosen.some((i) => !Number.isInteger(i) || i < 0 || i >= count) || (question.kind === 'single' && chosen.length > 1)) return undefined
-  const other = str(raw.other)
-  if (!chosen.length && !other) return undefined
-  return { ...(chosen.length ? { chosen: chosen.sort((a, b) => a - b) } : {}), ...(other ? { other } : {}) }
-}
 
 // How long a question to someone else waits before the requester is told (settings may say otherwise).
 export const QUESTION_DEADLINE_HOURS = 4

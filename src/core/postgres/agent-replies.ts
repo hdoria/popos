@@ -65,7 +65,7 @@ import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { type Asked, canInvoke, stillAsked } from './agent-access'
-import { answeredBy, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
+import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { drizzleOn } from './drizzle'
@@ -257,6 +257,20 @@ export class AgentReplies implements ChatAgents {
     return seen
   }
 
+  async changeQuestion(actorId: string, messageId: string, change: DecisionChange | null, now = Date.now()): Promise<void> {
+    const dm = await transaction(this.pool, async (c) => {
+      await shareAdministration(c)
+      const row = (await c.query<ReplyRow>(
+        'SELECT r.* FROM agent_questions q JOIN agent_replies r ON r.id = q.reply_id WHERE q.requested_by = $1 AND q.message_id = $2',
+        [actorId, messageId])).rows[0]
+      const allowed = row && await stillAsked(c, row)
+      if (!allowed || allowed.conversation.kind !== 'dm') return closed()
+      await changeDecision(c, actorId, messageId, change, now)
+      return allowed.conversation
+    })
+    this.tell(actorId, dm.id)
+  }
+
   // ---------- following ----------
 
   // This person's replies in a conversation they read, newest first: only their own, never anyone else's.
@@ -272,7 +286,7 @@ export class AgentReplies implements ChatAgents {
         const now = Date.now()
         const proposals = await proposalsOn(c, person.id, conversationId, now)
         const questions = await questionsOn(c, person.id, conversationId, now)
-        return rows.map((r) => {
+        return rows.filter((r) => seesAgent(person, [], r.agent_id)).map((r) => {
           const proposal = proposals.get(r.id)
           const question = questions.get(r.id)
           return { ...toView(r), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) }

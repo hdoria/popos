@@ -136,6 +136,22 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
     expect(await owner.locator('.workspace__name').first().innerText()).toBe('Pomar')
 
+    // A proxy may refuse /events while serving the page. Retry the stream,
+    // never the whole page. When the proxy recovers, the first state arrives.
+    const first = await owner.context().newPage()
+    try {
+      let attempts = 0
+      let loads = 0
+      first.on('load', () => loads++)
+      await first.route('**/events', (route) => ++attempts === 1 ? route.fulfill({ status: 403 }) : route.continue())
+      await first.goto(url())
+      await first.locator(FIELD).waitFor()
+      expect(attempts).toBe(2)
+      expect(loads).toBe(1)
+    } finally {
+      await first.close()
+    }
+
     // A member joins with an invite, in another browser, while the owner's page is open.
     const people = new PostgresPeople(admin)
     const ownerPerson = (await people.people()).find((p) => p.role === 'owner')!
@@ -187,7 +203,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
+    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

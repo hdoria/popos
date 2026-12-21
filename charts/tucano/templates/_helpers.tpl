@@ -23,10 +23,6 @@ app.kubernetes.io/name: {{ include "tucano.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{- define "tucano.secretName" -}}
-{{- default (include "tucano.fullname" .) .Values.auth.existingSecret -}}
-{{- end -}}
-
 {{- /* The chart's own ServiceAccount when it makes one; otherwise the one named, or the
 namespace's "default". */ -}}
 {{- define "tucano.serviceAccountName" -}}
@@ -37,8 +33,11 @@ namespace's "default". */ -}}
 {{- end -}}
 {{- end -}}
 
+{{- /* No default repository: the upstream image runs SQLite and this server refuses to start
+without PostgreSQL. */ -}}
 {{- define "tucano.image" -}}
-{{- printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) -}}
+{{- $repo := required "image.repository is required: the image built from this repository's Dockerfile (the upstream image runs SQLite and cannot run this server)" .Values.image.repository -}}
+{{- printf "%s:%s" $repo (.Values.image.tag | default .Chart.AppVersion) -}}
 {{- end -}}
 
 {{- /* Stable DNS for the StatefulSet; the ClusterIP service carries the traffic. */ -}}
@@ -46,76 +45,22 @@ namespace's "default". */ -}}
 {{- printf "%s-headless" (include "tucano.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
-{{- define "tucano.dataVolumeName" -}}
-{{- dig "metadata" "name" "data" .Values.persistence -}}
+{{- /* The settings the server cannot start without (src/server/postgres-mode.ts). The schema checks
+their shape; these say what is missing. */ -}}
+{{- define "tucano.installationId" -}}
+{{- required "installation.id is required: TUCANO_INSTALLATION_ID, 1 to 64 letters, digits or hyphens, the same at every start" .Values.installation.id -}}
 {{- end -}}
 
-{{- /* The port the app listens on: config.TUCANO_PORT, or the app's own default when empty. */ -}}
-{{- define "tucano.port" -}}
-{{- default "7337" (toString (default "" .Values.config.TUCANO_PORT)) -}}
+{{- define "tucano.databaseSecret" -}}
+{{- required "database.existingSecret is required: a Secret you created with the installation's PostgreSQL URL (README.md, Secrets)" .Values.database.existingSecret -}}
 {{- end -}}
 
-{{- /* The image's HEALTHCHECK, port taken from the env so TUCANO_PORT stays the only source. */ -}}
-{{- define "tucano.healthcheck" -}}
-["node", "-e", "fetch('http://127.0.0.1:'+(process.env.TUCANO_PORT||7337)+'/').then(r=>process.exit(r.status===401||r.status===503?0:1),()=>process.exit(1))"]
-{{- end -}}
+{{- /* The container's port and the volumes' paths match the Dockerfile (TUCANO_PORT, TUCANO_DATA,
+TUCANO_REVOCATIONS, VOLUME). */ -}}
+{{- define "tucano.containerPort" -}}7337{{- end -}}
+{{- define "tucano.statePath" -}}/state{{- end -}}
+{{- define "tucano.revocationsPath" -}}/revocations{{- end -}}
 
-{{- /* Percent-decodes .s in one pass, as OTEL_EXPORTER_OTLP_HEADERS is encoded: "%2520" gives
-"%20", not a space. An invalid escape ("%zz", "%4", a trailing "%") stays as written. An escape
-outside printable ASCII (0x20-0x7E) fails the render, naming .header: it is an HTTP header. */ -}}
-{{- define "tucano.percentDecode" -}}
-{{- $hex := dict -}}
-{{- range $i := until 95 -}}
-{{- $c := add $i 32 -}}
-{{- $_ := set $hex (printf "%02X" $c) (printf "%c" $c) -}}
-{{- end -}}
-{{- $parts := splitList "%" .s -}}
-{{- $out := first $parts -}}
-{{- range rest $parts -}}
-{{- if regexMatch "^[0-9A-Fa-f]{2}" . -}}
-{{- $code := substr 0 2 . | upper -}}
-{{- if not (hasKey $hex $code) -}}
-{{- fail (printf "otel.headers: header %q has the escape %%%s, outside printable ASCII (0x20-0x7E). Only printable ASCII is accepted in an HTTP header value." $.header $code) -}}
-{{- end -}}
-{{- $out = print $out (get $hex $code) (substr 2 (len .) .) -}}
-{{- else -}}
-{{- $out = print $out "%" . -}}
-{{- end -}}
-{{- end -}}
-{{- $out -}}
-{{- end -}}
-
-{{- /* otel.headers ("k=v,k2=v2", percent-encoded) as a JSON object of decoded names and values,
-for the sidecar. Each entry splits on its first "=" only, so "Basic abc==" stays whole. */ -}}
-{{- define "tucano.otelHeaders" -}}
-{{- $out := dict -}}
-{{- range splitList "," .Values.otel.headers -}}
-{{- $kv := splitn "=" 2 (trim .) -}}
-{{- $k := trim $kv._0 -}}
-{{- if and $k (index $kv "_1") -}}
-{{- $name := include "tucano.percentDecode" (dict "s" $k "header" $k) -}}
-{{- $_ := set $out $name (include "tucano.percentDecode" (dict "s" (trim $kv._1) "header" $k)) -}}
-{{- end -}}
-{{- end -}}
-{{- toJson $out -}}
-{{- end -}}
-
-{{- /* Whether the sidecar forwards with headers: they only go with a backend to send to. */ -}}
-{{- define "tucano.otelSidecarHeaders" -}}
-{{- if and .Values.otel.sidecar.enabled .Values.otel.endpoint (ne (include "tucano.otelHeaders" .) "{}") -}}
-true
-{{- end -}}
-{{- end -}}
-
-{{- /* What the pod restarts on for its token. A generated token is never hashed: it changes on
-every render (randAlphaNum) and lookup sees nothing at install, so hashing it would roll the
-pod on the first upgrade. The generated token is kept across upgrades by secret.yaml. */ -}}
-{{- define "tucano.secretChecksum" -}}
-{{- if .Values.auth.existingSecret -}}
-{{- printf "existing:%s" .Values.auth.existingSecret | sha256sum -}}
-{{- else if .Values.auth.token -}}
-{{- printf "token:%s" .Values.auth.token | sha256sum -}}
-{{- else -}}
-{{- printf "generated:%s" (include "tucano.fullname" .) | sha256sum -}}
-{{- end -}}
+{{- define "tucano.pvcName" -}}
+{{- printf "%s-%s-0" .volume (include "tucano.fullname" .root) -}}
 {{- end -}}

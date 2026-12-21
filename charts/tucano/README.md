@@ -1,86 +1,165 @@
 # tucano
 
-> **Upstream only.** This chart deploys the original SQLite server. Use the [PostgreSQL server guide](../../docs/server.md) for PopOS. The chart passes a legacy token and uses a different data layout.
+Tucano's PostgreSQL server ([docs/server.md](../../docs/server.md)) on Kubernetes: one pod
+per installation, its PostgreSQL database outside the chart, and two volumes.
 
-Tucano on Kubernetes: the same container as the Tucano Pro servers, one per person
-(`docs/server.md` in the app repository).
+The chart runs the image built from this repository's `Dockerfile`. The upstream image runs
+SQLite and cannot start this server, so `image.repository` has no default.
+
+## Before you install
+
+1. **A PostgreSQL database for the installation**, reachable from the cluster, with its roles:
+   one that only reads and writes rows (the running server) and, ideally, one that may change
+   the schema (migrations at start). [docs/postgres-proof.md](../../docs/postgres-proof.md)
+   shows one way to create them. The chart creates no database and no role.
+2. **The image**, built from this repository and pushed to a registry the cluster pulls from.
+3. **The Secrets** below.
+
+### Secrets
+
+The chart makes no Secret and reads no password from its values. Create the database Secret in
+the release's namespace, from files so the URLs stay out of your shell history:
 
 ```bash
-helm upgrade --install tucano charts/tucano -n tucano --create-namespace
+# Files with one line each, readable only by you, outside any repository.
+kubectl -n tucano create secret generic tucano-database \
+  --from-file=url=./app-url.txt \
+  --from-file=migration-url=./migration-url.txt
+```
+
+`url` is the application role's URL (`postgres://<app role>:<password>@<host>:5432/<database>`),
+`migration-url` the schema role's. Without a migration URL, leave `database.migrationUrlKey`
+empty and the server migrates with `url`.
+
+For agent replies, a second Secret with the OpenAI key:
+
+```bash
+kubectl -n tucano create secret generic tucano-openai --from-file=api-key=./openai-key.txt
+```
+
+Point the values at them:
+
+```yaml
+image:
+  repository: registry.example.com/tucano
+installation:
+  id: acme-1
+database:
+  existingSecret: tucano-database
+  urlKey: url
+  migrationUrlKey: migration-url
+openai:
+  existingSecret: tucano-openai
+  apiKeyKey: api-key
+```
+
+A rotated Secret reaches the server at its next start: run
+`kubectl -n tucano rollout restart statefulset/<release>-tucano`. Pointing the values at another
+Secret or key restarts the pod by itself.
+
+## Install
+
+```bash
+helm upgrade --install tucano charts/tucano -n tucano -f values.local.yaml
+kubectl -n tucano logs -f tucano-tucano-0
+kubectl -n tucano exec tucano-tucano-0 -- node out/main/server.js owner "Example Owner"
+kubectl -n tucano exec tucano-tucano-0 -- node out/main/server.js pair
 helm test tucano -n tucano
 ```
 
-## Why a StatefulSet and a single replica
-
-The app is one Node process writing to one SQLite database on the volume, with sessions,
-SSE streams and the harness processes alive in that pod's memory. Two replicas over the
-same volume corrupt the database; two replicas over different volumes are two independent
-Tucanos with no shared session. The StatefulSet gives a stable name
-(`tucano-tucano-0`, used by `kubectl exec ... link`) and one PVC per pod.
-
-So the chart has no HorizontalPodAutoscaler, and `replicaCount` above 1 fails the render
-(whatever the volume's access mode: each replica would get a PVC of its own). `0` stops
-the pod and keeps the volume; `helm test` then has nothing to test and renders no test pods.
-
-## Ingress
-
-Gateway API (`gateway.enabled`), which needs `gateway.parentRefs` (the Gateway to attach
-to). Remember `config.TUCANO_URL` and `config.TUCANO_TRUST_PROXY: "1"`.
+`owner` runs once per installation and writes `/state/owner.key`. Keep that key in a password
+manager, then delete the file (`kubectl exec … -- rm /state/owner.key`). `values.local.yaml` is
+ignored by the package; keep it out of version control if it names your hosts.
 
 ## Configuration
 
-`serviceAccount.create: false` with no `serviceAccount.name` runs the pod as the
-namespace's `default` ServiceAccount; either way the pod gets no API token unless
-`serviceAccount.automount` is true.
+| Value | Environment | |
+|---|---|---|
+| `installation.id` | `TUCANO_INSTALLATION_ID` | Required. 1 to 64 letters, digits or hyphens. Never change it: the database refuses another one |
+| `installation.name` | `TUCANO_INSTALLATION_NAME` | Optional. Keep it as it was at the first start, set or not: the revocation registry is named after it |
+| `database.existingSecret` + `urlKey` | `TUCANO_DATABASE_URL` | Required |
+| `database.migrationUrlKey` | `TUCANO_DATABASE_MIGRATION_URL` | Optional, a key in the same Secret |
+| `openai.existingSecret` + `apiKeyKey` | `TUCANO_OPENAI_API_KEY` | Optional |
+| `openai.model` | `TUCANO_OPENAI_MODEL` | Optional |
+| `config.TUCANO_URL` | `TUCANO_URL` | The address people open, printed by `pair` and invites |
+| `config.TUCANO_TRUST_PROXY` | `TUCANO_TRUST_PROXY` | `"1"` behind the gateway or another proxy that sets `X-Forwarded-For` |
+| `config.TUCANO_LOCALE` | `TUCANO_LOCALE` | `pt` (default) or `en` |
+| `config.TZ` | `TZ` | |
 
-`config` is the environment the server reads (`src/server/index.ts`). Theme, agent names,
-harnesses, router and connections live in the database inside the volume, under Settings
-in the app.
+The chart sets the rest itself: `TUCANO_HOST=0.0.0.0`, `TUCANO_PORT=7337`,
+`TUCANO_DATA=/state` and `TUCANO_REVOCATIONS=/revocations`, as the image does. The schema refuses
+any other key under `config`: a password there would land in a ConfigMap, and `TUCANO_TOKEN`
+stops this server. It also refuses `auth` and `otel`, which the SQLite chart had: this server has
+no token and exports no traces.
 
-## Observability
+`BRAND_DIR` is not in the chart yet.
 
-The app does not serve `/metrics`: it **emits** traces over OTLP/HTTP (`docs/server.md`,
-"Traces with OpenTelemetry"). This chart has no ServiceMonitor and no PodMonitor, because
-there would be nothing to scrape.
+## Why one replica
 
-```yaml
-otel:
-  endpoint: http://tempo.monitoring:4318   # OTLP backend; empty = no traces
-  serviceName: tucano
-```
+One server claims the installation's revocation registry, and sessions and event streams live in
+its memory. `replicaCount` above 1 fails the render; `0` stops the pod and keeps the volumes. The
+StatefulSet stops the old pod before it starts the new one, so two servers never share the
+database and the registry.
 
-With `otel.sidecar.enabled: true`, an OpenTelemetry Collector runs in the pod. The app then
-sends to `http://127.0.0.1:4318` — the chart fills that env var for you — and the collector:
+## Volumes
 
-- forwards the traces to `otel.endpoint`, when set, with `otel.headers`. The headers then
-  go only to the collector, from a Secret (`<release>-otel`), never to the app's container
-  nor to the ConfigMap. `otel.headers` is percent-encoded, as `OTEL_EXPORTER_OTLP_HEADERS`
-  (`authorization=Bearer%20key`): the chart decodes it for the collector, which takes
-  headers as written. A value must decode to printable ASCII, or the render fails;
-- derives RED metrics (`traces_span_metrics_*`) and serves them from the pod itself on
-  `:8889/metrics`.
+Two PersistentVolumeClaims per installation, never one:
 
-The connector delays publication by `metrics_flush_interval` (60 s by default), so the
-endpoint answers empty right after boot. Without `otel.endpoint` the sidecar exports no
-traces — it only produces the local metrics. The port is not on the Service (this chart
-ships no monitor): read it with
-`kubectl -n <ns> port-forward pod/<release>-0 8889:8889`, or point a scrape at the pod with
-`podAnnotations` (`prometheus.io/scrape: "true"`, `prometheus.io/port: "8889"`).
+- `state-<release>-tucano-0` at `/state`, the data directory: `server.key`, pairing codes, and
+  `owner.key` until you delete it. The database accepts only the `server.key` it was set up with.
+- `revocations-<release>-tucano-0` at `/revocations`, the revocation registry. The server refuses a
+  registry inside the data directory, and refuses to start without the one the database names.
+
+Back up the database and each volume apart from the others. `helm uninstall` leaves both claims
+in place; delete them only when the installation is gone.
+
+## Probes
+
+`/readyz` answers only from the pod's own loopback, so the probes are not HTTP probes:
+
+| Probe | Check | Why |
+|---|---|---|
+| startup | TCP on 7337 | The server migrates, records the installation and claims the registry before it listens. 120 × 5 s by default |
+| liveness | TCP on 7337 | Tests the port only. A stalled event loop may still accept TCP connections |
+| readiness | `HEAD /readyz` from inside the container, `204` | The image's `HEALTHCHECK`: a query on the application pool. A database outage takes the pod out of the Service |
+
+When the database cannot be reached at start, the server exits with code 1 and Kubernetes
+restarts it with back-off; `kubectl logs` names the setting or the reason.
+
+## Ingress
+
+Gateway API (`gateway.enabled`), which needs `gateway.parentRefs`. Set `config.TUCANO_URL` and
+`config.TUCANO_TRUST_PROXY: "1"`, turn off response buffering for `/events` on the gateway if it
+buffers, and keep query strings out of its access log: pairing and invite links carry codes.
+
+## Upgrading
+
+Change `image.tag` (or the chart, whose `appVersion` is the default tag) and run
+`helm upgrade` with the same values. The new pod applies the migrations the database does not have
+yet before it listens; the startup probe waits for it. Keep `installation.id`,
+`installation.name` and both volumes as they were. Going back to an older image fails on a
+database that has newer migrations.
+
+Chart 0.1.x deployed the SQLite server with one `data` volume and a generated token. It cannot be
+upgraded in place to 0.2: the volumes differ (Kubernetes refuses to change a StatefulSet's claims),
+and there is no import from SQLite. Install 0.2 as a new release on a new database.
 
 ## Tests
 
-`helm test` runs two pods: `test-connection` (401 without the token, 302 with it) and
-`test-objects` (StatefulSet ready, endpoints, ConfigMap, Secret, ServiceAccount, PVC Bound,
-HTTPRoute accepted, otel ConfigMap and sidecar when `otel.sidecar.enabled`, and the
-`-otel` Secret when the sidecar forwards with headers). `test-objects` uses a
-namespace-scoped ServiceAccount/Role/RoleBinding created as test hooks; the Role can `get`
-only the release's own objects, by name.
+`helm test` runs two pods:
 
-Helm 4 deletes the test pods but leaves those three RBAC objects behind (and recreates them
-on every run, without conflict). To clean up: `kubectl -n <ns> delete
-sa,role,rolebinding tucano-tucano-test`.
+- `test-connection`: anonymous requests through the Service, with no token and no Secret.
+  `GET /` answers `401`, `GET /brand.json` answers `200`, and `HEAD /readyz` answers `404`
+  from outside the pod.
+- `test-objects`: StatefulSet ready, both Services with endpoints, the ConfigMap's installation
+  id and registry path and no `TUCANO_TOKEN`, the ServiceAccount, both PVCs `Bound`, and the
+  HTTPRoute accepted when `gateway.enabled`. Its Role can `get` only the release's own objects,
+  by name, and no Secret.
 
-A failing test leaves its pod behind: read it with `kubectl -n <ns> logs <pod>` and delete
-it before running again. The hooks use `hook-delete-policy: hook-succeeded` (not
-`before-hook-creation`) because Helm 4 hangs waiting for the deletion of a hook that never
-existed.
+Helm 4 deletes the test pods but leaves the test ServiceAccount, Role and RoleBinding behind (and
+recreates them on every run, without conflict). To clean up: `kubectl -n <ns> delete
+sa,role,rolebinding tucano-tucano-test`. A failing test leaves its pod behind: read it with
+`kubectl -n <ns> logs <pod>` and delete it before running again.
+
+`test/render.sh` renders the chart with fictional values and checks what it must render and what
+it must refuse. CI runs it (`.github/workflows/chart.yml`).

@@ -70,10 +70,10 @@ export const ACCESS_SHIM = `const access = (() => {
     }
     const title = document.createElement('h1')
     title.style.cssText = 'font-size:20px;margin:0 0 8px'
-    title.textContent = pt ? 'Você não tem mais acesso a este ' + name + '.' : 'You no longer have access to this ' + name + '.'
+    title.textContent = pt ? 'Este aparelho foi desconectado de ' + name + '.' : 'This device has been signed out of ' + name + '.'
     const why = document.createElement('p')
     why.style.cssText = 'opacity:.8;margin:0'
-    why.textContent = pt ? 'Se foi engano, peça um novo convite a quem cuida dele.' : 'If that’s a mistake, ask whoever runs it for a new invite.'
+    why.textContent = pt ? 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.' : 'To sign in again, get a code on another connected device or ask for a new invite.'
     main.append(title, why)
     document.body.replaceChildren(main)
     document.title = name

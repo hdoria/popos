@@ -59,11 +59,12 @@ import type { AgentServiceState } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
-import { withoutGoal } from '../jobs'
-import { channelEditError, mayEditChannel } from '../people'
+import { withoutGoal } from '../job-goal'
+import { channelEditError, mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
-import { questionFor, type QuestionAnswer } from './agent-questions'
+import type { Answer } from '../../shared/questions'
+import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, type NewMessage, replyThread, threadOf } from '../message-routing'
@@ -293,11 +294,23 @@ export class PostgresChat {
   // them at once take turns on the conversation's row, so only one writes. Without it, each send writes.
   sendMessage(who: Pick<Person, 'id'>, p: SendParams, now = Date.now()): Promise<Message | undefined> {
     if (p.clientId !== undefined && !isClientId(p.clientId)) return Promise.reject(new Refusal(L('shared.rpcShapes.invalidRequestField', { field: 'clientId' })))
-    const attachments = p.attachments ?? []
-    const typed = withoutGoal(p.text.trim())
-    const hash = p.clientId !== undefined ? contentHash(p) : undefined
-    return this.write(p.conversationId, who.id, now, async (c, at, limit): Promise<Writing | SentBefore | undefined> => {
+    return this.send(who, p, now)
+  }
+
+  async answerQuestion(personId: string, messageId: string, submitted?: string | (Answer | null)[], now = Date.now()): Promise<void> {
+    if (!this.options.agents) return closed()
+    const conversationId = await questionDm(this.pool, personId, messageId)
+    await this.send({ id: personId }, { conversationId, text: '' }, now, { messageId, submitted })
+  }
+
+  private send(who: Pick<Person, 'id'>, params: SendParams, now: number, card?: { messageId: string; submitted: string | (Answer | null)[] | undefined }): Promise<Message | undefined> {
+    return this.write(params.conversationId, who.id, now, async (c, at, limit): Promise<Writing | SentBefore | undefined> => {
       const [person, conversation] = reach(at)
+      const p = card ? { ...params, ...await cardSend(c, person.id, conversation.id, card.messageId, card.submitted) } : params
+      const attachments = p.attachments ?? []
+      const typed = withoutGoal(p.text.trim())
+      if (card && !typed) return closed()
+      const hash = p.clientId !== undefined ? contentHash(p) : undefined
       const receipt = p.clientId !== undefined && hash ? { clientId: p.clientId, contentHash: hash } : undefined
       if (receipt) {
         const before = resend(await messageReceipt(c, { personId: person.id, conversationId: conversation.id, clientId: receipt.clientId }), receipt.contentHash)

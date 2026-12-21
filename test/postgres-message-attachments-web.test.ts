@@ -97,11 +97,12 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
       if (server.exitCode !== null || Date.now() > end) throw new Error(`The server did not start:\n${out}`)
     }
   }
-  const stop = async (): Promise<void> => {
-    if (!server || server.exitCode !== null) return
-    const exited = new Promise((r) => server!.once('exit', r))
+  const stop = async (): Promise<number | null> => {
+    if (!server || server.signalCode !== null) return null
+    if (server.exitCode !== null) return server.exitCode
+    const exited = new Promise<number | null>((resolve) => server!.once('exit', resolve))
     server.kill('SIGTERM')
-    await exited
+    return exited
   }
   const keyFor = async (person: string): Promise<string> => {
     const key = `p_${randomBytes(32).toString('base64url')}`
@@ -247,11 +248,18 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     await admin.query('DELETE FROM conversation_people WHERE conversation_id = $1', [shown.conversation_id])
     await admin.query('UPDATE conversations SET closed = false WHERE id = $1', [shown.conversation_id])
 
-    // Restarted: the pictures and files are there again, and still open.
-    await stop()
-    await start()
+    // Keep both tabs open. They must reconnect to the replacement without
+    // manual navigation, then show the same pictures and files.
+    const restart = async () => {
+      expect(await stop()).toBe(0)
+      await start()
+    }
+    await Promise.all([
+      owner.waitForEvent('load', { timeout: 30_000 }),
+      member.waitForEvent('load', { timeout: 30_000 }),
+      restart()
+    ])
     for (const page of [owner, member]) {
-      await page.goto(`${url()}/`)
       await page.locator(FIELD).waitFor()
       await page.getByText('Segue o quadro e as notas.', { exact: true }).waitFor()
       await expect.poll(() => page.locator('.artifact-image img').evaluateAll((imgs: HTMLImageElement[], side) => imgs.filter((i) => i.complete && i.naturalWidth === side).length, SIDE)).toBe(2)

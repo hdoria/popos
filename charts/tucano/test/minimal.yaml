@@ -1,0 +1,7 @@
+# Fictional values: the least the chart accepts.
+image:
+  repository: registry.example.com/tucano
+installation:
+  id: example-1
+database:
+  existingSecret: example-database

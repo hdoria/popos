@@ -153,6 +153,26 @@ export function parseNextSteps(args: Record<string, unknown>): { decision: Decis
   }
 }
 
+// What the card sent for one decision, as kept: only what that kind of decision takes, options that
+// exist, text cut short. Anything else (not an answer at all): undefined.
+const ANSWER_TEXT_MAX = 10_000
+export function cleanAnswer(question: Decision, raw: Answer): Answer | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  // A next-steps card has no Skip: that would wake the agent to say nothing. Cancel closes it quietly.
+  if (raw.skipped === true) return isNextSteps(question) ? undefined : { skipped: true }
+  const str = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, ANSWER_TEXT_MAX) : '')
+  if (question.kind === 'text') {
+    const text = str(raw.text)
+    return text ? { text } : undefined
+  }
+  const count = question.options?.length ?? 0
+  const chosen = Array.isArray(raw.chosen) ? [...new Set(raw.chosen)] : []
+  if (chosen.some((i) => !Number.isInteger(i) || i < 0 || i >= count) || (question.kind === 'single' && chosen.length > 1)) return undefined
+  const other = str(raw.other)
+  if (!chosen.length && !other) return undefined
+  return { ...(chosen.length ? { chosen: chosen.sort((a, b) => a - b) } : {}), ...(other ? { other } : {}) }
+}
+
 export function isAnswered(answer: Answer | null | undefined): boolean {
   return !!answer && (!!answer.chosen?.length || !!answer.other || !!answer.text || !!answer.skipped)
 }

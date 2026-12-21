@@ -1,6 +1,6 @@
 # Documentos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, Documentos holds two kinds of folders. Each signed-in person keeps a personal folder, the folders they make inside it and the files in those. The team keeps its own folders: one at the top made by an owner or an admin, the folders inside it and their files, seen by the people its access names. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with who sees what in `src/core/postgres/document-access.ts` and the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The contract is the SQLite one: `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts`, and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), with the team's scope, `document_folder_access` and the authors added by `0020_shared_documents.sql`, all described for Drizzle in `src/core/postgres/documents-schema.ts`. The access rule is the one the page shows: `personMay`, `effectiveAccess` and `visibleFolderIds` in `src/shared/doc-access.ts`.
+On an installation whose data lives in PostgreSQL, Documentos holds two kinds of folders. Each signed-in person keeps a personal folder, the folders they make inside it and the files in those. The team keeps its own folders: one at the top made by an owner or an admin, the folders inside it and their files, seen by the people its access names. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with who sees what in `src/core/postgres/document-access.ts` and the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The contract is the SQLite one: `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts`, and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), with the team's scope, `document_folder_access` and the authors added by `0020_shared_documents.sql` and approval added by `0025_document_approvals.sql`, all described for Drizzle in `src/core/postgres/documents-schema.ts`. The access rule is the one the page shows: `personMay`, `effectiveAccess` and `visibleFolderIds` in `src/shared/doc-access.ts`.
 
 ## What it covers
 
@@ -17,14 +17,16 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docText` | The file's text, for the viewer. |
 | `docHistory` | The file's versions and what happened to it, as far as the caller may know. |
 | `docSearch` | Finds the files the caller sees, by name and text. |
+| `docDecide` | Approves a file that waits in a team folder that asks for approval, or sends it back with what to change. |
+| `docMakeOfficial` | Makes a draft, or a file that waits, count as it is. |
 
-The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): approval, Chegada and its cataloguer, questions to the documents, dates and reminders, publishing a document to the wiki and keeping a file from the chat.
+The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, questions to the documents, dates and reminders, publishing a document to the wiki and keeping a file from the chat.
 
 ## Who sees what
 
 - **Personal**: a personal folder, every folder under it and their files belong to their person alone. The owner of the installation and the admins neither read, find nor change another person's, and no answer (the tree, a search, a history, an error, an event) tells them it exists: the server never even reads someone else's personal folders.
 - **Team**: a team folder is seen and changed by the owner and every admin, and by the people its access names: `everyone` (`view` or `edit`, the whole team) and `people` (`view` or `edit` per person). A folder with `access: null` follows the nearest folder above that says one; with nothing said up to the top, only the owner and the admins see it. A folder that says its own access replaces what it would inherit, so it can open to fewer people than its parent. Someone who sees a folder but not its parent sees it at the top.
-- Team folders do not support agent access, sectors or approval. `access` with `allAgents`, `agents` or `sectors`, and `needsApproval: true` on a team folder, get "This isn't available on this server yet." and nothing is kept. On a personal folder they get "A personal folder cannot be shared.". Answers always carry empty `agents` and `sectors` and `needsApproval: false`.
+- Team folders do not support agent access or sectors. `access` with `allAgents`, `agents` or `sectors` gets "This isn't available on this server yet." and nothing is kept. On a personal folder it, and `needsApproval: true`, get "A personal folder cannot be shared.". Answers always carry empty `agents` and `sectors`. Approval has its own section below.
 - The database holds the split whatever the application sends. A row is personal (`owner` set, `team` false) or the team's (`owner` null, `team` true), and composite foreign keys keep a folder's parent and a file's folder of the same kind, a personal one of the same person. `document_folder_access` names only a team folder.
 - The server reads the caller again from the database by the id its sign-in found, in the same transaction, with their role. A person who was removed is refused with "You may not do that." from the commit of their removal on. Their personal files stay in the database and no one can read them; the team's files they added stay the team's, and the access no longer names them.
 - An id the caller may not see gets "That document doesn't exist, or you don't have access to it." or "That folder doesn't exist, or you don't have access to it.", the same as an id that never existed, was purged, or comes from another installation. Where the caller sees a folder but may not change it, a change gets "You may not do that.".
@@ -74,6 +76,23 @@ Search covers the current file. Readers can open a previous version from the his
 
 The current file counts against the destination quota. Archived versions keep their original quota, even after a move. Old personal drafts stay on the original person's quota. Team revisions stay on the team quota. Trashing a file releases no space. Purging it deletes all its revisions.
 
+## Approval
+
+A team folder can ask for approval, as on SQLite. The rules are in `src/core/postgres/document-approvals.ts`, applied by `PostgresDocuments` inside the same write as the save, move or decision. Migration `0025_document_approvals.sql` adds `document_folders.needs_approval` and, on `documents`, `status` (`draft`, `review`, `official` or null), `official_version`, `status_by`, `status_at` and `status_note`.
+
+- **Who switches it**: `docFolderSave` with `needsApproval`, only on a team folder, only by an owner or an admin ("Only the owner or an admin can do that."). Left out, or sent as it is, it stays, so an editor can rename a folder that asks. On a personal folder it gets "A personal folder cannot be shared.", and the database refuses it too (`document_folders_approval`). A folder under one that asks follows it, whatever its own value says.
+- **Who decides**: the owner and the admins who see the folder. This is the difference from SQLite, where what waits comes from agents and the scan and anyone who may change the folder also decides. Here only people save, so with that rule nothing would ever wait: an editor's save waits for an owner or an admin.
+- **Saving** (`docAdd`, `docAddVersion`, `docRestoreVersion`) in a folder that asks: the decider's own save is `official` at that version. Anyone else's is `review`, keeping the version approved before in `officialVersion`. A file saved before the folder asked counts its previous version as approved. Outside such a folder a save leaves no status, a draft included.
+- **Moving** (`docMove`) into a folder that asks: a file with a status keeps it; one without waits, or is official when the decider moves it. Out of one: `review` and `official` are cleared, and a draft stays a draft with its note. A rename keeps the status. Trashing and restoring keep it too, but a trashed file waits for no one.
+- **Switching it off, or moving a folder out from under one that asks** (an owner's or an admin's move): every file under it in a folder that no longer asks loses `review` and `official`. A draft stays a draft. Switching it on changes no file until it is saved or moved.
+- Both `docDecide({ id, ok, note?, version })` and `docMakeOfficial({ id, version })` require the version shown to the person. The server checks the current status and version again when it writes. If a new upload won the race, the person must reopen the file.
+- An owner or admin can approve a file in review or ask for changes. Approval marks the reviewed version official. A request for changes requires a note of at most 2,000 characters. The file becomes a draft and keeps the previous official version. History shows the first 300 characters of the note.
+- An owner or admin can also mark a draft or pending version official. Outside a folder that requires approval, any editor can clear a draft's status. Moving a file out of a folder that requires approval clears its official designation. Moving it back as an editor starts a fresh review.
+- `waitingFor` returns the newest 30 files awaiting the caller's review, with paths through visible folders. Both the opening and the inbox request include this list.
+- **Who is told**: as for every write, everyone who sees the folder, after the commit. A refusal or a decision already taken tells no one. There is no agent to tell about a request for changes: the editor reads the note on the file.
+- **Losing the right**: the decider is read again in the transaction. An admin made a member decides nothing from that commit on, even if named as an editor, and an editor who loses the folder no longer sees the file. Someone removed gets "You may not do that.".
+- **Readers**: everyone who sees the file reads its newest version, with its status. `text`, `file` and `search` do not switch to the approved version on PostgreSQL, since no agent reads these files.
+
 ## Trash and history
 
 - `docTrash` sets `trashedAt`. The file stays in its folder and its name is free again there. Trashing it again changes nothing.
@@ -81,7 +100,7 @@ The current file counts against the destination quota. Archived versions keep th
 - `docPurge` deletes a trashed file and its history for good: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
 - A trashed file can't be renamed or moved ("This document is in the trash. Restore it before changing it."). It can still be read and downloaded.
 - Trashing and restoring a team file needs a change of its folder.
-- `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
+- `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), `version`, `reverted`, `approved`, `changes-asked` and `made-official`, each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
 
 ## Search
 
@@ -107,7 +126,8 @@ The Documentos screens in `src/renderer/src/components/docs/` offer only what an
 
 ## Differences from SQLite
 
-- Team folders say who sees them per person or for everyone, never for agents or sectors, and never ask for approval. No Chegada.
+- Team folders say who sees them per person or for everyone, never for agents or sectors. No Chegada.
+- In a folder that asks for approval, only the owner and the admins decide, and an editor's save waits for them. On SQLite anyone who may change the folder decides, and what waits comes from agents and the scan.
 - Files are in the database, not on disk, and nothing outside the app adds or changes them.
 - The kind must agree with the bytes. SQLite trusts the extension.
 - Web pages are shown as plain text. SQLite shows them in a sandboxed frame.
@@ -124,5 +144,7 @@ The document version tests cover stale edits, restoration, quota accounting and 
 ```sh
 POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
 ```
+
+`test/postgres-document-approvals.test.ts` covers approval: who switches it and where, what a save, a move and a restore leave, decisions on a stale version, a decision racing a new version, a demoted admin or an editor who lost the folder, and what is cleared when a folder stops asking. Run it on the disposable PostgreSQL installations with `POSTGRES_PROOF=1`. `test/postgres-document-approvals-ui.test.tsx` runs in the normal suite: who gets "Approve", "Ask for changes" and "Mark as official" on PostgreSQL and on SQLite, and what the page sends.
 
 `test/postgres-drizzle-schema.test.ts` compares the Drizzle tables with the migrated database, including folder grants and file versions.

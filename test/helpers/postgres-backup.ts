@@ -388,7 +388,7 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       .where(eq(toolApprovals.status, 'pending'))
     // A restored question may already have received an answer on the original server.
     await db.update(agentQuestions)
-      .set({ status: 'expired', closedAt: now })
+      .set({ status: 'expired', answers: null, closedAt: now })
       .where(eq(agentQuestions.status, 'open'))
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.

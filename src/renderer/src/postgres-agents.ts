@@ -3,16 +3,16 @@
 // conversation, as the server last said. Kept apart from the store's state: only PostgreSQL sends them, and only
 // the agents' own lines read them. They decide what the page offers, never what the server allows.
 import { useCallback, useSyncExternalStore } from 'react'
-import type { AgentReplyView, DmReplyProgress } from '../../shared/agents'
+import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import { call } from './rpc'
 import { serves } from './served'
 
 let access: AgentAccess | null = null
 const replies = new Map<string, AgentReplyView[]>()
-let board = new Map<string, DmReplyProgress[]>()
+let board = new Map<string, BoardReplyProgress[]>()
 const readBoard = () => board
-export function useBoardReplies(): ReadonlyMap<string, DmReplyProgress[]> {
+export function useBoardReplies(): ReadonlyMap<string, BoardReplyProgress[]> {
   return useSyncExternalStore(subscribe, readBoard, readBoard)
 }
 
@@ -21,6 +21,7 @@ function remember(id: string, list: AgentReplyView[]): void {
   board = new Map(board).set(id, list.map((r) => ({
     conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
     answerId: r.answerId ?? null, finishedAt: r.finishedAt ?? null,
+    threadId: r.threadId ?? null, questionUntil: r.question?.status === 'open' ? r.question.expiresAt : null,
     approvalUntil: r.proposal?.state === 'pending' ? r.proposal.expiresAt : null
   })))
 }
@@ -35,8 +36,20 @@ const subscribe = (l: () => void): (() => void) => {
   return () => void listeners.delete(l)
 }
 
+// Drop cached progress and invalidate a slow reply read when access ends.
+export function forgetAgentReplies(id: string): void {
+  said.set(id, (said.get(id) ?? 0) + 1)
+  pendingAtOpen.delete(id)
+  replies.delete(id)
+  if (board.has(id)) {
+    board = new Map(board)
+    board.delete(id)
+  }
+  wake()
+}
+
 // From the opening: unset on SQLite.
-export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] = [], progress: DmReplyProgress[] = []): void {
+export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] = [], progress: BoardReplyProgress[] = []): void {
   access = a ?? null
   pendingAtOpen = new Set(pendingDms)
   board = new Map()

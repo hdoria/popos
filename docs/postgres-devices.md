@@ -1,0 +1,59 @@
+# Your devices on PostgreSQL
+
+On an installation whose data is in PostgreSQL, each person sees where they are signed in and can disconnect any of
+those devices, as the SQLite core allows (`myDevices`, `removeDevice`). The list is on the people page
+(`PeopleRoles.tsx`, card "Your devices"), which reuses the Settings list (`MyDevices` in `People.tsx`).
+
+## What a device is
+
+A device is one key of its person (`person_keys`): a browser that accepted an invite, the owner's first browser, or a
+phone or browser a pairing code signed in. The database keeps only the key's hash.
+
+The page never sees the key or the hash. Each device has an id derived from its hash (`deviceIdFromHash` in
+`src/core/postgres/devices.ts`): `d_` and 43 base64url characters. The id stays the same across restarts. A device id signs no one in.
+
+The SQLite core uses the hash itself as the device id. PostgreSQL does not.
+
+## Rules
+
+- A person lists only their own devices, newest first. The device the page signed in with has `current: true`.
+- A person disconnects only their own devices. Another person's device id, an unknown id, or a device that is
+  already disconnected all get the same answer: "That device was already disconnected." Nothing in that answer says
+  whether the device exists.
+- A person removed from the installation has no devices to list or to disconnect.
+- A person may disconnect the device they are on. The page asks for confirmation first.
+
+## What disconnecting does
+
+1. One transaction: the person row is held (`FOR SHARE`), the key moves from `person_keys` to `revoked_keys` (hash,
+   person, time), and the transaction commits. Two removals of the same device at the same time: one succeeds, the
+   other gets "already disconnected".
+2. From the commit on, the key cannot sign in.
+3. After the commit, the server ends that device's open lines (`PostgresChatPages.closeDevice`): the
+   event stream (`/events`) and its calls (`/rpc`, `/viewing`). A disconnected line gets no more events. The answer
+   to the removal goes out first, also when the page disconnected its own device. Requests from that device that
+   signed in just before the commit get 401.
+
+The person's other devices and other people's devices are not affected.
+
+## Integration contract
+
+- Sign-in: `PostgresChatPages.handle(req, res, url, person, device?)` takes the device id from the request's key:
+  `deviceIdOf(cookieKey(req))`. Without it, nothing is marked `current` and `closeDevice` cannot find that page's
+  lines (the key is still refused at the next sign-in).
+- Signed-out page: `PostgresPeople.removedKey(key)` recognizes removed people and disconnected devices. The page explains how to pair again. This does not count as a failed guess.
+- Methods: `servePeople` registers `myDevices` and `removeDevice` (`src/server/postgres-devices.ts`). The page offers
+  the card only while the server lists both in `postgres.methods`.
+- Migration `0024_revoked_keys.sql` adds `revoked_keys`. `schema.ts` describes it as `revokedKeys`.
+
+## Limits
+
+- A single server holds the event streams for the installation. See [the instance lock](server.md#one-server-per-installation).
+- Other pages of the same person don't hear of the removal. Their list updates the next time it is read.
+- Phones' push handles are not on PostgreSQL yet, so there is nothing to clear for them.
+
+## Tests
+
+- `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
+- `test/postgres-devices.test.ts`: the store against a real PostgreSQL (`POSTGRES_PROOF=1`).
+- `test/postgres-devices-ui.test.tsx`: the card on the people page.

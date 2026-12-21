@@ -8,7 +8,7 @@ import { call } from '../../rpc'
 import { toast } from '../../store'
 import { message } from '../Invite'
 import { Icon, type IconName } from '../ui'
-import { useActors, useDocs, useMayApprove, useRoutineOf } from './useDocs'
+import { useActors, useDocs, useMayApprove, useMayMakeOfficial, useRoutineOf } from './useDocs'
 
 // ---------- the chip ----------
 
@@ -126,11 +126,12 @@ export function DecideRow({ doc, lead, extra, bare }: { doc: Doc; lead?: ReactNo
 // Between the open file's notices and the file itself: one calm line saying where it stands, and what to do.
 export function DocStatusBanner({ doc, tree }: { doc: Doc; tree: DocsTree }): ReactNode {
   const may = useMayApprove(tree, doc.folderId)
+  const mayCount = useMayMakeOfficial(tree, doc.folderId)
   const who = useActors()(doc.updatedBy)
   const [busy, setBusy] = useState(false)
   const official = (): void => {
     setBusy(true)
-    call('docMakeOfficial', { id: doc.id }).then(
+    call('docMakeOfficial', { id: doc.id, version: doc.version }).then(
       () => (toast(L('ui.docs.docStatus.thisIsNowTheOfficialVersion')), setBusy(false)),
       (e: unknown) => (toast(`${L('ui.docs.docStatus.iCouldntMarkItAsOfficial')} ${message(e)}`.trim()), setBusy(false))
     )
@@ -165,7 +166,7 @@ export function DocStatusBanner({ doc, tree }: { doc: Doc; tree: DocsTree }): Re
             <b>{L('ui.docs.docStatus.draft2')}</b>
             {doc.statusNote.trim() && ` ${L('ui.docs.docStatus.changeAsked')} ${doc.statusNote.trim()}`}
           </p>
-          {may && (
+          {mayCount && (
             <button className="btn btn--sm btn--ghost" disabled={busy} onClick={official}>
               {L('ui.docs.docStatus.markAsOfficial')}
             </button>

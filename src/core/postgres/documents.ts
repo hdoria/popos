@@ -5,8 +5,9 @@
 //
 // A personal folder and everything in it are its person's alone: no role, the owner's or an admin's included, reads,
 // finds or changes another's, and no answer tells it exists. A team folder is seen by the owner and the admins, and by
-// whoever its access names, or the nearest folder above's; nothing there is ever said for an agent or a sector, nor
-// asks for approval (refused, not kept). Whoever acts is read again from the database by the id the server's sign-in
+// whoever its access names, or the nearest folder above's; nothing there is ever said for an agent or a sector
+// (refused, not kept). A team folder may ask for approval: what an editor saves there waits for an owner or an admin
+// (document-approvals.ts). Whoever acts is read again from the database by the id the server's sign-in
 // found, in the same transaction: someone removed is refused from the commit of their removal on. An id the actor may
 // not see gets the same answer as one that never existed.
 //
@@ -18,12 +19,13 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { actorOfPerson, docKind, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess } from '../../shared/docs'
+import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
+import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
 import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, seen, subtree, viewersOf, type World } from './document-access'
 import { documentEvents, documentFolderAccess, documentFolders, documents } from './documents-schema'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
@@ -53,7 +55,12 @@ const META = {
   createdBy: documents.createdBy,
   updatedAt: documents.updatedAt,
   updatedBy: documents.updatedBy,
-  trashedAt: documents.trashedAt
+  trashedAt: documents.trashedAt,
+  status: documents.status,
+  officialVersion: documents.officialVersion,
+  statusBy: documents.statusBy,
+  statusAt: documents.statusAt,
+  statusNote: documents.statusNote
 }
 type DocRow = { [K in keyof typeof META]: (typeof documents.$inferSelect)[K] }
 
@@ -64,7 +71,8 @@ function visibleFolder(f: DocFolder, sees: (id: string) => boolean): DocFolder {
   return f.parentId && !sees(f.parentId) ? { ...f, parentId: null } : f
 }
 
-// A file as the contract has it: the current version, with none of the team's workflow (approval, routines, filing).
+// A file as the contract has it: the current version and where it stands in approval, with none of the rest of the
+// team's workflow (routines, filing).
 export function docFromRow(row: DocRow): Doc {
   return {
     id: row.id,
@@ -81,11 +89,11 @@ export function docFromRow(row: DocRow): Doc {
     updatedBy: actorOf(row.updatedBy),
     updatedAt: row.updatedAt,
     trashedAt: row.trashedAt,
-    status: null,
-    officialVersion: null,
-    statusBy: null,
-    statusAt: null,
-    statusNote: '',
+    status: row.status,
+    officialVersion: row.officialVersion,
+    statusBy: row.status === null ? null : actorOf(row.statusBy),
+    statusAt: row.statusAt,
+    statusNote: row.statusNote,
     routineId: null,
     catalogedAt: null,
     filing: null
@@ -185,8 +193,10 @@ export class PostgresDocuments {
   //  - At the top: a team folder, made by an owner or an admin only. Inside a personal folder: personal, never shared.
   //    Inside a team folder: the team's, for whoever may change that one.
   //  - A folder stays personal or the team's: it moves only among its own kind, a team folder by an owner or an admin.
-  //  - Only owners and admins can change sharing. An unchanged grant may accompany a rename.
-  //  - Nothing for agents, sectors or approval: refused, never kept as if it held.
+  //  - Only owners and admins can change sharing or switch approval, on a team folder only. An unchanged grant or
+  //    approval may accompany a rename. Switched off (or moved out from under a folder that asks), what waited or was
+  //    approved there is a normal file again.
+  //  - Nothing for agents or sectors: refused, never kept as if it held.
   async saveFolder(actorId: string, input: unknown, now = Date.now()): Promise<Changed<DocFolder>> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
@@ -201,8 +211,7 @@ export class PostgresDocuments {
     return this.write(actorId, async ({ db, w, me }) => {
       // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite.
       const access = asked ? { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person))) } : asked
-      // Approval needs an approver the server doesn't have: refused for the team's, and never for a personal folder.
-      const approval = (team: boolean): void => void (p['needsApproval'] === true && (team ? unsupportedHere() : notShared()))
+      const askedApproval = p['needsApproval'] as boolean | undefined
       const siblingTaken = (parent: string | null, except?: string) => async (candidate: string) =>
         (
           await db
@@ -224,9 +233,8 @@ export class PostgresDocuments {
           if (!isAdmin(w.actor)) return onlyAdmin()
         } else if (!w.rows.has(parentId) || !may(w, parentId, 'edit')) return folderGone()
         const team = parentId === null || isTeam(w, parentId)
-        if (!team && access) return notShared()
-        approval(team)
-        if (team && access && !isAdmin(w.actor)) return onlyAdmin()
+        if (!team && (access || askedApproval)) return notShared()
+        if (team && (access || askedApproval) && !isAdmin(w.actor)) return onlyAdmin()
         await this.roomForFolder(db, w, team)
         if (parentId !== null && depthOf(w, parentId) + 1 > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
         const fid = randomUUID()
@@ -240,7 +248,8 @@ export class PostgresDocuments {
           createdAt: now,
           createdBy: me,
           ownAccess: !!access,
-          everyone: access?.everyone ?? null
+          everyone: access?.everyone ?? null,
+          needsApproval: team && askedApproval === true
         })
         if (access) await this.setGrants(db, fid, {}, access.people, me, now)
         return { value: await this.folderNow(db, w, fid), touched: [fid] }
@@ -250,8 +259,9 @@ export class PostgresDocuments {
       if (!f || !may(w, id, 'view')) return folderGone()
       if (!may(w, id, 'edit')) return notAllowed()
       const current = visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view'))
-      if (!f.team && access) return notShared()
-      approval(f.team)
+      if (!f.team && (access || askedApproval)) return notShared()
+      const approvalChange = f.team && askedApproval !== undefined && askedApproval !== f.needsApproval ? askedApproval : undefined
+      if (approvalChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
       if (!f.team && f.parentId === null) {
         // The personal folder: only what it is for changes; it keeps its name and its place.
         if (rule === f.rule) return same(current)
@@ -281,12 +291,22 @@ export class PostgresDocuments {
       const accessChange = f.team && access !== undefined && !sameAccess(access, current.access) ? access : undefined
       if (accessChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
       const kept = await uniqueName(name, siblingTaken(to, f.id))
-      if (kept === f.name && rule === f.rule && !moving && accessChange === undefined) return same(current)
+      if (kept === f.name && rule === f.rule && !moving && accessChange === undefined && approvalChange === undefined) return same(current)
       await db
         .update(documentFolders)
-        .set({ name: kept, rule, parentId: to, ...(accessChange !== undefined ? { ownAccess: accessChange !== null, everyone: accessChange?.everyone ?? null } : {}) })
+        .set({
+          name: kept,
+          rule,
+          parentId: to,
+          ...(accessChange !== undefined ? { ownAccess: accessChange !== null, everyone: accessChange?.everyone ?? null } : {}),
+          ...(approvalChange !== undefined ? { needsApproval: approvalChange } : {})
+        })
         .where(eq(documentFolders.id, f.id))
       if (accessChange !== undefined) await this.setGrants(db, f.id, current.access?.people ?? {}, accessChange?.people ?? {}, me, now)
+      if (moving || approvalChange === false) {
+        const folders = w.folders.map((x) => (x.id === f.id ? { ...x, parentId: to, needsApproval: approvalChange ?? x.needsApproval } : x))
+        await settleUnder(db, folders, f.id)
+      }
       // Who sees anything under it may have changed: everyone who saw or sees any of it is told.
       return { value: await this.folderNow(db, w, f.id), touched: [...subtree(w.folders, f.id)] }
     })
@@ -333,9 +353,10 @@ export class PostgresDocuments {
       const team = isTeam(w, folderId)
       await this.roomForFiles(db, team ? null : me, 1, data.length)
       const id = randomUUID()
+      const status = statusOnSave(w, folderId, me, 1, now)
       const [row] = await db
         .insert(documents)
-        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash: sha256(data), data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me })
+        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash: sha256(data), data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
         .returning(META)
       await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
       return { value: docFromRow(row!), touched: [folderId] }
@@ -369,7 +390,8 @@ export class PostgresDocuments {
       await this.roomForFiles(db, d.owner, 0, content.size)
       await archiveCurrent(db, id)
       const revision = d.version + 1
-      const [row] = await db.update(documents).set({ ...content, version: revision, updatedBy: me, updatedAt: now })
+      const status = statusOnSave(w, d.folderId, me, revision, now, d)
+      const [row] = await db.update(documents).set({ ...content, version: revision, updatedBy: me, updatedAt: now, ...status })
         .where(and(eq(documents.id, id), eq(documents.version, d.version))).returning(META)
       if (!row) return refuse(L('core.postgresDocuments.changed'))
       await db.insert(documentEvents).values({
@@ -379,6 +401,74 @@ export class PostgresDocuments {
       return { value: docFromRow(row), touched: [d.folderId] }
     })
     return result.value
+  }
+
+  // Approves what waits (that version becomes the approved one) or sends it back with what to change (a draft again).
+  // Only an owner or an admin, in a team folder that asks; `version` is the one they were looking at, and a newer one
+  // that arrived since is not approved unseen. Everyone who sees the folder is told.
+  async decide(actorId: string, input: { id: unknown; ok: unknown; note?: unknown; version: unknown }, now = Date.now()): Promise<Doc> {
+    const id = idOf(input.id) ?? docGone()
+    if (typeof input.ok !== 'boolean') invalid()
+    if (!validVersion(input.version)) invalid()
+    const note = input.ok ? '' : changeNote(input.note)
+    return (await this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'view')
+      if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
+      if (!asksApproval(w, d.folderId) || !decides(w, d.folderId)) return refuse(L('core.docsStatus.onlyWhoeverLooksAfterThis'))
+      if (d.status !== 'review') return refuse(L('core.docsStatus.thisDocumentIsntWaitingFor'))
+      if (input.version !== d.version) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
+      if (!input.ok && !note) return refuse(L('core.docsStatus.sayWhatNeedsToChange'))
+      const status = input.ok
+        ? { status: 'official' as const, officialVersion: d.version, statusBy: me, statusAt: now, statusNote: '' }
+        : { status: 'draft' as const, officialVersion: d.officialVersion, statusBy: me, statusAt: now, statusNote: note }
+      const [row] = await db
+        .update(documents)
+        .set(status)
+        .where(and(eq(documents.id, d.id), eq(documents.version, d.version), eq(documents.status, 'review')))
+        .returning(META)
+      if (!row) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, action: input.ok ? 'approved' : 'changes-asked', detail: input.ok ? String(d.version) : note.slice(0, EVENT_NOTE_MAX) })
+      return { value: docFromRow(row), touched: [d.folderId] }
+    })).value
+  }
+
+  // A draft, or one waiting, that counts as it is: official where approval is asked (by an owner or an admin), simply a
+  // normal file elsewhere (by whoever may change it).
+  async makeOfficial(actorId: string, input: { id: unknown; version: unknown }, now = Date.now()): Promise<Doc> {
+    const id = idOf(input.id) ?? docGone()
+    if (!validVersion(input.version)) invalid()
+    return (await this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'view')
+      if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
+      if (d.status !== 'draft' && d.status !== 'review') return refuse(L('core.docsStatus.thisDocumentAlreadyCounts'))
+      const asked = asksApproval(w, d.folderId)
+      if (asked ? !decides(w, d.folderId) : !may(w, d.folderId, 'edit')) return refuse(L('core.docsStatus.youCantMakeThisOfficial'))
+      if (input.version !== d.version) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
+      const status = asked ? { status: 'official' as const, officialVersion: d.version, statusBy: me, statusAt: now, statusNote: '' } : NO_STATUS
+      const [row] = await db.update(documents).set(status)
+        .where(and(eq(documents.id, d.id), eq(documents.version, d.version), eq(documents.status, d.status)))
+        .returning(META)
+      if (!row) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, byPerson: me, privateTo: d.team ? null : me, action: 'made-official' })
+      return { value: docFromRow(row), touched: [d.folderId] }
+    })).value
+  }
+
+  // What waits for this person's yes, newest first: the files out of the trash waiting in the folders they decide,
+  // each with the path of the folders they see down to it.
+  async waitingFor(actorId: string, max = 30): Promise<InboxDoc[]> {
+    return this.read(actorId, async ({ db, w }) => {
+      const ids = seen(w)
+      const where = waitingWhere(w, ids)
+      if (!where.length) return []
+      const rows = await db
+        .select(META)
+        .from(documents)
+        .where(and(inArray(documents.folderId, where), eq(documents.status, 'review'), isNull(documents.trashedAt)))
+        .orderBy(desc(documents.updatedAt), asc(documents.id))
+        .limit(max)
+      return rows.map((row) => ({ doc: docFromRow(row), folderPath: folderPathWithin(w.folders, row.folderId, ids) }))
+    })
   }
 
   // A file to another folder and/or under another name of the same kind; a name taken there gets the next free one.
@@ -421,7 +511,7 @@ export class PostgresDocuments {
       const kept = await uniqueName(name, this.nameTaken(db, into, d.id))
       const [row] = await db
         .update(documents)
-        .set({ folderId: into, name: kept, updatedAt: now, updatedBy: me, owner: team ? null : me, team })
+        .set({ folderId: into, name: kept, updatedAt: now, updatedBy: me, owner: team ? null : me, team, ...statusOnMove(w, d, into, me, now) })
         .where(eq(documents.id, d.id))
         .returning(META)
       const privateTo = team ? null : me

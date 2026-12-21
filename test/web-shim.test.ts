@@ -88,28 +88,28 @@ function page(lang: string, answer: () => Promise<{ status: number }>, brandData
 const text = (n: Node): string => [n.textContent, ...n.children.map(text)].join(' ')
 
 describe('the page when its access ends', () => {
-  it('a 401 replaces the page with "you no longer have access", in the app’s language', () => {
+  it('a 401 replaces the page with pairing instructions, in the app’s language', () => {
     const pt = page('pt-BR', async () => ({ status: 200 }))
     expect(pt.access.answer(200)).toBe(false)
     expect(pt.body).toEqual([])
     expect(pt.access.answer(401)).toBe(true)
     expect(pt.access.gone).toBe(true)
-    expect(text(pt.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+    expect(text(pt.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
     expect(pt.title()).toBe(PRODUCT.displayName)
     const en = page('en', async () => ({ status: 200 }))
     en.access.answer(401)
-    expect(text(en.body[0]!)).toContain(`You no longer have access to this ${PRODUCT.displayName}.`)
+    expect(text(en.body[0]!)).toContain(`This device has been signed out of ${PRODUCT.displayName}.`)
   })
 
   it("names the server's brand from the page, as text, and only a name that passes the server's check", () => {
     const acme = page('en', async () => ({ status: 200 }), JSON.stringify({ name: 'Acme Works', shortName: 'Acme' }))
     acme.access.answer(401)
-    expect(text(acme.body[0]!)).toContain('You no longer have access to this Acme Works.')
+    expect(text(acme.body[0]!)).toContain('This device has been signed out of Acme Works.')
     expect(acme.title()).toBe('Acme Works')
     for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
       const p = page('pt', async () => ({ status: 200 }), bad)
       p.access.answer(401)
-      expect(text(p.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+      expect(text(p.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
       expect(text(p.body[0]!)).not.toContain('<img')
       expect(p.title()).toBe(PRODUCT.displayName)
     }
@@ -155,6 +155,50 @@ describe('the bridge script the server sends', () => {
     // The template as JS reads it (its escapes, its two shims and the server's version), then the script it makes.
     const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000) as string
     expect(() => new Function(web)).not.toThrow()
+  })
+
+  it('recovers a permanently closed event stream unless access was revoked', async () => {
+    const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
+    const start = server.indexOf('    es.onerror =')
+    const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false;' + handler)
+    for (const loaded of [true, false]) {
+      for (const gone of [true, false]) {
+        const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
+        const check = vi.fn(async () => gone)
+        const restart = vi.fn()
+        const startOver = vi.fn()
+        connect(es, { check }, loaded, restart, startOver)
+        es.onerror() // EventSource is already reconnecting.
+        expect(check).not.toHaveBeenCalled()
+        es.readyState = 2
+        es.onerror()
+        await Promise.resolve()
+        expect(check).toHaveBeenCalledTimes(1)
+        expect(es.close).toHaveBeenCalledTimes(gone ? 1 : 0)
+        expect(restart).toHaveBeenCalledTimes(!gone && loaded ? 1 : 0)
+        expect(startOver).toHaveBeenCalledTimes(!gone && !loaded ? 1 : 0)
+      }
+    }
+  })
+
+  it('bounds initial event stream retries without ever reloading a blocked page', async () => {
+    const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
+    const start = server.indexOf('    es.onerror =')
+    const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
+    const es = { readyState: 2, onerror: () => {} }
+    const delays: number[] = []
+    const reload = vi.fn()
+    const schedule = (_fn: () => void, delay: number) => delays.push(delay)
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'const loaded = false, opened = false, restarting = false; let earlyRetries = 0;' + handler)(
+      es, { check: async () => false }, reload, reload, schedule
+    )
+    for (let attempt = 0; attempt < 5; attempt++) {
+      es.onerror()
+      await Promise.resolve()
+    }
+    expect(reload).not.toHaveBeenCalled()
+    expect(delays).toEqual([1000, 2000, 4000])
   })
 
   it('answers the right RPC on 413 or network failure, without retry', async () => {

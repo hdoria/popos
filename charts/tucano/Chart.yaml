@@ -1,18 +1,19 @@
 apiVersion: v2
 name: tucano
-description: Legacy chart for the upstream Tucano SQLite image only
+description: Tucano PostgreSQL server, one pod per installation
 type: application
-version: 0.1.1
+version: 0.2.0
 appVersion: "0.7.1"
 kubeVersion: ">=1.27.0-0"
 home: https://tucano.sh
 icon: https://raw.githubusercontent.com/eduwxyz/tucano/main/build/icon.png
 sources:
-  - https://github.com/eduwxyz/tucano
+  - https://github.com/hdoria/popos
 keywords:
   - ai
   - agents
   - server
+  - postgresql
 maintainers:
   - name: nataliagranato
   - name: eduwxyz
@@ -20,5 +21,5 @@ annotations:
   artifacthub.io/category: ai-machine-learning
   artifacthub.io/links: |
     - name: docs
-      url: https://github.com/eduwxyz/tucano/blob/main/docs/server.md
+      url: https://github.com/hdoria/popos/blob/main/docs/server.md
 dependencies: []

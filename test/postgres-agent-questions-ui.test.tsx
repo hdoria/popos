@@ -58,6 +58,32 @@ describe('an agent question over the field on PostgreSQL', () => {
     setAgentAccess(undefined)
   })
 
+  it('reopens the batch on the first unanswered decision and submits the reviewed copy once', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentReplies', 'answerDecision', 'submitDecisions', 'cancelQuestion'] } })
+    stored = [reply(question({
+      decisions: [{ question: 'Language?', kind: 'text' }, { question: 'Platform?', kind: 'single', options: [{ label: 'Web' }] }],
+      answers: [{ text: 'TypeScript' }, null]
+    }))]
+    setAgentAccess({ service: 'available', manage: false })
+    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    const card = document.querySelector('[data-question]')!
+    expect(card.textContent).toContain('Platform?')
+    expect(card.querySelectorAll('.ask__segment')).toHaveLength(2)
+    const web = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Web'))!
+    await click(web)
+    await flush()
+    expect(card.textContent).toContain('TypeScript')
+    // A refresh caused by the first answer returns after the second click.
+    // It carries a new array with just the first answer saved.
+    await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: structuredClone(stored) }))
+    expect(card.textContent).toContain('Web')
+    await click(card.querySelector('.ask__foot .btn--primary')!)
+    await flush()
+    expect(calls.filter(c => c.method === 'submitDecisions')).toEqual([
+      { method: 'submitDecisions', params: { messageId: 'm2', answers: [{ text: 'TypeScript' }, { chosen: [0] }] } }
+    ])
+  })
+
   it('retires an expired card on an open page without a new server event', async () => {
     vi.useFakeTimers()
     try {

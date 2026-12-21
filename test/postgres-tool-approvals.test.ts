@@ -5,6 +5,7 @@
 // expired, access revoked or changed, a name taken) and what holds across a restart and against a second decision.
 // The AI service is always a transport of the test's own, through the server's own client (openAiService): nothing
 // reaches OpenAI. These tests start real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1.
+import { inboxFor } from '../src/core/postgres/inbox'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -168,6 +169,9 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
 
     // Proposed, nothing made: a fixed note in the DM, the reply done with a pending proposal.
     const proposal = (await proposalOf(s, ana, dm.id))!
+    const inbox = (id: string) => inboxFor(s.pool, { waitingFor: async () => [] }, id)
+    expect((await inbox(ana)).toolProposals).toEqual([{ agentId: agent.id, conversationId: dm.id, proposal }])
+    expect((await inbox(FIXTURE.owner)).toolProposals).toBeUndefined()
     expect(proposal).toMatchObject({ tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending' })
     expect(proposal.expiresAt - proposal.createdAt).toBe(24 * 60 * 60 * 1000)
     expect(await channelsNamed('launch-plan')).toEqual([])
