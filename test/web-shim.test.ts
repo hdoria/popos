@@ -161,7 +161,7 @@ describe('the bridge script the server sends', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    es.onerror =')
     const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
-    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const restarting = false;' + handler)
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const opened = true, restarting = false;' + handler)
     for (const loaded of [true, false]) {
       for (const gone of [true, false]) {
         const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
@@ -180,6 +180,25 @@ describe('the bridge script the server sends', () => {
         expect(startOver).toHaveBeenCalledTimes(!gone && !loaded ? 1 : 0)
       }
     }
+  })
+
+  it('bounds initial event stream retries without ever reloading a blocked page', async () => {
+    const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
+    const start = server.indexOf('    es.onerror =')
+    const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
+    const es = { readyState: 2, onerror: () => {} }
+    const delays: number[] = []
+    const reload = vi.fn()
+    const schedule = (_fn: () => void, delay: number) => delays.push(delay)
+    new Function('es', 'access', 'restart', 'startOver', 'setTimeout', 'const loaded = false, opened = false, restarting = false; let earlyRetries = 0;' + handler)(
+      es, { check: async () => false }, reload, reload, schedule
+    )
+    for (let attempt = 0; attempt < 5; attempt++) {
+      es.onerror()
+      await Promise.resolve()
+    }
+    expect(reload).not.toHaveBeenCalled()
+    expect(delays).toEqual([1000, 2000, 4000])
   })
 
   it('answers the right RPC on 413 or network failure, without retry', async () => {

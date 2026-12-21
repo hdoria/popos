@@ -446,6 +446,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   setInterval(() => stale() && restart(), 10_000)
   window.addEventListener('online', () => (reloader.nudge(), stale() && restart()))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), stale() && restart()))
+  let earlyRetries = 0
   const connect = () => {
     const ch = new MessageChannel()
     const es = new EventSource('./events')
@@ -470,7 +471,15 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       void access.check().then((gone) => {
         if (gone) es.close()
         else if (loaded) restart()
-        else startOver()
+        else if (opened) startOver()
+        // A proxy can block /events permanently even when the page loads.
+        // Before hello no port has been handed over. Retry only the stream,
+        // at most three times, so a refusal cannot cause a page reload loop.
+        else if (earlyRetries < 3) {
+          setTimeout(() => {
+            if (stream === es && !access.gone && !restarting) connect()
+          }, 1000 * 2 ** earlyRetries++)
+        }
       })
     }
     es.onmessage = (e) => {
