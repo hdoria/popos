@@ -6,14 +6,14 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_TEXT, POLL_OPTIONS_MAX, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
 import type { ToolDef } from '../gateway'
-import { shortId } from './store'
+import { REACTION_PREFIX, shortId } from './store-types'
+
+export { REACTION_PREFIX } from './store-types'
 
 export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit'])
 
 export const READ_DEFAULT = 30
 export const READ_MAX = 100
-// A reaction that arrived is kept as a line of its own; its id starts with this so it is never mistaken for a message.
-export const REACTION_PREFIX = 'rx:'
 
 const numberProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheNumberSeeWhatsapp') })
 const chatProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheConversation') })

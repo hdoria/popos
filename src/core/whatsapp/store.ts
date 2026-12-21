@@ -8,51 +8,12 @@ import { join } from 'node:path'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { ALL_CHATS, clampSettings, isGroupChat, type WhatsAppKind, type WhatsAppAccess, type WhatsAppChat, type WhatsAppLevel, type WhatsAppMediaKind, type WhatsAppMessage, type WhatsAppSendMode, type WhatsAppSettings } from '../../shared/whatsapp'
-import { REACTION_PREFIX } from './tools'
+import { REACTION_PREFIX, type ChatAnchor, type ChatPatch, type CloudRow, type NumberRow, type StoredMessage } from './store-types'
+
+export { shortId, type ChatAnchor, type ChatPatch, type CloudRow, type NumberRow, type StoredMessage } from './store-types'
 
 const KEEP_MS = 90 * 24 * 3_600_000 // messages older than this are dropped when the app starts
 const EVENTS_KEEP_MS = 7 * 24 * 3_600_000 // the daily counters only look at today
-
-// What is kept of a cloud number apart from its keys (those are sealed in the app's secrets, see index.ts).
-export interface CloudRow {
-  phoneId: string
-  wabaId: string
-  verifiedName?: string
-  // The last time Meta was told where to call. 'elsewhere': told, but Meta delivers to `deliversTo` (a number's own override).
-  webhook?: { state: 'ok' | 'manual' | 'elsewhere'; url?: string; deliversTo?: string; error?: string }
-}
-
-export interface NumberRow {
-  id: string
-  name: string
-  description: string
-  kind: WhatsAppKind
-  cloud?: CloudRow // 'cloud' only
-  phone?: string
-  settings: WhatsAppSettings
-  createdAt: number
-}
-
-// What is known about a conversation: a field left out keeps what was there.
-export interface ChatPatch {
-  id: string
-  name?: string
-  softName?: string // used only while the conversation has no name (a profile name never replaces a saved contact's)
-  phone?: string
-  lastAt?: number
-  inboundAt?: number
-}
-
-// A message as it is kept: what the window shows, plus what is needed to answer it, react to it or read its file.
-// `file` is a path inside the media folder (see media.ts), never one the other side chose.
-export type StoredMessage = WhatsAppMessage & { first?: boolean; file?: string; mime?: string; size?: number }
-
-// The oldest message seen in a conversation (stored or not): where "earlier messages" is asked backwards from.
-export interface ChatAnchor {
-  id: string
-  fromMe: boolean
-  at: number
-}
 
 type Row = Record<string, string | number | null>
 type Param = string | number | null
@@ -61,9 +22,6 @@ const text = (v: string | number | null | undefined): string => (v === null || v
 const num = (v: string | number | null | undefined): number | undefined => (typeof v === 'number' ? v : undefined)
 
 const MEDIA_KINDS: readonly WhatsAppMediaKind[] = ['image', 'audio', 'video', 'document', 'sticker']
-
-// The id an agent sees and quotes: the last six characters, upper-case.
-export const shortId = (id: string): string => id.slice(-6).toUpperCase()
 
 // Columns a database made by an earlier build does not have yet: each is added once, at start.
 const NEW_MESSAGE_COLUMNS: [string, string][] = [
