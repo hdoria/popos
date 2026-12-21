@@ -3650,6 +3650,7 @@
   "ui.attachments.video": "Vídeo",
   "ui.autonomyPick.howMuchDoesNameDoOnItsOwn": "Quanto {name} faz por conta própria?",
   "ui.autonomyPick.recommended": "Recomendado",
+  "ui.board.channelUnavailable": "Canal indisponível",
   "ui.board.agent": "Agente",
   "ui.board.agentStarted": "{hasName, select, true {{name}} other {O agente}} começou.",
   "ui.board.agentsWork": "Trabalho do agente",

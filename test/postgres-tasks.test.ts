@@ -1,6 +1,7 @@
 // A person's to-dos on PostgreSQL (docs/postgres-tasks.md): their own list and no one else's, the owner and an admin
 // included; new ones at the top and the order a page sets; titles, notes, dates and places checked as on SQLite and
-// against the table's own limits; only agents the person sees, and only their DM as where it goes; writes of one person
+// against the table's own limits; only agents the person sees, and a channel only where they read it and the agent is in it
+// (test/postgres-tasks-channel.test.ts starts them there); writes of one person
 // taking turns; refusals that tell nothing; each installation apart; and the person's own pages told only after the
 // commit. No AI service is involved. These tests start real PostgreSQL servers in Docker, so they run only with
 // POSTGRES_PROOF=1.
@@ -217,10 +218,11 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
             agentId: seen,
             conversationId: FIXTURE.general
           }),
-        "This isn't available on this server yet."
+        // Picked channels only, and none picked: the same answer as for one that isn't there.
+        "That channel isn't available to you."
       ],
-      ['a channel she doesn’t read', () => s.tasks.save(bia, { title: 'A', conversationId: FIXTURE.closed }), "This isn't available on this server yet."],
-      ['a conversation never here', () => s.tasks.save(bia, { title: 'A', conversationId: 'conversa-nunca' }), "This isn't available on this server yet."],
+      ['a channel she doesn’t read', () => s.tasks.save(bia, { title: 'A', conversationId: FIXTURE.closed }), "That channel isn't available to you."],
+      ['a conversation never here', () => s.tasks.save(bia, { title: 'A', conversationId: 'conversa-nunca' }), "That channel isn't available to you."],
       ['an id never here', () => s.tasks.save(bia, { id: 'tarefa-nunca', title: 'A' }), gone],
       ['an id too long', () => s.tasks.save(bia, { id: 'x'.repeat(201), title: 'A' }), gone],
       ['an id that isn’t text', () => s.tasks.save(bia, { id: 7, title: 'A' }), gone],

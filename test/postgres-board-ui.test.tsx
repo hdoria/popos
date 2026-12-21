@@ -1,6 +1,7 @@
 // The board's to-dos on PostgreSQL (components/Board.tsx): the page offers only what the server answers. Writing,
 // editing and removing a to-do work with or without agents; Start shows only while the server takes startTask, there
-// is an agent and agents answer there; a to-do goes to its agent's DM alone (no channel to pick); one start per to-do
+// is an agent and agents answer there; a to-do goes to its agent's DM or to a channel the agent is in, never one set
+// aside or between two people, and a destination the person lost shows as unavailable, never as the DM; one start per to-do
 // at a time, its error said once and never sent again; a start opens the DM only if the person is still on the board;
 // and an edited to-do whose words couldn't be saved stays open with them. Made-up agents and to-dos.
 import { parseHTML } from 'linkedom'
@@ -151,7 +152,7 @@ const of = (method: string): unknown[] => calls.filter((c) => c.method === metho
 
 describe('the board on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
-  const open = async (opts: { methods?: Method[]; agents?: Agent[]; service?: 'available' | 'unavailable'; tasks?: Task[]; view?: View } = {}): Promise<void> => {
+  const open = async (opts: { methods?: Method[]; agents?: Agent[]; service?: 'available' | 'unavailable'; tasks?: Task[]; view?: View; conversations?: unknown[] } = {}): Promise<void> => {
     setServed({ postgres: { methods: opts.methods ?? [...BOARD, 'startTask'] } })
     setAgentAccess({ service: opts.service ?? 'available', manage: false })
     list = opts.tasks ?? []
@@ -160,7 +161,7 @@ describe('the board on PostgreSQL', () => {
       ...base,
       you: 'ana',
       agents: opts.agents ?? [desk],
-      conversations: [{ id: 'dm-desk', kind: 'dm', name: 'Desk', members: ['ana', 'a1'] }, { id: 'c-geral', kind: 'channel', name: 'geral', members: ['ana', 'a1'] }],
+      conversations: opts.conversations ?? [{ id: 'dm-desk', kind: 'dm', name: 'Desk', members: ['ana', 'a1'] }, { id: 'c-geral', kind: 'channel', name: 'geral', members: ['ana', 'a1'] }],
       messages: {},
       delegations: [],
       routines: [],
@@ -196,7 +197,8 @@ describe('the board on PostgreSQL', () => {
     await key('s')
     await click(card('t1'))
     expect(panel()).not.toBeNull()
-    expect(panel()!.querySelector('select')).toBeNull() // its DM alone: no place to pick
+    // No agent yet: its DM, or any channel.
+    expect([...panel()!.querySelectorAll('select option')].map((o) => o.getAttribute('value'))).toEqual(['', 'c-geral'])
     expect(panel()!.textContent).toContain(L('ui.postgresAgents.serviceOffMention'))
     expect(startButtons()).toHaveLength(0)
     await click(buttons(L('ui.board.delete'))[0]!)
@@ -330,5 +332,84 @@ describe('the board on PostgreSQL', () => {
     expect(panel()).toBeNull()
     expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Título novo', notes: '' } }])
     expect(card('t1')?.textContent).toContain('Título novo')
+  })
+  const places = (): (string | null)[] => [...panel()!.querySelectorAll('select option')].map((o) => o.getAttribute('value'))
+  const choose = async (value: string): Promise<void> => {
+    const select = panel()!.querySelector('select') as HTMLSelectElement
+    await act(async () => {
+      for (const o of select.querySelectorAll('option')) {
+        if (o.getAttribute('value') === value) o.setAttribute('selected', '')
+        else o.removeAttribute('selected')
+      }
+      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    await flush()
+  }
+  const rooms = [
+    { id: 'dm-desk', kind: 'dm', name: 'Desk', members: ['a1'] },
+    { id: 'c-geral', kind: 'channel', name: 'geral', members: ['a1'] },
+    { id: 'c-outro', kind: 'channel', name: 'outro', members: ['a2'] },
+    { id: 'c-guardado', kind: 'channel', name: 'guardado', members: ['a1'], archived: true, people: [{ id: 'ana', since: 1 }] },
+    { id: 'c-par', kind: 'channel', name: 'par', members: [], pair: true, people: [{ id: 'ana', since: 1 }, { id: 'bia', since: 1 }] }
+  ]
+
+  it('sends a to-do to a channel its agent is in, never one set aside or between two people, and opens it once started', async () => {
+    onStart = async () => ({ conversationId: 'c-geral' })
+    await open({ conversations: rooms, tasks: [task('t1', { agentId: 'a1' })] })
+    await click(card('t1'))
+    expect(places()).toEqual(['', 'c-geral'])
+    expect(panel()!.querySelector('select option')!.textContent).toBe(L('ui.board.dmWithName', { name: 'Desk' }))
+    await choose('c-geral')
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', conversationId: 'c-geral' } }])
+    expect(card('t1').textContent).toContain('#geral')
+    await click(panel()!.querySelector('.bd-side-foot .bd-btn.ink')!)
+    await flush()
+    expect(of('startTask')).toEqual([{ id: 't1' }])
+    expect(state().view).toEqual({ kind: 'conversation', id: 'c-geral' })
+  })
+
+  it('shows a destination the person lost as unavailable, never as the DM, and lets the server say why it does not start', async () => {
+    onStart = async () => {
+      throw new Error("That channel isn't available to you.")
+    }
+    await open({ conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-sumiu' }), task('t2', { agentId: 'a1', conversationId: 'c-guardado' })] })
+    for (const id of ['t1', 't2']) expect(card(id).textContent).toContain(L('ui.board.channelUnavailable'))
+    expect(card('t1').textContent).not.toContain('DM')
+    await click(card('t1'))
+    const select = panel()!.querySelector('select') as HTMLSelectElement
+    expect(places()).toEqual(['', 'c-sumiu', 'c-geral'])
+    const chosen = [...select.querySelectorAll('option')].find((o) => o.getAttribute('value') === 'c-sumiu')!
+    expect(chosen.textContent).toBe(L('ui.board.channelUnavailable'))
+    expect(chosen.hasAttribute('disabled')).toBe(true)
+    // Opening it names no channel and saves nothing.
+    expect(panel()!.textContent).not.toContain('sumiu')
+    expect(of('saveTask')).toEqual([])
+    await click(panel()!.querySelector('.bd-side-foot .bd-btn.ink')!)
+    await flush()
+    expect(of('startTask')).toEqual([{ id: 't1' }])
+    expect(toasts).toEqual(["That channel isn't available to you."])
+    expect(state().view).toEqual({ kind: 'board' })
+    // Back to the DM only when the person picks it.
+    await choose('')
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', conversationId: '' } }])
+  })
+
+  it('offers only agents in the chosen channel when a start requires an assignee', async () => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { conversationId: 'c-geral' })] })
+    await click(startButtons()[0]!)
+    const picks = [...document.querySelectorAll('.bd-pop button')]
+    expect(picks).toHaveLength(1)
+    expect(picks[0]?.textContent).toContain('Desk')
+    expect(of('startTask')).toEqual([])
+  })
+
+  it('takes a to-do out of a channel when it goes to an agent who is not there', async () => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-geral' })] })
+    await click(card('t1'))
+    await click(buttons('Lea')[0]!)
+    await flush()
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
   })
 })

@@ -4,9 +4,9 @@ The browser and [desktop client](desktop-client.md) connect to the same server. 
 
 The server supports sign-in, invitations, roles, themes and chat. People can edit their profiles, create channels, change names and topics, choose readers, search messages and talk with [agents](postgres-agents.md). A team channel keeps each agent reply in the thread of the call. A person working alone or talking privately with an agent can [choose where replies appear](postgres-channels.md#where-agents-answer). With OpenAI configured, an agent can propose a closed channel. The person who asked must approve it. The server checks their permissions again and creates the channel with that person as its only member.
 
-Someone in a closed channel can [leave it or hand it on](postgres-channels.md#leaving-a-closed-channel). In Knowledge each person has [private folders and documents](postgres-documents.md) and [personal notes](postgres-private-context.md). An agent can [ask a question in a DM](postgres-agents.md#questions-in-a-dm).
+Someone in a closed channel can [leave it or hand it on](postgres-channels.md#leaving-a-closed-channel). Knowledge includes [personal and team folders with version history](postgres-documents.md), [personal notes](postgres-private-context.md) and a [wiki that everyone in the installation can read and edit](postgres-wiki.md). An agent can [ask a question in a DM](postgres-agents.md#questions-in-a-dm).
 
-Local agent tools, routines, connectors, workspace uploads, shared documents, the wiki and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
+Local agent tools, routines, connectors, workspace uploads, wiki curation and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
 The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
 
@@ -201,7 +201,7 @@ The opening includes the person's visible conversations, messages, team, agents 
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. A private reply outside a thread can also use personal notes and the saved DM summary. Documents in Knowledge remain separate. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
 
-The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
+The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
 
 ### Sending files and retrying a message
 

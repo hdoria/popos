@@ -230,6 +230,11 @@ export class AgentReplies implements ChatAgents {
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
     if (conv.pair) return []
+    if (s.taskAgentId) {
+      if (conv.archived || !conv.members.includes(s.taskAgentId)) return []
+      const agent = await activeAgent(c, s.taskAgentId)
+      return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
+    }
     const handles = mentionedHandles(s.message.text)
     if (!handles.length) {
       // In a team, ordinary messages stay between people. Never guess between multiple agents.

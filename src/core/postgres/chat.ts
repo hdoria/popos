@@ -88,6 +88,8 @@ export interface SentMessage {
   conversation: Conversation
   message: Message
   question?: QuestionAnswer
+  // Chosen by the to-do owner. Text in its notes must never address other agents.
+  taskAgentId?: string
   // Where an answer will appear, decided when the user sends the message.
   team: boolean
   replyThreadId: string | undefined
@@ -142,7 +144,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; question?: QuestionAnswer; task?: { newDm: boolean }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -318,8 +320,8 @@ export class PostgresChat {
     })
   }
 
-  // New DMs take the proposed id. If there is already a DM, release the provisional turn
-  // without writing, then check the task again in that DM's own turn. Never hold two turns.
+  // New DMs take the proposed id. If there is already a DM, or the to-do goes to a channel, release the provisional
+  // turn without writing, then check the task again in that conversation's own turn. Never hold two turns.
   async startTask(who: Pick<Person, 'id'>, taskId: string, now = Date.now()): Promise<{ conversationId: string }> {
     let conversationId: string = randomUUID()
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -327,7 +329,7 @@ export class PostgresChat {
       await this.write(turn, who.id, now, async (c, at) => {
         const person = present(at)
         if (attempt && !at.conversation) throw new Refusal(L('core.index.thatTaskNoLongerExists'))
-        const task = await takeTask(c, person, taskId, at.conversation ?? turn, now, this.options.agents?.service() === 'available')
+        const task = await takeTask(c, person, at.ownerId, taskId, at.conversation ?? turn, now, this.options.agents?.service() === 'available')
         if (task.kind === 'existing') {
           conversationId = task.id
           return undefined
@@ -339,7 +341,7 @@ export class PostgresChat {
           return { by: 'sent-before', message: undefined }
         }
         const receipt = { clientId: task.clientId, contentHash: contentHash(task) }
-        return { by: 'person', person, conversation, text: task.text, attachments: [], shareFiles: false, receipt, task: { newDm: task.made } }
+        return { by: 'person', person, conversation, text: task.text, attachments: [], shareFiles: false, receipt, task: { newDm: task.made, agentId: task.agentId } }
       })
       if (turn === conversationId) return { conversationId }
     }
@@ -500,7 +502,11 @@ export class PostgresChat {
           if (message.text || conv.kind === 'dm') {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
+          }
+          // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
+          if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2', [message.id, w.task.agentId])).rows.length) {
+            throw new Refusal(L('core.postgresTasks.changed'))
           }
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))

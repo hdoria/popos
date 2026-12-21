@@ -8,10 +8,10 @@ O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 320 métodos do [
 
 | Grupo | Contagem | O que verificar |
 | --- | ---: | --- |
-| Mesmo nome no servidor | 48 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
+| Mesmo nome no servidor | 56 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
 | Outro nome ou cobertura parcial | 4 | `saveAgent` se divide em criação e edição. Convites usam `invitePerson` e `openInvites`. De `updateSettings`, apenas o tema está mapeado para `setMyTheme`. |
-| Sem correspondência RPC mapeada | 268 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
-| Exclusivos do fork | 13 | Incluem os substitutos acima e a gestão de papéis personalizados. Ficam fora dos 320. |
+| Sem correspondência RPC mapeada | 260 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
+| Exclusivos do fork | 14 | Incluem os substitutos acima, a gestão de papéis personalizados e o envio de uma nova versão de arquivo. Ficam fora dos 320. |
 
 A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
 
@@ -19,7 +19,7 @@ A contagem mede nomes. Uma função pode usar vários métodos, e um método pod
 
 1. **Conversas e equipe.** O servidor permite editar nome e assunto do canal, nome, descrição e [foto do perfil](../postgres-administration.md#your-picture). Em canais de equipe, o agente responde na thread de quem o chamou. Quem trabalha sozinho ou conversa em particular com um agente pode [escolher onde receber a resposta](../postgres-channels.md#where-agents-answer). Quem cuida de um canal fechado já pode [passá-lo a outra pessoa](../postgres-channels.md#handing-a-closed-channel-on). Também dá para sair, guardar e recuperar o canal e escolher os agentes fixos. Falta gerenciar dispositivos.
 2. **Agentes e decisões.** Quem pediu uma resposta pode [interrompê-la](../postgres-agents.md#stopping-a-reply) enquanto ainda lê a conversa. O método `cancelAgentReply` usa o id da resposta. O `stopRun` do Tucano usa o id da mensagem e continua sem equivalente completo. Na conversa privada, o agente pode [fazer uma pergunta por vez](../postgres-agents.md#questions-in-a-dm). A resposta ou recusa retoma a conversa pelo envio comum. Faltam formulários com várias perguntas, outras ferramentas e orçamentos de uso. Preserve uma única gravação para mensagem, recibo, anexos e pedido ao agente. Hoje há [uma ferramenta com aprovação e compartilhamento opcional de arquivos](../postgres-agents.md).
-3. **Trabalho compartilhado.** O [Quadro](../postgres-tasks.md) já permite criar e ordenar tarefas pessoais, iniciá-las na conversa privada com um agente e acompanhar as respostas recentes. A área Conhecimento reúne [documentos pessoais](../postgres-documents.md) e [memórias da pessoa](../postgres-private-context.md). A pessoa pode editar ou gerar um resumo na conversa privada. Faltam documentos compartilhados, versões, wiki, resumos em canais e tarefas em canais. Confira o acesso a cada origem quando alguém sair de um canal.
+3. **Trabalho compartilhado.** O [Quadro](../postgres-tasks.md) permite iniciar tarefas pessoais em conversa privada ou no canal escolhido. A área Conhecimento reúne [pastas pessoais e de equipe com versões](../postgres-documents.md), [wiki da equipe](../postgres-wiki.md) e [memórias da pessoa](../postgres-private-context.md). Os resumos continuam restritos a conversas privadas. Faltam a curadoria da wiki, as aprovações de documentos, o acompanhamento de tarefas de canal no Quadro e os resumos em canais.
 4. **Integrações e operação.** Cubra rotinas, conectores, cofre, modelos, voz, dispositivos, loja e recuperação. Identifique as ações que precisam do computador da pessoa antes de oferecer os controles no navegador.
 
 ## Critério por função

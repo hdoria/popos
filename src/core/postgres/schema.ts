@@ -433,6 +433,7 @@ export const tasks = pgTable(
     check('tasks_notes_check', sql.raw('(length(notes) <= 8000)')),
     check('tasks_due_at_check', sql.raw("((due_at > 0) AND (due_at <= '8640000000000000'::bigint))")),
     check('tasks_position_check', sql.raw("((\"position\" > '-Infinity'::double precision) AND (\"position\" < 'Infinity'::double precision))")),
+    index('tasks_by_conversation').on(t.conversationId).where(sql.raw('(conversation_id IS NOT NULL)')),
     index('tasks_by_owner').on(t.owner, sql`${sql.identifier(t.position.name)}`, t.createdAt, t.id)
   ]
 )
