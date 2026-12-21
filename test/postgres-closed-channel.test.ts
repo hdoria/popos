@@ -9,10 +9,14 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { agentChat } from '../src/core/postgres/agent-chat'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
+import { PostgresAgentPages } from '../src/server/postgres-agents'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Message, Person } from '../src/shared/types'
@@ -168,8 +172,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     })
     return { pool, people: new PostgresPeople(pool), chat, heard, batches }
   }
-  const joinAs = async (people: PostgresPeople, name: string): Promise<Person> => {
-    const { code } = await people.createInvite((await people.person(FIXTURE.owner))!, { role: 'member' })
+  const joinAs = async (people: PostgresPeople, name: string, role: 'member' | 'admin' = 'member'): Promise<Person> => {
+    const { code } = await people.createInvite((await people.person(FIXTURE.owner))!, { role })
     const out = await people.join(code, name, Date.now(), { lang: 'en' })
     if (!('person' in out)) throw new Error(out.error)
     return out.person
@@ -773,6 +777,132 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       expect(await storedCounts(other, [guest.id])).toEqual({ [guest.id]: 1 })
       await chat.idle()
       await close(pool)
+    }, 60_000)
+  })
+
+  describe('member-created groups and private pairs', () => {
+    const owner = { id: FIXTURE.owner }
+    const deliveries: ChatDelivery[] = []
+    const label = 'Feira de dezembro'
+    let pool: Pool
+    let wired: ReturnType<typeof agentChat>
+    let channels: PostgresChannels
+    let maker: Person
+    let guest: Person
+    let manager: Person
+    let group: string
+    let agentId: string
+    const room = async (who: { id: string }, id: string) => (await wired.chat.snapshot(who)).conversations.find(c => c.id === id)
+
+    beforeAll(async () => {
+      pool = await open()
+      const people = new PostgresPeople(pool)
+      maker = await joinAs(people, 'Bruno Prado')
+      guest = await joinAs(people, 'Dani Freitas')
+      manager = await joinAs(people, 'Carla Souza', 'admin')
+      wired = agentChat(pool, { revocations: revocationsOf(alpha), deliver: out => void deliveries.push(...out) })
+      await wired.replies.start()
+      channels = new PostgresChannels(pool, wired.chat)
+      agentId = (await wired.agents.create(owner.id, { name: 'Fair guide' })).id
+      group = await channels.createChannel(maker, { name: '', label, topic: 'O estande e os gastos', people: [guest.id], agentIds: [agentId] })
+      await wired.chat.idle()
+    }, 60_000)
+    afterAll(async () => { await wired?.replies.stop() })
+
+    it('keeps the group private even when an outsider administers agents or the maker tries to open it', async () => {
+      const original = await room(maker, group)
+      expect(original).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro', topic: 'O estande e os gastos', createdBy: maker.id, members: [agentId] })
+      expect(original!.people!.map(p => p.id).sort()).toEqual([maker.id, guest.id].sort())
+      expect(await room(guest, group)).toBeDefined()
+      for (const who of [owner, manager]) {
+        expect(await room(who, group)).toBeUndefined()
+        await expect(wired.chat.sendMessage(who, { conversationId: group, text: 'oi' })).rejects.toThrow()
+        await expect(wired.chat.setChannelPeople(who, { id: group, people: [who.id] })).rejects.toThrow()
+        await channels.deleteConversation(who, { id: group })
+      }
+      // A stale editor may submit an empty channel selection. Only the channel's keeper controls its pins.
+      const pages = new PostgresAgentPages(pool, { ...wired, log: () => undefined })
+      const update = new Map(pages.methods()).get('updateAgent')!
+      const params = { id: agentId, instructions: 'Plan the stand', channelIds: [] }
+      expect(await update({ person: manager, params, now: Date.now() })).toMatchObject({ id: agentId, instructions: params.instructions })
+      await expect(channels.setChannelMembers(manager, { id: group, agentIds: [] })).rejects.toThrow()
+      await expect(wired.chat.setChannelPeople(maker, { id: group, people: null })).rejects.toThrow()
+      expect(await room(maker, group)).toStrictEqual(original)
+      expect(await room(manager, group)).toBeUndefined()
+    }, 60_000)
+
+    it('numbers a hidden name for both a label and a typed name, and reports a visible conflict', async () => {
+      const fromLabel = await channels.createChannel(owner, { name: '', label })
+      expect((await room(owner, fromLabel))!.name).toBe('feira-de-dezembro-2')
+      const typed = await channels.createChannel(manager, { name: 'feira-de-dezembro' })
+      expect((await room(manager, typed))!.name).toBe('feira-de-dezembro-3')
+      await expect(channels.createChannel(manager, { name: 'feira-de-dezembro-2' })).rejects.toThrow(/feira-de-dezembro-2/)
+    }, 60_000)
+
+    it('delivers the message only to its readers and counts it only for the other reader', async () => {
+      const text = '@dani o estande está confirmado?'
+      await wired.chat.sendMessage(maker, { conversationId: group, text })
+      await wired.replies.idle()
+      await wired.chat.idle()
+      expect((await room(maker, group))!.unread).toBe(0)
+      expect((await room(guest, group))!.unread).toBe(1)
+      const told = deliveries.filter(d => d.event.type === 'message' && d.event.message.conversationId === group)
+      expect(told.map(d => d.to).sort()).toEqual([maker.id, guest.id].sort())
+      for (const who of [owner, manager]) expect((await wired.chat.snapshot(who)).messages.filter(m => m.conversationId === group)).toEqual([])
+    }, 60_000)
+
+    it('hands over editing, then lets only the last active reader bring back the group after a removal', async () => {
+      const successor = await joinAs(new PostgresPeople(pool), 'Vera Lima')
+      const id = await channels.createChannel(maker, { name: 'handover', people: [successor.id] })
+      await channels.leaveChannel(successor, { id })
+      expect(await room(successor, id)).toBeUndefined()
+      expect((await room(maker, id))!.people!.map(p => p.id)).toEqual([maker.id])
+      await wired.chat.setChannelPeople(maker, { id, people: [successor.id, manager.id] })
+      expect((await room(manager, id))!.people!.map(p => p.id).sort()).toEqual([maker.id, successor.id, manager.id].sort())
+      await expect(channels.leaveChannel(maker, { id })).rejects.toThrow()
+      await expect(channels.leaveChannel(maker, { id, to: owner.id })).rejects.toThrow()
+      await channels.leaveChannel(maker, { id, to: successor.id })
+      expect(await room(maker, id)).toBeUndefined()
+      const handed = (await room(successor, id))!
+      expect(handed.createdBy).toBe(successor.id)
+      // The two joined at the same instant. PostgreSQL orders that tie by person id.
+      expect(handed.people!.map(p => p.id)).toEqual([successor.id, manager.id].sort())
+      expect((await wired.chat.snapshot(successor)).messages.some(m => m.conversationId === id && m.author.kind === 'system' && m.text.includes(successor.name))).toBe(true)
+      await expect(channels.setTopic(manager, { id, topic: 'outro' })).rejects.toThrow()
+      await channels.setTopic(successor, { id, topic: 'A feira' })
+      expect((await room(manager, id))!.topic).toBe('A feira')
+      await new PostgresAdministration(pool).removePerson(owner.id, successor.id)
+      expect((await room(manager, id))!.createdBy).toBe(manager.id)
+      expect(await room(owner, id)).toBeUndefined()
+      await channels.leaveChannel(manager, { id })
+      expect((await room(manager, id))!.archived).toBe(true)
+      await expect(wired.chat.sendMessage(manager, { conversationId: id, text: 'oi' })).rejects.toThrow()
+      await channels.restoreChannel(owner, { id })
+      expect((await room(manager, id))!.archived).toBe(true)
+      await channels.restoreChannel(manager, { id })
+      expect((await room(manager, id))!.archived).toBeUndefined()
+    }, 60_000)
+
+    it('keeps one pair named for the other reader, with unchanged membership and private unread counts', async () => {
+      const id = await channels.openPair(maker, { personId: manager.id })
+      expect(await channels.openPair(manager, { personId: maker.id })).toBe(id)
+      expect(await room(owner, id)).toBeUndefined()
+      await expect(channels.openPair(maker, { personId: maker.id })).rejects.toThrow()
+      await expect(channels.deleteConversation(maker, { id })).rejects.toThrow()
+      await expect(wired.chat.sendMessage(owner, { conversationId: id, text: 'oi' })).rejects.toThrow()
+      await wired.chat.setChannelPeople(maker, { id, people: [owner.id] })
+      const text = 'Você viu o orçamento da feira?'
+      await wired.chat.sendMessage(maker, { conversationId: id, text })
+      await wired.replies.idle()
+      await wired.chat.idle()
+      for (const [who, other] of [[maker, manager], [manager, maker]] as const) {
+        const pair = await room(who, id)
+        expect(pair).toMatchObject({ pair: true, name: other.name, label: other.name, unread: who === maker ? 0 : 1 })
+        expect(pair!.people!.map(p => p.id).sort()).toEqual([maker.id, manager.id].sort())
+      }
+      expect(await room(owner, id)).toBeUndefined()
+      expect((await wired.chat.snapshot(manager)).messages.filter(m => m.conversationId === id)).toMatchObject([{ text, author: { kind: 'person', id: maker.id } }])
+      expect(deliveries.filter(d => d.event.type === 'message' && d.event.message.conversationId === id).map(d => d.to).sort()).toEqual([maker.id, manager.id].sort())
     }, 60_000)
   })
 })

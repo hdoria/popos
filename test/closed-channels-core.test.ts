@@ -1,5 +1,5 @@
-// Closed channels (Leve's groups) and conversations between two people, as the real core answers each
-// person over its API (fake engines). One core for the whole file: the tests run in order and build on each other.
+// Local contracts that still differ from PostgreSQL (test/postgres-closed-channel.test.ts).
+// The group tests share one core and run in order.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Agent, Conversation, Message, Person } from '../src/shared/types'
 import { bootCore, type Client, type TestCore } from './helpers/core'
@@ -56,10 +56,9 @@ afterAll(() => {
 
 describe('a closed channel', () => {
   let group = ''
-  let lia = ''
 
   it('is read by its people alone: not by the owner, not by an admin', async () => {
-    lia = (await snap(ana)).agents.find((a) => a.handle === 'lia')!.id
+    const lia = (await snap(ana)).agents.find((a) => a.handle === 'lia')!.id
     group = await bruno.call<string>('createChannel', { name: '', label: 'Feira de dezembro', topic: 'O estande e os gastos', people: [ids.dani], agentIds: [lia] })
     const mine = (await conv(bruno, group))!
     expect(mine).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro', label: 'Feira de dezembro', topic: 'O estande e os gastos', createdBy: ids.bruno, members: [lia] })
@@ -70,35 +69,6 @@ describe('a closed channel', () => {
     expect(await fails(ana.call('sendMessage', { conversationId: group, text: 'oi' }))).not.toBe('')
     expect(await fails(carla.call('setChannelPeople', { id: group, people: [ids.carla] }))).not.toBe('')
     expect(await fails(carla.call('deleteConversation', { id: group }))).not.toBe('')
-  })
-
-  it('never tells someone outside it that its name is taken', async () => {
-    const typed = await ana.call<string>('createChannel', { name: '', label: 'Feira de dezembro' })
-    expect((await conv(ana, typed))!.name).toBe('feira-de-dezembro-2')
-    const byHand = await carla.call<string>('createChannel', { name: 'feira-de-dezembro' })
-    expect((await conv(carla, byHand))!.name).toBe('feira-de-dezembro-3')
-    // One they do see says so, as always.
-    expect(await fails(carla.call('createChannel', { name: 'feira-de-dezembro-2' }))).toMatch(/feira-de-dezembro-2/)
-  })
-
-  it('counts what one person writes as unread for the others in it, and for no one else', async () => {
-    await bruno.call('sendMessage', { conversationId: group, text: '@dani o estande está confirmado?' })
-    await until(async () => ((await conv(dani, group))?.unread ?? 0) > 0)
-    expect((await conv(bruno, group))!.unread ?? 0).toBe(0)
-    expect((await said(ana, group)).length).toBe(0)
-    expect(ana.events.some((e) => e.type === 'message' && e.message.conversationId === group)).toBe(false)
-    expect(carla.events.some((e) => e.type === 'message' && e.message.conversationId === group)).toBe(false)
-  })
-
-  it('keeps an agent in it when an admin who cannot see it saves that agent', async () => {
-    const agent = (await snap(carla)).agents.find((a) => a.id === lia)!
-    await carla.call('saveAgent', { agent, channelIds: [] })
-    expect((await conv(bruno, group))!.members).toEqual([lia])
-  })
-
-  it("doesn't open to everyone once someone else was in it", async () => {
-    expect(await fails(bruno.call('setChannelPeople', { id: group, people: null }))).not.toBe('')
-    expect((await conv(bruno, group))!.people).toHaveLength(2)
   })
 
   it('lets someone leave, and whoever looks after it only after naming who does next', async () => {
@@ -130,38 +100,13 @@ describe('a closed channel', () => {
     // The owner who removed them still doesn't read it.
     expect(await conv(ana, group)).toBeUndefined()
   })
-
-  it('is set aside when its only person leaves, and comes back only by them', async () => {
-    await carla.call('leaveChannel', { id: group })
-    expect((await conv(carla, group))!.archived).toBe(true)
-    expect(await fails(carla.call('sendMessage', { conversationId: group, text: 'oi' }))).not.toBe('')
-    await ana.call('restoreChannel', { id: group })
-    expect((await conv(carla, group))!.archived).toBe(true)
-    await carla.call('restoreChannel', { id: group })
-    expect((await conv(carla, group))!.archived).toBeUndefined()
-  })
 })
 
 describe('a conversation between two people', () => {
   let pair = ''
 
-  it('is one per two people, and no one else reads it', async () => {
+  beforeAll(async () => {
     pair = await bruno.call<string>('openPair', { personId: ids.carla })
-    expect(await carla.call<string>('openPair', { personId: ids.bruno })).toBe(pair)
-    const c = (await conv(bruno, pair))!
-    expect(c.pair).toBe(true)
-    // Each reads it named for the other: an app that doesn't know pairs shows that, not "pair-…".
-    expect(c.label).toBe('Carla')
-    expect(c.name).toBe('Carla')
-    expect((await conv(carla, pair))!.label).toBe('Bruno')
-    expect(c.people!.map((p) => p.id).sort()).toEqual([ids.bruno, ids.carla].sort())
-    expect(await conv(ana, pair)).toBeUndefined()
-    expect(await fails(ana.call('sendMessage', { conversationId: pair, text: 'oi' }))).not.toBe('')
-    expect(await fails(bruno.call('openPair', { personId: ids.bruno }))).not.toBe('')
-    expect(await fails(bruno.call('deleteConversation', { id: pair }))).not.toBe('')
-    await bruno.call('setChannelPeople', { id: pair, people: [ids.ana] }) // nothing to change there
-    expect(await conv(ana, pair)).toBeUndefined()
-    expect((await conv(bruno, pair))!.people).toHaveLength(2)
   })
 
   it('has no agent answering on its own, and counts as unread for the other person', async () => {
