@@ -28,7 +28,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
   let active = 0
   return async (request: ReadRequest): Promise<unknown> => {
-    if (active >= 2) throw new Refusal(L('core.postgresDocuments.readersBusy'))
+    if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
       return await readOnce(entry, request, timeout)

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import { extractFile, extractLink, parseCsv } from '../src/core/wiki-extract'
+import { extractFile, extractLink, extractPublicPage, parseCsv } from '../src/core/wiki-extract'
 
 // The smallest PDF with one line of text (pdf.js rebuilds the missing cross-reference table).
 const pdf = (line: string): Buffer => {
@@ -21,6 +21,13 @@ const docx = async (paras: string[]): Promise<Buffer> => {
 }
 
 describe('reading files and links', () => {
+  it('keeps readable public pages and refuses binary and unlabelled downloads', async () => {
+    const page = (type: string) => extractPublicPage('https://example.com/notes', async () =>
+      new Response('A plain text source', { headers: { 'content-type': type } }))
+    expect((await page('text/plain; charset=utf-8')).text).toBe('A plain text source')
+    for (const type of ['image/png', 'application/octet-stream', '']) await expect(page(type)).rejects.toThrow()
+  })
+
   it('reads a PDF, a Word file, a spreadsheet, a CSV and text', async () => {
     expect(await extractFile('contrato.pdf', pdf('Contrato Silva e Souza'))).toContain('Contrato Silva e Souza')
     expect(await extractFile('contrato.docx', await docx(['Cliente: Silva & Souza', 'Valor: R$ 4.800']))).toBe('Cliente: Silva &amp; Souza\n\nValor: R$ 4.800'.replace('&amp;', '&'))

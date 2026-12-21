@@ -10720,6 +10720,7 @@
   "ui.workspaces.unread": "Unread",
   "ui.workspaces.vault": "Vault",
   "core.postgresWiki.instructions": "Describe the purpose of this team wiki and how pages should be organized.",
+  "core.postgresWiki.linksBusy": "The link reader is busy. Try again in a moment.",
   "core.postgresWiki.pageUnreadable": "I couldn’t read that page. Check that the link is public and try again.",
   "core.postgresWiki.noSpace": "The wiki has no space for this source.",
   "core.postgresWiki.tooManySources": "The wiki holds up to {max} sources.",
