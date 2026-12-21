@@ -17,8 +17,7 @@ import {
   type JSON,
 } from '../core/Models'
 import { BigButton, Icon, Icons, Pill, PillButton, type IconName } from '../ui/Design'
-import { L10n, t } from '../ui/L10n'
-import AsyncStorage from '@react-native-async-storage/async-storage'
+import { t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useDark, useTheme } from '../ui/Theme'
 import { shareFiles, youSharedFile } from './WebView'
@@ -96,20 +95,13 @@ function loginScreenOf(j: JSON | undefined | null): LoginScreen | null {
 
 /**
  * What the agents run on (Claude Code, Codex…), their logins, and the services the Tucano talks to:
- * GitHub, Telegram, Jev. Plus the team as a file, and a backup. (Advanced.swift)
+ * GitHub, Telegram, Jev. Plus the team as a file. (Advanced.swift)
  */
 export function AdvancedScreen() {
   const store = useStore()
   const nav = useNav()
   const T = useTheme()
   const [pendingImport, preview] = useState<{message:string; confirm:()=>void} | null>(null)
-  const key = 'backup-' + store.server.id
-  const [lastBackup, setLastBackup] = useState('')
-  useEffect(() => {
-    let active = true
-    void AsyncStorage.getItem(key).then(value => { if (active) setLastBackup(value ?? '') }).catch(() => {})
-    return () => { active = false }
-  }, [key])
   const [command, setCommand] = useState<string | null>(null) // a command to run on the server, shown to copy
   const [signingIn, setSigningIn] = useState<LoginScreen | null>(null) // a sign-in in the server's own terminal, shown here
   const [testing, setTesting] = useState<string | null>(null)
@@ -306,7 +298,7 @@ export function AdvancedScreen() {
           </>,
         )}
         {youSection(
-          { header: t('Time e backup') },
+          { header: t('Time') },
           <>
             <YouAction
               title={t('Exportar o time')}
@@ -336,25 +328,6 @@ export function AdvancedScreen() {
               icon={Icons.FolderZip}
               onClick={() => importing(['application/zip', 'application/x-zip-compressed'], async (data) => plain(await store.request('importAgents', { data: base64(data) })) ?? null)}
             />
-            <YouDivider />
-            <YouAction
-              title={t('Fazer backup agora')}
-              icon={Icons.Save}
-              onClick={() =>
-                store.launch(async () => {
-                  try {
-                    const done = plain(await store.request('backupNow')) ?? ''
-                    const saved = [new Date().toLocaleString(L10n.locale), done].filter(Boolean).join(' · ')
-                    setLastBackup(saved)
-                    void AsyncStorage.setItem(key,saved).catch(() => {})
-                    store.notice = t('Backup feito')
-                  } catch (e) {
-                    store.problem = youWords(e)
-                  }
-                })
-              }
-            />
-            {lastBackup.length > 0 && <YouText text={t('Último backup feito por aqui') + ' · ' + lastBackup} size={13} selectable />}
           </>,
         )}
       </YouList>

@@ -4,7 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// What the agents run on (Claude Code, Codex…), their logins, and the services the Tucano talks to:
-/// GitHub, Telegram, Jev. Plus the team as a file, and a backup.
+/// GitHub, Telegram, Jev. Plus the team as a file.
 struct AdvancedScreen: View {
     @Environment(Store.self) private var store
     @State private var command: String? // a command to run on the server, shown to copy
@@ -15,14 +15,12 @@ struct AdvancedScreen: View {
     @State private var token: (kind: String, value: String)?
     @State private var importing = false
     @State private var pendingImport: ImportPreview?
-    @State private var lastBackup = ""
     private struct ImportPreview {
         let name: String
         let data: Data
         let zip: Bool
         let send: (Data) async throws -> String?
     }
-    private var backupKey: String { "backup-" + store.server.id.uuidString }
     @State private var importingZip = false
     @State private var exported: URL?
     @State private var removingAccount: Account? // asked first
@@ -33,7 +31,6 @@ struct AdvancedScreen: View {
 
     var body: some View {
         list
-            .onAppear { lastBackup = UserDefaults.standard.string(forKey: backupKey) ?? "" }
             .alert("Confirmar importação", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }), presenting: pendingImport) { item in
                 Button("Importar") {
                     Task {
@@ -127,20 +124,7 @@ struct AdvancedScreen: View {
                 Button("Exportar o time", systemImage: "square.and.arrow.up") { Task { await export() } }
                 Button("Importar um time (Markdown)", systemImage: "square.and.arrow.down") { importing = true }
                 Button("Importar agentes de outro app (.zip)", systemImage: "doc.zipper") { importingZip = true }
-                Button("Fazer backup agora", systemImage: "externaldrive") {
-                    Task {
-                        do {
-                            let destination = try await store.request("backupNow")?.plain ?? ""
-                            lastBackup = [Date.now.formatted(), destination].filter { !$0.isEmpty }.joined(separator: " · ")
-                            UserDefaults.standard.set(lastBackup, forKey: backupKey)
-                            store.notice = String(localized: "Backup feito")
-                        } catch { store.problem = error.localizedDescription }
-                    }
-                }
-                if !lastBackup.isEmpty {
-                    LabeledContent("Último backup feito por aqui", value: lastBackup).font(.footnote)
-                }
-            } header: { Text("Time e backup") }
+            } header: { Text("Time") }
             .listRowBackground(Theme.panel)
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
