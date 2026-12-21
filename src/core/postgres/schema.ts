@@ -572,4 +572,5 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
+export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
