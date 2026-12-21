@@ -418,6 +418,49 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     }
   }, 180_000)
 
+  it('clears every WhatsApp number, grant, contact, message and event while keeping the installation chat and agents', async () => {
+    const source = admin(beta)
+    const work = scratch('pg-restore-whatsapp-')
+    const snapshot = join(work, 'copy')
+    const target = join(work, 'restored')
+    try {
+      await source.query(`
+        INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('support', 'Support', 'support', 1, 1);
+        INSERT INTO whatsapp_numbers (id, name, description, phone, settings, created_at)
+        VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Support', '', '101', '{}', 1),
+               ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'Pending', '', NULL, '{}', 2);
+        INSERT INTO whatsapp_access (number_id, agent_id, chat, level, send)
+        SELECT id, 'support', '*', 'reply', 'auto' FROM whatsapp_numbers;
+        INSERT INTO whatsapp_chats (number_id, id, name)
+        SELECT id, '202@lid', 'Contact' FROM whatsapp_numbers WHERE phone IS NOT NULL;
+        INSERT INTO whatsapp_messages (number_id, chat, id, from_me, text, at)
+        SELECT number_id, id, 'first', false, 'Hello', 3 FROM whatsapp_chats;
+        INSERT INTO whatsapp_events (number_id, kind, at)
+        SELECT number_id, 'reaction', 4 FROM whatsapp_chats`)
+      const chat = await summary(source)
+      const { tables } = await backupInstallation(root, 'beta', snapshot)
+      const { installation } = await restoreBackup(snapshot, target, defaultRevocations(root))
+      const back = admin(installation)
+      try {
+        const recovered = await databaseState(back)
+        for (const [name, count] of Object.entries({ numbers: 2, access: 2, chats: 1, messages: 1, events: 1 })) {
+          const table = `public.whatsapp_${name}`
+          expect(tables[table]?.rows, table).toBe(count)
+          expect(recovered.tables[table]?.rows, table).toBe(0)
+        }
+        expect((await back.query("SELECT id FROM agents WHERE id = 'support'")).rows).toEqual([{ id: 'support' }])
+        expect(await summary(back)).toEqual({ ...chat, keys: [] })
+        expect((await databaseState(source)).tables).toEqual(tables)
+      } finally {
+        await ends(back)
+      }
+    } finally {
+      await ends(source)
+      if (existsSync(join(target, 'proof.json'))) await cleanProof(target)
+      discardBackup(snapshot)
+    }
+  }, 180_000)
+
   it('never makes an incomplete copy usable, and undoes what it started', async () => {
     expect(copy).not.toBe('')
     const variant = (change: (dir: string) => void): string => {
