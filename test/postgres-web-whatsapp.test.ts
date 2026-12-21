@@ -170,6 +170,42 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
     expect(await state()).toEqual([])
   }, 90_000)
 
+  it('clears an incomplete pairing offline without connecting or logging out a different recorded phone', async () => {
+    const saved = join(dir, 'saved-phone')
+    const current = async () => ({ id, revision: (await state())[0]!.revision })
+    for (const method of ['whatsappDisconnect', 'whatsappRemove'] as const) {
+      // The device store survived a crash before the panel could record the phone.
+      writeFileSync(saved, '10000000005')
+      writeFileSync(join(dir, 'commands'), '')
+      await owner.call('whatsappAdd', { number })
+      await expect.poll(state).toMatchObject([{ id, status: 'disconnected' }])
+      expect((await state())[0]?.phone).toBeUndefined()
+      const slot = await current()
+      await expect(member.call(method, slot)).rejects.toThrow(/admin/i)
+      await expect(owner.call(method, { ...slot, revision: 'stale' })).rejects.toThrow()
+      expect(existsSync(saved)).toBe(true)
+      expect(commands()).not.toContain('connect')
+      expect(commands()).not.toContain('logout')
+      await admin.call(method, slot)
+      expect(existsSync(saved)).toBe(false)
+      expect(commands().filter(c => c === 'logout')).toHaveLength(1)
+      expect(commands()).not.toContain('connect')
+      if (method === 'whatsappDisconnect') await owner.call('whatsappRemove', await current())
+      expect(await state()).toEqual([])
+    }
+
+    writeFileSync(saved, '10000000006')
+    writeFileSync(join(dir, 'commands'), '')
+    await owner.call('whatsappAdd', { number })
+    await sql.query('UPDATE whatsapp_numbers SET phone = $1 WHERE id = $2', ['10000000007', id])
+    await expect(owner.call('whatsappRemove', await current())).rejects.toThrow()
+    expect(commands()).not.toContain('logout')
+    expect(existsSync(saved)).toBe(true)
+    writeFileSync(saved, '10000000007')
+    await owner.call('whatsappRemove', await current())
+    expect(await state()).toEqual([])
+  }, 90_000)
+
   it.skipIf(process.env.POSTGRES_WEB_OPENING !== '1')('links, grants and disconnects from People and roles in Chromium', async () => {
     const { chromium } = await import('playwright')
     const browser = await chromium.launch({ headless: true })

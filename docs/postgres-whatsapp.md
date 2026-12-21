@@ -25,6 +25,8 @@ A new installation needs a fresh pairing. A normal restart keeps the device. Whe
 
 The [disposable restore proof](postgres-restore.md) excludes `wa_*` schemas from the dump. Provision fresh links after restoration. The repository has no production recovery procedure for device credentials. Keep them out of application exports, diagnostic logs and support bundles.
 
+If the helper saved a pairing just before the server stopped, the panel may have no recorded phone for that slot. The server refuses to connect to that device. An administrator can explicitly disconnect or remove the slot to clear its local session without opening a WhatsApp connection. If the panel already records a different phone, the server refuses to clear the device. Check the slot configuration first.
+
 ## Verification without a phone
 
 Build the helper for the host first. With Node 24 and Docker, run
