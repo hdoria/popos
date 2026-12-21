@@ -57,7 +57,7 @@ async function show(role: Person['role'] = 'owner', served = methods, opening = 
     messages: [], connectors: [], approvals: [], memories: [], artifacts: [], computers: [], browsers: [], routines: [], skills: [],
     postgres: { methods: served }
   })
-  await store.start()
+  await act(async () => store.start())
   await act(async () => root.render(<><JoinedNotice /><InviteDialogs /></>))
   rpc.mockClear()
 }
@@ -145,9 +145,66 @@ it('recovers a new arrival on an idle page after failed reads without restoring 
     expect(card()).toBeNull()
     await act(async () => vi.advanceTimersByTimeAsync(2000))
     expect(read).toHaveBeenCalledTimes(2)
+    expect(store.getState().inbox).toEqual(empty)
     expect(card()).toBeNull()
     await act(async () => vi.advanceTimersByTimeAsync(4000))
     expect(card()?.textContent).toContain(other.name)
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('expires old notices even when a read hangs and ignores its late response', async () => {
+  vi.useFakeTimers()
+  try {
+    await show('owner', methods, { ...inbox, refreshInMs: 1000 })
+    let finish!: (value: Inbox) => void
+    read.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await news({ type: 'inbox' })
+    expect(card()).not.toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(1050))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(card()).toBeNull()
+    await act(async () => finish(inbox))
+    expect(card()).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each([true, false])('stops reading on sign-out (before rejection: %s)', async duringRead => {
+  vi.useFakeTimers()
+  let signedOut = false
+  window.tucano.isSignedOut = () => signedOut
+  try {
+    await show('owner', methods, { ...inbox, refreshInMs: 5000 })
+    read.mockImplementationOnce(async () => {
+      signedOut = duringRead
+      throw new Error('Unavailable')
+    })
+    await news({ type: 'inbox' })
+    signedOut = true
+    await act(async () => vi.advanceTimersByTimeAsync(120_000))
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally {
+    delete window.tucano.isSignedOut
+    vi.useRealTimers()
+  }
+})
+
+it('keeps an undismissed arrival through a second failed read until the expiry check', async () => {
+  vi.useFakeTimers()
+  try {
+    await show('owner', methods, { ...inbox, refreshInMs: 3000 })
+    rpc.mockRejectedValueOnce(new Error('Dismissal refused'))
+    read.mockRejectedValueOnce(new Error('Offline')).mockRejectedValueOnce(new Error('Offline'))
+    await dismiss()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(card()).not.toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(1050))
+    expect(card()).toBeNull()
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     expect(read).toHaveBeenCalledTimes(3)
   } finally {
