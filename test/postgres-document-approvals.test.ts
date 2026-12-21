@@ -161,10 +161,15 @@ describe.skipIf(!PROOF)('approval in team folders on PostgreSQL', () => {
     const first = await docs.add(ana, { folderId: f.id, name: 'contrato.txt', data: b64('Versão 1 fictícia') })
     const second = await version(ana, first, 'Versão 2 fictícia')
     expect(second).toMatchObject({ version: 2, status: 'review', officialVersion: null })
+    // Even an approver's duplicate upload cannot approve a pending revision.
+    expect(await version(FIXTURE.owner, second, 'Versão 2 fictícia')).toEqual(second)
     expect(await why(docs.decide(FIXTURE.owner, { id: first.id, ok: true, version: 1 }))).toBe(NEWER)
     expect(await why(docs.makeOfficial(FIXTURE.owner, { id: first.id, version: 1 }))).toBe(NEWER)
     expect(await now(ana, first.id)).toMatchObject({ version: 2, status: 'review', officialVersion: null })
     expect((await docs.decide(FIXTURE.owner, { id: first.id, ok: true, version: 2 })).officialVersion).toBe(2)
+
+    const approved = await now(ana, first.id)
+    expect(await version(ana, approved, 'Versão 2 fictícia')).toEqual(approved)
 
     // A newer version waits again; the one approved still counts until someone decides.
     const third = await version(ana, await now(ana, first.id), 'Versão 3 fictícia')
