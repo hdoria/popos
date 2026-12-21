@@ -12,7 +12,7 @@ A summary cannot expose history before the first invitation, even to the owner. 
 
 Asking the service to replace a summary requires permission to invoke agents. The service receives only instructions and up to 12 recent top-level messages from people and completed agent answers, up to 4,000 characters each and 12,000 in total. Thread replies, attachments, routine prompts, failed answers, tool proposals and the previous summary stay out. The request offers no tools. The service may charge for a request even if the result is discarded.
 
-The server allows one generation at a time per channel. If the same messages are still the latest eligible sources, it keeps the existing summary without calling the service again. It releases the database connection while waiting. It checks the audience, permissions, version and original messages again before saving. Later messages can arrive during generation. The stored IDs at the final timestamp let the panel recognize a later message in the same millisecond.
+The server allows one generation at a time per channel. If the same messages are still the latest eligible sources, it explains that there are no new messages and keeps the existing summary without calling the service again. It releases the database connection while waiting. It checks the audience, permissions, version and original messages again before saving. Later messages can arrive during generation. The stored IDs at the final timestamp let the panel recognize a later message in the same millisecond.
 
 ## Storage and verification
 

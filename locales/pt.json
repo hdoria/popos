@@ -1496,6 +1496,8 @@
   "core.postgresChat.sendConflict": "Outra mensagem já usa este identificador. Envie o rascunho como uma nova mensagem.",
   "core.dmSummary.empty": "Escreva uma mensagem nesta conversa primeiro.",
   "core.dmSummary.busy": "Um resumo está em andamento. Tente de novo daqui a pouco.",
+  "core.dmSummary.sourceChanged": "As mensagens ou o acesso ao canal mudaram durante o resumo. Nada foi salvo. Tente de novo.",
+  "core.dmSummary.noNewMessages": "Não há mensagens novas para resumir. Mantive o resumo atual.",
   "core.dmSummary.changed": "O resumo mudou enquanto eu escrevia. Mantive a edição mais recente.",
   "core.agentKnowledge.dmOnly": "Para compartilhar documentos pessoais, escreva uma mensagem na conversa privada com um agente disponível.",
   "core.agentQuestions.closed": "Essa pergunta já foi encerrada.",

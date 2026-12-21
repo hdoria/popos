@@ -156,7 +156,9 @@ export class ChannelSummaries {
         // and avoid another request when the eligible messages have the same coverage.
         const { until, coveredIds } = origin(channel, draft)
         const { view } = channel
-        if (view.text && view.until === until && isDeepStrictEqual(view.coveredIds, coveredIds)) return { view }
+        if (view.text && view.until === until && isDeepStrictEqual(view.coveredIds, coveredIds)) {
+          throw new Refusal(L('core.dmSummary.noNewMessages'))
+        }
         const input: ReplyTurn[] = draft.lines.map(m => ({ role: m.kind === 'person' ? 'user' : 'assistant', text: m.text }))
         this.busy.add(id)
         started = true
@@ -165,7 +167,6 @@ export class ChannelSummaries {
           .catch(() => undefined)
         return { draft, response }
       })
-      if (!job.response) return job.view
       const result = await job.response
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
       return await this.save(actorId, id, result.text, expectedAt, job.draft)
@@ -181,7 +182,7 @@ export class ChannelSummaries {
       const channel = await reach(c, actorId, id, { expectedAt, generate: !!draft })
       // Later messages, even in the same millisecond, stay outside this generation.
       if (draft && !isDeepStrictEqual(draft, await context(c, channel, draft.lines.at(-1)!.seq))) {
-        throw new Refusal(L('core.dmSummary.changed'))
+        throw new Refusal(L('core.dmSummary.sourceChanged'))
       }
       const values = { ...origin(channel, draft), body: text.trim(), updatedAt: Math.max(Date.now(), (expectedAt ?? 0) + 1) }
       await database(drizzleOn(c).insert(summaries).values({ channelId: id, ...values })

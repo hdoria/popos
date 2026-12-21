@@ -1496,6 +1496,8 @@
   "core.postgresChat.sendConflict": "Another message already uses this ID. Send this draft as a new message.",
   "core.dmSummary.empty": "Write a message in this chat first.",
   "core.dmSummary.busy": "A summary is in progress. Try again shortly.",
+  "core.dmSummary.sourceChanged": "The messages or channel access changed during generation. Nothing was saved. Try again.",
+  "core.dmSummary.noNewMessages": "There are no new messages to summarize. I kept the current summary.",
   "core.dmSummary.changed": "The summary changed while I was writing. I kept the newer edit.",
   "core.agentKnowledge.dmOnly": "To share personal documents, write a message in your private chat with an available agent.",
   "core.agentQuestions.closed": "That question is no longer waiting for an answer.",
