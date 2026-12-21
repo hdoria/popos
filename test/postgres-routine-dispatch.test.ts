@@ -174,7 +174,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('dispatching routines on 
       const due = () => site.chat.runRoutine({ id: member }, r.id, monday(9), monday(9))
       expect(await due()).toBeUndefined()
       expect(await due()).toBeUndefined()
-      expect(await saved(member, r.id)).toEqual({ ...r, nextAt: monday(14) })
+      const paused = await saved(member, r.id)
+      expect(paused).toMatchObject({ enabled: false })
+      expect(paused).not.toHaveProperty('nextAt')
+      expect(paused).not.toHaveProperty('lastAt')
       expect((await pool.query('SELECT id FROM messages WHERE author_id = $1', [r.id])).rows).toEqual([])
       expect(calls).toEqual([])
     } finally {

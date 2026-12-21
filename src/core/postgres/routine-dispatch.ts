@@ -34,7 +34,7 @@ export async function takeRoutine(c: PoolClient, person: Person, conv: Conversat
   if (due === undefined) {
     await db.update(routines).set({ lastAt: now }).where(eq(routines.id, id))
   } else {
-    const nextAt = routine.schedule.once || routine.schedule.date ? null : scheduleNext(routine.schedule, now) ?? null
+    const nextAt = !allowed || routine.schedule.once || routine.schedule.date ? null : scheduleNext(routine.schedule, now) ?? null
     // Consume a slot that failed its permission check. Regaining access later
     // must not send a request for a time when the owner lacked permission.
     const missed = !allowed || now - scheduledAt > 12 * 60 * 60 * 1000

@@ -52,6 +52,7 @@ export class RoutineClock {
   private timer?: NodeJS.Timeout
   private active?: Promise<void>
   private cursor?: Due
+  private reportRefusalAt = 0
 
   constructor(private readonly pages: Pages, private readonly pool: Pool, private readonly log: (e: unknown) => void) {}
 
@@ -90,6 +91,11 @@ export class RoutineClock {
         if (!sent) this.pages.tell({ type: 'routines_changed' }, row.scope === 'channel' ? undefined : row.owner)
       } catch (e) {
         if (!(e instanceof Refusal)) this.log(e)
+        else if (now >= this.reportRefusalAt) {
+          // A busy queue may affect an entire batch. No prompt or caller belongs in the log.
+          this.reportRefusalAt = now + 60_000
+          this.log(new Refusal('Routine dispatch refused'))
+        }
       }
     }
   }

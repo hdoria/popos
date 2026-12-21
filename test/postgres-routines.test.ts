@@ -23,6 +23,9 @@ it.each(['1,3', '[1, 3]'])('reads weekdays saved as %s before full schedules', (
   }
   expect(routineFromRow(row)).toMatchObject({ schedule: { days: [1, 3], time: '13:00' }, lastAt: 0 })
   expect(routineFromRow(row)).not.toHaveProperty('nextAt')
+  const legacy = routineFromRow({ ...row, enabled: true })
+  expect(legacy.enabled).toBe(false)
+  expect(legacy).not.toHaveProperty('nextAt')
 })
 
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('timed routines on PostgreSQL', () => {

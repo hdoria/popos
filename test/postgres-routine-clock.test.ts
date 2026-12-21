@@ -53,7 +53,7 @@ it('continues past a full batch of busy owners before retrying the first slot', 
   expect(query.mock.calls.map(([, values]) => values.slice(1, 3))).toEqual([[null, null], ['123', '31'], [null, null]])
   expect(runRoutine).toHaveBeenCalledTimes(33)
   expect(tell).toHaveBeenCalledExactlyOnceWith({ type: 'routines_changed' }, 'writer')
-  expect(log).not.toHaveBeenCalled()
+  expect(log).toHaveBeenCalledExactlyOnceWith(new Refusal('Routine dispatch refused'))
 })
 
 it('recovers from a failed scan and keeps dispatching after a failed job', async () => {

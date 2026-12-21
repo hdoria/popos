@@ -39,9 +39,9 @@ export function routineFromRow(row: Row): Routine {
   }
   return {
     id: row.id, name: row.name, agentId: row.agentId, conversationId: row.conversationId,
-    prompt: row.prompt, schedule, enabled: row.enabled, scope: row.scope, createdAt: row.createdAt,
+    prompt: row.prompt, schedule, enabled: !!row.schedule && row.enabled, scope: row.scope, createdAt: row.createdAt,
     ...(row.owner ? { owner: row.owner } : {}),
-    ...(row.enabled && row.nextAt != null ? { nextAt: row.nextAt } : {}),
+    ...(row.schedule && row.enabled && row.nextAt != null ? { nextAt: row.nextAt } : {}),
     ...(row.lastAt != null ? { lastAt: row.lastAt } : {})
   }
 }
