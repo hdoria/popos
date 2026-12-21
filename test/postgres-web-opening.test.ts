@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import pg from 'pg'
 import { expect, it } from 'vitest'
-import { hashSecret } from '../src/core/people'
+import { hashSecret } from '../src/core/people-rules'
+import { INSTANCE_LOCK_APPLICATION } from '../src/server/instance-lock'
 import type { Snapshot } from '../src/shared/rpc'
 import { stats } from './helpers/postgres-opening'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, freePort, loadProof, prepareProof } from './helpers/postgres-proof'
@@ -97,7 +98,17 @@ it.skipIf(!enabled)('measures a web opening with warm and empty PostgreSQL pools
       const anonymous = await fetch(base)
       await anonymous.body?.cancel()
       expect(anonymous.status).toBe(401)
-      const connections = async () => (await admin.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = $1', [app.user])).rows[0].n as number
+      // The dedicated instance lock stays connected even after the application
+      // pool empties. Check that it exists and measure only pooled connections.
+      const connections = async () => {
+        const { rows: [row] } = await admin.query<{ locks: number; pooled: number }>(
+          `SELECT count(*) FILTER (WHERE application_name = $2)::int AS locks,
+                  count(*) FILTER (WHERE application_name <> $2)::int AS pooled
+             FROM pg_stat_activity WHERE usename = $1 AND datname = current_database()`,
+          [app.user, INSTANCE_LOCK_APPLICATION])
+        expect(row!.locks).toBe(1)
+        return row!.pooled
+      }
       console.log(process.version, (await admin.query('SHOW server_version')).rows[0].server_version)
       let existing = 2 // general and the owner's closed channel, one message each
       for (const size of [100, 1000]) {

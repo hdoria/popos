@@ -671,7 +671,9 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
       expect(((await ma.call('searchMessages', { q: 'news' })) as MessageHit[]).map((h) => [h.conversationId, h.snippet])).toEqual([[FIXTURE.general, 'alpha general news']])
       const alphaOpening = (await ma.call('snapshot', {})) as Opening
       expect(alphaOpening.conversations.map((c) => c.id)).not.toContain(FIXTURE.closed)
-      expect(JSON.stringify(alphaOpening)).not.toMatch(/board/i)
+      // Search for the private room and its messages, even inside boardReplies.
+      expect(alphaOpening.boardReplies.some((reply) => reply.conversationId === FIXTURE.closed)).toBe(false)
+      expect(JSON.stringify(alphaOpening)).not.toMatch(/\bboard\b/i)
 
       // Beta: the member reads and writes there as before, and sees nothing of alpha.
       const betaPage = (await mb.call('olderMessages', { conversationId: FIXTURE.closed, before: LATER })) as { messages: Message[] }

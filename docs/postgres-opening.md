@@ -126,9 +126,10 @@ Compare latency only between runs on the same machine under the same load.
 
 ## Limits
 
-- The opening holds the parts of the snapshot that the PostgreSQL schema has: people, conversations, unread counts, messages and pages. It has no agents, conversation agents, topics or summaries, routines list, settings, artifacts, approvals or memories. A message carries no reply steps, routine schedule, title or attachments.
+- This benchmark covers people, conversations, unread counts and message pages. The server also loads visible agents, conversation settings, attachments, personal memories and board progress. It adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
+- An open request can fall outside the first page. Its author still receives the request and any answer needed for a board card, subject to current history limits. This does not pull in the entire thread.
 - Paging back (`olderMessages`), threads (`threadMessages`) and search are outside this page.
-- Restricted access (`PersonAccess`) follows the existing rules in `sees`, without agents to choose from. The scenario has no person with restricted access and no removed person.
+- Restricted access (`PersonAccess`) follows the rules in `sees` and `seesAgent`. This benchmark uses unrestricted, active people.
 - PostgreSQL breaks ties at the 100th most recent reply by thread id. SQLite orders replies by time alone, so the two stores may select different threads at that boundary. The fixture covers ties on the main timeline only.
 - A reply whose thread starts in another conversation comes alone, without its root, even when the person reads both conversations. SQLite brings the root as well. The schema allows such rows, but the chat doesn't write them.
 - The measurement runs in the test's process against a server on the same machine. It doesn't cover the network of a real deployment, concurrent openings or a cold pool.
