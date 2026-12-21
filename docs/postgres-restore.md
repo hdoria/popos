@@ -12,7 +12,7 @@ A copy holds what an installation of the proof needs:
 
 The code lists the tables and migrations from the database. It doesn't name any. A copy taken after a new migration includes its tables and its entry in the record of migrations.
 
-The dump includes documents, wiki content and attachments stored in PostgreSQL. The proof omits the `wa_*` schemas that hold WhatsApp device keys and contacts. Provision a fresh link and pair the phone again after restoring. The copy excludes the revocation registry and any application content stored outside the database.
+The dump includes documents, wiki content and attachments stored in PostgreSQL. The proof omits the `wa_*` schemas that hold WhatsApp device keys and contacts. The dump still includes WhatsApp application data. During reconciliation the proof deletes every number and its grants, contacts, messages and events from the restored copy. Protect the original dump. Provision a fresh link and pair the phone again after restoring. The copy excludes the revocation registry and any application content stored outside the database.
 
 ## The revocation registry
 
