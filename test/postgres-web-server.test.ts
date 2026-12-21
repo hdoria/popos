@@ -436,6 +436,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const events = await fetch(at(server, '/events'), { headers: withKey(browser), signal: line.signal })
     expect(events.status).toBe(200)
     expect(events.headers.get('content-type')).toBe('text/event-stream')
+    expect(events.headers.get('connection')).toBe('close')
     line.abort()
     // File routes require a session and reveal nothing about an unknown id.
     const NONE = '00000000-0000-0000-0000-000000000000'

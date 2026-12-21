@@ -157,6 +157,31 @@ describe('the bridge script the server sends', () => {
     expect(() => new Function(web)).not.toThrow()
   })
 
+  it('recovers a permanently closed event stream unless access was revoked', async () => {
+    const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
+    const start = server.indexOf('    es.onerror =')
+    const handler = server.slice(start, server.indexOf('    es.onmessage =', start))
+    const connect = new Function('es', 'access', 'loaded', 'restart', 'startOver', 'const restarting = false;' + handler)
+    for (const loaded of [true, false]) {
+      for (const gone of [true, false]) {
+        const es = { readyState: 0, close: vi.fn(), onerror: () => {} }
+        const check = vi.fn(async () => gone)
+        const restart = vi.fn()
+        const startOver = vi.fn()
+        connect(es, { check }, loaded, restart, startOver)
+        es.onerror() // EventSource is already reconnecting.
+        expect(check).not.toHaveBeenCalled()
+        es.readyState = 2
+        es.onerror()
+        await Promise.resolve()
+        expect(check).toHaveBeenCalledTimes(1)
+        expect(es.close).toHaveBeenCalledTimes(gone ? 1 : 0)
+        expect(restart).toHaveBeenCalledTimes(!gone && loaded ? 1 : 0)
+        expect(startOver).toHaveBeenCalledTimes(!gone && !loaded ? 1 : 0)
+      }
+    }
+  })
+
   it('answers the right RPC on 413 or network failure, without retry', async () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf('    ch.port2.onmessage =')

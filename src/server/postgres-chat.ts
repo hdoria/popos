@@ -203,11 +203,17 @@ export class PostgresChatPages {
   // A signed-in person's request to one of the paths `handles` says yes to. `device`: the device its key is
   // (deviceIdOf), so a line knows it and ends when that device is disconnected.
   handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
-    if (this.stopping) return void res.writeHead(503, BASE_HEADERS).end()
     // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
     if (this.gone.has(person.id) || (device !== undefined && this.goneDevices.has(device))) return void res.writeHead(401, BASE_HEADERS).end()
-    if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person, device)
+    const events = url.pathname === '/events' && req.method === 'GET'
+    if (this.stopping) {
+      // Authentication may have started before server.close(). A non-200
+      // ends EventSource permanently. Send a retry hint without opening a session.
+      if (events) return void res.writeHead(200, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-store' }).end('retry: 1000\n\n')
+      return void res.writeHead(503, { ...BASE_HEADERS, connection: 'close' }).end()
+    }
+    if (events) return this.events(req, res, person, device)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
     if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, (error) => this.log('document', error))
@@ -305,7 +311,9 @@ export class PostgresChatPages {
   private events(req: IncomingMessage, res: ServerResponse, person: Person, device?: string): void {
     // Gone while signing in was being checked: its close has passed, so nothing below would ever be undone.
     if (req.destroyed || res.destroyed || res.closed) return
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' })
+    // Keep the stream open until it ends, then retire its HTTP/1 socket.
+    // Otherwise EventSource can keep reusing it after server.close().
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.

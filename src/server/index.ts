@@ -463,8 +463,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       window.postMessage('core:port', '*', [ch.port1])
       if (looking) tellViewing()
     })
-    // Closed for good (a reconnect the server refused): out of access, or only a network that's down.
-    es.onerror = () => es.readyState === 2 && access.check().then((gone) => gone && es.close())
+    // A proxy can permanently close EventSource during a restart. Check
+    // access first, then use the existing backoff until the server answers.
+    es.onerror = () => {
+      if (es.readyState !== 2 || restarting) return
+      void access.check().then((gone) => {
+        if (gone) es.close()
+        else if (loaded) restart()
+        else startOver()
+      })
+    }
     es.onmessage = (e) => {
       heard = Date.now()
       const m = JSON.parse(e.data)

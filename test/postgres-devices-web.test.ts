@@ -92,6 +92,25 @@ describe('devices on PostgreSQL through the web server', () => {
     await new Promise((r) => server?.close(r))
   })
 
+  it('keeps the event stream retryable if a sign-in finishes during shutdown', async () => {
+    const chat = new PostgresChatPages(fakePool([], [], []), {} as RevocationLog, { installation: { name: 'Pomar' } })
+    await chat.stop()
+    const draining = createServer((req, res) => chat.handle(req, res, new URL(req.url!, base), ana))
+    await new Promise<void>((resolve) => draining.listen(0, '127.0.0.1', resolve))
+    try {
+      const origin = 'http://127.0.0.1:' + (draining.address() as AddressInfo).port
+      const line = await fetch(origin + '/events', { headers: { origin } })
+      expect(line.status).toBe(200)
+      expect(line.headers.get('content-type')).toBe('text/event-stream')
+      expect(line.headers.get('connection')).toBe('close')
+      expect(await line.text()).toBe('retry: 1000\n\n')
+      expect((await fetch(origin + '/rpc', { method: 'POST', headers: { origin } })).status).toBe(503)
+    } finally {
+      draining.closeAllConnections()
+      await new Promise<void>((resolve) => draining.close(() => resolve()))
+    }
+  })
+
   it('names a device by an id that is neither its key nor its key’s hash, the same each time', () => {
     const id = deviceIdOf(key.laptop)!
     expect(isDeviceId(id)).toBe(true)
