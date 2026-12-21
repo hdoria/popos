@@ -24,6 +24,15 @@ describe('wiki proposals', () => {
     expect(checkedOps([{ ...good, text: '☕🍵' }])).toEqual([{ ...good, text: '☕🍵' }])
   })
 
+  it('matches a normalized section without rewriting its heading or adding a duplicate', () => {
+    const heading = '## Ca\u200bfé   orders'
+    const pages = planPages(checkedOps([
+      { op: 'create', page: 'Menu', text: heading + '\nFirst\n\n## Closed\nNext' },
+      { op: 'append', page: 'Menu', section: ' CAFE\u0301  Orders ', text: 'Second' }
+    ]), new Map())
+    expect(pages.get('menu')?.body).toBe(heading + '\nFirst\nSecond\n\n## Closed\nNext\n')
+  })
+
   it('groups aliases and applies section additions and exact literal replacements in order', () => {
     const pages = planPages(checkedOps([
       { op: 'append', page: '  CAFE\u0301 ', section: 'orders', text: 'Second' },

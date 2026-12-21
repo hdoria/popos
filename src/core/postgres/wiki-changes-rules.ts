@@ -2,7 +2,7 @@
 // rename a page via a different spelling, nor overwrite its metadata with pasted frontmatter.
 import { L } from '../../shared/lang'
 import type { WikiOp } from '../../shared/types'
-import { cleanBody, conflict, invalid, kindOf, pageKey, refuse, titleOf, WIKI_LIMITS } from './wiki-rules'
+import { cleanBody, cleanTitle, conflict, invalid, kindOf, pageKey, refuse, titleOf, WIKI_LIMITS } from './wiki-rules'
 
 export interface PageBasis {
   title: string
@@ -47,7 +47,7 @@ export function checkedOps(value: unknown): WikiOp[] {
 function append(body: string, text: string, section?: string): string {
   if (!section) return `${body.trimEnd()}\n\n${text}\n`
   const lines = body.trimEnd().split('\n')
-  const head = lines.findIndex((line) => /^#{1,6}\s/.test(line) && line.replace(/^#+\s*/, '').trim().toLowerCase() === section.toLowerCase())
+  const head = lines.findIndex((line) => /^#{1,6}\s/.test(line) && cleanTitle(line.replace(/^#+\s*/, '')).toLowerCase() === section.toLowerCase())
   if (head < 0) return `${body.trimEnd()}\n\n## ${section}\n${text}\n`
   const level = /^#+/.exec(lines[head]!)![0].length
   let end = head + 1
