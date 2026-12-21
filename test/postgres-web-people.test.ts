@@ -620,8 +620,9 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await expect(dismiss(back, a.notice.personId)).rejects.toThrow('/rpc answered 401')
   }, 90_000)
 
-  it('shows a document awaiting approval only to its reviewer in both inbox and snapshot', async () => {
+  it('shows a document awaiting approval only to its reviewers in both inbox and snapshot', async () => {
     const author = await enroll('Helena Ficticia', 'member')
+    const admin = await open((await enroll('Livia Ficticia', 'admin')).key)
     const outside = await open((await enroll('Dario Ficticio', 'member')).key)
     const editor = await open(author.key)
     const owner = await open(ownerKey)
@@ -651,10 +652,12 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
       await expect(page.call('docDecide', approve)).rejects.toThrow()
     }
     await check(owner, true)
+    await check(admin, true)
     expect(await owner.call<Doc>('docDecide', approve)).toMatchObject({
       id: doc.id, status: 'official', officialVersion: doc.version, statusBy: `person:${ownerId}`
     })
     await check(owner, false)
+    await check(admin, false)
     expect((await editor.call<DocsTree>('docs')).docs.find(d => d.id === doc.id)).toMatchObject({ status: 'official', officialVersion: doc.version })
   }, 60_000)
 })
