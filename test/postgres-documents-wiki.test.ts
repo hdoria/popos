@@ -129,6 +129,24 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('publishing a document to
     expect(await docs.toWiki(member, selected(doc))).toMatchObject({ changed: true, value: { title: doc.name, addedBy: member } })
   })
 
+  it('publishes the original Markdown when named grants cover every member', async () => {
+    const folder = await team('Contratos', noAccess())
+    const file = { name: 'politica.md', data: b64('Reembolso em 30 dias') }
+    const doc = await docs.add(owner, { folderId: folder.id, ...file })
+    expect((await docs.tree(owner)).forAll).not.toContain(folder.id)
+    await expect(docs.toWiki(owner, selected(doc))).rejects.toThrow(L('core.docs.onlyADocumentTheWholeTeam'))
+    for (const id of [doc.id, 'absent']) {
+      await expect(docs.toWiki(member, { id, version: doc.version })).rejects.toThrow(L('core.docsCore.thatDocumentDoesntExistOr'))
+    }
+    expect(await sent(doc)).toEqual([])
+
+    await docs.saveFolder(owner, { ...folder, access: { ...noAccess(), people: { [member]: 'view' } } })
+    expect((await docs.tree(member)).forAll).toContain(folder.id)
+    const { value: source } = await docs.toWiki(owner, selected(doc))
+    expect(await wiki.original(member, source.id)).toEqual(file)
+    expect(await sent(doc)).toMatchObject([{ by: `person:${owner}` }])
+  })
+
   it('never publishes a personal folder, even when the owner is the only person left', async () => {
     const single = new PostgresDocuments(other)
     await new PostgresAdministration(other).removePerson(owner, member)
@@ -146,6 +164,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('publishing a document to
 
   it('keeps private files indistinguishable from missing ones and never sends an earlier personal revision', async () => {
     const mine = await personal(docs, member)
+    expect((await docs.tree(member)).forAll).not.toContain(mine.id)
     const first = await docs.add(member, { folderId: mine.id, name: 'ata.txt', data: b64('Rascunho privado') })
     const second = await docs.addVersion(member, revision(first, 'Versão pública'))
     const tell = vi.fn()

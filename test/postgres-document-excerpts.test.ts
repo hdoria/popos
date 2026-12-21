@@ -64,6 +64,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal questions in Do
     expect(await ask({ q: '.*%' })).toEqual([])
   })
 
+  it('finds the same passage through a new view grant, its folder and the parent, until the file is trashed', async () => {
+    const parent = (await docs.saveFolder(owner, { parentId: null, name: 'Finance', rule: '', access: noAccess() })).value
+    const child = (await docs.saveFolder(owner, { parentId: parent.id, name: 'Contracts', rule: '' })).value
+    const other = await team('Engineering')
+    const text = 'Contrato com a empresa Zorgon: multa de 10% por atraso.'
+    const doc = await docs.add(owner, { folderId: child.id, name: 'contrato.md', data: data(text) })
+    const q = 'zorgon multa'
+    const scopes = [{ q }, { q, folderId: parent.id }, { q, folderId: child.id }, { q, docId: doc.id }]
+    expect(await ask({ q }, owner)).toEqual([{ doc, text }])
+    for (const p of scopes) expect(await ask(p)).toEqual([])
+
+    await docs.saveFolder(owner, { ...parent, access: { ...noAccess(), people: { [member]: 'view' } } })
+    for (const p of scopes) expect(await ask(p)).toEqual([{ doc, text }])
+    expect(await ask({ q, folderId: other.id })).toEqual([])
+    expect(await ask({ q: 'unrelated', docId: doc.id })).toEqual([{ doc, text }])
+    await docs.trash(owner, doc.id)
+    for (const p of scopes) expect(await ask(p)).toEqual([])
+  })
+
   it('never searches personal history, earlier approvals, drafts, review or trash', async () => {
     const folder = await team('Approvals', true)
     const privateFile = await docs.add(owner, { folderId: await personal(owner), name: 'budget.txt', data: data('privatehistory') })
@@ -120,7 +139,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal questions in Do
     const moved = (await docs.move(owner, doc.id, child.id)).value
     expect(await valid(renamed)).toBe(false)
     const beforeRevision = await ask(p)
-    await revise(owner, moved, 'calendula')
+    expect(await revise(owner, moved, 'calendula')).toEqual(moved)
+    expect(moved.version).toBe(1)
+    expect((await docs.history(owner, moved.id)).versions.map(v => v.n)).toEqual([1])
     expect(await valid(beforeRevision)).toBe(true)
     await revise(owner, moved, 'calendula in bloom')
     expect(await valid(beforeRevision)).toBe(false)
