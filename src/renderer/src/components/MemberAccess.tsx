@@ -79,7 +79,7 @@ export function MemberAccessButton({ person }: { person: Person }): ReactNode {
   )
 }
 
-function MemberAccessDialog({ person, onClose }: { person: Person; onClose: () => void }): ReactNode {
+export function MemberAccessDialog({ person, onClose }: { person: Person; onClose: () => void }): ReactNode {
   const scope = useMemberAccess(person.access ?? EVERYTHING)
   const { access, wasAccess, stale } = scope
   const [busy, setBusy] = useState(false)

@@ -33,7 +33,7 @@ import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
-import { serves } from './served'
+import { onPostgres, serves } from './served'
 import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -229,6 +229,7 @@ export function App(): ReactNode {
           {view.kind === 'apps' && <MiniAppsPage />}
           {view.kind === 'store' && <StorePage item={view.item} tab={view.tab} />}
         </Suspense>
+        {onPostgres() && <JoinedNotice />}
       </main>
       <CoachLayer />
       <AgentCardLayer />
@@ -241,7 +242,7 @@ export function App(): ReactNode {
       {serves('updateSettings') && <UsageAsk />}
       <Lightbox />
       <ImageMenu />
-      <JoinedNotice />
+      {!onPostgres() && <JoinedNotice />}
       <Toasts />
       <CoreDown />
     </div>

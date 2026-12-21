@@ -789,14 +789,16 @@ function withSettings(s: State, settings: Settings): State {
 
 let inboxRead = 0
 let expires: ReturnType<typeof setTimeout> | undefined
-function refreshInbox(): void {
+function refreshInbox(keepJoined = false): void {
   const read = ++inboxRead
   void call('inbox').then((inbox) => {
     if (read !== inboxRead) return
     set((s) => ({ ...s, inbox }))
     trackExpiry(inbox)
   }, () => {
-    if (read === inboxRead) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
+    // A failed dismissal is retryable even if the follow-up read also fails.
+    // Revocation events clear the inbox before reading, so never restore old grants here.
+    if (read === inboxRead) set((s) => ({ ...s, inbox: { approvals: [], questions: [], ...(keepJoined && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
   })
 }
 
@@ -893,7 +895,11 @@ function apply(e: CoreEvent): void {
     // A revocation can change the audience without changing the document or question.
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
-    if (lost || e.type === 'docs' || e.type === 'agent_replies') refreshInbox()
+    if (lost || e.type === 'docs' || e.type === 'agent_replies' || (e.type === 'inbox' && !e.inbox)) refreshInbox()
+    if (e.type === 'inbox' && e.inbox) {
+      inboxRead++
+      trackExpiry(e.inbox)
+    }
   }
   if (e.type === 'conversation_removed') {
     removedAt.set(e.id, ++historyClock)
@@ -2096,7 +2102,22 @@ export const revokeInvite = (id: string): Promise<void> => call('revokeInvite', 
 export const renewInvite = (id: string): Promise<{ id: string; code: string; expiresAt: number }> => call('renewInvite', { id })
 export const listInvites = (): Promise<Invite[]> => call('listInvites')
 // "<Nome> entrou no time" dismissed (inbox.joined).
-export const joinedNoticeSeen = (personId: string): Promise<void> => call('joinedNoticeSeen', { personId })
+export async function joinedNoticeSeen(personId: string): Promise<void> {
+  if (!onPostgres()) return call('joinedNoticeSeen', { personId })
+  if (!serves('joinedNoticeSeen', 'inbox')) return
+  const opening = historyOpening
+  const shown = state.inbox.joined?.find(j => j.personId === personId)
+  try {
+    await call('joinedNoticeSeen', { personId })
+  } catch (error) {
+    if (opening !== historyOpening) return
+    refreshInbox(true)
+    throw error
+  }
+  // Remove just this arrival, even if the person left and joined again during the call.
+  if (opening !== historyOpening || !shown) return
+  set(s => ({ ...s, inbox: { ...s.inbox, joined: s.inbox.joined?.filter(j => j.personId !== personId || j.at !== shown.at) } }))
+}
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
 export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')
 // The invites, for an admin, read again whenever one is made, taken back, renewed or used ('invites'

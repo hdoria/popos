@@ -1,22 +1,23 @@
 // Inviting someone, in Completo: one window (the team's name the first time, then whom for, what they do,
 // their role and what they see), then the invite ready to send (its message, on WhatsApp, by e-mail or
 // copied); an invite not used yet gets another link or is taken back; and the card that says someone came in.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { EVERYTHING, restricted } from '../../../shared/access'
 import {
-  amAdmin,
   amOwner,
   createInvite,
   getState,
   initials,
   inviteFor,
   inviteLink,
+  isLeve,
   joinedNoticeSeen,
   openDialog,
   openExternal,
   openPair,
   renewInvite,
+  reportAdmin,
   revokeInvite,
   roleLabel,
   toast,
@@ -25,10 +26,12 @@ import {
   type Invite,
   type PersonAccess
 } from '../store'
+import { onPostgres, serves } from '../served'
 import { inviteSubject, inviteText, mailtoUrl, whatsappUrl } from '../invite-share'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { AccessChoice, PersonAccessDialog } from './PersonAccess'
+import { MemberAccessDialog } from './MemberAccess'
 import { useWorkspacePicture } from './PersonPicture'
 import { WorkspaceMark } from './Workspaces'
 import { Icon, MeAvatar } from './ui'
@@ -40,10 +43,18 @@ import { message } from './Invite'
 export function InviteDialogs(): ReactNode {
   const dialog = useStore((s) => s.dialog)
   const person = useStore((s) => (s.dialog?.kind === 'person-access' ? s.people.find((p) => p.id === (s.dialog as { personId: string }).personId) : undefined))
+  const admin = useStore(reportAdmin)
+  const stale = onPostgres() && dialog?.kind === 'person-access' && (!admin || person?.role !== 'member' || !serves('setPersonAccess'))
+  useEffect(() => {
+    if (stale) openDialog(null)
+  }, [stale])
   const close = (): void => openDialog(null)
+  if (stale) return null
   if (dialog?.kind === 'invite') return <InviteDialog onClose={close} />
   if (dialog?.kind === 'invite-ready') return <InviteReadyDialog link={dialog.link} {...(dialog.name ? { name: dialog.name } : {})} summary={dialog.summary} onClose={close} />
-  if (dialog?.kind === 'person-access' && person) return <PersonAccessDialog key={person.id} person={person} onClose={close} />
+  if (dialog?.kind === 'person-access' && person) return onPostgres()
+    ? <MemberAccessDialog key={person.id} person={person} onClose={() => getState().dialog === dialog && close()} />
+    : <PersonAccessDialog key={person.id} person={person} onClose={close} />
   return null
 }
 
@@ -265,38 +276,63 @@ export function InviteReadyDialog({ link, name, summary, onClose }: { link: stri
 export function JoinedNotice(): ReactNode {
   const joined = useStore((s) => s.inbox.joined)
   const people = useStore((s) => s.people)
-  const admin = useStore(amAdmin)
+  const admin = useStore(reportAdmin)
+  const leve = useStore(isLeve)
   const [gone, setGone] = useState<string[]>([])
-  const next = [...(joined ?? [])].sort((a, b) => b.at - a.at).find((j) => !gone.includes(j.personId) && people.some((p) => p.id === j.personId))
+  const [busy, setBusy] = useState(false)
+  if (leve || !serves('inbox', 'joinedNoticeSeen')) return null
+  const pg = onPostgres()
+  const next = [...(joined ?? [])].sort((a, b) => b.at - a.at).find((j) => (pg || !gone.includes(j.personId)) && people.some((p) => p.id === j.personId))
   const person = next && people.find((p) => p.id === next.personId)
   if (!next || !person) return null
-  const dismiss = (): void => {
-    setGone((g) => [...g, person.id])
-    void joinedNoticeSeen(person.id).catch(() => undefined)
+  const dismiss = async (sayHi = false): Promise<void> => {
+    if (!pg) {
+      setGone((g) => [...g, person.id])
+      void joinedNoticeSeen(person.id).catch(() => undefined)
+      if (sayHi) void openPair(person.id).catch((e: unknown) => toast(message(e)))
+      return
+    }
+    setBusy(true)
+    try {
+      // An existing pair can open even when the server refuses to create a new one.
+      if (sayHi) await openPair(person.id)
+      if (getState().inbox.joined?.some(j => j.personId === person.id && j.at === next.at)) await joinedNoticeSeen(person.id)
+    } catch (e) {
+      toast(message(e))
+    } finally {
+      setBusy(false)
+    }
   }
   const role = person.role === 'owner' ? 'member' : person.role
+  // A member's roster omits everyone else's grants. Missing access does not mean unrestricted.
+  const summary = pg && !admin ? [roleLabel(person.role), person.about.trim()].filter(Boolean).join(' · ') : inviteSummary(role, person.about, restricted(person))
+  const seeAccess = admin && person.role === 'member' && serves('setPersonAccess')
   return (
     <div className="joined-card" role="status">
       <div className="joined-card__who">
         <MeAvatar initials={initials(person.name)} picture={person.picture} size={40} />
         <div className="grow joined-card__text">
           <strong>{next.restored ? L('ui.invite.nameIsBack', { name: person.name }) : L('ui.invite.nameJoinedTheTeam', { name: person.name })}</strong>
-          <span className="muted small">{inviteSummary(role, person.about, restricted(person))}</span>
+          <span className="muted small">{summary}</span>
         </div>
-        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} onClick={dismiss}>
+        <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} aria-label={L('ui.modal.close')} disabled={busy} onClick={() => void dismiss()}>
           <Icon name="x" size={14} />
         </button>
       </div>
-      <div className="joined-card__actions">
-        <button className="btn btn--primary btn--sm" onClick={() => (dismiss(), void openPair(person.id).catch((e: unknown) => toast(message(e))))}>
-          {L('ui.invite.sayHi')}
-        </button>
-        {admin && person.role === 'member' && (
-          <button className="btn btn--sm" onClick={() => (dismiss(), openDialog({ kind: 'person-access', personId: person.id }))}>
-            {L('ui.invite.seeTheirAccess')}
-          </button>
-        )}
-      </div>
+      {(serves('openPair') || seeAccess) && (
+        <div className="joined-card__actions">
+          {serves('openPair') && (
+            <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void dismiss(true)}>
+              {L('ui.invite.sayHi')}
+            </button>
+          )}
+          {seeAccess && (
+            <button className="btn btn--sm" disabled={busy} onClick={() => { void dismiss(); openDialog({ kind: 'person-access', personId: person.id }) }}>
+              {L('ui.invite.seeTheirAccess')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

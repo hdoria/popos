@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -190,10 +190,54 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // A member and an admin come in with the links the owner copied.
     const memberLink = await invite(owner, 'Bruno Ficticio', 'Membro')
     const adminLink = await invite(owner, 'Carla Ficticia', 'Admin')
+    const ownerTab = await owner.context().newPage()
+    const tabWatch = watch(ownerTab)
+    await ownerTab.goto(url() + '/')
+    await ownerTab.locator(FIELD).waitFor()
+    const notice = (page: Page) => page.locator('.joined-card[role="status"]')
+    const joined = async (name: string): Promise<void> => {
+      for (const page of [owner, ownerTab]) await notice(page).getByText(`${name} entrou no time`, { exact: true }).waitFor()
+    }
+    const dismissed = async (): Promise<void> => {
+      for (const page of [owner, ownerTab]) await notice(page).waitFor({ state: 'detached' })
+    }
     const member = await joinAs(memberLink, 'Bruno Ficticio')
     const memberWatch = watch(member)
+    await joined('Bruno Ficticio')
+    // The notice reserves space below the conversation, also on a phone.
+    for (const width of [390, 1280]) {
+      await ownerTab.setViewportSize({ width, height: 860 })
+      await expect.poll(() => notice(ownerTab).evaluate((card, field) => {
+        const composer = document.querySelector(field)?.getBoundingClientRect()
+        const bounds = card.getBoundingClientRect()
+        return !!composer && composer.bottom <= bounds.top && bounds.bottom <= window.innerHeight &&
+          bounds.left >= 0 && bounds.right <= window.innerWidth && card.scrollWidth <= card.clientWidth
+      }, FIELD)).toBe(true)
+    }
+    expect(await notice(member).count()).toBe(0)
+    // Reviewing the member's access acknowledges the notice on both of the inviter's tabs.
+    await notice(owner).getByRole('button', { name: 'Ver o acesso', exact: true }).click()
+    const access = owner.getByRole('dialog', { name: 'O que Bruno Ficticio vê', exact: true })
+    expect(await access.locator('select').inputValue()).toBe('all')
+    await access.getByRole('button', { name: 'Cancelar' }).click()
+    await dismissed()
+    expect(ownerWatch.methods.has('joinedNoticeSeen')).toBe(true)
+
     const adminPage = await joinAs(adminLink, 'Carla Ficticia')
     const adminWatch = watch(adminPage)
+    await joined('Carla Ficticia')
+    for (const page of [member, adminPage]) expect(await notice(page).count()).toBe(0)
+    expect(await notice(ownerTab).getByRole('button', { name: 'Ver o acesso' }).count()).toBe(0)
+    // An unread notice survives a reload. Closing it in that tab clears it in the other and on the next opening.
+    await ownerTab.reload()
+    await joined('Carla Ficticia')
+    await notice(ownerTab).getByRole('button', { name: 'Fechar', exact: true }).click()
+    await dismissed()
+    expect(tabWatch.methods.has('joinedNoticeSeen')).toBe(true)
+    await ownerTab.reload()
+    await ownerTab.locator(FIELD).waitFor()
+    expect(await notice(ownerTab).count()).toBe(0)
+    await ownerTab.close()
     await expect.poll(() => card(owner, 'Pessoas').innerText()).toContain('Carla Ficticia')
     await expect.poll(() => card(owner, 'Convites').innerText()).toContain('Nenhum convite pendente')
 
@@ -368,7 +412,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await nameField(owner).inputValue()).toBe('Ana Lopes')
 
     // Only what the server answers, and no error, before anyone is removed.
-    for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
+    for (const [who, w] of [['owner', ownerWatch], ['owner tab', tabWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
       expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
       expect(w.errors, who).toEqual([])
       expect(w.failed.filter((f) => !/^(502|503) /.test(f)), who).toEqual([])

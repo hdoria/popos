@@ -55,6 +55,16 @@ The pending list and member access queries use `drizzleOn(c)` from `src/core/pos
 
 The administration test compares the result with the previous SQL on the same installation, including two invites with the same creation time.
 
+## When someone joins
+
+The person who issued the invitation sees the new arrival at the bottom of the page. They can open a conversation, review a member's access if they administer the team, or close the notice. Opening a conversation clears the notice only after the conversation opens. The page asks for the next notice when the oldest one expires.
+
+The inbox returns up to 200 unseen arrivals, newest first. It includes only people still on the team who joined within the last 14 days, including the cutoff. The notice carries the person's ID and acceptance time. The page uses the recipient's own roster for the name and role.
+
+Migration `0047_joined_notices.sql` adds a flag to each invitation. Recent acceptances can appear on upgrade. A dismissal checks the caller's current membership and updates only invitations they issued. After commit, their open pages get an inbox refresh signal without the person's details. Concurrent dismissals change the flag once. A restored copy can show a notice again if the backup predates the dismissal.
+
+`test/postgres-invites.test.ts` covers the cutoff and concurrent dismissals. `test/postgres-web-people.test.ts` checks who receives the event and what survives a restart. `test/postgres-web-people-ui.test.ts` checks two tabs and both wide and narrow layouts.
+
 ## Who may change what
 
 Every method takes the id of the person acting, as the server's sign-in found it. The module reads that person again inside the transaction. A role or permission sent by a page never counts.
