@@ -8,6 +8,10 @@ With a service configured, the server sends the recent conversation to OpenAI. F
 
 The recent exchange takes priority within the 12,000-character context limit. If the whole summary fits, it goes next. Notes follow in order of confirmation, newest first, up to 8,000 characters and whatever space remains. A note older than 60 days needs confirmation before it can appear again. Forgetting a note excludes it from later requests. It cannot retract text already sent to a provider or quoted in a message.
 
+If the active notes exceed the 8,000-character note budget, an agent can search the remaining notes by keyword in a top-level DM. The server ranks them locally and sends up to 5 complete matches with at most 8,000 characters of text in all. It sends no note IDs. The search covers only notes beyond that budget. A shorter conversation budget can still leave out a note from the recent set.
+
+Only the first service round can request this search. After a search the service can only answer. Threads, channels, routines and new attempts never offer it. If the person edits or forgets a returned note before publication, the server drops the answer. A usage receipt records the operation name without the query or text.
+
 Channel messages, conversations between people and replies within a thread get no automatic private background. Uploading a document to [Documents](postgres-documents.md) does not add it to a prompt.
 
 ## Notes
@@ -24,9 +28,9 @@ The server rechecks access when saving the answer. A manual edit made in the mea
 
 ## Checks
 
-Migration `0019_private_context.sql` adds the notes table and the summary fields. Run the following on disposable installations with a built server, Docker and Playwright Chromium. The tests use a simulated service.
+Migration `0019_private_context.sql` adds the notes table and the summary fields. Migration `0051_memory_search.sql` permits the search operation in reply receipts. Run the following on disposable installations with a built server, Docker and Playwright Chromium. The tests use a simulated service.
 
 ```sh
 npm run build
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-private-context.test.ts test/postgres-agent-knowledge.test.ts test/memory-search.test.ts test/postgres-web-board-ui.test.ts --maxWorkers=1
 ```

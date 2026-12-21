@@ -14,6 +14,7 @@ function tool<N extends string>(name: N, description: string, args: Record<strin
 }
 
 export const READ_TOOLS = {
+  search_memories: tool('search_memories', 'Find up to five more of the current user’s saved personal notes by keyword. This ends tool use for this reply.', { query: 'string' }),
   list_skills: tool('list_skills', 'Find assigned team recipes by name or description. Use an empty query to list up to 16 recipes.', { query: 'string' }),
   read_skill: tool('read_skill', 'Read an assigned team recipe using its exact name from list_skills.', { skill: 'string' }),
   wiki_index: tool('wiki_index', 'List team wiki page titles and short summaries.', {}),
@@ -26,6 +27,7 @@ export const READ_TOOLS = {
 
 export type ReadTool = keyof typeof READ_TOOLS
 export type ReadCall =
+  | { name: 'search_memories'; query: string }
   | { name: 'list_skills'; query: string }
   | { name: 'read_skill'; skill: string }
   | { name: 'wiki_index' }
@@ -54,6 +56,7 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
     case 'list_skills': return args.query === '' || value(args.query, 120) ? { name, query: args.query.trim() } : undefined
     case 'read_skill': return value(args.skill, 40) && /^[a-z0-9-]+$/.test(args.skill) ? { name, skill: args.skill } : undefined
     case 'wiki_index': return { name }
+    case 'search_memories':
     case 'wiki_search': return value(args.query, 200) ? { name, query: args.query.trim() } : undefined
     case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined
     case 'docs_list': return folder(args.folder) ? { name, folder: args.folder?.trim() ?? null } : undefined

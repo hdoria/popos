@@ -7159,7 +7159,7 @@
   "ui.memory.stillTrue2": "Ainda vale",
   "ui.memory.teachItSomethingAboutYou": "Ensinar algo sobre você. Ex.: {me} prefere PRs pequenos.",
   "ui.memory.viewPreviousVersion": "Ver a anterior",
-  "ui.memory.privateDMs": "Suas notas recentes podem ir para o serviço de IA quando você falar em particular com um agente. Elas ficam fora dos canais. Use Esquecer pra tirar uma nota dos próximos pedidos.",
+  "ui.memory.privateDMs": "Numa conversa privada, o serviço de IA pode receber suas notas recentes e buscar até 5 outras notas por palavra-chave. As notas ficam fora dos canais. Use Esquecer pra tirar uma nota dos próximos pedidos.",
   "ui.conversation.privateSummaryHint": "Escreva um resumo ou envie até 12 mensagens recentes desta conversa ao serviço de IA pra substituir o resumo. O agente pode usar o que você salvar nas próximas respostas aqui.",
   "ui.postgresAgents.readWiki": "Permitir que este agente consulte a wiki da equipe pelo serviço de IA",
   "ui.agentKnowledge.sharePersonal": "Consultar o texto dos meus documentos pessoais só neste pedido",

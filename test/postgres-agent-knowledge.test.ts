@@ -11,12 +11,14 @@ import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { openAiService } from '../src/core/postgres/openai-responses'
 import { PersonalMemories } from '../src/core/postgres/memories'
-import { STALE_DAYS } from '../src/shared/types'
+import { MEMORY_PROMPT_BUDGET, STALE_DAYS } from '../src/shared/types'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
+import { AGENT_LIMITS } from '../src/shared/agents'
 import { noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
@@ -31,6 +33,7 @@ interface Body {
   tools?: { name: string }[]
   input: { type?: string; output?: string }[]
 }
+interface Ids { prompt: string; searched: string }
 const names = (body: Body) => body.tools?.map(t => t.name) ?? []
 const result = (body: Body) => {
   const last = body.input.at(-1)
@@ -86,7 +89,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await send(p)
       await server.replies.idle()
       await server.chat.idle()
-      const { rows } = await pool.query('SELECT status, reason, answer_id FROM agent_replies WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1', [agent.id])
+      const { rows } = await pool.query('SELECT id, status, reason, answer_id FROM agent_replies WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1', [agent.id])
       return rows[0]
     }
     const folder = async (needsApproval = false) => (await docs.saveFolder(owner, { name: handle + ' files', parentId: null, rule: '', needsApproval,
@@ -331,6 +334,212 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
     expect(result(bodies[1]!)).toEqual([expect.objectContaining({ title: 'Alpaca' })])
     expect(JSON.stringify(bodies)).not.toContain('former-title')
+  })
+
+  describe('search_memories', () => {
+    const coupon = 'O cupom da campanha é ZEBRA'
+    const search = () => read('search_memories', { query: 'cupom campanha' })
+    async function withNotes(handle: string) {
+      const site = await setup(handle, 'read')
+      let id = ''
+      const notes = new PersonalMemories(pool, event => { if (event.type === 'memory') id = event.memory.id })
+      const now = Date.now()
+      const add = async (text: string, age = 100, who = site.actor) => {
+        await notes.save(who, { op: 'add', scope: 'me', text }, now - age)
+        return id
+      }
+      const fill = async () => {
+        // Two newer notes use exactly the prompt budget, including the newline per note.
+        const ids: string[] = []
+        for (const i of [1, 2]) ids.push(await add(`Current reference ${i}`.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.'), i))
+        return ids
+      }
+      return { ...site, notes, add, fill }
+    }
+
+    it('keeps a small collection in the prompt and refuses an unoffered search', async () => {
+      const { add, ask } = await withNotes('notebook')
+      await add(coupon)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).toContain(coupon)
+      expect(names(bodies[0]!)).not.toContain('search_memories')
+      steps.push(search)
+      expect(await ask()).toMatchObject({ status: 'failed', reason: 'incomplete' })
+      expect(bodies).toHaveLength(2)
+    })
+
+    it('finds only the caller’s older active notes and ends tool use after the search', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('recall')
+      await add(coupon)
+      await add('Cupom campanha hidden-iris', 50, owner)
+      await add('Cupom campanha expired-iris', (STALE_DAYS + 1) * 86_400_000)
+      const forgotten = await add('Cupom campanha forgotten-iris')
+      await notes.save(actor, { op: 'forget', id: forgotten }, Date.now())
+      await fill()
+      steps.push(search)
+      const reply = await ask()
+      expect(reply.status).toBe('done')
+      expect(bodies).toHaveLength(2)
+      expect(names(bodies[0]!)).toEqual(expect.arrayContaining(['search_memories', 'wiki_index']))
+      expect(JSON.stringify(bodies[0])).toContain('Current reference')
+      expect(JSON.stringify(bodies[0])).not.toContain('ZEBRA')
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+      expect(names(bodies[1]!)).toEqual([])
+      expect(JSON.stringify(bodies)).not.toMatch(/hidden-iris|expired-iris|forgotten-iris/)
+      const { rows } = await pool.query('SELECT tool, status FROM reply_receipts WHERE reply_id = $1 ORDER BY round', [reply.id])
+      expect(rows).toEqual([{ tool: 'search_memories', status: 'ok' }, { tool: null, status: 'ok' }])
+    })
+
+    it('sends whole matches up to the text budget and returns no identifiers', async () => {
+      const { add, fill, ask } = await withNotes('clerk')
+      const first = coupon.padEnd(4000, '.')
+      const second = coupon.padEnd(4000, '!')
+      await add(first, 10)
+      await add(second, 11)
+      await add(coupon.padEnd(4000, '?'), 12)
+      await fill()
+      steps.push(search)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ notes: [first, second] })
+    })
+
+    it('returns at most five matches outside the prompt and offers search only on the first round', async () => {
+      const { add, fill, ask } = await withNotes('researcher')
+      const matches = ['azul', 'verde', 'rosa', 'roxo', 'cinza', 'preto'].map(color => 'Cupom campanha ' + color)
+      for (const [i, text] of matches.entries()) await add(text, 20 + i)
+      await fill()
+      await add('Cupom campanha atual', 0)
+      steps.push(search)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).toContain('Cupom campanha atual')
+      expect(result(bodies[1]!)).toEqual({ notes: matches.slice(0, 5) })
+      steps.push(() => read('wiki_index'))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(names(bodies[2]!)).toContain('search_memories')
+      expect(names(bodies[3]!)).not.toContain('search_memories')
+    })
+
+    it('does not offer personal search in a channel, thread, routine or retry', async () => {
+      const { actor, dm, agent, add, fill, ask } = await withNotes('plannerbot')
+      await add(coupon)
+      await fill()
+      const first = await ask()
+      expect(first.status).toBe('done')
+      expect(names(bodies[0]!)).toContain('search_memories')
+      expect(await ask({ threadId: first.answer_id })).toMatchObject({ status: 'done' })
+      expect(await ask({ conversationId: FIXTURE.general, text: '@plannerbot check this' })).toMatchObject({ status: 'done' })
+      const routine = await new PostgresRoutines(pool).save(actor, {
+        name: 'Review', agentId: agent.id, conversationId: dm, prompt: 'Review the plan', schedule: { days: [1], time: '09:00' }, enabled: false
+      })
+      await server.chat.runRoutine({ id: actor }, routine.id)
+      await server.replies.idle()
+      steps.push(() => read('unknown_tool'))
+      const failed = await ask()
+      expect(failed.status).toBe('failed')
+      await server.replies.retry(actor, failed.id)
+      await server.replies.idle()
+      expect(bodies).toHaveLength(6)
+      expect(names(bodies[4]!)).toContain('search_memories')
+      for (const i of [1, 2, 3, 5]) expect(names(bodies[i]!)).not.toContain('search_memories')
+    })
+
+    it('keeps an answer when the caller only confirms the same text', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('confirmcoupon')
+      const id = await add(coupon)
+      await fill()
+      steps.push(search, async () => {
+        await notes.save(actor, { op: 'confirm', id }, Date.now())
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
+
+    it('keeps an answer when the caller confirms a searched note before the follow-up', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('confirmearly')
+      const id = await add(coupon)
+      await fill()
+      // The confirmation lands while the search round is with the provider, before the follow-up is built.
+      steps.push(async () => {
+        await notes.save(actor, { op: 'confirm', id }, Date.now())
+        return search()
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+      expect(JSON.stringify(bodies[1])).toContain('Current reference 2')
+    })
+
+    it.each([
+      ['edits a note in the prompt', (ids: Ids) => ({ op: 'edit', id: ids.prompt, text: 'Changed reference' }) as const],
+      ['forgets a note in the prompt', (ids: Ids) => ({ op: 'forget', id: ids.prompt }) as const],
+      ['forgets the searched note', (ids: Ids) => ({ op: 'forget', id: ids.searched }) as const]
+    ])('discards an answer when the caller %s before the follow-up', async (_, change) => {
+      const { actor, notes, add, fill, ask } = await withNotes('early' + (++serial))
+      const searched = await add(coupon)
+      const [prompt] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, change({ prompt: prompt!, searched }), Date.now())
+        return search()
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(1)
+    })
+
+    // A calling message at the input limit leaves room for only the newer of the two prompt notes.
+    const long = 'Please look this up. '.padEnd(AGENT_LIMITS.input, '.')
+    it.each([
+      ['edits', (id: string) => ({ op: 'edit', id, text: 'Changed reference' }) as const],
+      ['forgets', (id: string) => ({ op: 'forget', id }) as const]
+    ])('keeps an answer when the caller %s a prompt note that did not fit before the follow-up', async (_, change) => {
+      const { actor, notes, add, fill, ask } = await withNotes('unsent' + (++serial))
+      await add(coupon)
+      const [, unsent] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, change(unsent!), Date.now())
+        return search()
+      })
+      expect(await ask({ text: long })).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).toContain('Current reference 1')
+      expect(JSON.stringify(bodies[0])).not.toContain('Current reference 2')
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
+
+    it('still discards an answer when a sent note is edited under a short budget', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('sentshort')
+      await add(coupon)
+      const [sent] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'edit', id: sent!, text: 'Changed reference' }, Date.now())
+        return search()
+      })
+      expect(await ask({ text: long })).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(1)
+    })
+
+    it('offers a prompt note that did not fit to the search', async () => {
+      const { add, ask } = await withNotes('unsentfound')
+      // Both fit the prompt budget, so nothing else is searchable; only the calling message leaves one out.
+      await add('Nota recente'.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.'), 1)
+      const unsent = coupon.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.')
+      await add(unsent, 2)
+      steps.push(search)
+      expect(await ask({ text: long })).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).not.toContain('ZEBRA')
+      expect(names(bodies[0]!)).toContain('search_memories')
+      expect(result(bodies[1]!)).toEqual({ notes: [unsent] })
+    })
+
+    it.each(['edit', 'forget'] as const)('discards an answer when the caller chooses to %s a returned note', async op => {
+      const { actor, notes, add, fill, ask } = await withNotes('recall' + op)
+      const id = await add(coupon)
+      await fill()
+      steps.push(search, async () => {
+        await notes.save(actor, op === 'edit' ? { op, id, text: 'New coupon' } : { op, id }, Date.now())
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
   })
 
   it('takes the age of notes at the first dispatch but never replays a forgotten note', async () => {

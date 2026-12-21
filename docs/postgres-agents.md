@@ -61,10 +61,11 @@ By default, agents cannot read the wiki or documents. A manager with `manage_age
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
-The server offers up to eight read operations according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
+The server offers up to nine read operations according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
 
 | Operation | Result sent to the provider |
 | --- | --- |
+| `search_memories` | Up to 5 of the caller's other [personal notes](postgres-private-context.md), at most 8,000 characters of text. This is available only as the first and only lookup in a top-level agent DM. |
 | `list_skills` | Up to 16 recipe names and short descriptions |
 | `read_skill` | Up to 12,000 characters of one recipe |
 | `wiki_index`, `wiki_search` | Up to 16 titles with summaries or search excerpts |

@@ -20,6 +20,8 @@ on:
       - 'test/home-link.test.ts'
       - 'test/wiki-extract.test.ts'
       - 'test/safe-fetch.test.ts'
+      - 'test/memory-search.test.ts'
+      - 'test/agent-knowledge-tools.test.ts'
       - 'src/**'
       - 'test/helpers/**'
       - 'vitest.config.ts'
@@ -92,7 +94,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts test/memory-search.test.ts test/agent-knowledge-tools.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
           WHATSAPP_LINK_PROOF: '1'
