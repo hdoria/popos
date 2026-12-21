@@ -250,10 +250,10 @@ export class PostgresChatPages {
     }
     try {
       const changed = this.picturesDuringRoster = new Map<string, string | null>()
-      const { everyone } = await readProfiles(this.pool)
+      const { everyone, roster } = await readProfiles(this.pool)
       if (!current()) return
       // A picture event may have reached the page while this older roster was being read.
-      for (const p of everyone) {
+      for (const p of roster) {
         const picture = changed.get(p.id)
         if (picture === null) delete p.picture
         else if (picture !== undefined) p.picture = picture
@@ -261,7 +261,7 @@ export class PostgresChatPages {
       delete this.picturesDuringRoster
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, everyone) })
+        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, roster) })
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
@@ -299,6 +299,14 @@ export class PostgresChatPages {
   // this row, the one the change wrote. Whoever calls sends them in the order the changes committed.
   sendSettings(personId: string, row: { name: string; prefs: Record<string, unknown> | null }): void {
     this.tell({ type: 'settings', settings: postgresSettings({ name: row.name, installation: this.o.installation.name, prefs: row.prefs ?? {} }) }, personId)
+  }
+
+  // Gaining or losing conversations invalidates the whole snapshot, including
+  // held events. Reconnect every tab with its existing device key.
+  reopenPerson(personId: string): void {
+    for (const line of [...this.lines.values()]) {
+      if (line.person === personId) line.end()
+    }
   }
 
   // Every line of this person ends now (they were removed): their pages start over, and sign-in refuses them. One

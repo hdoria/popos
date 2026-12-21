@@ -8,21 +8,22 @@
 // one, once, in an installation that has no one yet, with the general channel everyone reads, and deviceKey
 // gives a person (the owner when none is named) a key for one more device, as a pairing code is spent.
 //
-// Not here yet, and refused rather than widened: invites that bring a removed person back or pick what the
-// person sees (the schema has no agents to pick from). Nor the agents and settings an invite's page shows. Who may
-// make, take back and renew invites is PostgresAdministration's (src/core/postgres/administration.ts).
+// PostgresAdministration checks the issuer's permissions and selection when making, renewing
+// and spending an invite (docs/postgres-member-access.md). Bringing a removed person back
+// still requires a separate policy and is refused here.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { PostgresAdministration } from './administration'
+import { lockAdministration, PostgresAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { transaction } from './transaction'
 
 // How many people an invite's page lists, as on SQLite.
 const INVITE_PAGE_LIST = 6
+const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 const KEY = /^p_[\w-]{43}$/
 export { NAME_LOCK }
 
@@ -58,6 +59,7 @@ interface InviteRow {
   name: string | null
   about: string
   access: PersonAccess | null
+  scoped: boolean
   created_by: string
   created_at: string
   expires_at: string
@@ -172,11 +174,8 @@ export class PostgresPeople {
   // PostgresAdministration.createInvite decides from what the database holds of `by` now, not from `by`'s role. Shown
   // once: only its hash is kept.
   async createInvite(by: Pick<Person, 'id'>, p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; restore?: string; access?: PersonAccess }, now = Date.now()): Promise<{ code: string; expiresAt: number }> {
-    // An invite that would see less, or bring someone back, is not one that sees everything: refused until
-    // this store can keep it as it was asked.
     if (p.restore !== undefined) throw new Error('Invites that bring a removed person back are not supported on PostgreSQL yet')
-    if (p.access !== undefined && p.access?.mode !== 'all') throw new Error('Invites that pick what the person sees are not supported on PostgreSQL yet')
-    const { code, expiresAt } = await new PostgresAdministration(this.pool).createInvite(by.id, { role: p.role, ...(p.name !== undefined ? { name: p.name } : {}), ...(p.about !== undefined ? { about: p.about } : {}) }, now)
+    const { code, expiresAt } = await new PostgresAdministration(this.pool).createInvite(by.id, p, now)
     return { code, expiresAt }
   }
 
@@ -188,31 +187,32 @@ export class PostgresPeople {
 
   // Whether an invite's code still lets someone in: it exists, unused, not taken back, within its week.
   async inviteOpen(code: unknown, now = Date.now()): Promise<boolean> {
-    return !!(await this.openInvite(code, now))
+    return transaction(this.pool, async (c) => !!(await openInvite(c, code, now)), READ)
   }
 
   // What an invite's page shows before anyone comes in: nothing for a code that doesn't let anyone in now (a
   // made-up one learns nothing). For one that does: who invited and whom for, and the people already here.
   async inviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo> {
-    const invite = await this.openInvite(code, now)
-    if (!invite) return {}
-    const { rows } = await this.pool.query<{ name: string; role: Role; by: boolean }>(
-      'SELECT name, role, id = $1 AS by FROM people WHERE removed_at IS NULL ORDER BY created_at, name',
-      [invite.created_by]
-    )
-    // Named only while still here; how they see the chat counts even after they were removed, as on SQLite.
-    const by = rows.find((r) => r.by)?.name
-    const leve = (await this.viewModeOf(this.pool, invite.created_by)) === 'leve'
-    return {
-      ...(by ? { by } : {}),
-      ...(invite.name ? { name: invite.name } : {}),
-      ...(invite.about ? { about: invite.about } : {}),
-      role: invite.role,
-      access: 'all',
-      people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
-      agents: [],
-      ...(leve ? { leve: true } : {})
-    }
+    return transaction(this.pool, async (c) => {
+      const invite = await openInvite(c, code, now)
+      if (!invite) return {}
+      const { rows } = await c.query<{ name: string; role: Role; by: boolean }>(
+        'SELECT name, role, id = $1 AS by FROM people WHERE removed_at IS NULL ORDER BY created_at, name',
+        [invite.created_by]
+      )
+      const by = rows.find((r) => r.by)?.name
+      const leve = (await this.viewModeOf(c, invite.created_by)) === 'leve'
+      return {
+        ...(by ? { by } : {}),
+        ...(invite.name ? { name: invite.name } : {}),
+        ...(invite.about ? { about: invite.about } : {}),
+        role: invite.role,
+        access: invite.access?.mode ?? 'all',
+        people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
+        agents: [],
+        ...(leve ? { leve: true } : {})
+      }
+    }, READ)
   }
 
   // An invite's code and a name: the person comes in with a key of their own, shown once. A code that's
@@ -226,13 +226,9 @@ export class PostgresPeople {
     const clean = typeof name === 'string' ? cleanName(name) : ''
     const key = newKey()
     const out = await transaction<{ person: Person; invite: Invite } | Refusal>(this.pool, async (c) => {
-      // Locked until this transaction ends: a second join of the same code waits here, then finds it spent.
-      const { rows } = await c.query<InviteRow>(
-        `SELECT hash, role, name, about, access, created_by, created_at, expires_at FROM invites
-          WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2 FOR UPDATE`,
-        [hashSecret(code), now]
-      )
-      const invite = rows[0]
+      // Same order as administration: the permission lock before the invite row and names.
+      await lockAdministration(c)
+      const invite = await openInvite(c, code, now, true)
       if (!invite) return 'invalid'
       if (!clean) return 'noName'
       if (clean.length > MAX_NAME) return 'nameLong'
@@ -242,8 +238,7 @@ export class PostgresPeople {
       const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND removed_at IS NULL', [invite.created_by])).rows[0]
       const view = await this.viewModeOf(c, invite.created_by)
       // They start on the welcome, once, see the chat as whoever invited them does (Leve or Completo), in the
-      // language they read the invite in, as on SQLite. The welcome names whoever invited them only while that
-      // person is still here; their view mode counts even after they were removed.
+      // language they read the invite in, as on SQLite.
       const prefs = {
         onboarding: { done: true, tour: { done: ['first'] }, guest: { ...(by ? { by: by.name, byId: invite.created_by } : {}), ...(about ? { about } : {}), at: now } },
         ...(view === 'leve' ? { viewMode: view } : {}),
@@ -303,16 +298,18 @@ export class PostgresPeople {
     const mode = setting ?? row.prefs.viewMode
     return mode === 'leve' || mode === 'completo' ? mode : undefined
   }
+}
 
-  private async openInvite(code: unknown, now: number): Promise<InviteRow | undefined> {
-    if (typeof code !== 'string' || !code) return undefined
-    const { rows } = await this.pool.query<InviteRow>(
-      `SELECT hash, role, name, about, access, created_by, created_at, expires_at FROM invites
-        WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2`,
-      [hashSecret(code), now]
-    )
-    return rows[0]
-  }
+async function openInvite(c: PoolClient, code: unknown, now: number, spend = false): Promise<InviteRow | undefined> {
+  if (typeof code !== 'string' || !code) return undefined
+  const { rows } = await c.query<InviteRow>(
+    `SELECT hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites
+      WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2${spend ? ' FOR UPDATE' : ''}`,
+    [hashSecret(code), now]
+  )
+  const invite = rows[0]
+  if (!invite || !(await validInvite(c, invite))) return undefined
+  return invite
 }
 
 async function addActivity(c: PoolClient, e: { personId: string; kind: string; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {

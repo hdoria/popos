@@ -138,6 +138,7 @@ export const AUDIT_KINDS = [
   'person.left',
   'person.purged',
   'person.renamed',
+  'person.access',
   'person.role',
   'person.roles',
   'role.created',

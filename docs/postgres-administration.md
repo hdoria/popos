@@ -43,13 +43,13 @@ What a person may do is computed on every call, from the database:
 
 Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` in a new installation, as any member of a Tucano may today. Only the owner changes that set (`setMemberPermissions`), and it never includes a sensitive permission.
 
-**No permission opens a conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The module never reads or writes `conversations` or `conversation_people`.
+**No permission opens a private conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The owner and admins can [select a member's agents and open channels](postgres-member-access.md). The server checks the selection against the installation's active agents and open team channels. These grants leave private membership unchanged.
 
 ## Pending invites
 
 `PostgresAdministration.invites` checks `invite_members` and passes the same PostgreSQL client to `pendingInvites` in `src/core/postgres/pending-invites.ts`. Both reads share one read-only `REPEATABLE READ` transaction. The list includes expired invites until they are used or revoked. It sorts by creation time, newest first, then by hash. The hash is the id. Neither the code nor the access scope goes to the page.
 
-This is the only query using Drizzle so far. It builds its query with `drizzleOn(c)` from `src/core/postgres/drizzle.ts` on the client of the transaction it was given, and reads the `invites` table of `src/core/postgres/schema.ts`. `drizzleOn` takes no pool connection and opens no transaction: its type has no `transaction` method, so every Drizzle query runs inside a transaction opened by `transaction` in `src/core/postgres/transaction.ts`.
+The pending list and member access queries use `drizzleOn(c)` from `src/core/postgres/drizzle.ts` on the transaction's client. The helper takes no pool connection and opens no transaction. Every Drizzle query runs inside a transaction opened by `transaction` in `src/core/postgres/transaction.ts`.
 
 `schema.ts` describes every table that the migrations and their runner create, including `meta.installation`, `meta.revocation_registry` and `meta.schema_migrations`. The SQL files in `db/migrations` still define the database, and there is no drizzle-kit. With `POSTGRES_PROOF=1`, `test/postgres-drizzle-schema.test.ts` migrates a disposable PostgreSQL and compares the schema with its catalog. It compares tables, columns, types, nullability, defaults, identity, primary keys, unique constraints, foreign keys and their actions, checks, and indexes. Checks and index predicates are written exactly as PostgreSQL prints them. The test does not compare primary key or foreign key names, identity sequence options, operator classes, collations, grants or seeded rows. A schema change needs a new migration first and then a matching edit to `schema.ts`. The rest of PostgreSQL administration uses `pg` directly. The server build bundles Drizzle alongside `pg`.
 
@@ -61,8 +61,8 @@ Every method takes the id of the person acting, as the server's sign-in found it
 
 - **Giving.** Only the owner gives or takes a sensitive permission, by role or by base role. Anyone else gives or takes only permissions they hold themselves. Nobody raises their own permissions.
 - **People.** No one acts on the owner or on themselves through these methods. Only the owner acts on an admin or on a member who holds a sensitive permission. A removed person can't be changed and can't act.
-- **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either way the person starts with no custom role, so nothing they held before comes back with a later change.
-- **Invites.** `invite_members` makes, lists, takes back and renews member invites. An admin's invite is the owner's alone.
+- **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either change drops custom roles. A member's selection is suspended during their time as an admin and applies again on demotion.
+- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin.
 
 ## What a change leaves behind
 
@@ -71,18 +71,21 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 - **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
 - **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
-- **Renewing an invite** takes the old code back and issues a new one with the same role, name and description for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
+- **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description and access for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
 Each change returns, after the commit, what the server must do:
 
 ```ts
 interface Effects {
+  reopenFor?: string
+  summaryFloor?: number
+  changedChannels?: string[]
   notices: { type: 'person-removed' | 'person-changed'; id: string }[]
   invitesRevoked: string[]
 }
 ```
 
-`notices` has the shape that `personNotice` in `src/server/people.ts` reads. `person-removed` ends the person's streams and sign-ins. `person-changed` makes the server read the person's role and grants again. Only people whose role or permissions changed get a notice, plus the person renamed or given different roles.
+`person-removed` ends the person's streams and sign-ins. `person-changed` marks a change of name, role, permissions or access. When `reopenFor` is present, that person's pages reconnect with the same credentials and read a fresh snapshot.
 
 ## Audit
 
