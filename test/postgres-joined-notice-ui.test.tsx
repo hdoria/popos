@@ -156,7 +156,7 @@ it('recovers a new arrival on an idle page after failed reads without restoring 
   }
 })
 
-it('keeps a later question across a dismissed notice deadline and a failed refresh', async () => {
+it.each([0, 86_400_000, -86_400_000])('keeps a later question after a failed refresh and a clock change of %i ms', async jump => {
   vi.useFakeTimers()
   try {
     const deadlineAt = 30 + 14 * 86_400_000 + 1 + 4000
@@ -167,6 +167,7 @@ it('keeps a later question across a dismissed notice deadline and a failed refre
     await show('owner', methods, { ...inbox, questions, refreshInMs: 1000 })
     await dismiss()
     expect(card()).toBeNull()
+    vi.setSystemTime(Date.now() + jump)
     read.mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(new Promise(() => {}))
     await act(async () => vi.advanceTimersByTimeAsync(1050))
     expect(store.getState().inbox.questions).toEqual(questions)
@@ -217,13 +218,18 @@ it.each([true, false])('stops reading on sign-out (before rejection: %s)', async
   let signedOut = false
   window.tucano.isSignedOut = () => signedOut
   try {
-    await show('owner', methods, { ...inbox, refreshInMs: 5000 })
+    const later = { personId: other.id, at: 30_030 }
+    await show('owner', methods, { ...inbox, joined: [later, ...inbox.joined!], refreshInMs: 5000 })
     read.mockImplementationOnce(async () => {
       signedOut = duringRead
       throw new Error('Unavailable')
     })
     await news({ type: 'inbox' })
     signedOut = true
+    await act(async () => vi.advanceTimersByTimeAsync(5050))
+    // A rejection before sign-out already cleared both notices.
+    expect(store.getState().inbox.joined).toEqual(duringRead ? [later] : undefined)
+    expect(vi.getTimerCount()).toBe(0)
     await act(async () => vi.advanceTimersByTimeAsync(120_000))
     expect(read).toHaveBeenCalledTimes(1)
   } finally {

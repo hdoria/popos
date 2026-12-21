@@ -394,7 +394,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     await owner.reload()
     // The archived section stays open for this owner across a server restart.
-    expect(await archived.getAttribute('aria-expanded')).toBe('true')
+    await expect.poll(() => archived.getAttribute('aria-expanded')).toBe('true')
     await owner.locator('.agent-row.is-archived').hover()
     await owner.locator('.agent-row__gear').click()
     await owner.getByRole('button', { name: 'Excluir para sempre', exact: true }).click()
