@@ -1,7 +1,7 @@
 // The people page on PostgreSQL in Chromium (#34), on the built server (out/): the owner invites a member and an
 // admin from the page and copies each link, makes a custom role and gives it, takes it back and changes what every
 // member holds, and the member's open page gains and loses the action without reloading. Each person picks their own
-// theme, kept after a reload and a restart. The admin is offered only what an admin may do. Removing the member
+// theme, language and folded sections. The admin is offered only what an admin may do. Removing the member
 // closes both of their pages at once. The page calls only what the server answers, fits a 390 px phone and a wide
 // screen, and shows no error.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -114,7 +114,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('administers people, roles and invites from the page, live, by permission, with each person’s own theme', async () => {
+  it('administers people, roles and invites from the page, live, by permission, with each person’s own display preferences', async () => {
     cli('owner', 'Ana Ficticia')
     await start()
     const contexts: BrowserContext[] = []
@@ -411,17 +411,59 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await card(owner, 'Você').getByPlaceholder('Ex.: cuida do financeiro').inputValue()).toBe('Projetos')
     expect(await nameField(owner).inputValue()).toBe('Ana Lopes')
 
+    // Both tabs follow the member's choices. The other account keeps its language and open channels.
+    const second = await member.context().newPage()
+    const secondWatch = watch(second)
+    await second.goto(`${url()}/`)
+    await second.locator(FIELD).waitFor()
+    const language = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Idioma · Language' }).getByRole('radio', { name, exact: true })
+    const channels = (page: Page, name: string) => page.locator('.sidebar .fold-toggle').filter({ hasText: name })
+    const general = (page: Page) => page.locator('.sidebar .channel-row').getByText('geral', { exact: true })
+    const english = async (): Promise<void> => {
+      await card(member, 'Your access').waitFor()
+      expect(await permissionsOf(member)).toContain('Create channels')
+      await card(member, 'Appearance').getByRole('radio', { name: 'Light', checked: true }).waitFor()
+      expect(await language(member, 'English').getAttribute('aria-checked')).toBe('true')
+      await expect.poll(() => member.locator('html').getAttribute('lang')).toBe('en-US')
+    }
+    expect(await language(member, 'Português').getAttribute('aria-checked')).toBe('true')
+    await general(member).waitFor()
+    await language(member, 'English').click()
+    await english()
+    for (const page of [member, second]) expect(await channels(page, 'Channels').getAttribute('aria-expanded')).toBe('true')
+    await channels(member, 'Channels').click()
+    for (const page of [member, second]) await expect.poll(() => channels(page, 'Channels').getAttribute('aria-expanded')).toBe('false')
+    await general(member).waitFor({ state: 'hidden' })
+    await expect.poll(() => prefsOf('Bruno Ficticio')).toMatchObject({
+      language: 'en', folded: expect.arrayContaining(['section:channels']), theme: 'light', onboarding: { done: true }
+    })
+    expect(memberWatch.methods).toContain('setMyLanguage')
+    expect(memberWatch.methods).toContain('setMyFold')
+    await member.reload()
+    await english()
+    expect(await channels(member, 'Channels').getAttribute('aria-expanded')).toBe('false')
+    expect(await general(member).isVisible()).toBe(false)
+    expect(await language(owner, 'Português').getAttribute('aria-checked')).toBe('true')
+    expect(await channels(owner, 'Canais').getAttribute('aria-expanded')).toBe('true')
+    await general(owner).waitFor()
+
+    // Unfold in the other tab, then return to Portuguese before the removal notices.
+    await channels(second, 'Channels').click()
+    await general(member).waitFor()
+    expect(secondWatch.methods).toContain('setMyFold')
+    await language(member, 'Português').click()
+    await card(member, 'Seu acesso').waitFor()
+    for (const page of [member, second]) expect(await channels(page, 'Canais').getAttribute('aria-expanded')).toBe('true')
+    expect(await prefsOf('Bruno Ficticio')).toMatchObject({ language: 'pt', folded: [], theme: 'light' })
+
     // Only what the server answers, and no error, before anyone is removed.
-    for (const [who, w] of [['owner', ownerWatch], ['owner tab', tabWatch], ['member', memberWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
+    for (const [who, w] of [['owner', ownerWatch], ['owner tab', tabWatch], ['member', memberWatch], ['member tab', secondWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
       expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
       expect(w.errors, who).toEqual([])
       expect(w.failed.filter((f) => !/^(502|503) /.test(f)), who).toEqual([])
     }
 
     // The member removed with two pages open: both say their access ended, at once, without a reload.
-    const second = await member.context().newPage()
-    await second.goto(`${url()}/`)
-    await second.locator(FIELD).waitFor()
     await openPeople(owner)
     await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()

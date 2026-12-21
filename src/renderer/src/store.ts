@@ -1525,12 +1525,30 @@ export const goForward = (): void =>
     }
   })
 
-// On PostgreSQL, where the whole settings aren't served: the people page (who is here, roles, invites) and my theme.
+// The people page works on servers predating personal language and sidebar choices too.
 export const peoplePageServed = (): boolean => onPostgres() && serves('myAccess', 'peopleAndRoles', 'setMyTheme')
 // My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
 export function setMyTheme(theme: Settings['theme']): void {
   set((s) => withSettings(s, { ...s.settings, theme }))
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
+}
+
+// Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
+export function setMyLanguage(language: Settings['language']): void {
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
+}
+
+// Toggle at once here. Other tabs keep their own folds until the complete settings event arrives.
+export function setMyFold(key: string, marked: boolean): void {
+  const previous = state.settings.folded
+  const other = (previous ?? []).filter(f => f !== key)
+  const folded = marked ? [...other, key] : other
+  set(s => ({ ...s, settings: { ...s.settings, folded } }))
+  void call('setMyFold', { key, marked }).catch((e: unknown) => {
+    // A later click or a fresh snapshot takes precedence over this failed save.
+    if (state.settings.folded === folded) set(s => ({ ...s, settings: { ...s.settings, folded: previous } }))
+    if (!state.coreDown) toast(`${L('ui.store.iCouldntSaveTheSetting')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+  })
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {

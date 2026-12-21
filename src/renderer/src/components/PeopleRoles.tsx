@@ -1,4 +1,4 @@
-// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, my devices, what I may do now, who is here with
+// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme and language, my devices, what I may do now, who is here with
 // their base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
 // this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
 // only while the reader's permissions, role and access allow it. A member with invite_members may invite if their
@@ -12,7 +12,7 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore, youPerson } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { confirmDialog } from './Dialogs'
@@ -23,7 +23,7 @@ import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
-import { Card, Page } from './Pages'
+import { Card, LanguagePicker, Page } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamWhatsApp } from './WhatsApp'
@@ -130,7 +130,7 @@ function ProfileCard(): ReactNode {
   )
 }
 
-// ---------- my theme ----------
+// ---------- my theme and language ----------
 
 function AppearanceCard(): ReactNode {
   const theme = useStore((s) => s.settings.theme ?? 'system')
@@ -150,6 +150,13 @@ function AppearanceCard(): ReactNode {
           ))}
         </div>
       </div>
+      {onPostgres() && serves('setMyLanguage') && (
+        <div className="key-row people-roles__theme">
+          <Icon name="globe" />
+          <strong className="grow">{L('ui.settingsStructure.language')}</strong>
+          <LanguagePicker onChange={setMyLanguage} />
+        </div>
+      )}
     </Card>
   )
 }
