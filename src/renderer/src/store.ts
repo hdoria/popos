@@ -154,6 +154,7 @@ export interface State {
   connectors: Connector[]
   lightbox: { items: LightboxItem[]; index: number } | null
   conversations: Conversation[]
+  summaryFloor?: number // channel roots before the installation's first invitation
   messages: Record<string, Message[]> // per conversation, oldest first; read through messagesIn and the indexes below
   history: Record<string, number> // per conversation with older messages still in the core: from when it's here whole
   approvals: Approval[]
@@ -358,12 +359,22 @@ const byConversation = (list: Message[]): Record<string, Message[]> => {
   return out
 }
 
+// A page of older messages can finish after the first invite changed the history boundary.
+function visibleSummary(s: State, m: Message): Message {
+  if (!m.threadSummary || !s.summaryFloor || m.at >= s.summaryFloor) return m
+  if (s.conversations.some(c => c.id === m.conversationId && c.kind === 'dm')) return m
+  const { threadSummary: _hidden, ...message } = m
+  return message
+}
+
 // A new message almost always goes last; one that changed stays where it was.
 function upsertMessage(list: Message[], m: Message): Message[] {
   for (let i = list.length - 1; i >= 0; i--)
     if (list[i]!.id === m.id) {
       const next = list.slice()
-      next[i] = m
+      // A delayed full message must not undo a newer summary event, including a clear.
+      const summary = list[i]!.threadSummary
+      next[i] = onPostgres() && summary && summary.at >= (m.threadSummary?.at ?? 0) ? { ...m, threadSummary: summary } : m
       return next
     }
   let i = list.length
@@ -535,7 +546,7 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
     .then(({ messages, since }) =>
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
-        return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
+        return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
       })
     )
     .catch(() => {}) // the next scroll asks again
@@ -793,10 +804,17 @@ function apply(e: CoreEvent): void {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
+      case 'thread_summary': {
+        const id = e.conversationId
+        const conv = s.conversations.find((c) => c.id === id)
+        const root = messageById(s, e.rootId, id)
+        if (!conv || !root || !canReadThreadSummary(s, conv, root) || e.summary.at <= (root.threadSummary?.at ?? 0)) return s
+        return { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), { ...root, threadSummary: e.summary }) } }
+      }
       case 'message': {
         if (e.attemptStart) thoughts.clear([e.message.id])
         const id = e.message.conversationId
-        const messages = { ...s.messages, [id]: upsertMessage(messagesIn(s, id), e.message) }
+        const messages = { ...s.messages, [id]: upsertMessage(messagesIn(s, id), visibleSummary(s, e.message)) }
         const artifacts = e.message.attachments?.length ? withAttached(s.artifacts, [e.message]) : s.artifacts
         // What I just wrote in a conversation that answers in threads opens its thread, where the
         // answers go: it's what clicking the thread's link would do, without having to find it.
@@ -890,8 +908,16 @@ function apply(e: CoreEvent): void {
         return { ...s, whatsappRev: s.whatsappRev + 1 }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
-      case 'invites':
-        return { ...s, invitesRev: s.invitesRev + 1 }
+      case 'invites': {
+        const next = { ...s, invitesRev: s.invitesRev + 1 }
+        if (!e.summaryFloor) return next
+        next.summaryFloor = e.summaryFloor
+        next.messages = { ...s.messages }
+        for (const [id, list] of Object.entries(s.messages)) {
+          if (list.some(m => m.threadSummary && m.at < e.summaryFloor!)) next.messages[id] = list.map(m => visibleSummary(next, m))
+        }
+        return next
+      }
       case 'voice':
         return { ...s, voiceRev: s.voiceRev + 1 }
       case 'person_picture':
@@ -1010,6 +1036,7 @@ export async function start(): Promise<void> {
       ...(view === resume && view.kind === 'conversation' && thread ? { panel: { kind: 'thread' as const, id: thread } } : {}),
       agents: snap.agents,
       conversations: snap.conversations,
+      summaryFloor: snap.postgres?.summaryFloor,
       messages: byConversation(snap.messages),
       history: snap.since ?? {},
       connectors: snap.connectors,
@@ -1134,6 +1161,12 @@ export const keepsChannel = (s: Pick<State, 'people' | 'you'>, c: Pick<Conversat
   c.kind === 'channel' && (c.createdBy ?? s.people.find((p) => p.role === 'owner')?.id) === (s.you || s.people.find((p) => p.role === 'owner')?.id)
 export const canEditChannel = (s: Pick<State, 'people' | 'you'>, c: Pick<Conversation, 'kind' | 'createdBy' | 'people' | 'pair'>): boolean =>
   c.kind === 'channel' && !c.pair && (keepsChannel(s, c) || (!c.people && amAdmin(s)))
+export function canReadThreadSummary(s: State, c: Conversation, root: Message): boolean {
+  if (root.threadId || root.conversationId !== c.id || c.pair || c.archived) return false
+  if (c.kind === 'dm') return dmOf(s, c.id) === 'mine'
+  if (s.summaryFloor && root.at < s.summaryFloor) return false
+  return !c.people || c.people.some((p) => p.id === s.you)
+}
 // A conversation between two people: the other one.
 export const pairOther = (s: Pick<State, 'people' | 'you'> & { former?: State['former'] }, c: Pick<Conversation, 'people'>): string | undefined => c.people?.find((p) => p.id !== s.you)?.id
 // What a channel is called where people read it: its name as it was typed, or its #name.
@@ -1696,8 +1729,9 @@ export const forgetMemory = (id: string, reason?: string): void => void fire(L('
 export const purgeMemory = (id: string): void => void fire(L('ui.store.iCouldntDeleteTheMemory'), 'purgeMemory', { id })
 export const editSummary = (conversationId: string, text: string): void => void fire(L('ui.store.iCouldntSaveTheSummary'), 'editSummary', { conversationId, text })
 export const summarizeNow = (conversationId: string): void => void fire(L('ui.store.iCouldntSummarizeTheConversation'), 'summarizeNow', { conversationId })
-export const editThreadSummary = (rootId: string, text: string): void => void fire(L('ui.store.iCouldntSaveTheSummary'), 'editThreadSummary', { rootId, text })
-export const summarizeThreadNow = (rootId: string): void => void fire(L('ui.store.iCouldntSummarizeTheThread'), 'summarizeThreadNow', { rootId })
+export const editThreadSummary = (rootId: string, text: string, expectedAt?: number): Promise<void> =>
+  fire(L('ui.store.iCouldntSaveTheSummary'), 'editThreadSummary', { rootId, text, ...(onPostgres() ? { expectedAt: expectedAt ?? 0 } : {}) })
+export const summarizeThreadNow = (rootId: string): Promise<void> => fire(L('ui.store.iCouldntSummarizeTheThread'), 'summarizeThreadNow', { rootId })
 
 // Saves one field of a stored agent without touching the rest of its page.
 export function patchAgent(agentId: string, patch: Partial<Agent>): void {

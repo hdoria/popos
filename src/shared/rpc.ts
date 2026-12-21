@@ -10,7 +10,7 @@ export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: st
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
-import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
+import type { ThreadSummary, HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
@@ -56,7 +56,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[] }
+  postgres?: { methods: Method[]; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[] }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -125,6 +125,8 @@ export interface Api {
   createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
   updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
+  retryAgentReply(p: { id: string; note?: string }): void
+  continueAgentReply(p: { id: string }): void
   agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
@@ -213,7 +215,7 @@ export interface Api {
   purgeMemory(p: { id: string }): void // removes even the record that it was forgotten
   editSummary(p: { conversationId: string; text: string }): void
   summarizeNow(p: { conversationId: string }): void
-  editThreadSummary(p: { rootId: string; text: string }): void
+  editThreadSummary(p: { rootId: string; text: string; expectedAt?: number }): void
   summarizeThreadNow(p: { rootId: string }): void
   computerAction(p: { agentId: string; action: 'start' | 'restart' | 'erase' | 'open_folder' | 'refresh' }): void
   stopService(p: { agentId: string; name: string }): void
@@ -468,6 +470,7 @@ export type CoreEvent =
   | { type: 'voice' } // dictation's model: downloading, done, removed
   | { type: 'tasks'; for: string } // someone's to-dos changed: they read them again
   | { type: 'node'; info: NodeInfo } // this computer's lines to the servers it's lent to, as they change
+  | { type: 'thread_summary'; conversationId: string; rootId: string; summary: ThreadSummary }
   | { type: 'message'; message: Message; attemptStart?: true }
   | { type: 'delta'; id: string; text: string } // appended to message text while streaming
   | { type: 'thinking'; id: string; text: string } // appended to what the model is thinking, shown apart from the reply
@@ -503,10 +506,10 @@ export type CoreEvent =
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
   | { type: 'leaves'; leaves?: TucaLeave[] } // what a person let the Tuca do himself changed (each gets their own)
-  | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
+  | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -64,7 +64,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
       // The removal already committed. A failed refresh is recovered by the next opening.
       void pages.chat.refreshChannel(id).catch(() => {})
     }
-    if (invites || effects.invitesRevoked.length) pages.tell({ type: 'invites' })
+    if (invites || effects.invitesRevoked.length) pages.tell({ type: 'invites', ...(effects.summaryFloor ? { summaryFloor: effects.summaryFloor } : {}) })
   }
 
   const accessOf = async (person: Person): Promise<AccessView> => (await admin.access(person.id)) ?? refuse('not-allowed')

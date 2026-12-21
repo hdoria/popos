@@ -71,7 +71,7 @@ import { addressees, type NewMessage, replyThread, threadOf } from '../message-r
 import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
-import { historyLimit, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import { historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -376,7 +376,27 @@ export class PostgresChat {
     })
   }
 
-  // A keeper left the installation. Read again in the channel's turn so a later removal wins.
+  refreshThreadSummary(id: string, rootId: string): Promise<void> {
+    // A removal that commits before this turn must be reflected in its audience. Read the
+    // current version here too, in case two saves finished before the first notification.
+    return this.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, '', id, 'FOR SHARE')
+      if (!at.conversation) return []
+      const recipients = readers(at, at.conversation).map((p) => p.id)
+      if (!recipients.length) return []
+      const { rows } = await c.query<{ id: string; thread_summary: Message['threadSummary'] | null }>(
+        `SELECT viewer.id, ${threadSummaryColumn('viewer.id', '$4')}
+         FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
+         WHERE m.id = $1 AND m.conversation_id = $2 AND m.thread_id IS NULL`,
+        [rootId, id, recipients, await historyLimit(c)]
+      )
+      return rows.flatMap(({ id: to, thread_summary: summary }): ChatDelivery[] =>
+        summary ? [{ to, event: { type: 'thread_summary', conversationId: id, rootId, summary } }] : [])
+    })
+  }
+
+  // A keeper left the installation. Read again in the channel turn so a later removal wins.
   refreshChannel(id: string): Promise<void> {
     return this.changeChannel(id, async (c) => {
       await shareAdministration(c)
@@ -522,7 +542,7 @@ export class PostgresChat {
             await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
-          if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2', [message.id, w.task.agentId])).rows.length) {
+          if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {
             throw new Refusal(L('core.postgresTasks.changed'))
           }
         } else await w.gate.written(c, message)

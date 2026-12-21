@@ -3,10 +3,11 @@
 // conversation says of the replies its person asked for: waiting, being written, failed or cancelled, and when this
 // server has no AI service. The server decides each of these; the page only says what it heard. A reply still
 // waiting or being written has a stop button for its person (cancelAgentReply); once the server says it is
-// cancelled, its line goes, since they did it. A question the agent asked in its DM shows over the field until it is
-// answered (PostgresAgentQuestions.tsx).
-import { useEffect, useState, type ReactNode } from 'react'
-import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
+// cancelled, the stop line goes. The latest request can offer another attempt or a continuation. A question the
+// agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { AGENT_LIMITS, type AgentReplyView, type ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
@@ -121,9 +122,8 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
   return undefined
 }
 
-// Over the field of a conversation on PostgreSQL: the replies its person is waiting for, and the last one that
-// ended without an answer (until they close it or ask again). In an agent's DM with no AI service here: that the
-// message is kept and no answer will come.
+// Over the field: replies in progress and what the person can do with the latest request. An agent's DM
+// without an AI service says that the message is kept and no answer will come.
 export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
   const access = useAgentAccess()
   const replies = useAgentReplies(conversationId)
@@ -140,8 +140,83 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     <>
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
-      <ReplyLines replies={replies} offline={access.service === 'unavailable'} dmAgent={dmAgent} />
+      <ReplyLines replies={replies} offline={access.service !== 'available'} dmAgent={dmAgent} />
     </>
+  )
+}
+
+function canAttempt(r: AgentReplyView): boolean {
+  if (r.attemptUnavailable) return false
+  if (r.status === 'done') return !!r.truncated && serves('continueAgentReply')
+  return (r.status === 'cancelled' || (r.status === 'failed' && r.reason !== 'revoked')) && serves('retryAgentReply')
+}
+
+// Keyed by attempt: a draft or a late acknowledgement never belongs to a replacement reply.
+function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }): ReactNode {
+  const [state, setState] = useState<'ready' | 'editing' | 'sending' | 'closed'>('ready')
+  const [note, setNote] = useState('')
+  const submitted = useRef(false)
+  const description = useId()
+  if (state === 'closed') return null
+  const resume = reply.status === 'done'
+  const label = resume ? L('ui.conversation.continue') : L('ui.conversation.tryAgain')
+  const text = resume ? L('ui.postgresAgents.truncated', { name })
+    : reply.status === 'cancelled' ? L('ui.postgresAgents.stopped', { name })
+    : said(reply, name)?.text ?? `${name} · ${L('ui.conversation.failed3')}`
+  const cancel = (): void => {
+    setNote('')
+    setState('ready')
+  }
+  const send = (): void => {
+    if (submitted.current) return
+    submitted.current = true
+    setState('sending')
+    const id = reply.id
+    const direction = note.trim()
+    const request = resume ? call('continueAgentReply', { id }) : call('retryAgentReply', { id, ...(direction ? { note: direction } : {}) })
+    request.then(
+      () => {
+        setState('closed')
+        // The server can acknowledge a replay after the original status event was lost.
+        loadAgentReplies(reply.conversationId)
+      },
+      (e: unknown) => {
+        submitted.current = false
+        loadAgentReplies(reply.conversationId)
+        setState((current) => current === 'closed' ? current : 'ready')
+        toast(message(e))
+      }
+    )
+  }
+  return (
+    <div className="tool-proposals">
+      <div className={`agent-status__line${reply.status === 'failed' ? ' is-fail' : ''}`}>
+        <span className="grow" id={description} role="status">{text}</span>
+        <button className="btn btn--sm" aria-describedby={description} aria-haspopup="dialog" disabled={state === 'sending'} onClick={() => setState('editing')}>
+          {label}
+        </button>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setState('closed')}>
+          <Icon name="x" size={12} />
+        </button>
+      </div>
+      {state === 'editing' && createPortal(
+        <Modal title={label} onClose={cancel}>
+          {resume ? <p className="modal__lead">{text}</p> : (
+            <label className="field">
+              <span className="field__label">{L('ui.postgresAgents.retryNote', { name })}</span>
+              <textarea autoFocus rows={3} maxLength={AGENT_LIMITS.retryNote} value={note} placeholder={L('ui.conversation.whatShouldBeDifferentThis')} onChange={(e) => setNote(e.target.value)} />
+            </label>
+          )}
+          <p className="hint">{L('ui.postgresAgents.attemptHint')}</p>
+          <footer className="modal__foot">
+            <span className="grow" />
+            <button className="btn btn--ghost btn--sm" onClick={cancel}>{L('ui.dialogs.cancel')}</button>
+            <button className="btn btn--primary btn--sm" onClick={send}>{label}</button>
+          </footer>
+        </Modal>,
+        document.body
+      )}
+    </div>
   )
 }
 
@@ -175,13 +250,14 @@ function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; 
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
   const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
   const last = replies[0]
-  const ended = last && last.id !== closed && (last.status === 'failed' || last.status === 'refused') ? last : undefined
+  // One message may have called several agents. The server returns the latest attempt for each.
+  const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r))
+  const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
   const lines = [...open, ...(ended ? [ended] : [])].flatMap((r) => {
     const s = said(r, nameOf(r))
     return s ? [{ id: r.id, ...s }] : []
   })
-  if (!lines.length) return null
-  return (
+  const status = lines.length > 0 && (
     <div className="agent-status" role="status" aria-live="polite">
       {lines.map((l) => (
         <div key={l.id} className={`agent-status__line is-${l.tone}`}>
@@ -206,5 +282,11 @@ function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; 
         </div>
       ))}
     </div>
+  )
+  return (
+    <>
+      {attempts.map((r) => <ReplyAttempt key={r.id} reply={r} name={nameOf(r)} />)}
+      {status}
+    </>
   )
 }

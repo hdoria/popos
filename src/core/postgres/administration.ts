@@ -61,6 +61,7 @@ const RESERVED = new Set(['owner', 'admin', 'member', 'dono', 'administrador', '
 // What the server does once a change committed: the notices for personNotice (src/server/people.ts), and the invites
 // that stopped letting anyone in.
 export interface Effects {
+  summaryFloor?: number
   changedChannels?: string[]
   notices: PersonNotice[]
   invitesRevoked: string[]
@@ -574,6 +575,8 @@ export class PostgresAdministration {
       for (const { id } of rows) await ensureKeeper(c, id, now)
       await drizzleOn(c).update(conversations).set({ summary: null, summaryAt: null })
         .where(and(eq(conversations.owner, personId), eq(conversations.kind, 'dm')))
+      await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
+        FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [personId])
       await drizzleOn(c).delete(personalMemories).where(eq(personalMemories.owner, personId))
       await drizzleOn(c).delete(tasks).where(eq(tasks.owner, personId))
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
@@ -601,9 +604,13 @@ export class PostgresAdministration {
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
-      await c.query('INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt])
+      const invite = await c.query<{ first: boolean }>(
+        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
+        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt]
+      )
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role }, at: now })
-      return { id, code, expiresAt, ...NONE }
+      return { id, code, expiresAt, ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
     })
   }
 

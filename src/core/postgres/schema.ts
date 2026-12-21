@@ -8,7 +8,7 @@
 // can be exact.
 import type { Answer, Decision } from '../../shared/questions'
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, customType, doublePrecision, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 // A bigint column read as a JavaScript number: times in milliseconds and sequence numbers stay far below 2^53.
 const int8 = (name: string) => bigint(name, { mode: 'number' })
@@ -179,10 +179,16 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    // 0035: the summary on a thread's root, its version and the last message it covers.
+    threadSummary: text('thread_summary'),
+    threadSummaryAt: int8('thread_summary_at'),
+    threadSummaryUntil: int8('thread_summary_until'),
+    threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
     seq: int8('seq').notNull().generatedAlwaysAsIdentity()
   },
   (t) => [
+    check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
@@ -315,7 +321,7 @@ export const agents = pgTable(
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
 const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked'] as const
 
-// 0006: one reply asked of an agent by a person's message.
+// 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
   'agent_replies',
   {
@@ -331,12 +337,22 @@ export const agentReplies = pgTable(
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
+    parentReplyId: text('parent_reply_id'),
+    truncated: boolean('truncated').notNull().default(false),
+    retryNote: text('retry_note'),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
   },
   (t) => [
-    unique('agent_replies_request_id_agent_id_key').on(t.requestId, t.agentId),
+    index('agent_replies_request').on(t.requestId),
+    uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
+    unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
+    foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
+    check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
+    check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
+    check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
+    check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((NOT shares_files) AND (NOT shares_personal_docs)))')),
     check('agent_replies_status_check', sql.raw(`(status = ANY (${textArray(REPLY_STATUSES)}))`)),
     check('agent_replies_reason_check', sql.raw(`(reason = ANY (${textArray(REPLY_REASONS)}))`)),
     check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),

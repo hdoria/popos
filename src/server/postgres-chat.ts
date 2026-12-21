@@ -482,7 +482,7 @@ export class PostgresChatPages {
 
 // Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
-  (e.type === 'message' && e.message.conversationId === conversationId) || (e.type === 'conversation' && e.conversation.id === conversationId) || (e.type === 'agent_replies' && e.conversationId === conversationId)
+  (e.type === 'message' && e.message.conversationId === conversationId) || (e.type === 'conversation' && e.conversation.id === conversationId) || ((e.type === 'agent_replies' || e.type === 'thread_summary') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
@@ -564,6 +564,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

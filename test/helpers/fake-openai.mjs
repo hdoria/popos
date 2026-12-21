@@ -25,6 +25,13 @@ globalThis.fetch = async (input, init = {}) => {
     body.tools.every((t) => t.strict === true && (reads.includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
+  const previous = body.input.at(-2)
+  if (asked === 'Confira os prazos fictícios.' && previous?.content === 'Revisar devagar o contrato de exemplo') {
+    return Response.json({ status: 'incomplete', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'O primeiro prazo é em março.' }] }] })
+  }
+  if (previous?.role === 'assistant' && previous.content === 'O primeiro prazo é em março.' && /^Continue/.test(asked)) {
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'O segundo prazo é em abril.' }] }] })
+  }
   const call = (name, args, call_id) => {
     if (!names.includes(name)) throw new Error('Missing requested tool')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name, arguments: JSON.stringify(args), call_id }] })
