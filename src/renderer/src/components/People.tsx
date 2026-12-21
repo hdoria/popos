@@ -420,8 +420,7 @@ function PhoneCard(): ReactNode {
   )
 }
 
-// The browsers and phones signed in as me, each one disconnectable: on a server, under Conectar um
-// celular; on a desktop, the iPhones paired over the home Wi-Fi, under Seu iPhone (HomePhone.tsx).
+// Each browser, desktop or phone has a device key the signed-in person can revoke.
 // One that never signed in was made by something that opened a pairing link before its person did
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {

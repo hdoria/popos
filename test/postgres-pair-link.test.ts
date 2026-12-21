@@ -271,7 +271,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
     expect((await people.authenticate(ana))?.id).toBe(owner)
   })
 
-  it('identifies each signed-in page by its device and closes only the disconnected device’s pages', async () => {
+  it.each(['desktop', 'phone'])('closes both streams of the disconnected %s while the other device stays signed in', async (kind) => {
     const pair = async (name: string): Promise<string> => {
       const got = await redeemCode(base, codes.make(null).code, thisDevice(name, 'linux'))
       if ('error' in got) throw new Error(got.error)
@@ -282,19 +282,35 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
       tabs.push(page)
       return page
     }
-    const laptop = await pair('Notebook')
+    const phone = async () => {
+      const { code } = codes.make(null)
+      const response = await fetch(`${base}/pair`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, name: 'Telefone', platform: 'ios' })
+      })
+      expect(response.status).toBe(200)
+      return (await response.json() as { key: string }).key
+    }
+    const revoked = kind === 'phone' ? await phone() : await pair('Notebook')
     const tablet = await pair('Tablet')
-    const a = await open(laptop)
-    const another = await open(laptop)
+    const a = await open(revoked)
+    const another = await open(revoked)
     const b = await open(tablet)
-    for (const [page, key] of [[a, laptop], [another, laptop], [b, tablet]] as const) {
+    for (const [page, key] of [[a, revoked], [another, revoked], [b, tablet]] as const) {
       const list = await page.call<Device[]>('myDevices')
       expect(list.filter(d => d.current).map(d => d.id)).toEqual([deviceIdOf(key)])
     }
-    await b.call('removeDevice', { id: deviceIdOf(laptop) })
+    if (kind === 'phone') {
+      const devices = await b.call<Device[]>('myDevices')
+      expect(devices.find(d => d.id === deviceIdOf(revoked))?.label).toBe('Telefone · ios')
+    }
+    await b.call('removeDevice', { id: deviceIdOf(revoked) })
     await waitFor('both pages of the disconnected device to close', () => a.ended() && another.ended())
     await expect(a.call('snapshot', {})).rejects.toThrow('/rpc answered 401')
-    expect(await people.authenticate(laptop)).toBeUndefined()
+    await expect(another.call('snapshot', {})).rejects.toThrow('/rpc answered 401')
+    expect(await people.authenticate(revoked)).toBeUndefined()
+    expect(await people.removedKey(revoked)).toBe(true)
     expect(b.ended()).toBe(false)
     expect((await b.call<Snapshot>('snapshot', {})).you).toBe(owner)
     expect(await b.call<Device[]>('myDevices')).toMatchObject([{ id: deviceIdOf(tablet), current: true }])

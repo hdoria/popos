@@ -6,10 +6,7 @@ import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
 import type { DesktopPlaces, Place } from '../../shared/servers'
 import { serves } from './served'
 
-// Seu iPhone: on, where the phone finds this computer, and how many are on the line now.
 export type NotifyState = 'on' | 'ask' | 'blocked' | 'insecure' | 'unsupported'
-
-export type PhoneState = { on: boolean; address: string; connected: number; workspace: string; error?: string }
 
 declare global {
   interface Window {
@@ -77,13 +74,6 @@ declare global {
         onChanged: (cb: (state: OmarchyState | null) => void) => () => void
       }
       installUpdate: () => void
-      phone?: {
-        // desktop only: the iPhone app over the home Wi-Fi (src/main/home-phone.ts)
-        state: () => Promise<PhoneState | undefined>
-        set: (on: boolean) => Promise<PhoneState | undefined>
-        code: () => Promise<{ link: string; expiresAt: number } | undefined>
-        onChanged: (cb: (state: PhoneState) => void) => () => void
-      }
       servers?: {
         // desktop only: Tucanos on servers, shown in this window over the app; open: the one on screen
         list: () => Promise<{ id: string; name: string; origin: string; open: boolean; node: boolean; own?: boolean }[]>

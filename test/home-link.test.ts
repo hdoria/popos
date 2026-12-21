@@ -1,10 +1,12 @@
 import { createHash, X509Certificate } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import type { IncomingMessage } from 'node:http'
 import { request } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import type { TLSSocket } from 'node:tls'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HomeLink, isLocalAddress, type HomeCore } from '../src/main/home-link'
 import { fingerprintOf, makeCertificate, matches } from '../src/main/self-signed'
 import type { Person } from '../src/shared/types'
@@ -71,19 +73,21 @@ function call(port: number, path: string, o: { method?: string; body?: string; c
   })
 }
 
-// The first lines of an event stream, then it hangs up.
-function listen(port: number, key: string, until: (text: string) => boolean): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path: '/events', rejectUnauthorized: false, headers: { cookie: `tucano=${key}` } }, (res) => {
-      let text = ''
-      res.on('data', (c) => {
-        text += c
-        if (until(text)) (req.destroy(), resolve(text))
-      })
-    })
-    req.on('error', (e) => (e.message.includes('socket hang up') ? undefined : reject(e)))
+// Wait for the full hello before using the connection. Keep reading the same stream until either end hangs up.
+async function listen(port: number, key: string) {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/events', rejectUnauthorized: false, agent: false, headers: { cookie: `tucano=${key}` } }, resolve)
+    req.on('error', reject)
     req.end()
   })
+  expect(response.statusCode).toBe(200)
+  const lines = createInterface({ input: response })[Symbol.asyncIterator]()
+  const nextLine = async (): Promise<string | undefined> => (await lines.next()).value
+  expect(await nextLine()).toBe('event: hello')
+  const client = /^data: (\S+)$/.exec(await nextLine() ?? '')?.[1]
+  expect(client).toBeTruthy()
+  expect(await nextLine()).toBe('')
+  return { response, client, nextLine }
 }
 
 describe('HomeLink', () => {
@@ -123,24 +127,20 @@ describe('HomeLink', () => {
     expect((await call(port, '/events')).status).toBe(401)
     expect((await call(port, '/events', { cookie: `p_${'x'.repeat(43)}` })).status).toBe(401)
     const key = await core.deviceKey('iPhone')
-    const stream = listen(port, key!, (t) => t.includes('"hi"'))
-    await new Promise((r) => setTimeout(r, 100))
+    const stream = await listen(port, key!)
     expect(link.connected).toBe(1)
     core.say({ hi: true })
-    const text = await stream
-    const client = /event: hello\ndata: (\S+)/.exec(text)?.[1]
-    expect(client).toBeTruthy()
-    expect(text).toContain('data: {"hi":true}')
+    expect(await stream.nextLine()).toBe('data: {"hi":true}')
+    stream.response.destroy()
   })
 
   it('takes requests on the stream it opened, and nobody else’s', async () => {
     const port = await link.start(47370, '127.0.0.1')
     const key = (await core.deviceKey('iPhone'))!
-    let client = ''
-    const stream = listen(port, key, (t) => !!(client = /event: hello\ndata: (\S+)/.exec(t)?.[1] ?? ''))
-    await stream
+    const { response, client } = await listen(port, key)
+    response.destroy()
     // The stream it named is gone once it hung up: a request on it is refused.
-    await new Promise((r) => setTimeout(r, 50))
+    await vi.waitFor(() => expect(link.connected).toBe(0))
     expect((await call(port, `/rpc?c=${client}`, { method: 'POST', body: '{"id":1}', cookie: key })).status).toBe(410)
   })
 
@@ -155,8 +155,7 @@ describe('HomeLink', () => {
   })
 })
 
-// A phone paired over the home Wi-Fi is one of the owner's devices (people.deviceKey): Settings ›
-// Celular › Seu iPhone lists it and disconnects it (removeDevice), which ends its open line at once.
+// The core identifies each paired phone by its key's hash and can close just that line.
 describe('HomeLink, a phone disconnected from the computer', () => {
   let dir: string
   let link: HomeLink
@@ -165,55 +164,46 @@ describe('HomeLink, a phone disconnected from the computer', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('shows as a device of the owner, and losing it closes its stream and its key', async () => {
-    const { Db } = await import('../src/core/db')
-    const { Hub, People } = await import('../src/core/people')
+  it('names the owner’s phone and ends only its stream when the core disconnects it', async () => {
     dir = mkdtempSync(join(tmpdir(), 'home-link-dev-'))
-    const db = new Db(':memory:')
-    const people = new People(db)
-    type P = { postMessage(m: unknown): void; close(): void }
-    const hub = new Hub<P>(people, db)
-    // The core as home-phone.ts wires it, minus Electron: a port the hub knows by person and device.
-    const core: HomeCore = {
-      docFile: async () => undefined,
-      auth: async (key) => people.authenticate(key) ?? (db.removedKey(createHash('sha256').update(key).digest('base64url')) ? { removed: true } : undefined),
-      deviceKey: async (label) => people.deviceKey(null, label)?.key,
-      open: (person, onMessage, o) => {
-        let open = true
-        const port: P = { postMessage: (m) => open && onMessage(m), close: () => void (open && ((open = false), o?.onClose?.())) }
-        hub.add(port, { person, device: o?.device })
-        return { post: () => {}, close: () => port.close() }
-      },
-      dataDir: () => dir
-    }
+    const core = fakeCore(dir)
+    const issue = vi.spyOn(core, 'deviceKey')
+    const open = vi.spyOn(core, 'open')
     link = new HomeLink({ tls: makeCertificate('Tucano', ['localhost']), codesFile: join(dir, 'codes.json'), core: () => core })
     const port = await link.start(47390, '127.0.0.1')
     const code = new URL(link.makeCode().link).searchParams.get('code')!
-    const { key } = JSON.parse((await call(port, '/pair', { method: 'POST', body: JSON.stringify({ code, name: 'iPhone de Eduardo', platform: 'ios' }) })).body) as { key: string }
-    const mine = db.personKeys(db.ownerId())
-    expect(mine.map((k) => k.label)).toEqual(['iPhone de Eduardo · ios'])
+    const pair = await call(port, '/pair', { method: 'POST', body: JSON.stringify({ code, name: 'iPhone de Eduardo', platform: 'ios' }) })
+    expect(pair.status).toBe(200)
+    expect(issue.mock.calls).toEqual([['iPhone de Eduardo · ios']])
+    const connect = async (key: string) => {
+      const stream = await listen(port, key)
+      const [person, , options] = open.mock.lastCall!
+      expect(person).toBe(OWNER.id)
+      expect(options?.device).toBe(createHash('sha256').update(key).digest('base64url'))
+      if (!options?.onClose) throw new Error('The bridge did not register a disconnect callback')
+      return { ...stream, disconnect: options.onClose }
+    }
+    const { key } = JSON.parse(pair.body) as { key: string }
+    const phone = await connect(key)
+    const other = await connect((await core.deviceKey('iPad'))!)
+    expect(other.client).not.toBe(phone.client)
+    expect(link.connected).toBe(2)
 
-    // On the line; then disconnected from the computer, as the core's removeDevice does.
-    let ended = false
-    const stream = new Promise<string>((resolve) => {
-      const req = request({ host: '127.0.0.1', port, path: '/events', rejectUnauthorized: false, headers: { cookie: `tucano=${key}` } }, (res) => {
-        let text = ''
-        res.on('data', (c) => (text += c))
-        res.on('end', () => ((ended = true), resolve(text)))
-      })
-      req.end()
-    })
-    await new Promise((r) => setTimeout(r, 150))
+    // The core now reports this key as removed and calls the callback registered for this device.
+    const authenticate = core.auth
+    core.auth = async (cookie) => cookie === key ? { removed: true as const } : authenticate(cookie)
+    phone.disconnect()
     expect(link.connected).toBe(1)
-    expect(db.removePersonKey(db.ownerId(), mine[0]!.hash)).toBe(true)
-    hub.closeDevice(mine[0]!.hash)
-    expect(await stream).toContain('event: hello')
-    expect(ended).toBe(true)
+    expect(await phone.nextLine()).toBeUndefined()
+    expect(phone.response.complete).toBe(true)
+    expect(await call(port, '/events', { cookie: key })).toMatchObject({ status: 401, body: '' })
+    link.deliver({ notify: {} })
+    expect(await other.nextLine()).toBe('data: {"notify":{}}')
+    expect(await other.nextLine()).toBe('')
+
+    other.disconnect()
     expect(link.connected).toBe(0)
-    // Its key opens nothing now (and reads as signed out, not as a guess).
-    expect((await call(port, '/events', { cookie: key })).status).toBe(401)
-    expect(people.authenticate(key)).toBeUndefined()
-    // Deliveries to a closed line go nowhere.
+    expect(await other.nextLine()).toBeUndefined()
     expect(() => link.deliver({ notify: {} })).not.toThrow()
   })
 

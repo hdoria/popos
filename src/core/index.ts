@@ -753,7 +753,6 @@ type ToMain =
   | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[] } // to: the people it's for (a server delivers it only to them); unset: everyone
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
-  | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
   | { type: 'mcp-result'; id: string; data: McpHttpOut }
   | { type: 'hook-result'; id: string; data: { status: number; text: string } }
   | { type: 'whatsapp-webhook-result'; id: string; data: { status: number; body: string } }
@@ -1022,12 +1021,6 @@ process.parentPort.on('message', (e) => {
       if (by) notifyAll(L('core.index.nameJoinedTheTeam', { name: out.person.name }), L('core.index.sayHiOrSeeWhatTheySee'), undefined, undefined, { to: [by.id] })
     }
     return toMain({ type: 'join-result', id: r.id, data: 'person' in out ? { person: out.person, key: out.key } : out })
-  }
-  // A server's POST /pair: a one-time code it checked, spent for this person (none: the owner), becomes a key of a device's own.
-  if (r?.type === 'device-key') {
-    const out = people.deviceKey(r.person, r.label)
-    if (out) emitPeople()
-    return toMain({ type: 'device-key-result', id: r.id, data: out ?? {} })
   }
   if (r?.type === 'power') {
     // Awake again: a line to a server that dropped while it slept calls back now, not at the end of its wait.

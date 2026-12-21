@@ -1,5 +1,3 @@
-// Where the phone finds this computer on the home network (home-phone.ts). No Electron here, so
-// it can be tested on its own.
 import { execFileSync } from 'node:child_process'
 import { hostname, networkInterfaces } from 'node:os'
 
