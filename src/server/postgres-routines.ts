@@ -5,7 +5,7 @@ import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
-type Pages = Pick<PostgresChatPages, 'chat' | 'tell'>
+type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
 type Method = 'listRoutines' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
