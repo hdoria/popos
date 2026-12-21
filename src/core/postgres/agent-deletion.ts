@@ -6,7 +6,7 @@ import { drizzleOn } from './drizzle'
 import { agents, conversations, documentFolderAgentAccess, routines, tasks } from './schema'
 import { WhatsAppStore } from './whatsapp-store'
 
-export async function retireAgent(c: PoolClient, id: string, now: number): Promise<void> {
+export async function retireAgent(c: PoolClient, id: string, now: number) {
   const db = drizzleOn(c)
   const [changed] = await db.update(agents)
     .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, instructions: '', wiki: 'none', updatedAt: now })
@@ -18,8 +18,12 @@ export async function retireAgent(c: PoolClient, id: string, now: number): Promi
     .where(sql`${id} = ANY(${conversations.agentIds})`)
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await new WhatsAppStore(c).dropAgent(id)
-  await db.delete(routines).where(eq(routines.agentId, id))
-  await db.update(tasks).set({ agentId: null }).where(eq(tasks.agentId, id))
+  const removed = await db.delete(routines).where(eq(routines.agentId, id)).returning({ owner: routines.owner })
+  const unassigned = await db.update(tasks).set({ agentId: null }).where(eq(tasks.agentId, id)).returning({ owner: tasks.owner })
   // A DM and its visibility use the old ID. Keep restricted skill assignments
   // too: removing the last ID would make the skill available to every agent.
+  return {
+    routineOwners: new Set(removed.flatMap(r => r.owner ? [r.owner] : [])),
+    taskOwners: new Set(unassigned.map(t => t.owner))
+  }
 }

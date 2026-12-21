@@ -8486,7 +8486,7 @@
   "ui.postgresAgents.restoreTitle": "Reativar {name}?",
   "ui.postgresAgents.historyOnly": "Agente arquivado. Você ainda pode ler a conversa com {name}.",
   "ui.postgresAgents.deleteTitle": "Apagar {name} de vez?",
-  "ui.postgresAgents.deleteBody": "As configurações, as permissões e as rotinas do agente serão apagadas. O nome dele continua nas conversas e nas mensagens antigas. Não dá para desfazer.",
+  "ui.postgresAgents.deleteBody": "Isso apaga as configurações, as permissões e as rotinas do agente. O nome dele continua nas conversas antigas. Não dá para desfazer.",
   "ui.postgresAgents.deleteConfirm": "Apagar de vez",
   "ui.postgresAgents.restoreBody": "O agente volta a responder a novos pedidos nas conversas anteriores com as permissões salvas. As rotinas continuam pausadas.",
   "ui.postgresAgents.handle": "Identificador",
