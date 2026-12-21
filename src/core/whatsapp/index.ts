@@ -41,18 +41,17 @@ import { CloudNumber } from './cloud-number'
 import { jidPhone, keep, isPn } from './wire'
 import type { ToolDef } from '../gateway'
 import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus } from './qr'
-import { WhatsAppStore, type CloudRow, type NumberRow } from './store'
+import { WhatsAppStore } from './store'
+import type { CloudRow, NumberRow } from './store-types'
 import { AgentTools, type Runtime, type ToolCtx, type ToolOutcome } from './agent'
 import { fold, tools as toolDefs } from './tools'
 import { Arrivals, type Inbound } from './inbound'
 import { WhatsAppMedia } from './media'
 
-export { WHATSAPP_TOOL_NAMES, chatKey, lineOf } from './tools'
-export { shortId } from './store'
+export { WHATSAPP, WHATSAPP_TOOL_NAMES, chatKey, lineOf } from './tools'
+export { shortId } from './store-types'
 export type { ToolOutcome, ToolCtx } from './agent'
 export type { Inbound } from './inbound'
-
-export const WHATSAPP = 'whatsapp' // the "connector" of its send approvals
 
 const CHANGED_EVERY_MS = 300
 

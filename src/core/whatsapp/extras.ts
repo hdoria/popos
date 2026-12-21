@@ -15,7 +15,7 @@ import type { Hold, Host, Scope, ToolOutcome } from './agent'
 import { kindOf, mimeOfFile } from './media'
 import type { QrDriver } from './qr'
 import { edit, history, markRead as qrMarkRead, react as qrReact, remove, type MsgKey, type Outgoing } from './qr-actions'
-import type { NumberRow, StoredMessage } from './store'
+import type { NumberRow, StoredMessage } from './store-types'
 import { chatKey, neverSends, pick, REACTION_PREFIX, refusalText, str, type Poll } from './tools'
 import { placeholder } from './wire'
 

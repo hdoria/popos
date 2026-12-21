@@ -14,6 +14,7 @@ import type { Person } from '../src/shared/types'
 
 const ROOT = resolve(__dirname, '..')
 const LEGACY = ['src/core/db.ts', 'src/core/people.ts', 'src/core/jobs.ts'].map((f) => join(ROOT, f))
+const SQLITE = ['wiki.ts', 'docs-db.ts', 'restore.ts', 'whatsapp/store.ts'].map(f => join(ROOT, 'src/core', f))
 const NEUTRAL = ['src/core/people-rules.ts', 'src/core/job-goal.ts', 'src/core/message-snippet.ts'].map((f) => join(ROOT, f))
 
 const files = (dir: string): string[] =>
@@ -66,12 +67,19 @@ describe('the PostgreSQL server and the SQLite core', () => {
     for (const file of LEGACY) expect(paths).toContain(`${relative(ROOT, runner)} -> ${relative(ROOT, file)}`)
   })
 
-  it('keeps the server independent of db.ts, people.ts and jobs.ts, even through types', () => {
-    expect(chainsTo(LEGACY, SERVER)).toEqual([])
+  it('keeps the server independent of the local stores, people and jobs, even through types', () => {
+    expect(chainsTo([...LEGACY, ...SQLITE], SERVER)).toEqual([])
   })
 
   it('keeps the shared rules independent of the SQLite core', () => {
-    expect(chainsTo(LEGACY, NEUTRAL)).toEqual([])
+    expect(chainsTo([...LEGACY, ...SQLITE], NEUTRAL)).toEqual([])
+  })
+
+  it('keeps WhatsApp rules and adapters independent of the local stores', () => {
+    const modules = ['tools', 'wire', 'media', 'cloud', 'link', 'qr', 'store-types']
+    const paths = modules.map(name => join(ROOT, 'src/core/whatsapp', name + '.ts'))
+    paths.push(join(ROOT, 'test/whatsapp-rules.test.ts'))
+    expect(chainsTo([...LEGACY, ...SQLITE], paths)).toEqual([])
   })
 
   it('hands the same functions on from the old modules, so there is one rule and not two', () => {

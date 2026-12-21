@@ -44,6 +44,14 @@ NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postg
 
 Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The general test suite runs them that way. Add `POSTGRES_WEB_OPENING=1` to run the optional [browser measurements](postgres-opening.md).
 
+The workflow also runs the WhatsApp policy, protocol, media and panel tests with SQLite disabled. To check those rules and their imports without Docker or a phone:
+
+```sh
+NODE_OPTIONS=--no-experimental-sqlite npx --no-install vitest run test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts
+```
+
+The general suite still exercises the reference service with its local store. Run the [separate device proof](postgres-whatsapp.md#verification-without-a-phone) to test the Go helper against PostgreSQL.
+
 ### Reference behavior
 
 The channel, invite and web chat scenarios use the normalized results of the original core at `74f631e6`. Only PostgreSQL runs during these tests. The fixtures in `test/fixtures/postgres-channels/` keep the events and refusals for each client, including reconnection. The invite scenarios use `test/fixtures/postgres-invites/openings.json` for the two views of the invitation. The remaining short expectations, including the unread counts over HTTP and SSE, live beside the assertions. All scenarios use fictional data.
