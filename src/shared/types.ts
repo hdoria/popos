@@ -590,7 +590,7 @@ export interface Question {
 // What's waiting on a person: approvals they can decide and questions to them.
 // A question from someone else's DM comes without where it was asked (they see the question only).
 export interface Inbox {
-  refreshInMs?: number // time until the next decision expires, measured on the server
+  refreshInMs?: number // time until the next decision or join notice expires, measured on the server
   toolProposals?: { conversationId: string; agentId: string; proposal: ToolProposalView }[]
   approvals: Approval[]
   // With the decisions asked (ask_user's options) and what was answered on the card so far.

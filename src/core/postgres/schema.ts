@@ -102,11 +102,14 @@ export const invites = pgTable(
     expiresAt: int8('expires_at').notNull(),
     revokedAt: int8('revoked_at'),
     usedAt: int8('used_at'),
-    usedBy: text('used_by').references(() => people.id)
+    usedBy: text('used_by').references(() => people.id),
+    joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false)
   },
   (t) => [
     check('invites_role_check', sql.raw(`(role = ANY (ARRAY['admin'::text, 'member'::text]))`)),
     check('invites_check', sql.raw('((used_at IS NULL) = (used_by IS NULL))')),
+    // 0047
+    index('invites_joined_by_creator').on(t.createdBy, t.usedAt).where(sql.raw('((used_at IS NOT NULL) AND (NOT joined_notice_seen))')),
     // 0005
     index('invites_pending_by_creator').on(t.createdBy).where(sql.raw('((used_at IS NULL) AND (revoked_at IS NULL))'))
   ]

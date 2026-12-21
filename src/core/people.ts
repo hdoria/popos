@@ -16,14 +16,13 @@ import { harnessSummary } from './mcp'
 import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent, visibleAgentIds } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
-import { cleanName, dmOwner, hashSecret, INVITE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from './people-rules'
+import { cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from './people-rules'
 
 export { isAdmin }
 // The rules both this service and the PostgreSQL server read live in people-rules.ts, with no database behind them.
-export { channelEditError, cleanName, dmOwner, hashSecret, INVITE_DAYS, MAX_NAME, mayEditChannel, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles, stripInvisible } from './people-rules'
+export { channelEditError, cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, mayEditChannel, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles, stripInvisible } from './people-rules'
 
-// How long "<Nome> entrou no time" waits in the inbox of whoever invited them, and how many dismissals are kept.
-export const JOINED_NOTICE_DAYS = 14
+// The local inbox keeps the most recent dismissals.
 const JOINED_SEEN_MAX = 50
 // How many people and agents an invite's page lists.
 const INVITE_PAGE_LIST = 6

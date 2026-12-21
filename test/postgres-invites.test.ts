@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { dismissJoinedNotice, inboxFor } from '../src/core/postgres/inbox'
 import { hashSecret } from '../src/core/people-rules'
 import type { Opening } from '../src/core/postgres/opening'
 import { NAME_LOCK, PostgresPeople, type PersonJoined } from '../src/core/postgres/people'
@@ -450,4 +451,35 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       expect(postgresByAdmin).toStrictEqual({ info: { role: 'member', by: 'admin', leve: true }, prefs: { viewMode: 'leve', by: 'admin', byId: true } })
     }, 120_000)
   })
+
+  it('shows only recent arrivals to the inviter, expires each notice and dismisses it once across tabs', async () => {
+    const { people, pool } = await server(alpha)
+    const end = Date.now()
+    const first = end - 14 * 86_400_000
+    const by = await owner(people)
+    async function enter(inviter: Person, name: string, at: number, role: 'admin' | 'member' = 'member') {
+      const { code } = await people.createInvite(inviter, { role }, at - 1)
+      const result = await people.join(code, name, at)
+      if ('error' in result) throw new Error(result.error)
+      return result.person
+    }
+    const issuer = await enter(by, 'Nina Notices', first - 1000, 'admin')
+    const earlier = await enter(issuer, 'Kai Notices', first)
+    const later = await enter(issuer, 'Teo Notices', first + 2000)
+    const docs = { waitingFor: async () => [], datesFor: async () => [] }
+    const inbox = (at: number) => inboxFor(pool, docs, issuer.id, at)
+    const one = { personId: earlier.id, at: first }
+    const two = { personId: later.id, at: first + 2000 }
+    expect((await inbox(first - 1)).joined).toBeUndefined()
+    expect((await inbox(first)).joined).toEqual([one])
+    expect(await inbox(end)).toEqual({ approvals: [], questions: [], joined: [two, one], refreshInMs: 1 })
+    expect(await inbox(end + 1)).toEqual({ approvals: [], questions: [], joined: [two], refreshInMs: 2000 })
+    expect(await inbox(end + 2001)).toEqual({ approvals: [], questions: [] })
+    expect(await dismissJoinedNotice(pool, by.id, later.id, end)).toBe(false)
+    const dismiss = () => dismissJoinedNotice(pool, issuer.id, later.id, end)
+    expect((await Promise.all([dismiss(), dismiss()])).sort()).toEqual([false, true])
+    expect((await inbox(end)).joined).toEqual([one])
+    await expect(dismissJoinedNotice(pool, 'missing', earlier.id, end)).rejects.toMatchObject({ code: 'not-allowed' })
+    await expect(dismissJoinedNotice(pool, issuer.id, 'bad\0id', end)).rejects.toMatchObject({ code: 'invalid' })
+  }, 30_000)
 })
