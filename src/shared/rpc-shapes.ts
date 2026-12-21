@@ -280,7 +280,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   docUnfile: { id: 's' },
   docDateDismiss: { id: 's' },
   docRemind: { id: 's' },
-  docAsk: { q: 's', folderId: 's?', docId: 's?' },
+  docAsk: { q: 's', folderId: 's?', docId: 's?', consent: 'b?' },
   wikiIngestAgain: { id: 's' },
   wikiReview: {},
   wikiRunReview: {},

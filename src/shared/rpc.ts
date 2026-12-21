@@ -373,7 +373,7 @@ export interface Api {
   docUnfile(p: { id: string }): Doc // takes back what was put away: back to my personal folder
   docDateDismiss(p: { id: string }): void // a date found in a document that I don't want to hear about
   docRemind(p: { id: string }): Promise<{ routineId: string }> // a reminder routine for a date found in a document
-  docAsk(p: { q: string; folderId?: string; docId?: string }): Promise<DocAnswer> // an answer from the documents I see, with its sources
+  docAsk(p: { q: string; folderId?: string; docId?: string; consent?: boolean }): Promise<DocAnswer> // an answer from the documents I see, with its sources
   wikiIngestAgain(p: { id: string }): void
   wikiReview(): WikiReview // the last review and what it found that's still open
   wikiRunReview(): void // reviews now, in the background; a 'wiki' event when done
