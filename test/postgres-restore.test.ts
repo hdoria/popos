@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import type { CoreEvent } from '../src/shared/rpc'
 import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
@@ -331,7 +332,7 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     await verifyProof(root)
   }, 300_000)
 
-  it('requires fresh wiki and team folder grants for every agent, keeping human access intact', async () => {
+  it('clears agent read grants and pauses routines, keeping human access and subscriptions intact', async () => {
     const source = admin(beta)
     const work = scratch('pg-restore-grants-')
     const snapshot = join(work, 'copy')
@@ -347,6 +348,15 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         INSERT INTO document_folder_agent_access (folder_id, agent_id, level, granted_at)
         VALUES ('named', 'active', 'read', 2), ('child', 'archived', 'read', 2)`)
       await source.query("INSERT INTO document_folder_access (folder_id, person_id, level, granted_at) VALUES ('child', $1, 'edit', 2)", [FIXTURE.member])
+      await source.query("UPDATE conversations SET agent_ids = '{active}' WHERE id = $1", [FIXTURE.general])
+      const monday = (hour: number) => new Date(2030, 0, 7, hour).getTime()
+      const routines = new PostgresRoutines(source)
+      const { nextAt, ...digest } = await routines.save(FIXTURE.owner, {
+        name: 'Digest', prompt: 'Summarize the channel', agentId: 'active', conversationId: FIXTURE.general,
+        scope: 'channel', schedule: { days: [1], time: '09:00', times: ['09:00', '14:00'] }, enabled: true
+      }, monday(8))
+      expect(nextAt).toBe(monday(9))
+      await routines.watch(FIXTURE.member, digest.id, true)
       await backupInstallation(root, 'beta', snapshot)
 
       // The registry cannot tell these later revocations from grants still in force on the original.
@@ -369,6 +379,14 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         expect((await back.query('SELECT folder_id, person_id, level FROM document_folder_access')).rows).toEqual([
           { folder_id: 'child', person_id: FIXTURE.member, level: 'edit' }
         ])
+        // Check the stored deadlines too. The routine list hides them on disabled routines.
+        expect((await back.query('SELECT id FROM routines WHERE enabled OR next_at IS NOT NULL')).rows).toEqual([])
+        const recovered = new PostgresRoutines(back)
+        expect(await recovered.list(FIXTURE.member)).toContainEqual({
+          ...digest, enabled: false, watchers: [FIXTURE.member]
+        })
+        const resumed = await recovered.save(FIXTURE.owner, digest, monday(10))
+        expect(resumed.nextAt).toBe(monday(14))
       } finally {
         await ends(back)
       }
