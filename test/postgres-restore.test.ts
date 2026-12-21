@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import type { CoreEvent } from '../src/shared/rpc'
@@ -357,8 +358,13 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       }, monday(8))
       expect(nextAt).toBe(monday(9))
       await routines.watch(FIXTURE.member, digest.id, true)
+      const library = new PostgresSkills(source)
+      const skill = await library.save(FIXTURE.owner, {
+        name: 'review', description: 'When reviewing', body: 'Check the dates.', agents: ['active']
+      })
       await backupInstallation(root, 'beta', snapshot)
 
+      await library.remove(FIXTURE.owner, skill.id, skill.updatedAt)
       // The registry cannot tell these later revocations from grants still in force on the original.
       await source.query(`
         UPDATE agents SET wiki = 'none' WHERE id = 'active';
@@ -379,6 +385,13 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         expect((await back.query('SELECT folder_id, person_id, level FROM document_folder_access')).rows).toEqual([
           { folder_id: 'child', person_id: FIXTURE.member, level: 'edit' }
         ])
+        const recoveredSkills = new PostgresSkills(back)
+        expect(await recoveredSkills.list(FIXTURE.member)).toEqual([])
+        const [archived] = await recoveredSkills.list(FIXTURE.owner)
+        expect(archived).toMatchObject({ id: skill.id, state: 'archived', agents: skill.agents, body: skill.body })
+        expect(archived!.updatedAt).toBeGreaterThan(skill.updatedAt)
+        await recoveredSkills.archive(FIXTURE.owner, skill.id, false, archived!.updatedAt)
+        expect(await recoveredSkills.list(FIXTURE.member)).toMatchObject([{ id: skill.id, state: 'active' }])
         // Check the stored deadlines too. The routine list hides them on disabled routines.
         expect((await back.query('SELECT id FROM routines WHERE enabled OR next_at IS NOT NULL')).rows).toEqual([])
         const recovered = new PostgresRoutines(back)
