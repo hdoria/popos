@@ -529,8 +529,16 @@ async function checkTeamWiki(page: Page): Promise<void> {
 async function checkProposedEdit(page: Page): Promise<void> {
   await page.locator('.wk-foot button', { hasText: /fontes/i }).first().click()
   const add = page.locator('.wk-add')
-  expect(await add.locator('input[placeholder^="https"]').count()).toBe(0)
-  await add.locator('input:not([type=file])').fill('Encontro fictício na quinta')
+  // Exercise the packaged link reader against a loopback name. The worker checks the
+  // resolved address before contacting the site. A refusal must leave the form usable.
+  const link = add.getByRole('textbox', { name: 'Um link' })
+  await add.getByText(/Use um link público/).waitFor()
+  const local = `http://localhost:${new URL(page.url()).port}/`
+  await link.fill(local)
+  await link.press('Enter')
+  await add.getByText(/Não consegui ler essa página/).waitFor()
+  expect(await link.inputValue()).toBe(local)
+  await add.locator('input:not([type=file]):not([placeholder^="https"])').fill('Encontro fictício na quinta')
   await add.getByRole('button', { name: 'Guardar', exact: true }).click()
   await page.locator('.wk-source', { hasText: 'Encontro fictício na quinta' }).click()
   const ask = page.getByRole('button', { name: 'Pedir uma proposta à IA', exact: true })

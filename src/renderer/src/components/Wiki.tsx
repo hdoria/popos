@@ -2001,6 +2001,8 @@ function SourceStatus({ s }: { s: WikiSource }): ReactNode {
 
 function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
   const [link, setLink] = useState('')
+  const importingLink = useRef(false)
+  const pg = onPostgres()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState('')
   const [errors, setErrors] = useState<string[]>(dropped)
@@ -2011,12 +2013,17 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
     void addWikiFiles([...list]).then((errs) => (setErrors(errs), setBusy('')))
   }
   const addLink = (): void => {
-    if (busy || !link.trim()) return
+    if (busy || importingLink.current || !link.trim()) return
+    if (pg) {
+      // Enter and a click can arrive before the field is disabled.
+      importingLink.current = true
+      setErrors([])
+    }
     setBusy(L('ui.wiki.fetchingThePage'))
-    void call('wikiAddLink', { url: link }).then(
+    void call('wikiAddLink', { url: pg ? link.trim() : link }).then(
       () => (setLink(''), setBusy(''), setErrors([])),
       (e: Error) => (setBusy(''), setErrors([e.message]))
-    )
+    ).finally(() => { importingLink.current = false })
   }
   const addNote = (): void => {
     if (busy || !note.trim()) return
@@ -2046,8 +2053,17 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
             </span>
           </span>
           <b>{L('ui.wiki.link2')}</b>
+          {pg && <small id="wiki-public-link-notice">{L('ui.wiki.publicLinkNotice')}</small>}
           <div className="wk-add__line">
-            <input placeholder="https://…" value={link} disabled={!!busy} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLink()} />
+            <input
+              placeholder="https://…"
+              aria-label={pg ? L('ui.wiki.link2') : undefined}
+              aria-describedby={pg ? 'wiki-public-link-notice' : undefined}
+              value={link}
+              disabled={!!busy}
+              onChange={(e) => setLink(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && addLink()}
+            />
             <button className="btn btn--sm" disabled={!!busy || !link.trim()} onClick={addLink}>
               {L('ui.wiki.import3')}
             </button>
@@ -2179,6 +2195,8 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
         <p className="muted">{L('ui.wiki.thisSourceNoLongerExists')}</p>
       </div>
     )
+  const publicLink = onPostgres() && src.kind === 'link'
+  const text = src.text.trimStart().replace(/^# .*\n+/, '')
   return (
     <div className="wk-read">
       <button className="text-btn wk-back" onClick={() => navigate({ kind: 'wiki', tab: 'sources' })}>
@@ -2194,6 +2212,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
       <h1 className="wk-read__title">{src.title}</h1>
       {src.private && <p className="muted">{L('ui.wiki.privateToItsAuthorDeleting')}</p>}
       <div className="wk-row">
+        {publicLink && src.origin.url && <code className="wk-folder" dir="ltr">{src.origin.url}</code>}
         {src.origin.conversationId && (
           <button className="btn btn--sm" onClick={() => navigate({ kind: 'conversation', id: src.origin.conversationId! })}>
             {L('ui.wiki.openTheConversation')}
@@ -2232,7 +2251,12 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
       {src.error && <p className="field__error">{src.error}</p>}
       {!src.private && (
         <article className="wk-doc md wk-doc--source">
-          <Markdown urlTransform={safeUrl} remarkPlugins={[remarkGfm]}>{src.text.trimStart().replace(/^# .*\n+/, '')}</Markdown>
+          {publicLink ? (
+            // A public page is plain text. Its Markdown must never load a remote image on the reader's device.
+            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>
+          ) : (
+            <Markdown urlTransform={safeUrl} remarkPlugins={[remarkGfm]}>{text}</Markdown>
+          )}
         </article>
       )}
     </div>

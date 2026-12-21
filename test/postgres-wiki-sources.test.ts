@@ -87,6 +87,73 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     expect(await beta.original(member, original.id)).toBeNull()
   })
 
+  it('saves public page text and its address as a team source, without a file or a model call', async () => {
+    const methods = new Map<Method, PostgresMethod>()
+    const events: unknown[] = []
+    const urls: string[] = []
+    const url = 'https://example.com/relatorio?a=1'
+    const committed: Promise<number | null>[] = []
+    serveWikiSources({
+      register: (m, fn) => void methods.set(m, fn),
+      tell(event) {
+        events.push(event)
+        committed.push(sql.query('SELECT id FROM wiki_sources WHERE url = $1', [url]).then(q => q.rowCount))
+      }
+    }, pool, { readLink: async address => {
+      expect(pool.totalCount - pool.idleCount).toBe(0)
+      urls.push(address)
+      return { title: '  Equipe\n de teste ', text: ' Dados da página. ' }
+    } })
+    const post = (address: string) => methods.get('wikiAddLink')!({
+      person: { id: member, role: 'member', name: 'Exemplo', about: '' }, params: { url: address }, now: 123
+    })
+    const link = await post('  ' + url + '#topo  ') as WikiSource
+    expect(urls).toEqual([url])
+    expect(events).toEqual([{ type: 'wiki' }])
+    expect(await committed[0]).toBe(1)
+    expect(link).toMatchObject({ kind: 'link', origin: { url }, status: 'done', changes: 0, title: 'Equipe de teste', addedBy: member })
+    expect(link).not.toHaveProperty('url')
+    expect(link).not.toHaveProperty('body')
+    const again = new PostgresWikiSources(pool)
+    expect(await again.list(owner)).toContainEqual(link)
+    expect(await again.source(owner, link.file)).toEqual({ ...link, text: '# Equipe de teste\n\nDados da página.\n' })
+    expect(await again.original(member, link.id)).toBeNull()
+    expect(await new PostgresWikiSources(other).source(owner, link.id)).toBeNull()
+    await expect(post('https://user:pass@example.com')).rejects.toBeInstanceOf(Refusal)
+    expect(events).toHaveLength(1)
+    expect(urls).toHaveLength(1)
+    await expect(again.removeSource(member, link.id)).rejects.toBeInstanceOf(Refusal)
+    expect(await again.removeSource(owner, link.id)).toBe(true)
+  })
+
+  it('checks the sender before a page request and again when the text arrives', async () => {
+    const gone = await joinTeam('Saída Fictícia')
+    const before = await wiki.list(owner)
+    const seen: string[] = []
+    const link = { url: 'https://example.com/pagina' }
+    const store = new PostgresWikiSources(pool, { readLink: async url => {
+      seen.push(url)
+      await admin.removePerson(owner, gone)
+      return { title: 'Fora', text: 'Nunca salvar.' }
+    } })
+    await expect(store.addLink(gone, link)).rejects.toBeInstanceOf(Refusal)
+    await expect(store.addLink(gone, link)).rejects.toBeInstanceOf(Refusal)
+    expect(seen).toEqual([link.url])
+    expect(await wiki.list(owner)).toEqual(before)
+  })
+
+  it('hides page reader failures and rejects missing or blank text without saving a source', async () => {
+    const before = await wiki.list(owner)
+    const link = { url: 'https://example.com/' }
+    for (const readLink of [async () => undefined, async () => ({ title: 'A', text: ' ' }), async () => { throw new Error('private detail') }]) {
+      await expect(new PostgresWikiSources(pool, { readLink }).addLink(member, link)).rejects.toThrow(L('core.postgresWiki.pageUnreadable'))
+    }
+    const busy = new Refusal(L('core.postgresDocuments.readersBusy'))
+    const store = new PostgresWikiSources(pool, { readLink: async () => { throw busy } })
+    await expect(store.addLink(member, link)).rejects.toBe(busy)
+    expect(await wiki.list(owner)).toEqual(before)
+  })
+
   it('rechecks roles when saving the instructions and removing a file, keeping pages and their history', async () => {
     const manager = await joinTeam('Gestão Fictícia')
     await admin.setBaseRole(owner, manager, 'admin')
