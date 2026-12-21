@@ -162,12 +162,13 @@ export class PostgresRoutines {
     })
   }
 
-  remove(personId: string, id: string): Promise<void> {
+  remove(personId: string, id: string): Promise<boolean> {
     return this.write(personId, async (c, person, ownerId) => {
       const { row, conversation } = await lockRoutine(c, personId, id)
       // A person can still delete their own routine by id after losing its destination. Return no details.
       if (row.scope === 'channel' && !(await canManageRoutine(c, person, ownerId, conversation, row))) return gone()
       await drizzleOn(c).delete(routines).where(eq(routines.id, id))
+      return row.scope === 'channel'
     })
   }
 

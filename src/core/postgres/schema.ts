@@ -177,6 +177,7 @@ export const messages = pgTable(
     id: text('id').primaryKey(),
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     authorKind: text('author_kind').notNull(),
+    routineRun: jsonb('routine_run').$type<import('../../shared/types').RoutineRun>(),
     authorId: text('author_id'),
     text: text('text').notNull(),
     at: int8('at').notNull(),

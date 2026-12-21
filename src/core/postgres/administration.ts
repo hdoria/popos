@@ -601,6 +601,8 @@ export class PostgresAdministration {
   private async endAccess(c: PoolClient, actorId: string, personId: string, now: number): Promise<Effects> {
     const removed = await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
     if (!removed.rowCount) refuse('not-found')
+    // Shared routines stay in the channel. An administrator must take over before they run again.
+    await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1', [personId])
     const { rows } = await c.query<{ id: string }>(
       `SELECT id FROM conversations WHERE kind = 'channel' AND closed AND NOT pair AND created_by = $1 ORDER BY id FOR NO KEY UPDATE`,
       [personId]

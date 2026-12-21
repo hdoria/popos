@@ -10,3 +10,6 @@ CREATE TABLE routine_watchers (
   person_id text NOT NULL REFERENCES people (id) ON DELETE CASCADE,
   PRIMARY KEY (routine_id, person_id)
 );
+
+-- A past run keeps its public label even if the person deletes the routine.
+ALTER TABLE messages ADD COLUMN routine_run jsonb;
