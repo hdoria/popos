@@ -81,6 +81,7 @@ interface Line {
   muted: boolean
   session: ChatSession
   send: (wire: Wire) => void
+  reopen: () => void
   end: () => void
   waiting: boolean
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
@@ -305,7 +306,7 @@ export class PostgresChatPages {
   // held events. Reconnect every tab with its existing device key.
   reopenPerson(personId: string): void {
     for (const line of [...this.lines.values()]) {
-      if (line.person === personId) line.end()
+      if (line.person === personId) line.reopen()
     }
   }
 
@@ -356,7 +357,13 @@ export class PostgresChatPages {
       // What it had open stops counting as read; its person looks at what their latest page left has open.
       this.sessions.close(session).catch((e: unknown) => this.log('viewing', e))
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, end: close, access: 0, waiting: true, holding: 1, held: [] }
+    // Don't wait for EventSource's automatic retry. An old tab would keep
+    // displaying the previous scope and making calls on a retired line.
+    const reopen = (): void => {
+      if (!closed) stream.write('event: reopen\ndata: \n\n')
+      close()
+    }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [] }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.

@@ -219,6 +219,31 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator('.modal').getByRole('button', { name: 'Cancelar convite' }).click()
     await expect.poll(() => card(owner, 'Convites').innerText()).not.toContain('Davi Ficticio')
 
+    // Cancelling leaves all channels available. Save a selection, inspect it
+    // in a fresh editor, then return to all before assigning a custom role.
+    const editAccess = card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Editar acesso' })
+    const editor = owner.locator('.access-dialog')
+    await editAccess.click()
+    await editor.locator('select').selectOption('picked')
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await editAccess.click()
+    expect(await editor.locator('select').inputValue()).toBe('all')
+    await editor.locator('select').selectOption('picked')
+    await editor.getByRole('checkbox').first().check()
+    const saveSelection = async (): Promise<void> => {
+      const refreshed = member.waitForEvent('domcontentloaded')
+      await editor.getByRole('button', { name: 'Salvar' }).click()
+      await editor.waitFor({ state: 'hidden' })
+      await refreshed
+      await member.locator(FIELD).waitFor()
+    }
+    await saveSelection()
+    await editAccess.click()
+    expect(await editor.locator('select').inputValue()).toBe('picked')
+    expect(await editor.getByRole('checkbox').first().isChecked()).toBe(true)
+    await editor.locator('select').selectOption('all')
+    await saveSelection()
+
     // The member's page: their own access, the people, and nothing to administer.
     await openPeople(member)
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
