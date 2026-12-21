@@ -81,6 +81,8 @@ For all four readers, `olderMessages` keeps `general 010` and `general 011` toge
 
 The proof checks that the owner and admin cannot page, open a thread, mark the private conversation read or send to it. When the peer sends a message, only the two participants receive the events and see the message on reopening.
 
+Six more cases in `test/postgres-opening.test.ts` check page boundaries, replies grouped with an older root, equal timestamps, a routine and its reply, and a jump back to an earlier message. They run in the PostgreSQL job with SQLite disabled. The general test run skips them.
+
 ### Query count
 
 The test counts statements through a wrapper around the connection pool. It checks the following for the owner, admin and member.

@@ -143,6 +143,55 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
     expect(await s.tasks.save(ana, { id: kept.id, title: 'A', conversationId: '' })).not.toHaveProperty('conversationId')
   })
 
+  it('reassigns a task whose channel was already unavailable and checks it again at start', async () => {
+    const s = await server()
+    const id = await newcomer(s)
+    const original = await agent('lia-reassign')
+    const next = await agent('rui-reassign')
+    const lost = await channel([original], [FIXTURE.owner, id])
+    const aside = await channel([original, next], [id])
+    const left = await channel([original])
+    const active = await channel([original])
+    const save = (conversationId: string) => s.tasks.save(id, { title: 'Report', agentId: original, conversationId })
+    const lostTask = await save(lost)
+    const asideTask = await save(aside)
+    const leftTask = await save(left)
+    const activeTask = await save(active)
+    const { chat, replies } = agentChat(s.pool, { revocations: revocationsOf(alpha), service: fake([]) })
+    const channels = new PostgresChannels(s.pool, chat)
+    await replies.start()
+    try {
+      await chat.setChannelPeople({ id: FIXTURE.owner }, { id: lost, people: [FIXTURE.owner] })
+      await channels.leaveChannel({ id }, { id: aside })
+      await channels.setChannelMembers({ id: FIXTURE.owner }, { id: left, agentIds: [] })
+      const blocked = [
+        [lostTask, UNAVAILABLE],
+        [asideTask, 'This group is set aside. Bring it back to write here.'],
+        [leftTask, NOT_IN]
+      ] as const
+      for (const [task, reason] of blocked) {
+        const change = { id: task.id, title: task.title, agentId: next, ...(task === asideTask ? { conversationId: aside } : {}) }
+        expect(await s.tasks.save(id, change)).toEqual({ ...task, agentId: next })
+        expect(await why(chat.startTask({ id }, task.id))).toBe(reason)
+        await untouched(id, task.id)
+      }
+      // A stale tab cleared the channel on reassignment. Only a separate choice may switch this task to a DM.
+      expect(await s.tasks.save(id, { ...lostTask, agentId: next, conversationId: '' })).toMatchObject({ conversationId: lost })
+      expect(await s.tasks.save(id, { id: lostTask.id, title: lostTask.title, conversationId: '' })).not.toHaveProperty('conversationId')
+      // An available channel and a newly chosen destination still require validation.
+      const change = { id: activeTask.id, title: activeTask.title, agentId: next }
+      expect(await why(s.tasks.save(id, change))).toBe(NOT_IN)
+      expect(await why(s.tasks.save(id, { ...change, conversationId: lost }))).toBe(UNAVAILABLE)
+      expect(await s.tasks.list(id)).toContainEqual(activeTask)
+      expect(await s.tasks.save(id, { ...change, conversationId: '' })).not.toHaveProperty('conversationId')
+      await channels.restoreChannel({ id }, { id: aside })
+      expect(await chat.startTask({ id }, asideTask.id)).toEqual({ conversationId: aside })
+      await replies.idle()
+    } finally {
+      await replies.stop()
+    }
+  })
+
   it('keeps every owner’s tasks blocked after deletion until each one chooses an available destination', async () => {
     const s = await server()
     const id = await newcomer(s)
@@ -197,6 +246,39 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
       await replies.stop()
     }
   })
+
+  it('waits for deletion before applying an assignment made from a stale board', async () => {
+    const s = await server()
+    const id = await newcomer(s)
+    const agentId = await agent('lia-delete-edit')
+    const next = await agent('rui-delete-edit')
+    const room = await channel([agentId])
+    const task = await s.tasks.save(id, { title: 'Report', agentId, conversationId: room })
+    const chat = new PostgresChat(s.pool, { revocations: revocationsOf(alpha) })
+    const channels = new PostgresChannels(s.pool, chat)
+    const waitingOn = async (pid: number) => (await sql.query('SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid])).rows[0]?.pid
+    const hold = await sql.connect()
+    try {
+      // The deletion holds the administration lock and waits for the channel. The edit must wait for that deletion.
+      await hold.query('BEGIN')
+      const { pid } = (await hold.query('SELECT pg_backend_pid() AS pid FROM conversations WHERE id = $1 FOR UPDATE', [room])).rows[0]
+      const deletion = why(channels.deleteConversation({ id: FIXTURE.owner }, { id: room }))
+      await expect.poll(() => waitingOn(pid), { timeout: 5000 }).toBeDefined()
+      const deleting = await waitingOn(pid)
+      const edit = why(s.tasks.save(id, { id: task.id, title: 'Edited', agentId: next, conversationId: '' }))
+      await expect.poll(() => waitingOn(deleting), { timeout: 5000 }).toBeDefined()
+      await hold.query('COMMIT')
+      expect(await deletion).toBe('ok')
+      expect(await edit).toBe('ok')
+      expect(await s.tasks.list(id)).toEqual([{ ...task, title: 'Edited', agentId: next }])
+      expect(await why(chat.startTask({ id }, task.id))).toBe(UNAVAILABLE)
+      await untouched(id, task.id)
+    } finally {
+      await hold.query('ROLLBACK')
+      hold.release()
+      await chat.idle()
+    }
+  }, 20_000)
 
   it('counts the whole task body once and keeps the generated address out of the input budget', async () => {
     const s = await server()

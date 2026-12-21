@@ -9111,7 +9111,7 @@
   "ui.sidebar.deleteName": "Delete #{name}?",
   "ui.sidebar.deleteName2": "Delete #{name}",
   "ui.sidebar.deleteChannelBody": "This deletes the channel’s messages, attachments, summaries and routines for everyone. Copies saved in Documents and the wiki remain. You can’t undo this.",
-  "ui.sidebar.deleteDmBody": "This deletes your messages, attachments, summaries and routines in this conversation with {agentName}. The agent and copies saved in Documents remain. You can’t undo this.",
+  "ui.sidebar.deleteDmBody": "This deletes all messages, attachments, summaries and routines in this conversation with {agentName}. If you created reminders from dates suggested in Documents, this deletes those reminders and their dates too. The agent and copies saved in Documents remain. You can’t undo this.",
   "ui.sidebar.deleteTheConversation": "Delete the conversation…",
   "ui.sidebar.deleteTheConversation2": "Delete the conversation",
   "ui.sidebar.deleteTheConversationWith": "Delete the conversation with {agentName}?",
