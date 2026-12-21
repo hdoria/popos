@@ -338,10 +338,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     const search = () => read('search_threads', { query: 'atlas' })
     const first = () => read('read_thread', { thread: '1' })
     // Seed history without dispatching a reply for every person speaking in a DM.
-    async function post(conversation: string, person: string, text: string, thread?: string) {
+    async function post(conversation: string, person: string, text: string, thread?: string, at = Date.now()) {
       const id = 'thread-message-' + (++serial)
       await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
-        VALUES ($1, $2, 'person', $3, $4, $5, $6)`, [id, conversation, person, text, Date.now(), thread ?? null])
+        VALUES ($1, $2, 'person', $3, $4, $5, $6)`, [id, conversation, person, text, at, thread ?? null])
       return id
     }
 
@@ -381,13 +381,62 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(rows).toEqual([{ tool: 'search_threads', status: 'ok' }, { tool: 'read_thread', status: 'ok' }, { tool: null, status: 'ok' }])
     })
 
-    it('does not offer any other tool after an empty search', async () => {
+    it('ends tool use after an empty search and still publishes if the only unmatched reply disappears', async () => {
       const { actor, dm, ask } = await setup('emptylookup', 'read')
-      await post(dm, actor, 'North', await post(dm, actor, 'Directions'))
-      steps.push(search)
+      const reply = await post(dm, actor, 'North', await post(dm, actor, 'Directions'))
+      steps.push(search, async () => {
+        const { rowCount } = await pool.query('DELETE FROM messages WHERE id = $1', [reply])
+        expect(rowCount).toBe(1)
+        return answer
+      })
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[1]!)).toEqual({ threads: [] })
       expect(names(bodies[1]!)).toEqual([])
+    })
+
+    it('includes roots and replies from the first invite onward in an open channel with no membership list', async () => {
+      const { actor, agent, ask } = await setup('openmapper')
+      const floor = Number((await pool.query('SELECT min(created_at) AS at FROM invites')).rows[0].at)
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, {
+        name: 'open-atlas', agentIds: [agent.id]
+      }, floor - 2)
+      const old = await post(id, owner, 'Atlas before invite', undefined, floor - 1)
+      await post(id, owner, 'Later on the old root', old, floor)
+      const current = await post(id, actor, 'Current discussion')
+      const request = { conversationId: id, threadId: current, text: '@openmapper find the route' }
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).not.toContain('search_threads')
+
+      const shared = await post(id, owner, 'Atlas at first invite', undefined, floor)
+      await post(id, owner, 'Backdated reply', shared, floor - 1)
+      await post(id, owner, 'Shared route', shared, floor)
+      steps.push(search, first)
+      expect(await ask(request)).toMatchObject({ status: 'done' })
+      expect(result(bodies[2]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas at first invite', last: 'Shared route' }] })
+      expect(result(bodies[3]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas at first invite' }, { kind: 'person', text: 'Shared route' }] })
+      expect(JSON.stringify(bodies)).not.toMatch(/Atlas before invite|Later on the old root|Backdated reply/)
+    })
+
+    it('requires both root and reply to be strictly later than a reader’s entry without a sequence', async () => {
+      const { actor, agent, ask } = await setup('legacyreader')
+      const joined = Date.now()
+      const id = await new PostgresChannels(pool, server.chat).createChannel({ id: owner }, {
+        name: 'legacy-entry', people: [actor, FIXTURE.member], agentIds: [agent.id]
+      }, joined)
+      const { rowCount } = await pool.query(`UPDATE conversation_people SET joined_after_seq = NULL
+        WHERE conversation_id = $1 AND person_id = $2 AND joined_at = $3 AND NOT kept_access`, [id, FIXTURE.member, joined])
+      expect(rowCount).toBe(1)
+      const old = await post(id, owner, 'Atlas at entry', undefined, joined)
+      await post(id, owner, 'Later on the old root', old, joined + 1)
+      const shared = await post(id, owner, 'Atlas after entry', undefined, joined + 1)
+      await post(id, owner, 'Reply at entry', shared, joined)
+      await post(id, owner, 'After entry', shared, joined + 1)
+      const current = await post(id, actor, 'Current discussion')
+      steps.push(search, first)
+      expect(await ask({ conversationId: id, threadId: current, text: '@legacyreader find the route' })).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ threads: [{ thread: '1', root: 'Atlas after entry', last: 'After entry' }] })
+      expect(result(bodies[2]!)).toEqual({ messages: [{ kind: 'person', text: 'Atlas after entry' }, { kind: 'person', text: 'After entry' }] })
+      expect(JSON.stringify(bodies)).not.toMatch(/Atlas at entry|Later on the old root|Reply at entry/)
     })
 
     it('uses the reader sequence as well as the clock for roots and replies at entry', async () => {
