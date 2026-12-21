@@ -72,7 +72,7 @@ import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { drizzleOn } from './drizzle'
-import { notesForReply, privateContext } from './memories'
+import { notesForReply, privateContext, type ReplyNotes } from './memories'
 import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
@@ -101,6 +101,7 @@ export interface AgentRepliesOptions {
 interface Reading {
   contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'>
+  notes?: ReplyNotes
   next?: { call: ReadCall; continuation: ReadContinuation }
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
@@ -536,9 +537,12 @@ export class AgentReplies implements ChatAgents {
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = this.options.service
       if (!service) return 'offline' as const
-      const notes = a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId
-        ? await notesForReply(c, a.person.id, state.contextAt)
-        : undefined
+      let notes: ReplyNotes | undefined
+      if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
+        notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
+        if (!notes) return undefined
+        state.notes = notes
+      }
       const request = await this.request(c, row, a, notes?.prompt)
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.

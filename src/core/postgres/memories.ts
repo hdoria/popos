@@ -30,10 +30,18 @@ export async function memoriesOf(c: PoolClient, owner: string, activeOnly = fals
   return rows.map(view)
 }
 
-// Age notes once per reply. Reread them under lock for each provider call.
-export async function notesForReply(c: PoolClient, owner: string, contextAt: number) {
-  const current = (await memoriesOf(c, owner, true)).filter(m => !isStale(m, contextAt))
-  return splitForPrompt(current)
+export type ReplyNotes = ReturnType<typeof splitForPrompt>
+
+// Split notes once per reply: a confirmation reorders them, and a stateless follow-up must repeat the
+// first request. Reread them under lock for each provider call. A note that was sent must still exist
+// with the same text, or the reply is revoked. An older note forgotten or changed since is not searched.
+export async function notesForReply(c: PoolClient, owner: string, contextAt: number, first?: ReplyNotes): Promise<ReplyNotes | undefined> {
+  const current = await memoriesOf(c, owner, true)
+  if (!first) return splitForPrompt(current.filter(m => !isStale(m, contextAt)))
+  const text = new Map(current.map(m => [m.id, m.text]))
+  const same = (m: Memory) => text.get(m.id) === m.text
+  if (!first.prompt.every(same)) return undefined
+  return { prompt: first.prompt, searchable: first.searchable.filter(same) }
 }
 
 // Kept below the person's words in authority. Never turn a saved note into an instruction to the provider.

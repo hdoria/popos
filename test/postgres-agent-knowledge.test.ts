@@ -32,6 +32,7 @@ interface Body {
   tools?: { name: string }[]
   input: { type?: string; output?: string }[]
 }
+interface Ids { prompt: string; searched: string }
 const names = (body: Body) => body.tools?.map(t => t.name) ?? []
 const result = (body: Body) => {
   const last = body.input.at(-1)
@@ -348,7 +349,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       }
       const fill = async () => {
         // Two newer notes use exactly the prompt budget, including the newline per note.
-        for (const i of [1, 2]) await add(`Current reference ${i}`.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.'), i)
+        const ids: string[] = []
+        for (const i of [1, 2]) ids.push(await add(`Current reference ${i}`.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.'), i))
+        return ids
       }
       return { ...site, notes, add, fill }
     }
@@ -449,6 +452,36 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       })
       expect(await ask()).toMatchObject({ status: 'done' })
       expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
+
+    it('keeps an answer when the caller confirms a searched note before the follow-up', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('confirmearly')
+      const id = await add(coupon)
+      await fill()
+      // The confirmation lands while the search round is with the provider, before the follow-up is built.
+      steps.push(async () => {
+        await notes.save(actor, { op: 'confirm', id }, Date.now())
+        return search()
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+      expect(JSON.stringify(bodies[1])).toContain('Current reference 2')
+    })
+
+    it.each([
+      ['edits a note in the prompt', (ids: Ids) => ({ op: 'edit', id: ids.prompt, text: 'Changed reference' }) as const],
+      ['forgets a note in the prompt', (ids: Ids) => ({ op: 'forget', id: ids.prompt }) as const],
+      ['forgets the searched note', (ids: Ids) => ({ op: 'forget', id: ids.searched }) as const]
+    ])('discards an answer when the caller %s before the follow-up', async (_, change) => {
+      const { actor, notes, add, fill, ask } = await withNotes('early' + (++serial))
+      const searched = await add(coupon)
+      const [prompt] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, change({ prompt: prompt!, searched }), Date.now())
+        return search()
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(1)
     })
 
     it.each(['edit', 'forget'] as const)('discards an answer when the caller chooses to %s a returned note', async op => {
