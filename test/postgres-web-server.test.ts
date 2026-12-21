@@ -360,6 +360,17 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(link.code).toBe(1)
     expect(link.out).toMatch(/server token/)
     expect(link.out).not.toMatch(/token=/)
+
+    // The upstream hosted sign-in cannot issue a PostgreSQL device. Never silently
+    // accept an operator's request to enable it or persist an owner email.
+    const email = await run(dir, settingsOf(alpha), ['email', 'owner@example.org'])
+    const hosted = await run(dir, { ...settingsOf(alpha), TUCANO_ACCOUNT: 'on' }, [])
+    for (const result of [email, hosted]) {
+      expect(result.code).toBe(1)
+      expect(result.out).toContain('Hosted Tucano account sign-in is unavailable')
+      expect(result.out).not.toContain('owner@example.org')
+    }
+    expect(existsSync(join(dir, 'owner-email'))).toBe(false)
     const chosen = await start(dataDir(alpha.secrets.serverKey), { ...settingsOf(alpha), TUCANO_TOKEN: 'a-token-chosen-by-the-operator' })
     expect(chosen.result).toBe(1)
     expect(chosen.server.output()).toMatch(/TUCANO_TOKEN/)
