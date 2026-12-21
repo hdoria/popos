@@ -249,7 +249,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
   // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
   const granted = await c.query(
-    `UPDATE people SET access = jsonb_set(access, '{channels}', coalesce(access->'channels', '[]'::jsonb) || to_jsonb($2::text))
+    `UPDATE people SET access = jsonb_set(access, '{channels}', (CASE WHEN jsonb_typeof(access->'channels') = 'array' THEN access->'channels' ELSE '[]'::jsonb END) || to_jsonb($2::text))
       WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
     [at.person.id, id]
   )

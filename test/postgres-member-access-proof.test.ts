@@ -108,6 +108,17 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     expect((await people.snapshot(blank.person)).agents).toEqual([])
   }, 60_000)
 
+  it('keeps a malformed channel list out of every profile without breaking other readers', async () => {
+    const target = await newcomer()
+    for (const malformed of [null, room]) {
+      await sql.query('UPDATE people SET access = $2 WHERE id = $1', [target.id, { ...picked(), channels: malformed }])
+      expect(await ids(owner)).toContain(room)
+      expect(await ids(target.id)).not.toContain(room)
+    }
+    const mine = await channels.createChannel(target, { name: 'channel-after-repair' })
+    expect((await people.person(target.id))?.access).toEqual(picked([], [mine]))
+  }, 60_000)
+
   it('refuses malformed grants, unavailable agents and private conversations without writing', async () => {
     const target = await newcomer()
     const manager = await newcomer('admin')
@@ -182,6 +193,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     await expect(admin.setPersonAccess(id, member, picked())).rejects.toMatchObject({ code: 'not-allowed' })
     const scoped = await admin.createInvite(owner, { role: 'member', access: picked([selected]) })
     const normal = await admin.createInvite(owner, { role: 'member' })
+    const delegated = await admin.invites(id)
+    expect(delegated.find((i) => i.id === scoped.id)).toHaveProperty('canRenew', false)
+    expect(delegated.find((i) => i.id === normal.id)).not.toHaveProperty('canRenew')
+    expect((await admin.invites(owner)).find((i) => i.id === scoped.id)).not.toHaveProperty('canRenew')
     await expect(admin.renewInvite(id, scoped.id)).rejects.toMatchObject({ code: 'not-allowed' })
     const old = await admin.createInvite(id, { role: 'member' })
     const [racing, effect] = await Promise.all([

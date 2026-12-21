@@ -360,8 +360,9 @@ export class PostgresAdministration {
     return transaction(
       this.pool,
       async (c) => {
-        need(await actorOf(c, actorId), 'invite_members')
-        return pendingInvites(c, now)
+        const actor = await actorOf(c, actorId)
+        need(actor, 'invite_members')
+        return pendingInvites(c, now, isAdmin(actor))
       },
       READ
     )

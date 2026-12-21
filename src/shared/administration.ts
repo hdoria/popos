@@ -125,6 +125,7 @@ export interface PendingInvite {
   createdAt: number
   expiresAt: number
   expired: boolean
+  canRenew?: false
 }
 
 export const ACTIVITY_PAGE_SIZE = 50

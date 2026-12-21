@@ -124,7 +124,9 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; public_channels: string[]; removed: boolean }>(
     `SELECT id, name, role, about, access, CASE WHEN removed_at IS NULL THEN picture END AS picture,
             removed_at IS NOT NULL AS removed,
-            ARRAY(SELECT grant_id FROM jsonb_array_elements_text(p.access->'channels') grant_id
+            ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
+                    CASE WHEN jsonb_typeof(p.access->'channels') = 'array' THEN p.access->'channels' ELSE '[]'::jsonb END
+                  ) grant_id
                   JOIN conversations ch ON ch.id = grant_id
                   WHERE ch.kind = 'channel' AND NOT ch.closed AND NOT ch.pair AND NOT ch.archived) AS public_channels
        FROM people p WHERE removed_at IS NULL OR $1 ORDER BY created_at, name`,

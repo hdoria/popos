@@ -335,7 +335,7 @@ function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: 
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {mayHandle(i) && <InviteActions invite={i} canRenew={canIssue && serves('renewInvite')} />}
+                  {mayHandle(i) && <InviteActions invite={i} canRenew={canIssue && i.canRenew !== false && serves('renewInvite')} />}
                 </div>
               </div>
             )
