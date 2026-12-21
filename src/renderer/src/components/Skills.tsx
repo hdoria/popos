@@ -1,9 +1,11 @@
 // Skills (spec §18): recipes the agents follow, kept like pages to read. Agents
 // propose; I approve, edit, and undo any change from the history.
 import { L } from '../../../shared/lang'
+import { MAX_SERVER_SKILL_BYTES } from '../../../shared/skills'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   archiveSkill,
+  getState,
   importSkill,
   toast,
   loadReport,
@@ -12,8 +14,10 @@ import {
   type Skill,
   type SkillInput,
   type SkillReport,
-  amAdmin
+  reportAdmin
 } from '../store'
+import { onPostgres, serves } from '../served'
+import { message } from './Invite'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
@@ -26,49 +30,81 @@ import { Proposal } from './skills/SkillProposal'
 import { SkillForm } from './skills/SkillForm'
 
 type Place = { kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'review' }
+// A live update must not move the revision underneath an open editor.
+type Draft = { input: SkillInput; expectedAt?: number }
+
 // Skills are the admins': a member reads them (what the agents follow), changes nothing.
 export function SkillsPage(): ReactNode {
-  return <Skills admin={useStore(amAdmin)} />
+  const admin = useStore(reportAdmin)
+  if (!serves('saveSkill')) return null
+  // Discard any draft, archived list and version history on loss of access.
+  return <Skills key={admin ? 'manage' : 'read'} admin={admin} />
 }
 
 function Skills({ admin }: { admin: boolean }): ReactNode {
+  const pg = onPostgres()
   const skills = useStore((s) => s.skills)
   const [place, setPlace] = useState<Place>({ kind: 'list' })
-  const [draft, setDraft] = useState<SkillInput | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
   const [adding, setAdding] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [stats, setStats] = useState<SkillReport[]>([])
   useEffect(() => {
-    if (admin) void loadReport().then((r) => setStats(r.skills), () => {})
-  }, [skills.length, admin])
+    if (admin && !pg) void loadReport().then((r) => setStats(r.skills), () => {})
+  }, [skills.length, admin, pg])
 
-  const pending = skills.filter((k) => k.state === 'pending')
+  const pending = admin && serves('decideSkill') ? skills.filter((k) => k.state === 'pending') : []
   const active = skills.filter((k) => k.state === 'active')
   const archived = skills.filter((k) => k.state === 'archived')
   const open = place.kind === 'skill' ? active.find((k) => k.id === place.id) : undefined
-  const edit = (k: Skill): void => setDraft({ id: k.id, name: k.name, description: k.description, body: k.body, agents: k.agents, source: k.source })
+  const edit = (k: Skill): void => setDraft({
+    input: { id: k.id, name: k.name, description: k.description, body: k.body, agents: k.agents, ...(!pg && k.source ? { source: k.source } : {}) },
+    expectedAt: pg ? k.updatedAt : undefined
+  })
   const toList = (): void => setPlace({ kind: 'list' })
   const picker = useRef<HTMLInputElement>(null)
-  // A .skill or SKILL.md: linked first, then the form opens to pick who uses it.
-  const importFile = (f: File): void => {
+  // A server import activates the recipe for everyone before its editor opens.
+  const importFile = async (f: File): Promise<void> => {
+    if (pg) {
+      if (f.name !== 'SKILL.md' || !f.size || f.size > MAX_SERVER_SKILL_BYTES) return toast(L('shared.skills.markdownOnly'))
+      const label = L('ui.skills.importMarkdown')
+      const ok = await confirmDialog({ title: label, body: L('ui.skills.importEveryone') + '\n\n' + L('ui.skills.teamSharing'), confirm: label })
+      if (!ok) return
+    }
     const r = new FileReader()
-    r.onload = () =>
-      importSkill(f.name, String(r.result).split(',')[1] ?? '').then(edit, (e: unknown) =>
-        toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
-      )
+    r.onerror = () => toast(L('ui.fileViewer.iCouldntOpenThisFile'))
+    r.onload = () => {
+      if (!reportAdmin(getState()) || !serves('importSkill')) return
+      void importSkill(f.name, String(r.result).split(',')[1] ?? '').then(edit, (e: unknown) => toast(message(e)))
+    }
     r.readAsDataURL(f)
+  }
+  const remove = async (k: Skill): Promise<void> => {
+    const ok = await confirmDialog({
+      title: L('ui.skills.deleteTheSkillName', { name: k.name }),
+      body: L('ui.skills.itLeavesTheListAndNoAgent'),
+      confirm: L('ui.skills.deleteName', { name: k.name }),
+      danger: true
+    })
+    if (ok && reportAdmin(getState()) && serves('removeSkill')) removeSkill(k.id, pg ? k.updatedAt : undefined)
   }
 
   const form = draft && (
-    <Modal title={draft.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
-      <SkillForm key={draft.id ?? 'new'} draft={draft} onChange={setDraft} onClose={() => setDraft(null)} />
+    <Modal title={draft.input.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
+      <SkillForm
+        key={draft.input.id ?? 'new'}
+        draft={draft.input}
+        expectedAt={draft.expectedAt}
+        onChange={(input) => setDraft({ ...draft, input })}
+        onClose={() => setDraft(null)}
+      />
     </Modal>
   )
 
   if (open)
     return (
       <>
-        <SkillPage skill={open} stat={stats.find((x) => x.skillId === open.id)} onBack={toList} onEdit={() => edit(open)} />
+        <SkillPage skill={open} admin={admin} stat={stats.find((x) => x.skillId === open.id)} onBack={toList} onEdit={() => edit(open)} />
         {form}
       </>
     )
@@ -89,31 +125,38 @@ function Skills({ admin }: { admin: boolean }): ReactNode {
       actions={
         admin && (
           <>
-            <input
-              ref={picker}
-              type="file"
-              accept=".skill,.zip,.md"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) importFile(f)
-              }}
-            />
-            <button className="text-btn" onClick={() => picker.current?.click()}>
-              {L('ui.skills.importSkill')}
-            </button>
-            <button className="text-btn" onClick={() => setAdding(true)}>
-              {L('ui.skills.findExistingSkills')}
-            </button>
-            <button className="btn btn--primary btn--sm" onClick={() => setDraft({ name: '', description: '', body: '', agents: [] })}>
+            {serves('importSkill') && (
+              <>
+                <input
+                  ref={picker}
+                  type="file"
+                  accept={pg ? '.md' : '.skill,.zip,.md'}
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    e.target.value = ''
+                    if (f) void importFile(f)
+                  }}
+                />
+                <button className="text-btn" onClick={() => picker.current?.click()}>
+                  {pg ? L('ui.skills.importMarkdown') : L('ui.skills.importSkill')}
+                </button>
+              </>
+            )}
+            {!pg && (
+              <button className="text-btn" onClick={() => setAdding(true)}>
+                {L('ui.skills.findExistingSkills')}
+              </button>
+            )}
+            <button className="btn btn--primary btn--sm" onClick={() => setDraft({ input: { name: '', description: '', body: '', agents: [] } })}>
               <Icon name="plus" size={14} /> {L('ui.skills.newSkill')}
             </button>
           </>
         )
       }
     >
-      {!admin && <AdminOnly>{L('ui.skills.onlyAnAdminCreatesApproves')}</AdminOnly>}
+      {pg && <p className="hint">{L('ui.skills.teamSharing')}</p>}
+      {!admin && !pg && <AdminOnly>{L('ui.skills.onlyAnAdminCreatesApproves')}</AdminOnly>}
       {admin && pending.length > 0 && (
         <div className="notice-line">
           <span>
@@ -126,7 +169,7 @@ function Skills({ admin }: { admin: boolean }): ReactNode {
       {active.length === 0 ? (
         <div className="read-empty">
           <p>{L('ui.skills.noSkillsInUseYet')}</p>
-          <p>{L('ui.skills.createASkillImportOneFrom')}</p>
+          {!pg && <p>{L('ui.skills.createASkillImportOneFrom')}</p>}
         </div>
       ) : (
         <section className="read-group">
@@ -137,7 +180,8 @@ function Skills({ admin }: { admin: boolean }): ReactNode {
                 <strong>{k.name}</strong>
                 <span className="skill-line__desc">{k.description}</span>
                 <span className="skill-line__meta">
-                  <Who ids={k.agents} /> · {result(stats.find((x) => x.skillId === k.id))} · {from(k)}
+                  <Who ids={k.agents} />
+                  {!pg && <> · {result(stats.find((x) => x.skillId === k.id))}</>} · {from(k)}
                 </span>
               </span>
               <Icon name="chevron" size={14} />
@@ -160,28 +204,22 @@ function Skills({ admin }: { admin: boolean }): ReactNode {
                   <strong>{k.name}</strong>
                   <span className="skill-line__desc">{k.description}</span>
                 </span>
-                <button className="text-btn" onClick={() => archiveSkill(k.id, false)}>
-                  {L('ui.skills.reactivate')}
-                </button>
-                <button
-                  className="text-btn"
-                  onClick={() =>
-                    void confirmDialog({
-                      title: L('ui.skills.deleteTheSkillName', { name: k.name }),
-                      body: L('ui.skills.itLeavesTheListAndNoAgent'),
-                      confirm: L('ui.skills.deleteName', { name: k.name }),
-                      danger: true
-                    }).then((ok) => ok && removeSkill(k.id))
-                  }
-                >
-                  {L('ui.skills.delete')}
-                </button>
+                {serves('archiveSkill') && (
+                  <button className="text-btn" onClick={() => archiveSkill(k.id, false, pg ? k.updatedAt : undefined)}>
+                    {L('ui.skills.reactivate')}
+                  </button>
+                )}
+                {serves('removeSkill') && (
+                  <button className="text-btn" onClick={() => void remove(k)}>
+                    {L('ui.skills.delete')}
+                  </button>
+                )}
               </div>
             ))}
         </section>
       )}
 
-      {adding && <AddFromTerminal onClose={() => setAdding(false)} />}
+      {adding && !pg && <AddFromTerminal onClose={() => setAdding(false)} />}
       {form}
     </Sheet>
   )

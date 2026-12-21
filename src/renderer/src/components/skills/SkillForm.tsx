@@ -1,16 +1,24 @@
 import { L } from '../../../../shared/lang'
 import { useState, type ReactNode } from 'react'
 import { saveSkill, type SkillInput } from '../../store'
+import { onPostgres, serves } from '../../served'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { Card, Field } from '../Pages'
+import { message } from '../Invite'
 import { AgentPicker } from './SkillPeople'
 
-export function SkillForm({ draft, onChange, onClose }: { draft: SkillInput; onChange: (d: SkillInput) => void; onClose: () => void }): ReactNode {
+export function SkillForm({ draft, expectedAt, onChange, onClose }: { draft: SkillInput; expectedAt?: number; onChange: (d: SkillInput) => void; onClose: () => void }): ReactNode {
+  const pg = onPostgres()
   const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const set = (patch: Partial<SkillInput>): void => onChange({ ...draft, ...patch })
   const save = (): void => {
     setError(null)
-    saveSkill(draft).then(onClose, (e: unknown) => setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e)))
+    setSaving(true)
+    saveSkill(draft, expectedAt).then(onClose, (e: unknown) => {
+      setSaving(false)
+      setError(message(e))
+    })
   }
   return (
     <div className="agent-form">
@@ -19,7 +27,7 @@ export function SkillForm({ draft, onChange, onClose }: { draft: SkillInput; onC
           <Field label={L('ui.skills.skillForm.name')} hint={L('ui.skills.skillForm.shortBecomesSomethingLike')}>
             <input autoFocus value={draft.name} placeholder={L('ui.skills.skillForm.coreTests')} onChange={(e) => set({ name: e.target.value })} />
           </Field>
-          <Field label={L('ui.skills.skillForm.whenToUse')} hint={L('ui.skills.skillForm.oneSentenceItGoesInEvery')}>
+          <Field label={L('ui.skills.skillForm.whenToUse')} hint={pg ? undefined : L('ui.skills.skillForm.oneSentenceItGoesInEvery')}>
             <input value={draft.description} placeholder={L('ui.skills.skillForm.whenRunningOrFixingTheCore')} onChange={(e) => set({ description: e.target.value })} />
           </Field>
         </div>
@@ -35,17 +43,17 @@ export function SkillForm({ draft, onChange, onClose }: { draft: SkillInput; onC
             {draft.body.length > RECOMMENDED_SKILL_BODY_LENGTH && <p className="hint hint--warn" role="status">{skillLengthNote(draft.body.length)}</p>}
           </>
         )}
-        <Field label={L('ui.skills.skillForm.assignedAgents')}>
+        <Field group label={L('ui.skills.skillForm.assignedAgents')} hint={pg ? L('ui.skills.teamSharing') : undefined}>
           <AgentPicker value={draft.agents} onChange={(agents) => set({ agents })} />
         </Field>
         <div className="row row--between">
-          <span className="hint">{draft.id ? L('ui.skills.skillForm.currentVersionStaysInHistory') : ''}</span>
+          <span className="hint">{draft.id && serves('skillVersions', 'restoreSkill') ? L('ui.skills.skillForm.currentVersionStaysInHistory') : ''}</span>
           <div className="row">
-            {error && <span className="field__error">{error}</span>}
+            {error && <span className="field__error" role="alert">{error}</span>}
             <button className="btn btn--sm btn--ghost" onClick={onClose}>
               {L('ui.skills.skillForm.cancel')}
             </button>
-            <button className="btn btn--sm btn--primary" disabled={!draft.source && (!draft.name.trim() || !draft.description.trim() || !draft.body.trim())} onClick={save}>
+            <button className="btn btn--sm btn--primary" disabled={saving || (!draft.source && (!draft.name.trim() || !draft.description.trim() || !draft.body.trim()))} onClick={save}>
               {draft.id ? L('ui.skills.skillForm.save') : L('ui.skills.skillForm.createSkill')}
             </button>
           </div>

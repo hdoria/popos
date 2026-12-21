@@ -109,7 +109,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('keeps chat across restart and revokes a shared folder during a search', async () => {
+  it('keeps chat and skills across restart and revokes a shared folder during a search', async () => {
     // No explicit installation name. The sidebar follows the brand across a restart with the same registry.
     const brandDir = join(data, 'brand')
     mkdirSync(brandDir)
@@ -155,13 +155,17 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     // A member joins with an invite, in another browser, while the owner's page is open.
     const people = new PostgresPeople(admin)
     const ownerPerson = (await people.people()).find((p) => p.role === 'owner')!
-    const invite = await people.createInvite(ownerPerson, { role: 'member' })
-    const member = await context()
-    const memberWatch = watch(member)
-    await member.goto(`${url()}/?invite=${invite.code}`)
-    await member.locator('#name').fill('Bruno Ficticio')
-    await Promise.all([member.waitForURL(`${url()}/`), member.locator('form[action="./join"] button').click()])
-    await member.locator(FIELD).waitFor()
+    const joinTeam = async (role: 'member' | 'admin', name: string) => {
+      const invite = await people.createInvite(ownerPerson, { role })
+      const page = await context()
+      const seen = watch(page)
+      await page.goto(`${url()}/?invite=${invite.code}`)
+      await page.locator('#name').fill(name)
+      await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./join"] button').click()])
+      await page.locator(FIELD).waitFor()
+      return { page, seen }
+    }
+    const { page: member, seen: memberWatch } = await joinTeam('member', 'Bruno Ficticio')
 
     const say = async (page: Page, text: string): Promise<void> => {
       const field = page.locator(FIELD)
@@ -191,7 +195,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     expect(await owner.locator('.modal').count()).toBe(0)
     expect(await owner.locator(FIELD).isVisible()).toBe(true)
-    for (const path of ['settings', 'skills', 'connectors', 'vault']) {
+    for (const path of ['settings', 'connectors', 'vault']) {
       await owner.evaluate((name) => {
         location.hash = '#/' + name
         return new Promise<void>((done) => window.addEventListener('hashchange', () => requestAnimationFrame(() => done()), { once: true }))
@@ -203,7 +207,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines']
+    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines', 'listSkills']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
@@ -219,6 +223,12 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       // Pictures and files go with messages on PostgreSQL (test/postgres-message-attachments-web.test.ts).
       expect(await page.locator('.composer button[title^="Anexar"]').count(), `${who}: the clip`).toBe(1)
     }
+
+    const manager = await joinTeam('admin', 'Clara Ficticia')
+    await checkSkills(owner, member, manager.page)
+    expect(manager.seen.failed).toEqual([])
+    expect(manager.seen.errors).toEqual([])
+    await manager.page.context().close()
 
     // Restarted: both come back to the conversation as it was.
     await stop()
@@ -271,12 +281,68 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
     expect(await copies()).toBe(2)
     await checkSharing(owner, member)
+    await checkSkillRestore(owner, member)
+    expect([...memberWatch.methods].filter((m) => /skill/i.test(m))).toEqual(['listSkills'])
 
     expect(ownerWatch.errors).toEqual([])
     expect(memberWatch.errors).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
   }, 300_000)
 })
+
+const SKILL = 'revisar-pedido'
+const ORIGINAL = 'Confira a quantidade.'
+const EDITED = 'Confira a quantidade e o prazo.'
+
+async function openSkills(page: Page): Promise<void> {
+  await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+  await page.locator('[data-tab=skills]').click()
+  await page.getByRole('tabpanel', { name: 'Skills' }).waitFor()
+}
+
+// Leave the member on the recipe while the admin changes and then withdraws it.
+async function checkSkills(owner: Page, member: Page, manager: Page): Promise<void> {
+  await Promise.all([owner, member, manager].map(openSkills))
+  await owner.getByRole('button', { name: 'Nova skill' }).click()
+  const form = owner.locator('.modal')
+  await form.getByLabel('Nome').fill('Revisar pedido')
+  await form.getByLabel('Quando usar').fill('Antes de confirmar o pedido.')
+  await form.getByLabel('Receita').fill(ORIGINAL)
+  await form.getByRole('button', { name: 'Criar skill' }).click()
+  await owner.locator('.skill-line', { hasText: SKILL }).waitFor()
+
+  const panel = member.getByRole('tabpanel', { name: 'Skills' })
+  await panel.locator('.skill-line', { hasText: SKILL }).click()
+  await panel.locator('.recipe').getByText(ORIGINAL, { exact: true }).waitFor()
+  expect(await panel.getByRole('button', { name: /^(Editar|Arquivar|mudar)$/ }).count()).toBe(0)
+  expect(await panel.getByText('Histórico', { exact: true }).count()).toBe(0)
+
+  await manager.locator('.skill-line', { hasText: SKILL }).click()
+  await manager.getByRole('button', { name: 'Editar', exact: true }).click()
+  await manager.locator('.modal').getByLabel('Receita').fill(EDITED)
+  await manager.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
+  await manager.locator('.recipe').getByText(EDITED, { exact: true }).waitFor()
+  await panel.locator('.recipe').getByText(EDITED, { exact: true }).waitFor()
+  await manager.getByRole('button', { name: 'Arquivar', exact: true }).click()
+  await manager.getByRole('button', { name: /^Arquivadas/ }).waitFor()
+  await panel.getByText('Nenhuma skill em uso ainda.').waitFor()
+  expect(await panel.locator('.skill-line, .recipe').count()).toBe(0)
+  expect(await panel.getByRole('button', { name: /Arquivadas|Nova skill|Importar/ }).count()).toBe(0)
+}
+
+async function checkSkillRestore(owner: Page, member: Page): Promise<void> {
+  await Promise.all([owner, member].map(openSkills))
+  await member.getByText('Nenhuma skill em uso ainda.').waitFor()
+  await owner.getByRole('button', { name: /^Arquivadas/ }).click()
+  await owner.locator('.skill-line--off', { hasText: SKILL }).getByRole('button', { name: 'Reativar' }).click()
+  for (const page of [owner, member]) {
+    await page.locator('button.skill-line', { hasText: SKILL }).click()
+    await page.locator('.recipe').getByText(EDITED, { exact: true }).waitFor()
+  }
+  const history = owner.locator('.skill__history', { hasText: 'Clara Ficticia' })
+  await history.getByRole('button', { name: 'Voltar a esta' }).click()
+  for (const page of [owner, member]) await page.locator('.recipe').getByText(ORIGINAL, { exact: true }).waitFor()
+}
 
 // Revoke a grant while the recipient is looking at a search result. No reload or second search.
 async function checkSharing(owner: Page, member: Page): Promise<void> {

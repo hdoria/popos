@@ -791,8 +791,24 @@ function conversationAudienceChanged(next: Conversation): boolean {
     !!next.people?.some((p, i) => p.id !== was.people?.[i]?.id || p.since !== was.people?.[i]?.since)
 }
 
-// PostgreSQL sends a hint without any private routine data. Withdraw affected rows
+// PostgreSQL sends a hint without recipe text or routine data. Withdraw affected rows
 // before publishing a change of access. Only the latest read since the opening wins.
+let skillRead = 0
+function syncSkills(e: CoreEvent): void {
+  if (!onPostgres() || !serves('listSkills')) return
+  if (e.type === 'agent') {
+    const was = agentById(state, e.agent.id)
+    if (!was || (was.archived === e.agent.archived && was.deleted === e.agent.deleted)) return
+  } else if (e.type !== 'skills_changed' && e.type !== 'people' && e.type !== 'agent_removed') return
+  const read = ++skillRead
+  // Never keep a private history or an archived recipe across a role change.
+  if (e.type !== 'skills_changed') set(s => ({ ...s, skills: [] }))
+  const accept = (skills: Skill[]): void => {
+    if (read === skillRead) set(s => ({ ...s, skills }))
+  }
+  void call('listSkills').then(accept, () => accept([]))
+}
+
 let routineRead = 0
 function syncRoutines(e: CoreEvent): void {
   if (!onPostgres() || !serves('listRoutines')) return
@@ -840,6 +856,8 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
+  syncSkills(e)
+  if (e.type === 'skills_changed') return
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
@@ -1044,6 +1062,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
   if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
+  if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
   if (view.kind === 'report' || view.kind === 'usage') return reportAllowed(view, s) ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
@@ -1097,6 +1116,7 @@ export async function start(): Promise<void> {
   clearTimeout(expires)
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
+  skillRead++
   routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
@@ -1937,16 +1957,16 @@ export const setEndpoint = (baseUrl: string, models: string[], key?: string | nu
 export const setClassifierKey = (id: string, key: string | null): Promise<void> => call('setClassifierKey', { id, key })
 export const engineModels = (engine: EngineId): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> => call('engineModels', { engine })
 export const testEngine = (model: string): Promise<{ ok: boolean; message: string; seconds?: number }> => call('testEngine', { model })
-export const saveSkill = (skill: SkillInput): Promise<Skill> => call('saveSkill', { skill })
+export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const localSkills = (): Promise<LocalSkill[]> => call('localSkills')
 export const importSkill = (name: string, data: string): Promise<Skill> => call('importSkill', { name, data })
 export const linkSkill = (source: string, agents: string[] = []): Promise<Skill> => call('linkSkill', { source, agents })
 export const decideSkill = (id: string, approve: boolean): void =>
   void fire(approve ? L('ui.store.iCouldntApproveTheSkill') : L('ui.store.iCouldntRefuseTheSkill'), 'decideSkill', { id, approve })
-export const restoreSkill = (skillId: string, versionId: number): void => void fire(L('ui.store.iCouldntRestoreTheVersion'), 'restoreSkill', { skillId, versionId })
-export const archiveSkill = (id: string, archived: boolean): void =>
-  void fire(archived ? L('ui.store.iCouldntArchiveTheSkill') : L('ui.store.iCouldntBringTheSkillBack'), 'archiveSkill', { id, archived })
-export const removeSkill = (id: string): void => void fire(L('ui.store.iCouldntRemoveTheSkill'), 'removeSkill', { id })
+export const restoreSkill = (skillId: string, versionId: number, expectedAt?: number): void => void fire(L('ui.store.iCouldntRestoreTheVersion'), 'restoreSkill', { skillId, versionId, ...(expectedAt === undefined ? {} : { expectedAt }) })
+export const archiveSkill = (id: string, archived: boolean, expectedAt?: number): void =>
+  void fire(archived ? L('ui.store.iCouldntArchiveTheSkill') : L('ui.store.iCouldntBringTheSkillBack'), 'archiveSkill', { id, archived, ...(expectedAt === undefined ? {} : { expectedAt }) })
+export const removeSkill = (id: string, expectedAt?: number): void => void fire(L('ui.store.iCouldntRemoveTheSkill'), 'removeSkill', { id, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const skillVersions = (skillId: string): Promise<SkillVersion[]> => call('skillVersions', { skillId })
 export const checkTrigger = (trigger: Trigger): Promise<string> => call('checkTrigger', { trigger })
 export const setTelegramToken = (token: string | null): Promise<void> => call('setTelegramToken', { token })

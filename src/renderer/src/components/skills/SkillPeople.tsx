@@ -1,6 +1,7 @@
 import { L } from '../../../../shared/lang'
 import { type ReactNode } from 'react'
 import { agentById, useStore, isTeam } from '../../store'
+import { onPostgres } from '../../served'
 import { AgentAvatar, Icon } from '../ui'
 
 
@@ -12,7 +13,7 @@ export function Who({ ids }: { ids: string[] }): ReactNode {
     <span className="who">
       {agents.map((a) => (
         <span key={a.id} className="who__one">
-          <AgentAvatar agent={a} size={14} /> {a.name}
+          <AgentAvatar agent={a} size={14} /> {a.name}{a.archived && onPostgres() && L('ui.agentModelsPanel.archived')}
         </span>
       ))}
     </span>
@@ -22,7 +23,8 @@ export function Who({ ids }: { ids: string[] }): ReactNode {
 // Who uses a skill: every agent, or the ones picked (always at least one;
 // an empty list means everyone).
 export function AgentPicker({ value, onChange }: { value: string[]; onChange: (ids: string[]) => void }): ReactNode {
-  const agents = useStore((s) => s.agents.filter(isTeam))
+  // Keep existing archived assignments visible and removable. Never add an archived agent.
+  const agents = useStore((s) => s.agents.filter(a => isTeam(a) || (onPostgres() && a.archived && value.includes(a.id))))
   const everyone = value.length === 0
   const toggle = (id: string): void => {
     const next = value.includes(id) ? value.filter((x) => x !== id) : [...value, id]
@@ -31,10 +33,10 @@ export function AgentPicker({ value, onChange }: { value: string[]; onChange: (i
   return (
     <div className="agent-picker">
       <div className="segmented">
-        <button type="button" className={everyone ? 'is-active' : ''} onClick={() => onChange([])}>
+        <button type="button" aria-pressed={everyone} className={everyone ? 'is-active' : ''} onClick={() => onChange([])}>
           {L('ui.skills.skillPeople.allAgents2')}
         </button>
-        <button type="button" className={everyone ? '' : 'is-active'} onClick={() => everyone && onChange(agents.map((a) => a.id))}>
+        <button type="button" aria-pressed={!everyone} disabled={!agents.length} className={everyone ? '' : 'is-active'} onClick={() => everyone && onChange(agents.map((a) => a.id))}>
           {L('ui.skills.skillPeople.selectedAgents')}
         </button>
       </div>
@@ -42,10 +44,19 @@ export function AgentPicker({ value, onChange }: { value: string[]; onChange: (i
         <div className="agent-picker__list">
           {agents.map((a) => {
             const on = value.includes(a.id)
+            const label = a.archived ? a.name + L('ui.agentModelsPanel.archived') : a.name
             return (
-              <button key={a.id} type="button" className={`agent-pill ${on ? 'is-on' : ''}`} title={on && value.length === 1 ? L('ui.skills.skillPeople.atLeastOneAgentUsesTheSkill') : undefined} onClick={() => toggle(a.id)}>
+              <button
+                key={a.id}
+                type="button"
+                className={`agent-pill ${on ? 'is-on' : ''}`}
+                aria-label={label}
+                aria-pressed={on}
+                title={on && value.length === 1 ? L('ui.skills.skillPeople.atLeastOneAgentUsesTheSkill') : undefined}
+                onClick={() => toggle(a.id)}
+              >
                 <AgentAvatar agent={a} size={18} />
-                {a.name}
+                {label}
                 {on && <Icon name="check" size={12} />}
               </button>
             )

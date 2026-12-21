@@ -49,12 +49,12 @@ export function useHubTabs(hub: HubId): Tab[] {
   const parts = useSidebarParts()
   const admin = useStore(reportAdmin)
   const suggestions = useStore((s) => pendingMemories(s).length)
-  const proposals = useStore((s) => s.skills.filter((k) => k.state === 'pending').length)
+  const proposals = useStore((s) => serves('decideSkill') ? s.skills.filter((k) => k.state === 'pending').length : 0)
   const current = useStore((s) => hubTab(s.view))
   const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
   if (onPostgres()) {
     const available: Partial<Record<HubTab, boolean>> = {
-      memory: serves('addMemory'), wiki: serves('wiki'), documents: serves('docs'), routines: serves('listRoutines'),
+      memory: serves('addMemory'), wiki: serves('wiki'), skills: serves('saveSkill'), documents: serves('docs'), routines: serves('listRoutines'),
       report: admin && serves('report'), usage: admin && serves('usage')
     }
     return TABS[hub]
