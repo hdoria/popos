@@ -571,3 +571,5 @@ export { wikiPages, wikiVersions } from './wiki-schema'
 export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
+
+export { skills, skillVersions } from './skills-schema'
