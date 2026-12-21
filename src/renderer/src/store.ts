@@ -886,6 +886,10 @@ function apply(e: CoreEvent): void {
         return {
           ...s,
           conversations: left,
+          ...(onPostgres() ? {
+            artifacts: s.artifacts.filter(a => a.conversationId !== e.id),
+            docsRev: s.docsRev + 1
+          } : {}),
           miniApps: s.miniApps.filter((a) => a.conversationId !== e.id),
           messages,
           history,
@@ -1042,6 +1046,7 @@ export async function start(): Promise<void> {
       connectors: snap.connectors,
       approvals: snap.approvals,
       memories: snap.memories,
+      docsRev: snap.postgres ? s.docsRev + 1 : s.docsRev,
       artifacts: [...snap.artifacts, ...snap.messages.flatMap((m) => m.attachments ?? [])],
       miniApps: snap.miniApps ?? [],
       computers: snap.computers,

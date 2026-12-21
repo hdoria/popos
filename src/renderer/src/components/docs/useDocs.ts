@@ -16,7 +16,8 @@ import { message } from '../Invite'
 
 // Every screen that asks in the same moment shares one answer; a change (docsRev) makes the next ask a new one.
 const trees = new Map<number, Promise<DocsTree>>()
-const links = new Map<number, Promise<Record<string, { docId: string; folderId: string }>>>()
+type SavedArtifacts = Record<string, { docId: string; folderId: string }>
+const links = new Map<number, Promise<SavedArtifacts>>()
 const once = <T>(cache: Map<number, Promise<T>>, rev: number, load: () => Promise<T>): Promise<T> => {
   let p = cache.get(rev)
   if (!p) {
@@ -58,18 +59,23 @@ export function useDocs(): DocsState {
 }
 
 // The artifacts kept as documents (artifact id → its document), for "Guardado em…" in the chat.
-export function useSavedArtifacts(): Record<string, { docId: string; folderId: string }> {
+export function useSavedArtifacts(): SavedArtifacts {
   const rev = useStore((s) => s.docsRev)
-  const [saved, setSaved] = useState<Record<string, { docId: string; folderId: string }>>({})
+  const enabled = serves('docByArtifact')
+  const [saved, setSaved] = useState<{ rev: number; links: SavedArtifacts } | null>(null)
   useEffect(() => {
+    if (!enabled) return
     let alive = true
-    if (!serves('docByArtifact')) return
-    void once(links, rev, () => call('docByArtifact')).then((m) => alive && setSaved(m ?? {}), () => {})
+    void once(links, rev, () => call('docByArtifact')).then(
+      (m) => alive && setSaved({ rev, links: m ?? {} }),
+      () => alive && onPostgres() && setSaved(null)
+    )
     return () => {
       alive = false
     }
-  }, [rev])
-  return saved
+  }, [rev, enabled])
+  // A revision can mean lost access. Hide the old link even during the first render before the effect runs.
+  return enabled && saved && (!onPostgres() || saved.rev === rev) ? saved.links : {}
 }
 
 // ---------- the tree ----------
