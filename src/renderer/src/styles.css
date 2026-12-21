@@ -600,7 +600,6 @@ h3 {
 }
 .workspace-danger .card { border-color: var(--danger); }
 .workspace-danger .card__head h2 { color: var(--danger); }
-.workspace-danger__section + .workspace-danger__section { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
 .workspace-danger__section h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .workspace-picker__button, .workspace-picker__label { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .workspace-picker__button { width: 100%; padding: 4px; margin: -4px; box-sizing: content-box; border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
@@ -14145,9 +14144,6 @@ button.agent-card__now:hover {
 .agent-models [role="status"]:not(:empty) { margin-top: 12px; }
 .agent-models__bulk-foot { flex-wrap: wrap; }
 .agent-models__bulk-foot .agent-models__refresh { margin-left: auto; flex-shrink: 0; }
-
-/* The intro of a Tucano on a server: a computer's backup brought in from the first screen. */
-.intro-restore { margin-top: 18px; max-width: 520px; }
 
 /* ---------- organogram ---------- */
 /* Who answers to whom, and what is under way, as a board: cards go where they are put, lines are

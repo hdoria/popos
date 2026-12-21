@@ -48,7 +48,7 @@ import {
   type SetupState
 } from '../store'
 import { HarnessList } from './Harness'
-import { BackupCard, STATUS, Toggle } from './Pages'
+import { STATUS, Toggle } from './Pages'
 import { Select } from './Select'
 import { useEngineModels } from './Harness'
 import { Splash } from './Splash'
@@ -346,9 +346,6 @@ function LangToggle(): ReactNode {
 function Welcome({ name, setName, onNext }: { name: string; setName: (v: string) => void; onNext: () => void }): ReactNode {
   const servers = !!window.tucano?.servers
   const [joining, setJoining] = useState(false)
-  // A Tucano on a server, new: whoever used Tucano on their computer brings it all here instead.
-  const web = windowless()
-  const [restoring, setRestoring] = useState(false)
   return (
     <div className="intro__split">
       <div className="intro-art intro-art--peach" aria-hidden>
@@ -394,18 +391,8 @@ function Welcome({ name, setName, onNext }: { name: string; setName: (v: string)
                 {L('ui.intro.iHaveAnInviteOrAServer')}
               </button>
             )}
-            {web && (
-              <button className="intro-link" aria-expanded={restoring} onClick={() => setRestoring(!restoring)}>
-                {L('ui.intro.iAlreadyUseTucanoOnMyComputer')}
-              </button>
-            )}
           </div>
           {joining && <JoinLink />}
-          {restoring && (
-            <div className="intro-restore">
-              <BackupCard />
-            </div>
-          )}
         </div>
         <span className="intro-foot">{L('ui.intro.conversationsMemoryAndLogins')}</span>
       </section>

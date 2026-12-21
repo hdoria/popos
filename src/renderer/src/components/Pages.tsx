@@ -54,8 +54,6 @@ import {
   exportTeam,
   importAgents,
   importTeam,
-  backupNow,
-  openBackups,
   type TelegramInfo,
   useStore,
   EFFORTS,
@@ -91,14 +89,7 @@ import {
   amOwner,
   teamMode,
   windowless,
-  exportBackup,
-  restoreCheck,
-  restoreApply,
-  restoreCancel,
-  restoreInfo,
-  UNDO_HOURS,
-  type BackupSummary,
-  type RestorePreview
+  UNDO_HOURS
 } from '../store'
 import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
 import { WhatsAppPane } from './WhatsApp'
@@ -3404,8 +3395,7 @@ export function LanguagePicker({ className = '', onChange = (language) => update
   )
 }
 
-// Issue to PR (spec §22): the token the app pushes agent/* branches and opens PRs with.
-// The team as a file, and backups of everything.
+// The team as a file, and agents from other apps.
 const MAX_UPLOAD = 40_000_000 // a browser's request has a cap (64 MB) and base64 grows a third
 function TeamCard(): ReactNode {
   const [note, setNote] = useState('')
@@ -3509,148 +3499,9 @@ function TeamCard(): ReactNode {
   )
 }
 
-// A whole Tucano, taken somewhere else: the desktop app exports it in one .zip, and a Tucano on a
-// server (its owner) restores it, replacing what's there (src/core/restore.ts).
-export function BackupCard(): ReactNode {
-  const owner = useStore(amOwner)
-  const web = windowless()
-  const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [found, setFound] = useState<RestorePreview | null>(null)
-  const [info, setInfo] = useState<{ at: number; routines: number } | null>(null)
-  useEffect(() => {
-    if (web && owner) void restoreInfo().then(setInfo).catch(() => {})
-  }, [web, owner])
-  if (!owner) return null
-  const failed = (e: unknown): void => setNote(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
-  const what = (s: BackupSummary): string =>
-    L('ui.pages.nAgentsNChannelsNMessages', { agents: s.agents, channels: s.channels, messages: s.messages, memories: s.memories, wikiPages: s.wikiPages, files: s.files })
-  const day = (at: number): string => new Date(at).toLocaleDateString(locale())
-  const exportAll = (): void => {
-    setBusy(true)
-    setNote(L('ui.pages.preparingTheFile'))
-    exportBackup()
-      .then((r) => {
-        const name = r.path.split(/[\\/]/).pop() ?? r.path
-        const left = r.filesLeftOut ? L('ui.pages.filesleftoutOfTheAgentsFiles', { filesLeftOut: r.filesLeftOut }) : ''
-        setNote(
-          L('ui.pages.doneNameInDownloadsWithWhat', { name, what: what(r), left })
-        )
-      })
-      .catch(failed)
-      .finally(() => setBusy(false))
-  }
-  const pick = (file?: File): void => {
-    const upload = window.tucano.upload
-    if (!file || !upload) return
-    setFound(null)
-    setBusy(true)
-    setNote(L('ui.pages.sendingNameMaxMb', { name: file.name, max: Math.max(1, Math.round(file.size / 1e6)) }))
-    upload(file)
-      .then((path) => restoreCheck(path))
-      .then((s) => {
-        setFound(s)
-        setNote('')
-      })
-      .catch(failed)
-      .finally(() => setBusy(false))
-  }
-  // The server restarts with the backup; the page comes back once it answers again.
-  const back = (): void => {
-    void fetch('./', { cache: 'no-store' })
-      .then((r) => (r.ok ? location.reload() : setTimeout(back, 2000)))
-      .catch(() => setTimeout(back, 2000))
-  }
-  const apply = async (): Promise<void> => {
-    if (!found) return
-    const ok = await confirmDialog({
-      title: L('ui.pages.replaceEverythingWithThis'),
-      body: found.databaseOnly ? L('ui.pages.restoreDatabaseOnly') : L('ui.pages.thisTucanosAgentsConversations'),
-      confirm: L('ui.pages.restore'),
-      danger: true
-    })
-    if (!ok) return
-    setBusy(true)
-    try {
-      await restoreApply(found.restoreId)
-      setNote(L('ui.pages.restoringTucanoRestartsAnd'))
-      setTimeout(back, 4000)
-    } catch (e) {
-      setFound(null)
-      failed(e)
-      setBusy(false)
-    }
-  }
-  return (
-    <Card
-      title={L('ui.pages.fullBackup')}
-      lead={
-        web
-          ? L('ui.pages.useExportEverythingInThe')
-          : L('ui.pages.exportAgentsConversations')
-      }
-    >
-      {web && info && (
-        <p className="small" style={{ whiteSpace: 'pre-line' }}>
-          {L('ui.pages.backupRestoredOnValueLeft', { value: new Date(info.at).toLocaleString(locale()), hasRoutines: !!info.routines, routines: info.routines })}
-        </p>
-      )}
-      {!web && (
-        <div className="row">
-          <button className="btn btn--sm" disabled={busy} onClick={exportAll}>
-            {L('ui.pages.exportEverything')}
-          </button>
-        </div>
-      )}
-      {web && window.tucano.upload && !found && (
-        <div className="row">
-          <label className="btn btn--sm">
-            {L('ui.pages.restoreABackup')}
-            <input
-              type="file"
-              accept=".zip,.db,application/zip"
-              hidden
-              disabled={busy}
-              onChange={(e) => {
-                pick(e.target.files?.[0])
-                e.target.value = ''
-              }}
-            />
-          </label>
-        </div>
-      )}
-      {found && (
-        <>
-          <p className="small">
-            {L('ui.pages.thisBackupFromDayHasWhat', { hasWorkspace: !!found.workspace, workspace: found.workspace, hasApp: !!found.app, app: found.app, day: day(found.madeAt), what: what(found) })}
-            {found.filesLeftOut > 0 && L('ui.pages.backupOmissions', { count: found.filesLeftOut })}
-          </p>
-          <div className="row">
-            <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => void apply()}>
-              {L('ui.pages.restoreThisBackup')}
-            </button>
-            <button
-              className="btn btn--sm btn--ghost"
-              disabled={busy}
-              onClick={() => {
-                setFound(null)
-                void restoreCancel(found.restoreId).catch(failed)
-              }}
-            >
-              {L('ui.pages.cancel')}
-            </button>
-          </div>
-        </>
-      )}
-      {note && <p className="small muted" style={{ whiteSpace: 'pre-line' }}>{note}</p>}
-    </Card>
-  )
-}
-
 function WorkspaceDangerArea(): ReactNode {
   const name = useStore((s) => workspaceLabel(s.settings))
   const defaultWorkspace = useStore((s) => s.defaultWorkspace)
-  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const remove = async (): Promise<void> => {
@@ -3663,19 +3514,10 @@ function WorkspaceDangerArea(): ReactNode {
   return <section className="workspace-danger" aria-label={L('ui.pages.dangerZone')}>
     <Card title={L('ui.pages.dangerZone')}>
       <div className="workspace-danger__section">
-        <h3>{L('ui.pages.backups')}</h3>
-        <p className="small muted">{L('ui.pages.makeACopyBeforeDeletingData')}</p>
-        <div className="row">
-          <button className="btn btn--sm" disabled={busy} onClick={() => { backupNow().then((file) => setNote(L('ui.pages.backupDonePop', { pop: file.split('/').pop() }))).catch((e: unknown) => setError(String(e))) }}>{L('ui.pages.backUpNow')}</button>
-          <button className="btn btn--sm btn--ghost" onClick={openBackups}>{L('ui.pages.openFolder')}</button>
-        </div>
-        {note && <p className="small muted">{note}</p>}
-      </div>
-      {window.tucano.workspaces && <div className="workspace-danger__section">
         <h3>{L('ui.pages.deleteWorkspace')}</h3>
         <p className="small muted">{defaultWorkspace ? L('ui.pages.defaultWorkspaceCannotBe') : L('ui.pages.deletingNameAlsoDeletesIts', { name })}</p>
         <button className="btn btn--danger btn--sm" disabled={busy || defaultWorkspace} onClick={() => void remove()}>{busy ? L('ui.pages.pleaseWait') : L('ui.pages.deleteWorkspaceAndAllData')}</button>
-      </div>}
+      </div>
       {error && <p className="field__error" role="alert">{error}</p>}
     </Card>
   </section>
@@ -4224,6 +4066,7 @@ export function SettingsPage(): ReactNode {
   // The subjects this page shows, from settings-structure.ts: the groups, the jump row and the search
   // are built from them, and every subject below is one of them.
   const structure = settingsStructure({ admin, owner, team, servers: hasServers() })
+    .filter((s) => s.id !== 'workspace-danger' || !!window.tucano.workspaces)
   // A link written for one of the old tabs (Settings › Servers) opens its group at that subject.
   const aliased = kept && settingsTabAliases[kept] ? structure.find((s) => s.id === settingsTabAliases[kept!]) : undefined
   const open = useTab('settings', tabs)
@@ -4750,7 +4593,6 @@ export function SettingsPage(): ReactNode {
         {on('workspace') && team && <SectionAnchor id="workspace-people" sections={structure}><PeoplePane /></SectionAnchor>}
         {on('workspace') && team && admin && <SectionAnchor id="workspace-activity" sections={structure}><ActivityPane /></SectionAnchor>}
         {on('workspace') && admin && <SectionAnchor id="workspace-team" sections={structure}><TeamCard /></SectionAnchor>}
-        {on('workspace') && owner && <SectionAnchor id="workspace-backups" sections={structure}><BackupCard /></SectionAnchor>}
         {on('workspace') && admin && (
           <SectionAnchor id="app-updates" sections={structure}>
             <Card title={L('ui.pages.updates')} section="app-updates">

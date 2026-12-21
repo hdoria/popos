@@ -53,7 +53,6 @@ export function settingsStructure({ admin, owner, team, servers }: SettingsAcces
     { id: 'workspace-people', page: 'workspace', label: L('ui.settingsStructure.people'), icon: 'users', color: 'var(--c-sky)', keys: [], scope: 'mixed', visible: team },
     { id: 'workspace-activity', page: 'workspace', label: L('ui.settingsStructure.activity'), icon: 'report', color: 'var(--c-graphite)', keys: [], scope: 'workspace', visible: team && admin },
     { id: 'workspace-team', page: 'workspace', label: L('ui.settingsStructure.moveTheTeam'), icon: 'folder', color: 'var(--c-teal)', keys: [], scope: 'workspace', visible: admin },
-    { id: 'workspace-backups', page: 'workspace', label: L('ui.settingsStructure.backups'), icon: 'archive', color: 'var(--c-teal)', keys: [], scope: 'workspace', visible: owner },
     { id: 'app-updates', page: 'workspace', label: L('ui.settingsStructure.updates'), icon: 'down', color: 'var(--c-green)', keys: [], scope: 'computer', visible: admin },
     { id: 'app-about', page: 'workspace', label: L('ui.settingsStructure.about'), icon: 'book', color: 'var(--c-blue)', keys: [], scope: 'workspace', visible: true },
     { id: 'workspace-danger', page: 'workspace', label: L('ui.settingsStructure.dataAndDeletion'), icon: 'trash', color: 'var(--danger)', keys: [], scope: 'workspace', visible: owner }
@@ -71,7 +70,7 @@ const tabSections: Readonly<Record<string, readonly SettingsSectionId[]>> = {
   agentes: ['agents-permissions', 'agents-replies', 'agents-limits', 'agents-routines', 'agents-tuca', 'agents-browser'],
   modelos: ['models-agents', 'models-runtimes', 'models-accounts', 'models-classifiers', 'models-router', 'knowledge-memory'],
   conexoes: ['connections-phone', 'connections-servers', 'connections-traces', 'harnesses-keys'],
-  workspace: ['workspace-people', 'workspace-activity', 'workspace-team', 'workspace-backups', 'app-updates', 'app-about', 'workspace-danger']
+  workspace: ['workspace-people', 'workspace-activity', 'workspace-team', 'app-updates', 'app-about', 'workspace-danger']
 }
 
 export const settingsGroupLabel = (page: SettingsPageId): string =>
@@ -129,7 +128,6 @@ function settingsTerms(): Readonly<Record<SettingsSectionId, readonly string[]>>
     'workspace-people': [L('ui.settingsStructure.invite'), L('ui.settingsStructure.roles'), L('ui.settingsStructure.whoCoversForYou')],
     'workspace-activity': [L('ui.settingsStructure.log'), L('ui.settingsStructure.whoChangedWhat')],
     'workspace-team': [L('ui.settingsStructure.exportTheTeam'), L('ui.settingsStructure.importATeam'), 'Hermes', 'OpenBot', 'Grok Bot'],
-    'workspace-backups': [L('ui.settingsStructure.backup'), L('ui.settingsStructure.restore')],
     'app-updates': [L('ui.settingsStructure.version'), L('ui.settingsStructure.releaseNotes'), L('ui.settingsStructure.checkForUpdates')],
     'app-about': [L('ui.settingsStructure.version'), L('ui.settingsStructure.license'), L('ui.about.support'), L('ui.about.terms'), L('ui.about.privacy')],
     'workspace-danger': [L('ui.settingsStructure.deleteTheWorkspace'), L('ui.settingsStructure.dangerArea')]
