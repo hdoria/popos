@@ -49,7 +49,6 @@ export function checkRevision(doc: Pick<Doc, 'version' | 'trashedAt' | 'folderId
   if ((expected !== undefined && expected !== doc.version) || (folder !== undefined && folder !== doc.folderId)) {
     refuse(L('core.postgresDocuments.changed'))
   }
-  if (doc.version >= 1000) refuse(L('core.postgresDocuments.tooManyVersions'))
 }
 
 // Copy the prior bytes inside PostgreSQL. The store writes the new current row and its

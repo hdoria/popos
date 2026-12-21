@@ -448,12 +448,18 @@ async function checkVersions(page: Page): Promise<void> {
   await page.locator('.dc-row__main', { hasText: 'teste.txt' }).click()
   const versions = page.locator('.dc-fold').filter({ hasText: 'Versões' })
   await versions.locator('summary').click()
-  await versions.locator('input[type=file]').setInputFiles({
-    name: 'teste.txt', mimeType: 'text/plain', buffer: Buffer.from('segunda versão fictícia')
-  })
-  await page.locator('.modal').getByRole('button', { name: 'Enviar nova versão' }).click()
+  const upload = async () => {
+    await versions.locator('input[type=file]').setInputFiles({
+      name: 'teste.txt', mimeType: 'text/plain', buffer: Buffer.from('segunda versão fictícia')
+    })
+    await page.locator('.modal').getByRole('button', { name: 'Enviar nova versão' }).click()
+  }
+  await upload()
   await versions.getByText('Versão 2 · atual').waitFor()
   await page.locator('.dc-paper', { hasText: 'segunda versão fictícia' }).waitFor()
+  await upload()
+  await page.getByText('Este arquivo já é a versão atual.', { exact: true }).waitFor()
+  await versions.getByText('Versão 2 · atual').waitFor()
   await versions.getByRole('button', { name: 'Ver', exact: true }).click()
   await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
   await versions.getByRole('button', { name: 'Voltar para esta' }).click()

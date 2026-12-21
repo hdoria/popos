@@ -536,8 +536,12 @@ export class PostgresDocuments {
       const d = await this.doc(db, w, id, 'edit')
       checkRevision(d, expected.expectedVersion, expected.folderId)
       if (expected.audience !== undefined && expected.audience !== audienceOf(w)(d.folderId)) return refuse(L('core.postgresDocuments.changed'))
-      if ('upload' in source) checkFormat(d, source.upload)
-      else if (source.n === d.version) return refuse(L('core.docs.thatIsAlreadyTheCurrentVersion'))
+      if ('upload' in source) {
+        checkFormat(d, source.upload)
+        // Only an upload can be a duplicate. An explicit restore records the decision.
+        if (source.upload.content.hash === d.hash) return same(docFromRow(d))
+      } else if (source.n === d.version) return refuse(L('core.docs.thatIsAlreadyTheCurrentVersion'))
+      if (d.version >= 1000) return refuse(L('core.postgresDocuments.tooManyVersions'))
       const content = 'upload' in source ? source.upload.content : await archivedContent(db, id, source.n, me)
       if (!content) return docGone()
       if (content.size > this.limits.bytes) return refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))

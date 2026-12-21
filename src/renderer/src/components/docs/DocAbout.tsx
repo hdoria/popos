@@ -89,7 +89,8 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
     })) return
     setBusy(0)
     try {
-      await call('docAddVersion', { id: doc.id, folderId: folder.id, expectedVersion: doc.version, audience: folder.audience, name: next.name, data: await base64(next) })
+      const saved = await call('docAddVersion', { id: doc.id, folderId: folder.id, expectedVersion: doc.version, audience: folder.audience, name: next.name, data: await base64(next) })
+      if (saved.version === doc.version) return toast(L('ui.docs.docAbout.versionUnchanged'))
       onView(null)
       toast(L('ui.docs.docAbout.versionAdded'))
     } catch (error) {

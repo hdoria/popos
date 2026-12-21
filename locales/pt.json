@@ -4508,6 +4508,7 @@
   "ui.docs.docAbout.restoreAudience": "A versão {n} passa a ser a atual para quem tem acesso a {folder}.",
   "ui.docs.docAbout.addVersion": "Enviar nova versão",
   "ui.docs.docAbout.versionAudience": "Usar {file} como a próxima versão de {document}? Quem tem acesso a {folder} vai ver o arquivo.",
+  "ui.docs.docAbout.versionUnchanged": "Este arquivo já é a versão atual.",
   "ui.docs.docAbout.versionAdded": "Nova versão salva.",
   "ui.docs.docAbout.basedOn": "Baseado em",
   "ui.docs.docAbout.changeAccess": "Mudar acesso",

@@ -233,19 +233,28 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     expect(await file(member, doc.id)).toBeUndefined()
   })
 
-  it('hides a trashed deadline, restores it, and invalidates it on a new revision', async () => {
-    const { call, arrive } = client()
+  it('keeps advice and dates on identical uploads, hides them in the trash and clears them on a new revision', async () => {
+    const target = await team('Lease revisions')
+    const { call, arrive, events } = client(target.name)
     const doc = await arrive('revision.txt')
     const first = (await date(member, doc.id))!
+    const saved = await file(member, doc.id)
+    expect(saved?.filing).toMatchObject({ note, suggestedName: 'Suggested lease.txt', suggestedFolderId: target.id })
+    events.length = 0
+    const revision = { id: doc.id, name: doc.name, folderId: doc.folderId, expectedVersion: doc.version }
+    expect(await call(member, 'docAddVersion', { ...revision, data })).toEqual(doc)
+    expect(events).toEqual([])
+    expect(await file(member, doc.id)).toEqual(saved)
+    expect(await date(member, doc.id)).toEqual(first)
+    expect(await upcoming(member, doc.id)).toMatchObject({ date: first, daysLeft: 1 })
     await docs.trash(member, doc.id, now)
     expect(await date(member, doc.id)).toBeUndefined()
     expect(await upcoming(member, doc.id)).toBeUndefined()
     await expect(call(member, 'docRemind', reminder(first.id))).rejects.toBeInstanceOf(Refusal)
     await docs.restore(member, doc.id, now)
     expect(await date(member, doc.id)).toEqual(first)
-    await docs.addVersion(member, {
-      id: doc.id, name: doc.name, folderId: doc.folderId, expectedVersion: doc.version, data: Buffer.from('Replacement').toString('base64')
-    }, now)
+    await call(member, 'docAddVersion', { ...revision, data: Buffer.from('Replacement').toString('base64') })
+    expect(events).toEqual([{ type: 'docs', to: member }])
     expect(await file(member, doc.id)).toMatchObject({ version: 2, filing: null })
     expect(await date(member, doc.id)).toBeUndefined()
     await expect(call(member, 'docRemind', reminder(first.id))).rejects.toBeInstanceOf(Refusal)
