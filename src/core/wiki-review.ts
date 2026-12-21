@@ -4,7 +4,10 @@
 import { L, locale } from '../shared/lang'
 import type { Settings, WikiFinding, WikiOp, WikiPage, WikiReview } from '../shared/types'
 import { parseOps } from './wiki-curator'
-import { linksIn, type Wiki, type WikiView } from './wiki'
+import { linksIn, pageKey, type Wiki, type WikiView } from './wiki'
+import { link, lintPages, LOG_ITEMS, readsLikeLog, reviewPage } from './postgres/wiki-review-rules'
+
+export { LOG_ITEMS, logSections, namesIn } from './postgres/wiki-review-rules'
 
 export interface ReviewDeps {
   wiki: Wiki
@@ -17,98 +20,14 @@ type Found = Omit<WikiFinding, 'id' | 'at' | 'change'> & { key: string; ops?: Wi
 const WEEK = 7 * 24 * 3600_000
 const MAX_CHARS = 60_000 // of pages shown to the model in one review
 const PAGE_CHARS = 4_000
-const link = (t: string): string => `[[${t}]]`
-const list = (ts: string[]): string => (ts.length <= 3 ? ts.map(link).join(', ') : `${ts.slice(0, 3).map(link).join(', ')} ${L('core.wikiReview.andTscountMore', { tsCount: ts.length - 3 })}`)
 
-// Names written with capitals ("Construtora Alpha", "Dona Rita"), in the text outside links and code.
-const NAME = /(?<![\p{L}\p{N}])(\p{Lu}[\p{L}\p{N}]+(?:\s+(?:d[aeo]s?\s+|e\s+)?\p{Lu}[\p{L}\p{N}]+){1,3})(?![\p{L}\p{N}])/gu
-// Two capitals in a row also start a sentence with a date ("On Nov 10 Apo decided…"), and that pair
-// is not a name: a candidate beginning with a function word, or carrying a month anywhere, is dropped.
-const STOP = new Set(
-  'on in at by the a an and but or so then it this that these those if when while after before since until as because whether for with from to of not no yes also only both each every his her their our my its see note notes source sources decided status details links goal next posture steps de da do das dos em no na nos nas um uma para com por que se ou e o os as'.split(' ')
-)
-const MONTHS = new Set(
-  'jan feb mar apr may jun jul sept sep aug oct nov dec january february march april june july august september october november december fev abr mai ago set out dez janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'
-    .split(' ')
-    .map((m) => m.normalize('NFD').replace(/\p{M}/gu, ''))
-)
-const word = (w: string): string => w.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-const isName = (candidate: string): boolean => {
-  const words = candidate.split(' ')
-  return !STOP.has(word(words[0]!)) && !words.some((w) => MONTHS.has(word(w)))
-}
-export function namesIn(body: string): Set<string> {
-  const text = body
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
-    .replace(/\[\[[^\]]*\]\]/g, ' · ')
-    .replace(/^#+ .*$/gm, ' · ')
-    .replace(/\*\*[^*\n]*:\*\*/g, ' · ')
-  const out = new Set<string>()
-  for (const line of text.split(/\n|[.!?:;]\s/)) {
-    for (const m of line.matchAll(NAME)) {
-      const name = m[1]!.replace(/\s+/g, ' ')
-      if (isName(name)) out.add(name)
-    }
-  }
-  return out
-}
-
-// A history that grew into a log: the sections named like one, and how many entries each has.
-const LOG_HEADING = /^#{2,4}\s*(hist[óo]rico|history|registro|log|atualiza[çc][õo]es|updates|andamento|progress)\b/i
-export const LOG_ITEMS = 8
-export function logSections(body: string): { section: string; items: number }[] {
-  const out: { section: string; items: number }[] = []
-  let current: { section: string; items: number } | null = null
-  for (const line of body.split('\n')) {
-    if (/^#{1,4}\s/.test(line)) {
-      current = LOG_HEADING.test(line) ? { section: line.replace(/^#+\s*/, '').trim(), items: 0 } : null
-      if (current) out.push(current)
-    } else if (current && /^\s*[-*]\s+\S/.test(line)) current.items++
-  }
-  return out
-}
-const readsLikeLog = (body: string): number => Math.max(0, ...logSections(body).map((s) => s.items))
-
-// What can be found without a model.
 export function lint(wiki: WikiView, owner?: string): Found[] {
   const pages = wiki
     .list()
     .map((p) => wiki.page(p.title))
     .filter((p): p is WikiPage => !!p)
-  const titles = new Set(pages.map((p) => p.title.toLowerCase()))
-  const out: Found[] = []
-  // links to pages that don't exist
-  const broken = new Map<string, string[]>()
-  for (const p of pages) for (const m of p.missing) broken.set(m, [...(broken.get(m) ?? []), p.title])
-  for (const [name, from] of broken)
-    out.push({ key: `broken:${name.toLowerCase()}`, kind: 'broken', name, pages: from, text: L('core.wikiReview.listLinkToLinkWhichDoesnt', { list: list(from), fromCount: from.length, link: link(name) }) })
-  // pages nothing links to (in a wiki big enough for that to matter), as one finding
-  const alone = pages.length >= 4 ? pages.filter((p) => !p.backlinks.length).map((p) => p.title) : []
-  if (alone.length)
-    out.push({
-      key: `orphan:${[...alone].sort().join('|').toLowerCase()}`,
-      kind: 'orphan',
-      pages: alone,
-      text: alone.length === 1 ? L('core.wikiReview.noPageLinksToLink', { link: link(alone[0]!) }) : L('core.wikiReview.noPageLinksToAloneTheyre', { alone: alone.map(link).join(', ') })
-    })
-  // a name several pages mention, with no page of its own
-  const seen = new Map<string, { name: string; pages: string[] }>()
-  for (const p of pages)
-    for (const n of namesIn(p.body)) {
-      const k = n.toLowerCase()
-      if (titles.has(k) || broken.has(n) || (owner && k.includes(owner.toLowerCase()))) continue
-      const s = seen.get(k) ?? { name: n, pages: [] }
-      if (!s.pages.includes(p.title)) s.pages.push(p.title)
-      seen.set(k, s)
-    }
-  for (const [k, s] of seen) if (s.pages.length >= 3) out.push({ key: `missing:${k}`, kind: 'missing', name: s.name, pages: s.pages, text: L('core.wikiReview.nameShowsUpInListAndHasNo', { name: s.name, list: list(s.pages) }) })
-  // a history that grew into a diary of what was done
-  for (const p of pages) {
-    const n = readsLikeLog(p.body)
-    if (n >= LOG_ITEMS) out.push({ key: `log:${p.title.toLowerCase()}`, kind: 'log', pages: [p.title], text: L('core.wikiReview.linkHasNHistoryEntriesIt', { link: link(p.title), n }) })
-  }
-  return out
+    .map(reviewPage)
+  return lintPages(pages, pageKey, owner)
 }
 
 export const reviewSystem = (): string =>

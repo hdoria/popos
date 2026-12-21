@@ -29,6 +29,7 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
+import { documentReader } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
@@ -98,6 +99,8 @@ interface Read {
 const OPENING_TRIES = 5
 
 export class PostgresChatPages {
+  // Cap file parsing across documents and wiki uploads together.
+  readonly extractDocument = documentReader()
   private readonly documents: ReturnType<typeof serveDocuments>
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
@@ -139,7 +142,7 @@ export class PostgresChatPages {
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
-    this.documents = serveDocuments(this, pool)
+    this.documents = serveDocuments(this, pool, { extract: this.extractDocument })
     this.replies = built.replies
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)

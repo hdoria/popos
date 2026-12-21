@@ -334,7 +334,7 @@ export interface Api {
   wikiChange(p: { id: string }): WikiChange | null
   wikiApplyChange(p: { id: string }): WikiChange // a pending one; a conflict comes back as such
   wikiRefuseChange(p: { id: string }): void
-  wikiApplyWaiting(): { applied: number; left: number } // all that waits, at once
+  wikiApplyWaiting(p: { ids?: string[] }): { applied: number; left: number } // PostgreSQL requires the exact pending ids displayed to the reviewer
   wikiUndoChange(p: { id: string }): void
   wikiSources(): WikiSource[]
   wikiSource(p: { id: string }): (WikiSource & { text: string }) | null
@@ -361,7 +361,7 @@ export interface Api {
   docHistory(p: { id: string }): { versions: DocVersion[]; events: DocEvent[] }
   docAddVersion(p: { id: string; folderId: string; expectedVersion: number; audience?: string; name: string; data: string }): Promise<Doc>
   docRestoreVersion(p: { id: string; n: number; expectedVersion?: number; folderId?: string; audience?: string }): Promise<Doc> // an older version's bytes become a new version
-  docToWiki(p: { id: string }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
+  docToWiki(p: { id: string; version?: number }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat

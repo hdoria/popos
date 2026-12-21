@@ -6,7 +6,7 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 
 | Method | What it does on PostgreSQL |
 | --- | --- |
-| `wiki()` | The pages, their kinds, the map of links, the last 30 lines of the log and the last 12 changes. `dir` is empty. `pending`, `findings` and `sources` are `0`. |
+| `wiki()` | The pages, kinds, links, last 30 log entries, last 12 changes and counts of proposals, open findings and sources. |
 | `wikiPage({ title })` | One page, found by any spelling of its title, or `null`. |
 | `wikiSearch({ q })` | Up to 20 pages that contain the words, with a snippet of each. |
 | `wikiSave({ title, body, kind?, expectedHash?, rename? })` | Creates or changes a page, and can rename it. |
@@ -14,11 +14,21 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 | `wikiHistory({ title })` | The last 100 versions of a page, newest first, including renames and deletion. |
 | `wikiRestore({ id, expectedHash? })` | Puts an earlier version's text back as a new edit. |
 
-The server does not register the other wiki methods. The opening's `postgres.methods` leaves them out, so the screen does not offer them (`serves` in `src/renderer/src/served.ts`). These are the curator and its changes, sources (files, links, notes, kept messages, documents sent to the wiki), the review, the schema, the folder, Obsidian import, git, and pages held for one person. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Migration `0027_agent_wiki.sql` starts all agents with wiki access off. An enabled agent may search and read the team wiki. It cannot edit it.
+See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. The permission grants no access to source files. The server leaves URL import, held pages, directory selection, Obsidian import and Git out of its method list.
+
+## An edit suggested from a source
+
+An owner or administrator requests one proposal at a time. The user confirms the request in the source view. Saving a note, file, message or document as a source makes no model call. The local review of links and page histories also runs without a model.
+
+`wikiIngestAgain` sends up to 12,000 characters of the selected text and 4,000 characters of the team's writing instructions to the configured AI service. It sends no original bytes, page content or other sources. The model has no tools. The server chooses the page from the source title, proposes creating the page or appending Markdown to an existing one and adds a source reference. It rejects an empty, incomplete or oversized response. The proposal waits for a person to approve it.
+
+The call starts under the same administration and wiki locks as an edit. The server releases the transaction while waiting. It checks the administrator's role, source, instructions and page hash again before saving the proposal. A change can therefore stop an edit even after the provider charges for the call. A source can have only one outstanding request in this server. Up to two requests can run across the installation. The server does not automatically retry them.
+
+After a conflict, `wikiRedoChange` asks for a new suggestion from the same source against the current page. The server retires the old proposal only when the new one commits. A failed request leaves the old conflict intact.
 
 ## Who reads and writes it
 
-- The wiki is explicitly shared with the team. Only a person's own save, deletion or restoration writes to it. No conversation, document, file, link, model or other app adds to it. No page holds anything that only some people may read.
+- The wiki is shared with the whole team, including future members. A person can save a note, upload a file, copy a message from an open channel everyone can read or publish an eligible team document. Sources survive later access changes. Only an approved proposal changes a page on behalf of the curator.
 - Every present person reads and writes every page: the owner, admins, members, and members who see only some agents and channels (`access.mode: 'picked'`). This matches SQLite, where such a member reads every page that a person wrote by hand.
 - The server reads the caller again from the database in the same transaction, using the id that its sign-in found. A removed person gets "You may not do that." for every method from the commit of their removal on. The pages and versions they wrote stay, under their id.
 - Each installation is its own database and its own wiki.
@@ -63,12 +73,12 @@ The server does not register the other wiki methods. The opening's `postgres.met
 
 ## The page
 
-The wiki screen in `src/renderer/src/components/Wiki.tsx` offers on PostgreSQL only what the server answers: the map, writing and editing a page, its kind, search, history, restoring and deleting. It hides the settings, the sources and the drop zone for files, the curator's changes, the review, the Obsidian import and the cited sources of a page. In the chat, "Save to wiki" and the curator's chips do not appear.
+The wiki screen checks the methods in the opening before showing the sources, schema, review and approval controls. Members can see findings. Only owners and administrators run a review, dismiss a finding, generate suggestions and decide proposals.
 
 ## Differences from SQLite
 
 - Pages are rows in PostgreSQL, not Markdown files in a folder. Nothing outside the app changes them, and there is no `esquema.md`, `índice.md` or `registro.md`. The log comes from the history.
-- No curator, sources, review, held pages, import or git.
+- The team requests each suggestion explicitly. A proposal changes pages only when an owner or administrator approves it.
 - History is kept per installation in the database. On SQLite, members see history only from the moment the installation gained its second person. On PostgreSQL there is no such moment: everyone sees every version.
 - Search folds accents and matches inside words. SQLite uses FTS5 prefix matching and ranks with BM25.
 - `meta` keeps the kept keys and the dates. SQLite keeps the whole frontmatter of the file as it was written.
@@ -76,7 +86,7 @@ The wiki screen in `src/renderer/src/components/Wiki.tsx` offers on PostgreSQL o
 
 ## Locales
 
-One new message: `core.postgresWiki.tooManyPages`, "The wiki holds up to {max} pages." (Portuguese: "O wiki guarda até {max} páginas."). Every other message is an existing `core.wiki.*`, `core.postgresTasks.*` or `shared.rpcShapes.*` message.
+The English and Portuguese catalogs include the server refusals in `core.postgresWiki.*` and the consent and review text in `ui.wiki.*`.
 
 ## Tests
 
