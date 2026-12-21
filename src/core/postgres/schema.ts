@@ -179,10 +179,15 @@ export const messages = pgTable(
     text: text('text').notNull(),
     at: int8('at').notNull(),
     threadId: text('thread_id'),
+    // 0035: the summary on a thread's root, its version and the last message it covers.
+    threadSummary: text('thread_summary'),
+    threadSummaryAt: int8('thread_summary_at'),
+    threadSummaryUntil: int8('thread_summary_until'),
     // 0002: the order messages of the same millisecond were written in.
     seq: int8('seq').notNull().generatedAlwaysAsIdentity()
   },
   (t) => [
+    check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
