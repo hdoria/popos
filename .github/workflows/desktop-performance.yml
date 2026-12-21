@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       baseline:
-        description: Branch, tag or commit to compare against
+        description: Branch, tag or commit with the server-client desktop
         required: true
         default: main
 
@@ -19,6 +19,8 @@ jobs:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --no-experimental-sqlite
     defaults:
       run:
         shell: bash
@@ -35,23 +37,41 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Build both revisions
+      - name: Install the Linux display and keyring
+        if: runner.os == 'Linux'
         run: |
-          (cd baseline && npm ci && npm run build)
-          (cd current && npm ci && npm run build)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring libsecret-1-0 xauth xvfb
+      - name: Build both revisions and install their Electron binaries
+        run: |
+          (cd baseline && npm ci && npm run build && node -e "require('electron')")
+          (cd current && npm ci && npm run build && node -e "require('electron')")
       - name: Measure the desktop
         working-directory: current
         run: |
+          cat > "$RUNNER_TEMP/measure.sh" <<'SH'
+          set -euo pipefail
           if [[ "$RUNNER_OS" == Linux ]]; then
-            prefix=(xvfb-run -a)
-          else
-            prefix=()
+            # Chromium's mock keychain covers macOS. Linux safeStorage needs a Secret Service.
+            node -e "process.stdout.write(require('node:crypto').randomUUID())" | gnome-keyring-daemon --unlock --components=secrets
           fi
-          "${prefix[@]}" node scripts/bench-desktop.mjs 20 ../baseline > results.json
-          "${prefix[@]}" node scripts/bench-interactions.mjs ../baseline > interactions.json
+          node scripts/bench-desktop.mjs 20 ../baseline > results.json
+          node scripts/bench-interactions.mjs ../baseline > interactions.json
+          SH
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            home="$(mktemp -d)"
+            trap 'rm -rf "$home"' EXIT
+            export HOME="$home" XDG_DATA_HOME="$home/data" XDG_RUNTIME_DIR="$home/run"
+            mkdir -m 700 "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1366x900x24' bash "$RUNNER_TEMP/measure.sh"
+          else
+            bash "$RUNNER_TEMP/measure.sh"
+          fi
           node --input-type=module <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          import assert from 'node:assert/strict'
           import { readFileSync } from 'node:fs'
           const { versions: [before, after] } = JSON.parse(readFileSync('results.json', 'utf8'))
+          console.log('Both builds restore a paired loopback server. Sends include HTTP and the event stream. Stream lag measures rendering only.\n')
           console.log('| Measurement | Median before | Median after | p95 before | p95 after |')
           console.log('| --- | ---: | ---: | ---: | ---: |')
           const interactions = JSON.parse(readFileSync('interactions.json', 'utf8'))
@@ -59,8 +79,9 @@ jobs:
             before.summary[key] = interactions.before[key]
             after.summary[key] = interactions.current[key]
           }
-          for (const [metric, a] of Object.entries(before.summary)) {
-            const b = after.summary[metric]
+          for (const metric of ['launchMs', 'switchMs', 'readBackMs', 'mountedRows', 'sendMs', 'streamLagMs', 'frameMs']) {
+            const a = before.summary[metric], b = after.summary[metric]
+            for (const value of [a, b]) assert(value?.n > 0 && Number.isFinite(value.median) && Number.isFinite(value.p95), metric)
             console.log('|', metric, '|', a.median, '|', b.median, '|', a.p95, '|', b.p95, '|')
           }
           JS

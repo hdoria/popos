@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { claudeEnv } from '../src/core/engines/claude'
-import { MAX_RESULT_BYTES, resultText } from '../src/core/runs'
+import { MAX_RESULT_BYTES, resultText } from '../src/core/tool-result'
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
 
@@ -8,6 +8,12 @@ describe('a tool result handed back to the model', () => {
   it('goes as it is under the cut', () => {
     const t = 'x'.repeat(MAX_RESULT_BYTES)
     expect(resultText(text(t))).toBe(t)
+  })
+
+  it('preserves a tool failure even when only the structured result explains it', () => {
+    const structuredContent = { reason: 'missing column' }
+    expect(resultText({ isError: true, content: [], structuredContent })).toBe(JSON.stringify(structuredContent))
+    expect(resultText({ isError: true, ...text('   ') }).trim()).not.toBe('')
   })
 
   it('is cut in bytes under Claude Code’s own cut, and says how to get the rest', () => {

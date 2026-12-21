@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
-import { monthlyCeiling } from '../shared/limits'
+import { monthlyCeiling, replyBudget } from '../shared/limits'
 import { friendly, toolLabel } from '../shared/errors'
 import { NODE_APPROVED, NODE_BASH } from './node-server'
 import { nodeOf } from '../shared/node-link'
@@ -44,7 +44,7 @@ import { sessionConfig, Sessions, type SessionPlan, type Shown } from './session
 import { cleanAnswer, formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
-import { chimeIn, ROUTER_HISTORY, route, routerTurn, screenHandoff } from './router'
+import { chimeIn, ROUTER_HISTORY, route, routerReserves, routerTurn, screenHandoff } from './router'
 import { allowed, approvalHash, callClass, canonical, neverAllowedForGood, permits, runnerAllowed, runnerRules } from './policy'
 import { checksLinks, forReaders, innerActions, linksAccounts, perCallTool } from '../shared/composio'
 import { agentOwner, computerOwner, deciders, namedRequester, dmOwner, mentionedPeople, People, personNamed, presentPeople, promptPeople, requesterOf, routineBehalf, routinePerson, toPeopleOnly } from './people'
@@ -54,7 +54,8 @@ import { agentsFor, pairAgents } from './access-policy'
 import { covers, restricted, sharedAccess } from '../shared/access'
 import { kindLabel, requesterDecides, actionMode, actionVerb, COMPUTADOR, gate, policyOf, shellActions, shellClass, toolActions, verdict, type ActionKind, type Policy, type Verdict } from '../shared/actions'
 import { awaitDone, idleSleepSeconds, isStatusTool, pendingOf, pollTool } from './waits'
-import { callError, contentText, errorReason } from './connectors'
+import { callError } from './connectors'
+import { errorReason, resultText } from './tool-result'
 import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultSummary } from './step-text'
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
 import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, MAX_OPEN_DELEGATIONS, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
@@ -67,6 +68,10 @@ import { replyThread, threadOf } from './message-routing'
 import { countAsk, jobTurn, MAX_CHIMES, newJob, resumeJob, stopNote, withoutGoal, type Job } from './jobs'
 import { passes } from '../shared/errors'
 import { APP_GUIDE, CREATE_APP, EDIT_APP_DATA, editMiniAppData, makeMiniApp, MINI_APP_GUIDE, MINI_APP_TOOL_NAMES, READ_APP, readMiniApp, UPDATE_APP } from './mini-apps'
+
+export { monthlyCeiling, NO_LIMIT_REPLY_BASE, replyBudget } from '../shared/limits'
+export { routerReserves } from './router'
+export { MAX_RESULT_BYTES, resultText } from './tool-result'
 
 // How long the use an access was approved for may still go without its own card (Runner.passOnce).
 const PASS_ONCE_MS = 10 * 60_000
@@ -117,30 +122,10 @@ const cutOf = (status: RunStatus): string =>
       : status === 'stopped'
         ? L('core.runs.whenItWasStopped')
         : L('core.runs.beforeItFinished')
-// Per tool result handed back to the model, in UTF-8 bytes. Under Claude Code's own cut (about 50 KB,
-// or 25k tokens): past it the CLI saves the result to a file and tells the model to read it, which it
-// can't here (no file tools), so it calls again and again and answers without the data.
-export const MAX_RESULT_BYTES = 40_000
 const REASON_PARAM = '_reason'
 const OVER_CALLS_GRACE = 3 // calls refused past the budget before the turn is cut
 const BUDGET_OVERRUN = 1.3 // past the budget by this much without wrapping up, the turn is cut
 const USAGE_ALERT = 0.8
-// An agent with no monthly ceiling (limit 0) still keeps a per-reply cap, or a
-// reply that keeps making progress would never be cut. The percentage then has
-// no month to apply to, so it is taken over this base instead: at the default
-// 10%, a million tokens a reply. (It was a tenth of that, less than an agent
-// with the default monthly limit gets: "no limit" paused sooner than a limit.)
-export const NO_LIMIT_REPLY_BASE = 10_000_000
-
-// The month's ceiling for an agent: 0 (or anything that isn't a positive
-// number) is no ceiling, so every comparison against it is false. The rule
-// lives in shared/limits.ts, where the screens read it too.
-export { monthlyCeiling }
-
-// How many tokens a single reply may spend. With a ceiling it is a share of it;
-// without one the share is taken over NO_LIMIT_REPLY_BASE, so a reply still has
-// a top even when the month doesn't.
-export const replyBudget = (limit: number, pct: number): number => Math.round(((limit > 0 ? limit : NO_LIMIT_REPLY_BASE) * pct) / 100)
 const NARRATION_MAX = 600 // longer text before a tool call is an answer, and stays in the reply
 const STEP_ERROR_MAX = 2_000 // the reason a step failed, as kept on the step
 const SUMMED_COMPUTER_TOOLS = new Set(['read_file', 'write_file', 'edit_file', 'start_service', 'stop_service']) // a result line when done
@@ -396,19 +381,6 @@ const savedState = (engine: Engine, sessionId: string): unknown => {
 // A tool's result with each text passed through `f` (the Cofre's masking): images and the rest as they are.
 export function maskResult(r: CallToolResult, f: (text: string) => string): CallToolResult {
   return { ...r, content: r.content.map((c) => (c.type === 'text' ? { ...c, text: f(c.text) } : c)) }
-}
-
-export function resultText(r: CallToolResult): string {
-  const text = r.isError ? errorReason(r) : contentText(r)
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= MAX_RESULT_BYTES) return text
-  // Cut on a whole character: a split one decodes as U+FFFD at the end.
-  const kept = bytes.subarray(0, MAX_RESULT_BYTES).toString('utf8').replace(/�+$/, '')
-  // How much was left out, so the agent narrows the question instead of paging through the rest.
-  const kb = (n: number): string => `${Math.round(n / 1000).toLocaleString(locale())} KB`
-  const lines = (s: string): number => s.split('\n').length
-  const shown = Math.max(1, Math.round((MAX_RESULT_BYTES / bytes.length) * 100))
-  return `${kept}\n${L('core.runs.resultCutKbOfKb2CameThrough', { kb: kb(MAX_RESULT_BYTES), kb2: kb(bytes.length), shown, lines: lines(kept), lines2: lines(text) })}`
 }
 
 // Text is clipped; images go through (screenshots, charts), a few at most.
@@ -5624,28 +5596,4 @@ ${note}`,
       this.checkIdle()
     }
   }
-}
-
-// Models that may pick who answers in a channel when the router's own can't: the reserve
-// models of the channel's agents (the workspace's default reserve for one without its own), then
-// their main ones, on another harness that's signed in.
-export function routerReserves(members: Agent[], settings: Pick<Settings, 'engines' | 'defaultFallbackModel'>, out: EngineId): NonNullable<ReturnType<typeof modelInfo>>[] {
-  // Every agent's first reserve, then every second one, and so on.
-  const lists = members.map((a) => {
-    const own = reservesOf(a).map((r) => r.modelId)
-    return own.length ? own : [settings.defaultFallbackModel]
-  })
-  const reserves = Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.map((l) => l[i])).flat()
-  const ids = [...reserves, ...members.map((a) => a.modelId)].filter((id): id is string => !!id)
-  const seen = new Set<string>()
-  const list: NonNullable<ReturnType<typeof modelInfo>>[] = []
-  for (const id of ids) {
-    const m = usable(modelInfo(id))
-    if (!m || m.engine === out || seen.has(m.id)) continue
-    const st = settings.engines[m.engine]
-    if (!st?.installed || !st.loggedIn) continue
-    seen.add(m.id)
-    list.push(m)
-  }
-  return list.slice(0, 2)
 }

@@ -5,12 +5,36 @@
 // "thanks, @bia" doesn't wake her up.
 import { L } from '../shared/lang'
 import { MENTION } from '../shared/mention-text'
-import { CODE_SPANS, type Agent, type Connector, type Message, type Person } from '../shared/types'
+import { CODE_SPANS, modelInfo, reservesOf, usable, type Agent, type Connector, type EngineId, type Message, type Person, type Settings } from '../shared/types'
 import type { Engine, TurnShape, Usage } from './engines/types'
 import type { ThreadDigest } from './memory'
 
 export const ROUTER_HISTORY = 10
 export const MAX_ROUTED = 2
+
+// Models that may pick who answers in a channel when the router's own can't: the reserve
+// models of the channel's agents (the workspace's default reserve for one without its own), then
+// their main ones, on another harness that's signed in.
+export function routerReserves(members: Agent[], settings: Pick<Settings, 'engines' | 'defaultFallbackModel'>, out: EngineId): NonNullable<ReturnType<typeof modelInfo>>[] {
+  // Every agent's first reserve, then every second one, and so on.
+  const lists = members.map((a) => {
+    const own = reservesOf(a).map((r) => r.modelId)
+    return own.length ? own : [settings.defaultFallbackModel]
+  })
+  const reserves = Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.map((l) => l[i])).flat()
+  const ids = [...reserves, ...members.map((a) => a.modelId)].filter((id): id is string => !!id)
+  const seen = new Set<string>()
+  const list: NonNullable<ReturnType<typeof modelInfo>>[] = []
+  for (const id of ids) {
+    const m = usable(modelInfo(id))
+    if (!m || m.engine === out || seen.has(m.id)) continue
+    const st = settings.engines[m.engine]
+    if (!st?.installed || !st.loggedIn) continue
+    seen.add(m.id)
+    list.push(m)
+  }
+  return list.slice(0, 2)
+}
 
 export const routerSystem = (): string =>
   L('core.router.youDecideWhichAgentsInAWork', { maxRouted: MAX_ROUTED })

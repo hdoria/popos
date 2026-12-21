@@ -1,16 +1,20 @@
-# Chat opening baseline on SQLite
+# Historical chat opening baseline on SQLite
 
-This baseline records what each person receives when the chat opens on the current SQLite storage, how many queries that opening runs, and how long it takes. A new storage backend can be compared against it with the same scenario and the same API calls.
+This page preserves the SQLite baseline from commit `74f631e6`, including its two known gaps, inventory and measurements. The [current proof and benchmark](postgres-opening.md#run-it) run on PostgreSQL. They check the four recorded openings, the history limit, paging and private delivery without loading SQLite.
 
-Everything runs in throwaway installs with fictional people, agents and messages. Nothing reads or writes an existing data folder.
+The rest of this page describes that historical revision. Everything runs in throwaway installs with fictional people, agents and messages. Nothing reads or writes an existing data folder.
 
-## Run it
+## Repeat the historical run
 
-Use Node.js 24 from the repository root, after `npm ci`. Nothing else needs to be installed or configured globally.
+Use Node.js 24 with SQLite enabled. From the repository root, check out the historical code in a separate worktree. The original tests, script and helper live at that revision.
 
 ```sh
+git worktree add --detach ../popos-chat-baseline 74f631e6f791293b74fad14611af882433e947a7
+cd ../popos-chat-baseline
+npm ci
+
 # What each person sees, privacy, the history limit, paging and the data inventory
-npx vitest run test/chat-baseline.test.ts
+npx --no-install vitest run test/chat-baseline.test.ts
 
 # Queries and latency at 100 and 1,000 conversations
 node scripts/chat-baseline.mjs
@@ -63,7 +67,7 @@ Conversations and unread counts at the opening:
 
 A message counts as unread for each reader except its writer. A finished agent reply counts only when nothing in that conversation was unread yet. The scribe's reply in `#general` from before the invite counts for the owner, who was the only reader then.
 
-`test/fixtures/chat-baseline/views.json` holds the full opening of each person, without ids or times. It lists conversations, unread counts, whether an older page is offered, messages in order with their threads, routines, agents and people. A test fails when an opening differs from it. Repeating the scenario gives the same file.
+[The recorded views](../test/fixtures/chat-baseline/views.json) hold the opening of each person after the two reads, without ids or times. They list conversations, unread counts, whether an older page is offered, messages in order with their threads, routines, agents and people. The PostgreSQL proof also checks these views, allowing for the corrected page marker described below.
 
 ### What the tests check
 
@@ -75,7 +79,7 @@ A message counts as unread for each reader except its writer. A finished agent r
 
 ## Where an install keeps its data
 
-`test/fixtures/chat-baseline/inventory.json` records the data folder after the scenario: each database with the row count of every table that has rows, and each other file or folder.
+[The SQLite inventory](../test/fixtures/chat-baseline/inventory.json) records the data folder after the scenario, including each database with the row count of every table that has rows, and each other file or folder.
 
 | Location | What it holds | In the scenario |
 | --- | --- | --- |
@@ -110,7 +114,7 @@ The table shows the first of three runs. The query counts matched across all thr
 
 ## Known gaps
 
-Two tests assert the current behavior. Each one names what is missing and what is kept. A fix should change those tests to the behavior described below.
+The historical tests captured two SQLite gaps. The [PostgreSQL proof](postgres-opening.md#history-and-private-delivery) checks both corrections.
 
 1. **Only the owner keeps the older page marker.** A recent reply brings a thread from before the first invitation into the opening. When the core removes the original message from the snapshot for the admin and both members, it also drops the `since` marker for `#general`. All three can read `general 001` through `general 009` by calling `olderMessages` directly. They should also be able to scroll back to these messages without seeing any history from before the invitation.
 2. **Paging skips a message tied with a page's edge.** `olderMessages` ends a page at its 100th message outside threads, and the next page starts strictly before that millisecond. One of `general 010` and `general 011` goes missing. The query orders by time alone, so the test accepts either as the missing message. The opening and subsequent pages should each preserve ties so every message appears once.

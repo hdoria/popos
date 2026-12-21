@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { monthlyCeiling, replyBudget } from '../src/core/runs'
+import { monthlyCeiling, replyBudget } from '../src/shared/limits'
 
 describe('an agent with no monthly limit', () => {
   it('has no ceiling, so nothing is ever over it', () => {

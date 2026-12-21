@@ -76,10 +76,23 @@ npm run build
 node test/desktop-client.e2e.mjs
 ```
 
+## Measuring the desktop
+
+Run `NODE_OPTIONS=--no-experimental-sqlite npm run build` with Node 24. On a visible desktop, run
+`node scripts/bench-desktop.mjs 7` and `node scripts/bench-interactions.mjs`. To compare two builds,
+append the path to a second built checkout to each command. Both builds must support server pairing.
+On Linux use a disposable unlocked Secret Service keyring as in the desktop performance workflow.
+
+Each revision pairs a temporary profile with a loopback server using sample messages. A warm-up precedes
+the measurements. The benchmark measures launch, channel switches, loading older messages, mounted rows,
+send time, streaming delay and frame intervals. Sends go through the HTTP and event stream bridge.
+Streaming events enter the renderer directly. The server supplies fixed replies and uses no database.
+Use the [opening proof](postgres-opening.md) to measure queries against PostgreSQL.
+
 ## Limits
 
 - The scripts in `scripts/` that launch `electron .` to drive the local core (`qa-background.mjs`, `screens-*.mjs`,
-  `bench-*.mjs`, `e2e-*.mjs`) now get the client. The core's own behaviour stays covered by the vitest suites that
+  `e2e-*.mjs`) now get the client. The core's own behaviour stays covered by the vitest suites that
   import `src/core` from source.
 - The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-phone.ts`, `home-link.ts`,
   `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `background-qa.ts`, `notification-batch.ts`) and
