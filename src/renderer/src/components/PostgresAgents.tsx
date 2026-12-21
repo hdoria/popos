@@ -40,23 +40,55 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const wikiShown = readWiki ?? agent?.wiki === 'read'
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  // No longer allowed while open (a change of role): nothing more to show or save here.
+  const submitted = useRef(false)
+  const [archived] = useState(!!agent?.archived)
+  const [confirming, setConfirming] = useState(false)
+  // Another tab can retire or restore this agent while a confirmation is open. Never reverse
+  // the action under the person's cursor. Losing access also hides the draft immediately.
+  const stale = !access?.manage || (!!id && (!agent || archived !== agent.archived)) || (archived && !serves('archiveAgent'))
   useEffect(() => {
-    if (access && !access.manage) onClose()
-  }, [access, onClose])
-  if (id && !agent) return null
+    if (stale) onClose()
+  }, [stale, onClose])
+  if (stale) return null
+  const failed = (e: unknown): void => {
+    submitted.current = false
+    setSaving(false)
+    setError(message(e))
+  }
+  if (agent && (archived || confirming)) {
+    const cancel = (): void => {
+      if (submitted.current) return
+      setError(null)
+      if (archived) onClose()
+      else setConfirming(false)
+    }
+    const confirm = (): void => {
+      if (submitted.current) return
+      submitted.current = true
+      setSaving(true)
+      call('archiveAgent', { id: agent.id, archived: !archived }).then(onClose, failed)
+    }
+    return (
+      <Modal title={archived ? L('ui.postgresAgents.restoreTitle', { name: agent.name }) : L('ui.pages.archiveName', { name: agent.name })} onClose={cancel}>
+        <p className="muted small">@{agent.handle}</p>
+        <p className="small modal__lead">{archived ? L('ui.postgresAgents.restoreBody') : L('ui.postgresAgents.archiveBody')}</p>
+        {error && <p className="field__error" role="alert">{error}</p>}
+        <footer className="modal__foot row--wrap">
+          <span className="grow" />
+          <button className="btn btn--ghost btn--sm" autoFocus disabled={saving} onClick={cancel}>{L('ui.dialogs.cancel')}</button>
+          <button className="btn btn--primary btn--sm" disabled={saving} onClick={confirm}>
+            {archived ? L('ui.dialogs.reactivate') : L('ui.pages.archiveName2', { name: agent.name })}
+          </button>
+        </footer>
+      </Modal>
+    )
+  }
   const save = (): void => {
     if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
     setSaving(true)
     const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}) }
     const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
-    done.then(
-      () => onClose(),
-      (e: unknown) => {
-        setSaving(false)
-        setError(message(e))
-      }
-    )
+    done.then(() => onClose(), failed)
   }
   return (
     <Modal title={id ? L('ui.postgresAgents.editTitle', { name: agent?.name ?? '' }) : L('ui.postgresAgents.newTitle')} onClose={onClose} className="agent-editor">
@@ -87,7 +119,12 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
           {error}
         </p>
       )}
-      <footer className="modal__foot">
+      <footer className="modal__foot row--wrap">
+        {agent && serves('archiveAgent') && (
+          <button className="btn btn--ghost btn--sm" disabled={saving} onClick={() => { setError(null); setConfirming(true) }}>
+            <Icon name="archive" size={14} /> {L('ui.pages.archive')}
+          </button>
+        )}
         <span className="grow" />
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.dialogs.cancel')}
@@ -131,10 +168,12 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   // the service went offline. Between two people an agent can never be called.
   const pair = useStore((s) => s.conversations.some((c) => c.id === conversationId && c.pair))
   const hasAgents = useStore((s) => s.agents.length > 0)
+  // A retry or continuation can become available again when another tab restores an agent.
+  const archived = useStore((s) => s.agents.filter((a) => a.archived).map((a) => a.id).join(' '))
   const enabled = !!access && !pair && hasAgents
   useEffect(() => {
     if (enabled) loadAgentReplies(conversationId)
-  }, [conversationId, enabled])
+  }, [conversationId, enabled, archived])
   if (!access || pair || !hasAgents) return null
   return (
     <>
@@ -251,7 +290,7 @@ function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; 
   const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
   const last = replies[0]
   // One message may have called several agents. The server returns the latest attempt for each.
-  const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r))
+  const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && !names.find((a) => a.id === r.agentId)?.archived)
   const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
   const lines = [...open, ...(ended ? [ended] : [])].flatMap((r) => {
     const s = said(r, nameOf(r))

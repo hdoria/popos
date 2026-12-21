@@ -1,6 +1,8 @@
 // Keep list, opening, dispatch and returning rows on one projection.
 import type { Pool, PoolClient } from 'pg'
-import { type AgentRecord, isAgentWiki } from '../../shared/agents'
+import { seesAgent } from '../../shared/access'
+import { type AgentRecord, isAgentWiki, toAgent } from '../../shared/agents'
+import type { Agent, Person } from '../../shared/types'
 
 export interface AgentRow {
   id: string
@@ -10,10 +12,11 @@ export interface AgentRow {
   wiki: string
   created_at: string
   updated_at: string
+  archived_at: string | null
 }
 
 // What every read of an agent selects, for toRecord.
-export const AGENT_COLUMNS = 'id, name, handle, instructions, wiki, created_at, updated_at'
+export const AGENT_COLUMNS = 'id, name, handle, instructions, wiki, created_at, updated_at, archived_at'
 
 // A row as the store keeps it. A wiki value the migration's check would never let in reads as 'none'.
 export const toRecord = (r: AgentRow): AgentRecord => ({
@@ -22,6 +25,7 @@ export const toRecord = (r: AgentRow): AgentRecord => ({
   handle: r.handle,
   instructions: r.instructions,
   wiki: isAgentWiki(r.wiki) ? r.wiki : 'none',
+  archived: r.archived_at != null,
   createdAt: Number(r.created_at),
   updatedAt: Number(r.updated_at)
 })
@@ -29,4 +33,11 @@ export const toRecord = (r: AgentRow): AgentRecord => ({
 export async function activeAgents(db: Pool | PoolClient): Promise<AgentRecord[]> {
   const { rows } = await db.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE archived_at IS NULL ORDER BY created_at, id`)
   return rows.map(toRecord)
+}
+
+// Keep archived authors in history and the manager's list. Routing, assignments and new channel
+// memberships still use only active agents.
+export async function visibleAgents(db: PoolClient, actor: Person, manage: boolean): Promise<Agent[]> {
+  const { rows } = await db.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents ORDER BY created_at, id`)
+  return rows.filter((r) => seesAgent(actor, [], r.id)).map((r) => toAgent(toRecord(r), manage))
 }

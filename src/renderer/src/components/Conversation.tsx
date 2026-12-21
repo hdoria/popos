@@ -409,6 +409,8 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
+        ) : agentAccess && dmAgent?.archived ? (
+          <p className="composer-off muted small">{L('ui.postgresAgents.historyOnly', { name: dmAgent.name })}</p>
         ) : dmAgent?.specialty?.state === 'studying' ? (
           // Still studying to be a specialist: it answers no one until it's done (src/core/specialty.ts).
           <div className="composer-off composer-off--study">
@@ -2156,7 +2158,9 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
         <>
           {offersSummary && showSummary && <ThreadSummaryPanel key={`summary-${root.id}`} conv={conv} root={root} replies={replies} onClose={() => setShowSummary(false)} />}
           <MessageList rootId={rootId} key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
-          <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
+          {!(onPostgres() && conv.kind === 'dm' && members[0]?.archived) && (
+            <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
+          )}
         </>
       ) : looked === rootId || root ? (
         <p className="empty">{L('ui.conversation.thatMessageIsNoLongerHere')}</p>
@@ -2899,6 +2903,7 @@ function MentionSpan({ node: _, ...props }: ComponentProps<'span'> & ExtraProps)
 function Mention({ handle }: { handle: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.handle.toLowerCase() === handle.toLowerCase()))
   if (!agent) return <strong>@{handle}</strong>
+  if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
       <AgentAvatar agent={agent} size={16} />
@@ -4046,8 +4051,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     m.style.height = `${el.clientHeight}px`
     m.scrollTop = el.scrollTop
   }
+  const paintedAgents = onPostgres() ? allAgents : agents
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p && !plainPair ? agents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}

@@ -110,6 +110,31 @@ it('drops a lost conversation immediately and rejects late reads after removal o
   expect(routines()).toEqual([row])
 })
 
+it('skips replayed agents but refreshes routines on first sight, archive, restore and deletion', async () => {
+  await store.start()
+  const agent = { id: row.agentId, archived: false } as Agent
+  list.mockResolvedValue([row])
+  emit({ type: 'agent', agent })
+  emit({ type: 'agent', agent: { ...agent, instructions: 'Updated' } })
+  expect(list).toHaveBeenCalledTimes(1)
+  expect(store.getState().agents[0]?.instructions).toBe('Updated')
+  await Promise.resolve()
+  const archived = { ...agent, archived: true }
+  list.mockResolvedValueOnce([])
+  emit({ type: 'agent', agent: archived })
+  emit({ type: 'agent', agent: archived })
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(routines()).toEqual([])
+  emit({ type: 'agent', agent })
+  await Promise.resolve()
+  expect(list).toHaveBeenCalledTimes(3)
+  expect(routines()).toEqual([row])
+  list.mockResolvedValue([])
+  emit({ type: 'agent', agent: archived })
+  emit({ type: 'agent', agent: { ...archived, deleted: true } })
+  expect(list).toHaveBeenCalledTimes(5)
+})
+
 it('refreshes after routine, audience, agent and role changes but skips chat activity', async () => {
   await store.start()
   const fresh = { ...row, name: 'Changed' }

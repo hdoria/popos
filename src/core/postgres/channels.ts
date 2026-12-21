@@ -139,7 +139,8 @@ export class PostgresChannels {
       const active = new Set((await activeAgents(c)).map((a) => a.id))
       const shown = (id: string): boolean => seesAgent(at.person, [], id)
       const next = [...new Set(p.agentIds)].filter((id) => active.has(id) && shown(id))
-      const all = [...next, ...conv.members.filter((id) => !shown(id))]
+      // A pinned, archived agent is absent from the picker. Keep it in place for restoration.
+      const all = [...next, ...conv.members.filter((id) => !active.has(id) || !shown(id))]
       return sameList(all, conv.members) ? undefined : { agentIds: all }
     })
   }

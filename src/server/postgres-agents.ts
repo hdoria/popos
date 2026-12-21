@@ -4,6 +4,7 @@
 // server's sign-in found: nothing here trusts what a page says of its person, role or permissions.
 //
 // - openDm: the person's own DM with an agent they see, the same one every time.
+// - archiveAgent: set an agent aside or restore it, leaving its history in place.
 // - createAgent, updateAgent: name, @handle, instructions and whether it reads the team wiki (`wiki`: 'none' or
 //   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
 //   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
@@ -28,17 +29,16 @@ import type { AgentReplies } from '../core/postgres/agent-replies'
 import { type PostgresAgents, presentPerson } from '../core/postgres/agents'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
-import { activeAgents } from '../core/postgres/opening'
+import { visibleAgents } from '../core/postgres/agent-rows'
 import { Refusal } from '../core/postgres/refusal'
 import { transaction } from '../core/postgres/transaction'
-import { seesAgent } from '../shared/access'
-import { AgentRefusal, type AgentRefusalCode, refuseAgent, toAgent } from '../shared/agents'
+import { AgentRefusal, type AgentRefusalCode, refuseAgent } from '../shared/agents'
 import { L } from '../shared/lang'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -83,6 +83,10 @@ export class PostgresAgentPages {
           return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}) }, now)
         }
       ],
+      ['archiveAgent', async ({ person, params, now }) => {
+        const p = checked('archiveAgent', params)
+        await agents.archive(person.id, p.id, p.archived, now)
+      }],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
       ['answerQuestion', async ({ person, params, now }) => {
         const p = checked('answerQuestion', params)
@@ -124,7 +128,11 @@ export class PostgresAgentPages {
       people.map(async (person) => {
         let events: CoreEvent[]
         try {
-          events = await this.news(person)
+          let revision: number
+          do {
+            revision = this.o.agents.revision
+            events = await this.news(person)
+          } while (current() && revision !== this.o.agents.revision)
         } catch (error) {
           if (!(error instanceof AgentRefusal)) this.o.log('agents', error)
           events = [{ type: 'agent_access', access: { service: this.o.replies.service(), manage: false } }]
@@ -143,7 +151,7 @@ export class PostgresAgentPages {
       async (c) => {
         const actor = (await presentPerson(c, person.id)) ?? refuseAgent('not-allowed')
         const manage = (await permissionsIn(c, actor.id)).includes('manage_agents')
-        const agents = (await activeAgents(c)).filter((a) => seesAgent(actor, [], a.id)).map((a) => toAgent(a, manage))
+        const agents = await visibleAgents(c, actor, manage)
         return [{ type: 'agent_access', access: { service: this.o.replies.service(), manage } }, ...agents.map((agent): CoreEvent => ({ type: 'agent', agent }))]
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'

@@ -67,7 +67,7 @@ import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
-import { type Asked, canInvoke, stillAsked } from './agent-access'
+import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
@@ -299,7 +299,8 @@ export class AgentReplies implements ChatAgents {
     const conv = s.conversation
     if (conv.kind === 'dm') {
       const agent = await activeAgent(c, conv.name)
-      return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
+      // A stale tab may still have a composer open. Roll back the message, files and receipt together.
+      return agent && seesAgent(s.person, [], agent.id) ? [agent] : refuseAgent('not-found')
     }
     if (conv.pair) return []
     const assigned = s.routineAgentId ?? s.taskAgentId
@@ -311,8 +312,8 @@ export class AgentReplies implements ChatAgents {
     const handles = mentionedHandles(s.message.text)
     if (!handles.length) {
       // In a team, ordinary messages stay between people. Never guess between multiple agents.
-      if (s.team || conv.members.length !== 1 || !s.message.text || conv.archived) return []
-      const agent = await activeAgent(c, conv.members[0])
+      if (s.team || !conv.members.length || !s.message.text || conv.archived) return []
+      const agent = await activeAgent(c, await soleActivePin(c, conv.members))
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
     const candidates = await database(
@@ -399,12 +400,28 @@ export class AgentReplies implements ChatAgents {
     })
     if (!ended) return
     // Committed: the call in flight here ends, and only whoever asked hears of it.
-    const call = this.running.get(ended.id)
+    this.abort(ended.id)
+    this.tell(ended.requested_by, ended.conversation_id)
+  }
+
+  // The archive has committed. Abort only the requests it ended, even if the agent is already
+  // active again, and refresh each affected person's replies once per conversation.
+  archived(ended: { id: string; requestedBy: string; conversationId: string }[]): void {
+    const told = new Set<string>()
+    for (const { id, requestedBy, conversationId } of ended) {
+      this.abort(id)
+      const key = `${requestedBy} ${conversationId}`
+      if (!told.has(key)) this.tell(requestedBy, conversationId)
+      told.add(key)
+    }
+  }
+
+  private abort(id: string): void {
+    const call = this.running.get(id)
     if (call) {
-      this.cancelled.add(ended.id)
+      this.cancelled.add(id)
       call.abort()
     }
-    this.tell(ended.requested_by, ended.conversation_id)
   }
 
   // ---------- running ----------

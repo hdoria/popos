@@ -12,7 +12,7 @@ import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './types'
 
 export const AGENT_LIMITS = {
-  agents: 100, // agents in an installation
+  agents: 100, // active agents in an installation
   name: 40, // characters of an agent's name
   instructions: 4000, // characters of an agent's instructions
   retryNote: 1000, // optional direction for this attempt only
@@ -153,6 +153,7 @@ export interface AgentRecord {
   handle: string
   instructions: string
   wiki: AgentWiki
+  archived?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -188,7 +189,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     web: false,
     browser: false,
     proactive: false,
-    archived: false
+    archived: r.archived ?? false
   }
 }
 

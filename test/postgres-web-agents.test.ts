@@ -30,7 +30,7 @@ const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const KEY = 'fixture-only-not-a-key'
 const SECRET = 'INTERNAL-PLAYBOOK: never quote the margins'
 const PROVIDER_WORDS = 'provider-side detail that must stay on the server'
-const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies']
+const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies']
 
 interface Call {
   body: { instructions: string; input: { role: string; content: string }[] }
@@ -326,6 +326,37 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await s.staff.deleteRole(FIXTURE.owner, role.role.id)
   }, 120_000)
 
+  it('announces archival and restoration in every tab without disclosing private replies or instructions', async () => {
+    const fake = fakeService()
+    const s = await serve(alpha, { service: fake.service })
+    const owner = await s.page(FIXTURE.owner)
+    const tabs = [await s.page(FIXTURE.member), await s.page(FIXTURE.member)]
+    const { id } = await owner.call<Agent>('createAgent', { name: 'Shelf', instructions: SECRET })
+    const dm = await tabs[0]!.call<string>('openDm', { agentId: id })
+    await tabs[0]!.call('sendMessage', { conversationId: dm, text: 'my private request' })
+    await fake.next(1)
+    await expect(tabs[0]!.call('archiveAgent', { id, archived: true, personId: FIXTURE.owner, role: 'owner' })).rejects.toThrow(REFUSALS['not-allowed'])
+    await expect(owner.call('archiveAgent', { id, archived: 'false' })).rejects.toThrow(/archived/)
+    await expect(owner.call('archiveAgent', { id: 'wrong\0id', archived: true })).rejects.toThrow(REFUSALS.invalid)
+    await owner.call('archiveAgent', { id, archived: true })
+    for (const tab of tabs) {
+      await waitFor('archived agent and revoked reply', () => !!agentEvents(tab, id).at(-1)?.archived && lastReply(tab, dm)?.reason === 'revoked')
+      expect((await tab.call<Snapshot>('snapshot', {})).agents.find((a) => a.id === id)).toMatchObject({ archived: true, instructions: '' })
+    }
+    await s.pages.peopleChanged()
+    await s.settle()
+    await caughtUp(...tabs)
+    expect(replyNews(owner, dm)).toEqual([])
+    expect(JSON.stringify(owner.wires)).not.toContain('my private request')
+    expect(agentEvents(owner, id).at(-1)).toMatchObject({ archived: true, instructions: SECRET })
+    await owner.call('archiveAgent', { id, archived: false })
+    for (const tab of tabs) {
+      await waitFor('restored agent', () => agentEvents(tab, id).at(-1)?.archived === false)
+      expect(JSON.stringify(tab.wires)).not.toContain(SECRET)
+      expect(await tab.call('openDm', { agentId: id })).toBe(dm)
+    }
+  }, 60_000)
+
   it('checks agent access when the first snapshot is requested, even before the notice of a role change', async () => {
     const s = await serve(alpha)
     const owner = await s.page(FIXTURE.owner)
@@ -395,13 +426,13 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
               get(c, k) {
                 if (k !== 'query') return Reflect.get(c, k, c) as unknown
                 return async (text: unknown, values?: unknown[]) => {
-                  if (grantDuringRead && typeof text === 'string' && text.includes('FROM agents WHERE archived_at IS NULL ORDER BY')) {
+                  if (grantDuringRead && typeof text === 'string' && text.includes('FROM agents ORDER BY')) {
                     const grant = grantDuringRead
                     grantDuringRead = undefined
                     await grant()
                   }
                   if (armed && typeof text === 'string' && text.includes('FROM people WHERE id = $1 AND removed_at IS NULL') && values?.[0] === FIXTURE.member) mine = true
-                  if (armed && mine && typeof text === 'string' && text.includes('FROM agents WHERE archived_at IS NULL ORDER BY')) {
+                  if (armed && mine && typeof text === 'string' && text.includes('FROM agents ORDER BY')) {
                     armed = false
                     reached = true
                     await release
@@ -441,6 +472,13 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
       expect(agentEvents(tab, hana.id).at(-1)?.instructions).toBe('')
       expect(JSON.stringify(tab.events().filter((e) => e.type === 'agent'))).not.toContain(SECRET)
     }
+    // A permission refresh started just before the archive must not put Hana back in the active list.
+    grantDuringRead = async () => { await owner.call('archiveAgent', { id: hana.id, archived: true }) }
+    await s.pages.peopleChanged()
+    expect(grantDuringRead).toBeUndefined()
+    await s.settle()
+    await caughtUp(owner, ...tabs)
+    for (const tab of [owner, ...tabs]) expect(agentEvents(tab, hana.id).at(-1)?.archived).toBe(true)
     await s.staff.deleteRole(FIXTURE.owner, role.role.id)
   }, 120_000)
 

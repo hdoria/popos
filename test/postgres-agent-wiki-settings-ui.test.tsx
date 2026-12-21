@@ -1,4 +1,4 @@
-// The wiki box in the agent editor on PostgreSQL (components/PostgresAgents.tsx): off for a new agent and sent only
+// The agent editor confirms archive and restore, and closes on stale state. Its wiki box is off for a new agent and sent only
 // once ticked; for an agent, shown as the server says and sent only once touched, so a save that leaves it alone
 // keeps the server's value, even one another manager changed while the editor was open.
 import { parseHTML } from 'linkedom'
@@ -9,12 +9,14 @@ import type { Agent } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
 const calls: { method: string; params: unknown }[] = []
+let failure: string | undefined
 vi.mock('../src/renderer/src/rpc', async (original) => {
   const real = await original<typeof import('../src/renderer/src/rpc')>()
   return {
     ...real,
     call: async (method: string, params: unknown) => {
       calls.push({ method, params })
+      if (failure) throw new Error(failure)
       return {}
     }
   }
@@ -30,6 +32,7 @@ Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, N
 Object.assign(document, { oninput: null })
 const { createRoot } = await import('react-dom/client')
 const { setAgentAccess } = await import('../src/renderer/src/postgres-agents')
+const { setServed } = await import('../src/renderer/src/served')
 const { AgentEditor } = await import('../src/renderer/src/components/PostgresAgents')
 
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
@@ -61,21 +64,77 @@ const remount = (): void => {
 }
 let root: ReturnType<typeof createRoot>
 
-describe('the wiki box in the agent editor on PostgreSQL', () => {
+describe('the agent editor on PostgreSQL', () => {
   beforeEach(() => {
     calls.length = 0
-    desk = { ...desk, wiki: 'none' }
+    failure = undefined
+    desk = { ...desk, wiki: 'none', archived: false }
     setAgentAccess({ service: 'available', manage: true })
     root = createRoot(document.getElementById('root')!)
   })
   afterEach(() => {
     act(() => root.unmount())
     setAgentAccess(undefined)
+    setServed({})
+  })
+
+  const button = (key: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === L(key))
+
+  it('confirms the saved agent, cancels without losing edits, then archives only its id', async () => {
+    const close = vi.fn()
+    await act(async () => root.render(<AgentEditor id={desk.id} onClose={close} />))
+    await type(nameField(), 'Unsaved')
+    await click(button('ui.pages.archive')!)
+    expect(document.body.textContent).toContain(L('ui.pages.archiveName', { name: desk.name }))
+    expect(calls).toEqual([])
+    await click(button('ui.dialogs.cancel')!)
+    expect(nameField().value).toBe('Unsaved')
+    await click(button('ui.pages.archive')!)
+    const confirm = saveButton()
+    await act(async () => {
+      confirm.dispatchEvent(new window.Event('click', { bubbles: true }))
+      confirm.dispatchEvent(new window.Event('click', { bubbles: true }))
+    })
+    expect(calls).toEqual([{ method: 'archiveAgent', params: { id: desk.id, archived: true } }])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers only restoration of an archived agent and keeps a refusal visible', async () => {
+    const close = vi.fn()
+    desk = { ...desk, archived: true }
+    await act(async () => root.render(<AgentEditor id={desk.id} onClose={close} />))
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(calls).toEqual([])
+    failure = 'No places left'
+    await click(button('ui.dialogs.reactivate')!)
+    expect(calls).toEqual([{ method: 'archiveAgent', params: { id: desk.id, archived: false } }])
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
+    expect(close).not.toHaveBeenCalled()
+    await act(async () => setAgentAccess({ service: 'available', manage: false }))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(close).toHaveBeenCalled()
+  })
+
+  it('does not offer an absent method or turn a stale confirmation into the opposite action', async () => {
+    const close = vi.fn()
+    const show = () => act(async () => root.render(<AgentEditor id={desk.id} onClose={close} />))
+    setServed({ postgres: { methods: ['createAgent', 'updateAgent'] } })
+    await show()
+    expect(button('ui.pages.archive')).toBeUndefined()
+    setServed({ postgres: { methods: ['createAgent', 'updateAgent', 'archiveAgent'] } })
+    await show()
+    await click(button('ui.pages.archive')!)
+    desk = { ...desk, archived: true }
+    await show()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(close).toHaveBeenCalled()
+    expect(calls).toEqual([])
   })
 
   it('is off for a new agent and goes with the save only once ticked', async () => {
     await act(async () => root.render(<AgentEditor onClose={() => undefined} />))
     expect(document.body.textContent).toContain(L('ui.postgresAgents.readWiki'))
+    expect(button('ui.pages.archive')).toBeUndefined()
     expect(box().checked).toBe(false)
     await type(nameField(), 'Helper')
     await click(saveButton())

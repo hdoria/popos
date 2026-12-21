@@ -6,7 +6,17 @@ This module stores agents, private conversations and pending replies for one ins
 
 - Creating and editing an agent and reading its instructions require `manage_agents`. The administration log records ids and the names of changed fields.
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
-- In a team channel, mention an agent by handle. When the installation has just one person and the channel has one fixed agent, a message without a mention calls that agent. Both conditions must still hold at dispatch and publication. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+- In a team channel, mention an agent by handle. When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent. Both conditions must still hold at dispatch and publication. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+
+## Archiving and restoring an agent
+
+Open the agent’s settings and choose **Archive**. To restore it, expand **Archived** in the sidebar, open its settings and choose **Reactivate**. Both actions ask for confirmation. An archived agent without a DM opens the confirmation directly from its row. Anyone who already has a DM can still read their own history, including threads and attachments. Sending a new message there or opening a new DM requires an active agent.
+
+The server checks `manage_agents` and the caller’s current visibility of the agent inside the transaction. Repeating a completed change has no effect. Archiving keeps the agent’s identity, name and handle, instructions, channel memberships and grants. Only active agents count toward the installation limit of 100. Restoring checks capacity and keeps the original handle, even if someone with a matching first name joined in the meantime. A manager must reactivate the agent before editing it.
+
+Archiving pauses its routines, ends pending and running replies as `refused` with reason `revoked`, closes unanswered questions and clears their drafts, and revokes pending tool proposals. These changes commit with the archive and the audit entry. Only then does the worker abort in-flight requests. The provider may already have received a request. A quick restoration cannot publish a late reply, reopen a decision or restart a routine.
+
+Open pages receive the agent’s new state only if their person can see it. Only managers receive instructions. Changes to a private reply go to the requester’s pages under the usual conversation access checks. Mentions of archived agents in a channel stay plain text. The channel keeps existing assignments for restoration, even if someone edits the active agent list in the meantime.
 
 ## Where the answer goes
 
@@ -123,6 +133,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
 | `createAgent({ name, handle?, instructions?, wiki? })` | Makes an agent | `manage_agents` |
 | `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
+| `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |

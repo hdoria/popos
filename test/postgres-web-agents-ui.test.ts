@@ -320,7 +320,30 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.getByRole('button', { name: 'Cancelar' }).click()
     await owner.setViewportSize({ width: 1280, height: 800 })
 
-    const served = ['snapshot', 'inbox', 'listRoutines', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'setThreads']
+    // A member's existing DM becomes read-only, even after a reload. The manager can restore the
+    // same agent from Archived without opening a new DM or using a desktop-only settings method.
+    await member.goto(`${url()}/${dm}`)
+    await member.locator(FIELD).waitFor()
+    await owner.locator('.agent-row', { hasText: 'Lia Nova' }).hover()
+    await owner.locator('.agent-row__gear').click()
+    await editor.getByRole('button', { name: 'Arquivar', exact: true }).click()
+    await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
+    await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
+    await member.reload()
+    await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
+    expect(await member.locator(FIELD).count()).toBe(0)
+    expect(await member.content()).not.toContain(SECRET)
+    await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
+    await owner.reload()
+    await owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' }).click()
+    await owner.locator('.agent-row.is-archived').hover()
+    await owner.locator('.agent-row__gear').click()
+    await owner.getByRole('button', { name: 'Reativar', exact: true }).click()
+    await member.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
+    expect(new URL(member.url()).hash).toBe(dm)
+    expect(await fits(member)).toBe(true)
+
+    const served = ['snapshot', 'inbox', 'listRoutines', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads']
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

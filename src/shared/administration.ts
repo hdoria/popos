@@ -131,6 +131,8 @@ export const ACTIVITY_PAGE_SIZE = 50
 export const AUDIT_KINDS = [
   'agent.created',
   'agent.updated',
+  'agent.archived',
+  'agent.restored',
   'person.joined',
   'person.removed',
   'person.left',
