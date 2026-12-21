@@ -7094,7 +7094,7 @@
   "ui.memory.stillTrue2": "Still true",
   "ui.memory.teachItSomethingAboutYou": "Teach it something about you. E.g. {me} prefers small PRs.",
   "ui.memory.viewPreviousVersion": "View previous version",
-  "ui.memory.privateDMs": "Your recent notes can go to the AI service when you talk privately with an agent. They stay out of channels. Forget a note to leave it out of future requests.",
+  "ui.memory.privateDMs": "In a private chat, the AI service can receive recent notes and search the rest for up to 5 matches. Notes stay out of channels. Forget a note to leave it out of future requests.",
   "ui.conversation.privateSummaryHint": "Write a summary or send up to 12 recent messages from this DM to the AI service to replace it. Future replies here can use the saved summary.",
   "ui.postgresAgents.readWiki": "Let this agent consult the team wiki through the AI service",
   "ui.agentKnowledge.sharePersonal": "Read text from my personal documents for this request only",

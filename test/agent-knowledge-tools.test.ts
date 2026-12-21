@@ -5,8 +5,8 @@ const offered = Object.keys(READ_TOOLS) as (keyof typeof READ_TOOLS)[]
 const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) })
 
 describe('knowledge tools', () => {
-  it('offers eight strict read tools with every argument required and no place to set access', () => {
-    expect(offered.sort()).toEqual(['docs_list', 'docs_read', 'docs_search', 'list_skills', 'read_skill', 'wiki_index', 'wiki_read', 'wiki_search'])
+  it('offers nine strict read tools with every argument required and no place to set access', () => {
+    expect(offered.sort()).toEqual(['docs_list', 'docs_read', 'docs_search', 'list_skills', 'read_skill', 'search_memories', 'wiki_index', 'wiki_read', 'wiki_search'])
     for (const [name, spec] of Object.entries(READ_TOOLS)) {
       expect(spec).toMatchObject({ name, type: 'function', strict: true, parameters: { type: 'object', additionalProperties: false } })
       expect(spec.parameters.required).toEqual(Object.keys(spec.parameters.properties))
@@ -17,6 +17,7 @@ describe('knowledge tools', () => {
   it('keeps the requested operation separate from who may read the answer', () => {
     for (const [name, args] of [
       ['list_skills', { query: '' }], ['read_skill', { skill: 'review' }],
+      ['search_memories', { query: 'cupom campanha' }],
       ['wiki_index', {}], ['wiki_search', { query: 'Novidades' }], ['wiki_read', { page: 'A equipe' }],
       ['docs_list', { folder: null }], ['docs_list', { folder: 'f1' }],
       ['docs_search', { query: 'orçamento', folder: null }], ['docs_read', { document: 'a1' }]
@@ -35,6 +36,7 @@ describe('knowledge tools', () => {
     const index = call('wiki_index', {})
     for (const requests of [
       [call('read_skill', { skill: 'path/to/file' })], [call('read_skill', { skill: 'private', agent: 'other' })],
+      [call('search_memories', { query: '  ' })], [call('search_memories', { query: 'a'.repeat(201) })],
       [call('list_skills', { query: null })], [], [index, index], [index, call('create_channel', { name: 'test' })], [call('docs_read', { document: 'a1', version: 4 })],
       [call('docs_list', {})], [call('docs_search', { folder: 'missing' })], [call('docs_save', {})],
       [call('wiki_index', null)], [call('wiki_index', [])], [call('toString', {})], [{ name: 'wiki_index', arguments: '{' }]

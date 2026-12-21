@@ -64,7 +64,7 @@ import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledg
 import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questionOf, type QuestionLimits } from '../../shared/agent-questions'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
-import type { Message } from '../../shared/types'
+import type { Memory, Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
@@ -72,7 +72,7 @@ import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { drizzleOn } from './drizzle'
-import { privateContext } from './memories'
+import { notesForReply, privateContext } from './memories'
 import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
@@ -536,7 +536,10 @@ export class AgentReplies implements ChatAgents {
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = this.options.service
       if (!service) return 'offline' as const
-      const request = await this.request(c, row, a, state.contextAt)
+      const notes = a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId
+        ? await notesForReply(c, a.person.id, state.contextAt)
+        : undefined
+      const request = await this.request(c, row, a, notes?.prompt)
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
       if (!request || (state.initial && !isDeepStrictEqual(state.initial, request))) return undefined
@@ -545,7 +548,7 @@ export class AgentReplies implements ChatAgents {
       // question or query external sources under the original request's permissions.
       const knowledge = a.routine || row.parent_reply_id
         ? { offered: [], result: undefined }
-        : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next?.call)
+        : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next?.call, notes?.searchable)
       if (!knowledge) return undefined
       if (state.next) {
         if (!knowledge.result) return undefined
@@ -712,7 +715,7 @@ export class AgentReplies implements ChatAgents {
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
   // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, contextAt: number): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -772,8 +775,8 @@ export class AgentReplies implements ChatAgents {
       if (!files || calling?.role !== 'user') return undefined
       calling.files = files
     }
-    if (!channel && !a.routine && !a.requestThreadId) {
-      const background = await privateContext(c, a.person.id, conv.summary, this.limits.context - used, contextAt)
+    if (notes) {
+      const background = privateContext(notes, conv.summary, this.limits.context - used)
       if (background) input.unshift({ role: 'user', text: background })
     }
     const setting = channel

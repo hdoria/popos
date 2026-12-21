@@ -5,7 +5,8 @@ import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
 import type { DocFolder } from '../../shared/docs'
-import type { Person, PersonAccess, Role } from '../../shared/types'
+import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
+import { rankMemories } from '../memory-search'
 import type { Asked } from './agent-access'
 import { canReadFolder, readableVersion, type KnowledgeAudience } from './agent-knowledge-access'
 import { ownerIdIn } from './agents'
@@ -14,6 +15,7 @@ import { documentVersions as old } from './document-versions-schema'
 import { shareDocsLock } from './documents'
 import { documents as files } from './documents-schema'
 import { drizzleOn, type Tx } from './drizzle'
+import { memoriesOf } from './memories'
 import { sees } from './opening'
 import { NAME_LOCK } from './person-names'
 import { shareSkillsLock, skillScope } from './skills'
@@ -36,6 +38,7 @@ type Folder = Pick<DocFolder, 'id' | 'name'>
 export interface KnowledgeRead {
   call: ReadCall
   output: string
+  notes?: Pick<Memory, 'id' | 'text' | 'confirmedAt'>[]
   pages?: Page[]
   recipes?: { id: string; updatedAt: number }[]
   documents?: File[]
@@ -181,7 +184,32 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
   })
 }
 
-export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next?: ReadCall) {
+export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next?: ReadCall, searchable: Memory[] = []) {
+  // The first call can search private notes. No other tool can supply the
+  // query or use the result. Keep identifiers out of the provider's input.
+  const privateChat = a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId
+  if (next?.name === 'search_memories') {
+    if (!privateChat || reads.length || !searchable.length) return undefined
+    const notes: NonNullable<KnowledgeRead['notes']> = []
+    let room = TEXT
+    for (const { id, text, confirmedAt } of rankMemories(searchable, next.query, 5)) {
+      if (text.length > room) break
+      notes.push({ id, text, confirmedAt })
+      room -= text.length
+    }
+    const output = JSON.stringify({ notes: notes.map(m => m.text) })
+    return { offered: [], result: { call: next, output, notes } }
+  }
+  if (reads.some(r => r.call.name === 'search_memories')) {
+    const notes = reads[0]?.notes
+    if (!privateChat || next || reads.length !== 1 || !notes) return undefined
+    const current = new Map((await memoriesOf(c, a.person.id, true)).map(m => [m.id, m]))
+    for (const note of notes) {
+      const row = current.get(note.id)
+      if (!row || row.text !== note.text || row.confirmedAt !== note.confirmedAt) return undefined
+    }
+    return { offered: [], result: undefined }
+  }
   const calls = [...reads.map(r => r.call), ...(next ? [next] : [])]
   // Roles and the conversation are locked already. Joining by invitation
   // takes the names lock and also changes the audience of an open channel.
@@ -194,8 +222,9 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
   if (needsDocs) await shareDocsLock(c)
   if (needsRecipes) await shareSkillsLock(c)
   const folders = await foldersFor(c, a, personal)
-  const offered = [...(a.agent.wiki === 'read' ? WIKI : []), ...(folders.length ? DOCS : [])]
+  const offered: ReadTool[] = [...(a.agent.wiki === 'read' ? WIKI : []), ...(folders.length ? DOCS : [])]
   const db = drizzleOn(c)
+  if (privateChat && !calls.length && searchable.length) offered.push('search_memories')
   // First check assignment without loading texts or the audience in
   // installations where no agent uses a recipe.
   let scope = skillScope(db, a.agent.id, true)
