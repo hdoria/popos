@@ -352,6 +352,8 @@ describe('names and paths on disk', () => {
     const out = cleanFileName(`${'a'.repeat(300)}.pdf`)
     expect(out.endsWith('.pdf')).toBe(true)
     expect(out.length).toBeLessThanOrEqual(130)
+    // The base name has room for 120 characters or 200 UTF-8 bytes, whichever comes first.
+    expect(cleanFileName(`${'é'.repeat(110)}.pdf`)).toBe(`${'é'.repeat(100)}.pdf`)
   })
 
   it('refuses a path that leads out of the root, or is the root itself', () => {

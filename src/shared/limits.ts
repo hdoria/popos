@@ -34,3 +34,9 @@ export const overMonthlyLimit = (used: number, limit: number): boolean => used >
 
 /** How much of the month is gone, 0..1 — undefined when there is no month to measure. */
 export const usedShare = (used: number, limit: number): number | undefined => (hasMonthlyLimit(limit) ? used / limit : undefined)
+
+/** An agent with no monthly ceiling still gets a cap per reply. The default 10% of this base is a million tokens. */
+export const NO_LIMIT_REPLY_BASE = 10_000_000
+
+/** How many tokens a single reply may spend, as a share of the monthly ceiling or the fallback base. */
+export const replyBudget = (limit: number, pct: number): number => Math.round(((hasMonthlyLimit(limit) ? limit : NO_LIMIT_REPLY_BASE) * pct) / 100)

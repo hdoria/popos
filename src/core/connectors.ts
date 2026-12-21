@@ -34,6 +34,9 @@ import { nodeOf } from '../shared/node-link'
 import { unreadable, type Secrets } from './secrets'
 import { OpError, resolveOp, resolveOpRefs } from './onepassword'
 import { VAULT_REF } from '../shared/vault'
+import { errorReason } from './tool-result'
+
+export { contentText, errorReason } from './tool-result'
 
 const CALL_TIMEOUT_MS = CONNECTOR_TIMEOUT_DEFAULT_S * 1000
 // A server that doesn't answer the handshake shows an error instead of "conectando…" for a minute.
@@ -97,21 +100,6 @@ export function connectProblem(e: unknown, url?: string): Friendly {
 }
 
 export const connectError = (e: unknown, url?: string): string => connectProblem(e, url).text
-
-// The text of a tool's result: its text blocks, the text of embedded resources, and the structured content
-// when that's all there is (a server may put an error's reason only there).
-export function contentText(r: Pick<CallToolResult, 'content' | 'structuredContent'>): string {
-  const text = (r.content ?? [])
-    .map((c) => (c.type === 'text' ? c.text : c.type === 'resource' && 'text' in c.resource ? c.resource.text : `[${c.type}]`))
-    .join('\n')
-  if (text.trim() || !r.structuredContent) return text
-  return JSON.stringify(r.structuredContent)
-}
-
-// Why a tool returned an error: what it said, or that it said nothing (an empty failure would show a bare ✗).
-export function errorReason(r: Pick<CallToolResult, 'content' | 'structuredContent'>): string {
-  return contentText(r).trim() || L('core.connectors.serverReturnedAnErrorWith')
-}
 
 // Google's MCP servers are in Developer Preview: until the person's Cloud project is enrolled, every tool
 // answers "Access to this tool requires that your Google Cloud project (…) is enrolled in the Google

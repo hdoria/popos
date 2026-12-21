@@ -14,6 +14,9 @@ import { UserError } from '../shared/errors'
 import type { WikiChange, WikiFinding, WikiHit, WikiImport, WikiOp, WikiPage, WikiPageInfo, WikiSource, WikiVersion } from '../shared/types'
 import { unsynced } from './db'
 import type { ToolDef } from './gateway'
+import { clip } from './postgres/wiki-rules'
+
+export { clip }
 
 const PAGES = 'pages'
 const SOURCES = 'fontes'
@@ -47,12 +50,6 @@ export const cleanTitle = (t: string): string => t.normalize('NFC').replace(/\s+
 export const pageKey = (title: string): string => fileOf(cleanTitle(title)).slice(0, -3).normalize('NFC').toLowerCase()
 // A line's text the same way (no cut), to find a key in it.
 const keyText = (s: string): string => cleanTitle(s).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '-').toLowerCase()
-// A name cut to what a file system takes: 120 characters, 200 bytes (an accent or an emoji is more than one).
-export function clip(s: string, chars = 120, bytes = 200): string {
-  let out = [...s].slice(0, chars).join('')
-  while (Buffer.byteLength(out) > bytes) out = [...out].slice(0, -1).join('')
-  return out.trim()
-}
 
 // "---\nkey: value\n---\nbody": the frontmatter Obsidian shows as Properties.
 export function parsePage(text: string): { meta: Record<string, string>; body: string } {

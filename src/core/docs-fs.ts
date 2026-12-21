@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
-import { clip } from './wiki'
+import { clip } from './postgres/wiki-rules'
 
 // A name as a file system takes it: one way of writing its letters (NFC), no separators or control
 // characters, no leading dots (a hidden file, `..`), trimmed, at most 120 characters. Empty when nothing is left.

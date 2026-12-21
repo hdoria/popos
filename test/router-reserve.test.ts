@@ -2,7 +2,7 @@
 // models instead, as their replies would move to their reserve: a channel doesn't go quiet while a DM
 // to the same agent still answers.
 import { describe, expect, it } from 'vitest'
-import { routerReserves } from '../src/core/runs'
+import { routerReserves } from '../src/core/router'
 import type { Agent, Settings } from '../src/shared/types'
 
 const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({ id, name: id, handle: id, role: '', color: 'sky', instructions: 'x', modelId: 'sonnet', effort: 'low', limit: 0, used: 0, grants: {}, memory: 'auto', computer: false, archived: false, ...extra })
