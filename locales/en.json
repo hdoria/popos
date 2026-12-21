@@ -8319,7 +8319,7 @@
   "ui.personExit.purgeTitle": "Delete {name}’s private data?",
   "ui.personExit.purgeBody": "{name} has already lost access on every device. You’re about to delete their remaining private data.",
   "ui.personExit.purgeFailed": "Couldn’t confirm the deletion. Reload the history to check what happened.",
-  "ui.personExit.deleted": "This immediately deletes DMs with agents, including attachments and routines, personal documents (even in the trash), notes, tasks and personal settings. It also deletes private versions of files that are now shared. This can’t be undone.",
+  "ui.personExit.deleted": "This immediately deletes DMs with agents, including their attachments and routines, personal routines in channels, personal documents (even in the trash), notes, tasks and personal settings. It also deletes private versions of files that are now shared. This can’t be undone.",
   "ui.personExit.retained": "Names stay in the history. Channel messages, conversations between two people, shared files and their shared versions remain available. Earlier backups may still contain private data.",
   "ui.personExit.erased": "Private data deleted",
   "ui.teamHistory.includingPending": "People who left in the last 30 days and earlier departures with private data still on the server.",

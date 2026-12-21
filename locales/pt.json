@@ -8319,7 +8319,7 @@
   "ui.personExit.purgeTitle": "Apagar os dados privados de {name}?",
   "ui.personExit.purgeBody": "{name} já perdeu o acesso em todos os aparelhos. Agora você vai apagar os dados privados que restam dessa pessoa.",
   "ui.personExit.purgeFailed": "Não deu pra confirmar a exclusão. Recarregue o histórico pra conferir.",
-  "ui.personExit.deleted": "Isso apaga agora as DMs com agentes, inclusive os anexos e as rotinas, os documentos pessoais (mesmo na lixeira), as notas, as tarefas e as configurações pessoais. Também apaga as versões privadas de arquivos que hoje são compartilhados. Não dá pra desfazer.",
+  "ui.personExit.deleted": "Isso apaga agora as DMs com agentes, com os anexos e as rotinas dessas conversas, as rotinas pessoais nos canais, os documentos pessoais (mesmo na lixeira), as notas, as tarefas e as configurações pessoais. Também apaga as versões privadas de arquivos que hoje são compartilhados. Não dá pra desfazer.",
   "ui.personExit.retained": "O nome fica no histórico. As mensagens dos canais, as conversas entre duas pessoas, os arquivos da equipe e suas versões compartilhadas continuam disponíveis. Backups anteriores ainda podem conter dados privados.",
   "ui.personExit.erased": "Dados privados apagados",
   "ui.teamHistory.includingPending": "Quem saiu nos últimos 30 dias e quem saiu antes e ainda tem dados privados no servidor.",
