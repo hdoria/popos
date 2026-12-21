@@ -21301,6 +21301,26 @@ button.agent-card__now:hover {
 .joined-card__actions { display: flex; gap: 8px; }
 .joined-card__actions .btn { flex: 1; justify-content: center; height: 34px; }
 
+/* Make room for the notice without covering the current page's actions. */
+.main > .joined-card {
+  position: static;
+  z-index: auto;
+  flex: none;
+  width: 100%;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.main > .joined-card .joined-card__who { flex: 1 1 240px; min-width: 0; }
+.main > .joined-card .joined-card__text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.main > .joined-card .joined-card__actions { margin-left: auto; }
+.main > .joined-card .btn { flex: none; white-space: nowrap; }
+
 /* Someone just in, in their DM with the Tuca: ways to start, over the field. */
 .guest-start { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; max-width: var(--chat-w); margin: 0 auto; padding: 0 28px 4px; animation: rise var(--dur-enter) var(--ease-out) both; }
 .guest-start__idea { padding: 7px 14px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--panel); color: var(--text); font: 13px/1.3 var(--font); cursor: pointer; transition: var(--transition-ui); }

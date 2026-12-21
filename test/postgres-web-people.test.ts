@@ -408,4 +408,78 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     // Nothing reached the OpenAI and no error was logged with a value in it.
     expect(out).not.toMatch(/api\.openai\.com|postgres:\/\//)
   })
+
+  it('shows joins only to the inviter and dismisses one notice on their tabs across a restart', async () => {
+    const issuer = await enroll('Nara Ficticia', 'admin')
+    const observer = await enroll('Rui Ficticio', 'admin')
+    const owner = await open(ownerKey)
+    const otherAdmin = await open(observer.key)
+    const first = await open(issuer.key)
+    const second = await open(issuer.key)
+    const snapshot = (page: Page) => page.call<Snapshot>('snapshot', {})
+    const notices = async (page: Page) => (await page.call<Snapshot['inbox']>('inbox')).joined
+    const dismiss = (page: Page, personId: string) => page.call('joinedNoticeSeen', { personId })
+    // The owner made other invitations, including the ones for these two administrators.
+    const ownersNotices = await notices(owner)
+    expect((await snapshot(first)).postgres!.methods).toContain('joinedNoticeSeen')
+    expect(await notices(first)).toBeUndefined()
+
+    const accept = async (name: string) => {
+      const invite = await first.call<{ id: string; code: string }>('invitePerson', { role: 'member', name })
+      const response = await fetch(`${base()}/join`, {
+        method: 'POST', headers: { 'content-type': 'application/json', origin: base() },
+        body: JSON.stringify({ code: invite.code, name, lang: 'pt' })
+      })
+      expect(response.status).toBe(200)
+      const { key } = await response.json() as { key: string }
+      const page = await open(key)
+      const { id: personId } = await page.call<AccessView>('myAccess')
+      const { rows } = await admin.query<{ used_at: string }>(
+        'SELECT used_at FROM invites WHERE hash = $1 AND created_by = $2 AND used_by = $3', [invite.id, issuer.id, personId])
+      return { page, notice: { personId, at: Number(rows[0]!.used_at) } }
+    }
+    const a = await accept('Olivia Ficticia')
+    expect((await snapshot(first)).inbox.joined).toStrictEqual([a.notice])
+    const b = await accept('Tania Ficticia')
+    expect(await notices(second)).toStrictEqual([b.notice, a.notice])
+    const outsiders = [owner, otherAdmin, a.page, b.page]
+    const tabs = [first, second]
+    const offsets = new Map([...tabs, ...outsiders].map(page => [page, page.events().length]))
+    const changes = (page: Page) => page.events().slice(offsets.get(page)).filter(e => e.type === 'inbox')
+    for (const page of outsiders) {
+      const expected = page === owner ? ownersNotices : undefined
+      expect((await snapshot(page)).inbox.joined).toStrictEqual(expected)
+      expect(await notices(page)).toStrictEqual(expected)
+      await expect(dismiss(page, a.notice.personId)).resolves.toBeUndefined()
+      await expect(dismiss(page, randomUUID())).resolves.toBeUndefined()
+    }
+    expect(await notices(first)).toStrictEqual([b.notice, a.notice])
+    for (const page of [...tabs, ...outsiders]) expect(changes(page)).toEqual([])
+
+    // Two tabs can close the same notice. Only the committed change wakes them.
+    await expect(Promise.all(tabs.map(page => dismiss(page, a.notice.personId)))).resolves.toStrictEqual([undefined, undefined])
+    await waitFor('both inviter tabs to refresh their inbox', () => tabs.every(page => changes(page).length > 0))
+    for (const page of tabs) {
+      expect(await notices(page)).toStrictEqual([b.notice])
+      expect(changes(page)).toStrictEqual([{ type: 'inbox' }])
+    }
+    for (const page of outsiders) {
+      expect(await notices(page)).toStrictEqual(page === owner ? ownersNotices : undefined)
+      expect(changes(page)).toEqual([])
+    }
+
+    for (const page of pages.splice(0)) page.close()
+    await stop()
+    await start()
+    const back = await open(issuer.key)
+    expect((await snapshot(back)).inbox.joined).toStrictEqual([b.notice])
+    expect(await notices(back)).toStrictEqual([b.notice])
+    const backOwner = await open(ownerKey)
+    await backOwner.call('removePerson', { id: b.notice.personId })
+    expect((await snapshot(back)).inbox.joined).toBeUndefined()
+    expect(await notices(back)).toBeUndefined()
+    await backOwner.call('removePerson', { id: issuer.id })
+    await waitFor('the removed inviter’s session to end', back.ended)
+    await expect(dismiss(back, a.notice.personId)).rejects.toThrow('/rpc answered 401')
+  }, 90_000)
 })

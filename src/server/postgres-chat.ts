@@ -35,7 +35,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
-import { inboxFor } from '../core/postgres/inbox'
+import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -48,7 +48,7 @@ import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
-import type { AgentAccess, CoreEvent, Method, Snapshot, Wire } from '../shared/rpc'
+import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { peopleFor } from '../core/people-rules'
 import { openEventStream } from './event-stream'
@@ -164,6 +164,13 @@ export class PostgresChatPages {
       const wrong = paramsError('inbox', params)
       if (wrong) throw new Refusal(wrong)
       return inboxFor(pool, this.documents, person.id, now)
+    })
+    this.methods.set('joinedNoticeSeen', async ({ person, params, now }) => {
+      const wrong = paramsError('joinedNoticeSeen', params)
+      if (wrong) throw new Refusal(wrong)
+      if (await dismissJoinedNotice(pool, person.id, (params as Params<'joinedNoticeSeen'>).personId, now)) {
+        this.tell({ type: 'inbox' }, person.id)
+      }
     })
     this.methods.set('snapshot', async ({ person, params, now }) => this.snapshot(person, (await answerRpc(this.chat, person, 'snapshot', params, now)) as Opening))
     // Someone taken out of a conversation, from its commit on: an opening of theirs read before is read again, and

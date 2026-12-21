@@ -640,6 +640,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     document.addEventListener('pointerdown', () => void Notification.requestPermission().catch(() => {}), { once: true })
   window.tucano = {
     connect,
+    isSignedOut: () => access.gone,
     pickFolder: (o) => pickFolder(o),
     // A file from this computer up to the server; where it landed there.
     upload: (file, purpose) =>

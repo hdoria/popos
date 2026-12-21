@@ -1,18 +1,35 @@
 // One snapshot of the caller's open decisions. Fetch the memberships for all
 // those requests together and apply the same audience rules as the chat.
-import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm'
+import { and, between, desc, eq, gt, inArray, isNull, not, or } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { missingFor, refuseAgent } from '../../shared/agents'
 import type { Inbox } from '../../shared/types'
-import { permissionsIn } from './administration'
+import { NOTICE_MS, nextDeadline } from '../../shared/inbox-expiry'
+import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import type { PostgresDocuments } from './documents'
 import { drizzleOn } from './drizzle'
 import { sees } from './opening'
-import { agentQuestions, agentReplies, agents, conversationPeople, conversations, messages, toolApprovals } from './schema'
+import { agentQuestions, agentReplies, agents, conversationPeople, conversations, invites, messages, people, toolApprovals } from './schema'
 import { proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
+
+const recentJoin = (issuer: string, now: number) => and(
+  eq(invites.createdBy, issuer), between(invites.usedAt, now - NOTICE_MS, now), not(invites.joinedNoticeSeen)
+)
+
+// A stale tab, an unknown joiner and someone else's invitation all have the same reply.
+export async function dismissJoinedNotice(pool: Pool, issuer: string, joiner: string, now: number): Promise<boolean> {
+  if (typeof joiner !== 'string' || !joiner.trim() || joiner.length > 128 || joiner.includes('\0')) refuseAgent('invalid')
+  return transaction(pool, async (c) => {
+    await shareAdministration(c)
+    if (!await presentPerson(c, issuer)) refuseAgent('not-allowed')
+    const changed = await drizzleOn(c).update(invites).set({ joinedNoticeSeen: true })
+      .where(and(recentJoin(issuer, now), eq(invites.usedBy, joiner))).returning({ at: invites.usedAt })
+    return changed.length > 0
+  })
+}
 
 export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitingFor' | 'datesFor'>, id: string, now = Date.now()): Promise<Inbox> {
   const result = await transaction(pool, async (c) => {
@@ -26,6 +43,13 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending'), gt(toolApprovals.expiresAt, now)))
       .orderBy(toolApprovals.createdAt, toolApprovals.id)
     const inbox: Inbox = { approvals: [], questions: [] }
+    const joined = await db.select({ personId: people.id, at: invites.usedAt }).from(invites)
+      .innerJoin(people, eq(people.id, invites.usedBy))
+      .where(and(recentJoin(id, now), isNull(people.removedAt)))
+      .orderBy(desc(invites.usedAt), people.id).limit(200)
+    if (joined.length) {
+      inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))
+    }
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }
 
@@ -64,8 +88,6 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       if (!row || row.conversationId !== p.conversationId || row.agentId !== p.agentId) continue
       ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, proposal: proposalOfRow(p, now) })
     }
-    const deadlines = [...inbox.questions.map(q => q.deadlineAt), ...(inbox.toolProposals ?? []).map(p => p.proposal.expiresAt)]
-    if (deadlines.length) inbox.refreshInMs = Math.min(...deadlines) - now
     return { inbox, admin }
   }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 
@@ -76,5 +98,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
   }
   const dates = await docs.datesFor(id, now)
   if (dates?.length) result.inbox.docDates = dates
+  const deadline = nextDeadline(result.inbox)
+  if (Number.isFinite(deadline)) result.inbox.refreshInMs = deadline - now
   return result.inbox
 }
