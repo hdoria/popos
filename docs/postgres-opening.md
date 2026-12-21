@@ -73,6 +73,14 @@ The proof also checks the two agent ids and covers these cases.
 
 The recorded views for the admin, member and peer lack `since` in `#general` because the old snapshot replaced earlier history with a notice. Those people could still read `general 001` through `general 009`. PostgreSQL keeps the cursor at the same time as the owner's, 21 seconds after the first invite. The test checks that the reference lacks those three cursors and applies exactly that correction before comparing the complete views.
 
+### History and private delivery
+
+The proof also runs the original seven conversations separately from the timed openings. It marks `#general` read for the admin and the private conversation read for the member. It compares each opening and the separately listed routines with [the views recorded after those reads](../test/fixtures/chat-baseline/views.json), then opens the chat again. This case assigns `scribe` to `#general` so the channel routine is visible.
+
+For all four readers, `olderMessages` keeps `general 010` and `general 011` together on the first page and returns the nine earlier numbered messages on the final page. Only the owner gets the three messages from before the first invite. In the thread started by `pre-root`, the other three readers get the notice and the later reply. The owner gets the original message and the reply.
+
+The proof checks that the owner and admin cannot page, open a thread, mark the private conversation read or send to it. When the peer sends a message, only the two participants receive the events and see the message on reopening.
+
 ### Query count
 
 The test counts statements through a wrapper around the connection pool. It checks the following for the owner, admin and member.
@@ -123,7 +131,7 @@ Compare latency only between runs on the same machine under the same load.
 
 - The historical table covers people, conversations, unread counts and message pages. The server adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
 - An open request can fall outside the first page. Its author still receives the request and any answer needed for a board card, subject to current history limits. This does not pull in the entire thread.
-- Paging back (`olderMessages`), threads (`threadMessages`) and search are outside this page.
+- Paging back (`olderMessages`) and threads (`threadMessages`) are checked outside the timed openings. Search is outside this proof.
 - Restricted access (`PersonAccess`) follows the rules in `sees` and `seesAgent`. This benchmark uses unrestricted, active people.
 - PostgreSQL breaks ties at the 100th most recent reply by thread id. SQLite orders replies by time alone, so the two stores may select different threads at that boundary. The fixture covers ties on the main timeline only.
 - A reply whose thread starts in another conversation comes alone, without its root, even when the person reads both conversations. SQLite brings the root as well. The schema allows such rows, but the chat doesn't write them.

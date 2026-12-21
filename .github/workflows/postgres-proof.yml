@@ -18,6 +18,7 @@ on:
       - 'test/postgres-*.test.ts*'
       - 'test/server-postgres-mode.test.ts'
       - 'test/fixtures/postgres-*/**'
+      - 'test/fixtures/chat-baseline/views.json'
       - 'scripts/postgres-opening.mjs'
       - 'test/fixtures/tucano-rpc.json'
       - 'scripts/check-runtime.mjs'

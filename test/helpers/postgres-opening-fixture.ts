@@ -1,6 +1,8 @@
 // The fictional opening at 74f631e6, with stable names for generated ids and a fixed first invite.
 // Insert order matters for ties on both the main timeline and the pair's private conversation.
 import type { Pool } from 'pg'
+import type { Opening } from '../../src/core/postgres/opening'
+import type { Routine } from '../../src/shared/types'
 import reference from '../fixtures/postgres-opening/reference.json' with { type: 'json' }
 import type { Comparable } from './postgres-opening'
 import { transaction } from '../../src/core/postgres/transaction'
@@ -8,6 +10,36 @@ import { transaction } from '../../src/core/postgres/transaction'
 export const FIRST_INVITE = Date.UTC(2026, 0, 5, 12, 1)
 export const VIEWERS = ['owner', 'admin', 'member', 'peer'] as const
 export type Who = typeof VIEWERS[number]
+
+// The seven original conversations, in the order used by chat-baseline/views.json.
+// The owner created the DM and #general at the same time. PostgreSQL breaks the tie by id.
+const labels = new Map([
+  ['general', '#general'], ['dm-owner', 'dm:owner/scribe'], ['ops', '#ops (owner, member)'],
+  ['project-x', '#project-x (member, admin)'], ['member-and-peer', 'pair:member/peer'],
+  ['dm-member', 'dm:member/scribe'], ['dm-peer', 'dm:peer/scribe']
+])
+
+// The historical snapshot after the admin and member marked their conversations read.
+// The web client now gets its routines separately.
+export function historicalView(opening: Opening, routines: Routine[]) {
+  const order = [...labels.keys()]
+  const text = new Map(opening.messages.map((m) => [m.id, m.text]))
+  const messages: Record<string, string[]> = {}
+  for (const m of opening.messages) {
+    const by = m.author.kind === 'person' || m.author.kind === 'agent' ? m.author.id : m.author.kind
+    const thread = m.threadId ? ` [thread: ${text.get(m.threadId) ?? 'not shown'}]` : ''
+    ;(messages[labels.get(m.conversationId)!] ??= []).push(`${by}${thread}: ${m.text}`)
+  }
+  return {
+    conversations: [...opening.conversations].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((c) => ({
+      label: labels.get(c.id), kind: c.kind, closed: !!c.people, pair: !!c.pair, unread: c.unread ?? 0, older: opening.since?.[c.id] !== undefined
+    })),
+    messages,
+    routines: routines.map((r) => `${r.name} in ${labels.get(r.conversationId)}`),
+    agents: opening.agents.map((a) => a.id),
+    people: opening.people.map((p) => p.id)
+  }
+}
 
 export async function seedOpening(admin: Pool, size: number): Promise<void> {
   const conversations: { id: string; kind: string; name: string; owner?: Who; created_by?: Who; created_at: number; closed: boolean; pair: boolean }[] = []

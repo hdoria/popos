@@ -11,12 +11,16 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
+import { Refusal } from '../src/core/postgres/refusal'
+import { PostgresRoutines } from '../src/core/postgres/routines'
 import { lang, setLang } from '../src/shared/lang'
+import views from './fixtures/chat-baseline/views.json' with { type: 'json' }
 import { comparable, countingPool, stats, type Sent } from './helpers/postgres-opening'
-import { FIRST_INVITE, referenceOpening, seedOpening, VIEWERS, type Who } from './helpers/postgres-opening-fixture'
-import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+import { FIRST_INVITE, historicalView, referenceOpening, seedOpening, VIEWERS, type Who } from './helpers/postgres-opening-fixture'
+import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const whole = (name: string, fallback: number): number => {
@@ -87,6 +91,101 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
   }, 120_000)
 
   const postgresOpening = (id: Who): Promise<Opening> => openingFor(app, { id })
+
+  describe('the seven conversations of the original chat baseline', () => {
+    const pair = 'member-and-peer'
+    const before = Number.MAX_SAFE_INTEGER
+    let chat: PostgresChat
+    let deliveries: ChatDelivery[]
+
+    beforeEach(async () => {
+      await seedOpening(admin, 7)
+      deliveries = []
+      chat = new PostgresChat(app, { revocations: revocationsOf(alpha), deliver: (batch) => void deliveries.push(...batch) })
+    })
+
+    it('reproduces each recorded view after the two reads and on reopening', async () => {
+      // The original channel had a fixed agent. The benchmark omits assignments.
+      await admin.query("UPDATE conversations SET agent_ids = '{scribe}' WHERE id = 'general'")
+      const routines = new PostgresRoutines(app)
+      await chat.markRead({ id: 'admin' }, { conversationId: 'general' })
+      await chat.markRead({ id: 'member' }, { conversationId: pair })
+      await chat.idle()
+      const privateMessages = VIEWERS.flatMap((id) => referenceOpening(id, 7).messages.filter((m) => m.conversationId !== 'general'))
+      for (const id of VIEWERS) {
+        const opening = await chat.snapshot({ id })
+        const recorded = views[id]
+        // SQLite dropped this cursor when replacing the root with the history notice.
+        const conversations = recorded.conversations.map((c) => c.label === '#general' ? { ...c, older: true } : c)
+        expect(historicalView(opening, await routines.list(id)), id).toStrictEqual({ ...recorded, conversations })
+        expect(await chat.snapshot({ id }), id).toStrictEqual(opening)
+        const wire = JSON.stringify(opening)
+        const visible = new Set(opening.conversations.map((c) => c.id))
+        for (const m of privateMessages) expect(wire.includes(m.text), `${id}: ${m.id}`).toBe(visible.has(m.conversationId))
+      }
+    })
+
+    it('pages from the opening and from the newest message without losing a tie or disclosing earlier history', async () => {
+      const numbered = Array.from({ length: 110 }, (_, i) => `general ${String(i + 1).padStart(3, '0')}`)
+      for (const id of VIEWERS) {
+        const opening = await chat.snapshot({ id })
+        const edge = opening.since?.['general']
+        expect(edge, id).toBe(FIRST_INVITE + 21_000)
+        const first = await chat.olderMessages({ id }, { conversationId: 'general', before })
+        expect(first.since, id).toBe(edge)
+        expect(first.messages.map((m) => m.text), id).toEqual(numbered.slice(9))
+        expect(first.messages.slice(0, 2).map((m) => m.at), id).toEqual([edge, edge])
+        expect(first.messages, id).toStrictEqual(opening.messages.filter((m) => m.conversationId === 'general' && !m.threadId && m.at >= edge!))
+
+        const older = await chat.olderMessages({ id }, { conversationId: 'general', before: first.since })
+        expect(older.since, id).toBe(0)
+        const start = id === 'owner'
+          ? ['before invite: budget draft', 'before invite: budget notes', 'before invite: launch plan']
+          : ['Earlier history visible to the owner only']
+        expect(older.messages.map((m) => m.text), id).toEqual([
+          ...start, 'reply after invite to a thread from before it', 'old thread: release checklist', 'old thread: first reply',
+          'Summarize the day', 'routine reply: nothing urgent today', ...numbered.slice(0, 9), 'old thread: newest reply'
+        ])
+        if (id !== 'owner') {
+          expect(older.messages[0], id).toMatchObject({ id: 'heritage:general', author: { kind: 'system' }, at: FIRST_INVITE })
+          expect(older.messages.every((m) => m.at >= FIRST_INVITE), id).toBe(true)
+        }
+      }
+    })
+
+    it('shows the pre-invite root only to the owner and its later reply to everyone', async () => {
+      for (const id of VIEWERS) {
+        const thread = await chat.threadMessages({ id }, { rootId: 'pre-root' })
+        const root = id === 'owner' ? 'pre-root' : 'heritage:general'
+        const expected = referenceOpening(id, 7).messages.filter((m) => m.id === root || m.id === 'pre-root-reply')
+        expect(thread, id).toStrictEqual(expected)
+      }
+    })
+
+    it('refuses outsiders and delivers a private message only to the two participants', async () => {
+      for (const id of ['owner', 'admin']) {
+        await expect(chat.olderMessages({ id }, { conversationId: pair, before })).rejects.toBeInstanceOf(Refusal)
+        await expect(chat.threadMessages({ id }, { rootId: 'pair-1' })).rejects.toBeInstanceOf(Refusal)
+        await expect(chat.markRead({ id }, { conversationId: pair })).rejects.toBeInstanceOf(Refusal)
+        await expect(chat.sendMessage({ id }, { conversationId: pair, text: 'let me in' })).rejects.toBeInstanceOf(Refusal)
+      }
+      await expect(chat.olderMessages({ id: 'owner' }, { conversationId: 'project-x', before })).rejects.toBeInstanceOf(Refusal)
+      await expect(chat.olderMessages({ id: 'peer' }, { conversationId: 'ops', before })).rejects.toBeInstanceOf(Refusal)
+      const text = 'pair: live message after the opening'
+      await chat.sendMessage({ id: 'peer' }, { conversationId: pair, text })
+      await chat.idle()
+      expect(deliveries.filter(({ event }) => event.type === 'message' && event.message.text === text).map((d) => d.to).sort()).toEqual(['member', 'peer'])
+      expect(deliveries.filter((d) => d.to !== 'member' && d.to !== 'peer')).toEqual([])
+      for (const id of VIEWERS) expect(JSON.stringify(await chat.snapshot({ id })).includes(text), id).toBe(id === 'member' || id === 'peer')
+    })
+
+    it('counts only the opening even while the same pool runs a background query', async () => {
+      const counted = countingPool(app)
+      const { sent } = await counted.record(() => Promise.all([openingFor(counted.pool, { id: 'member' }), app.query('SELECT 1 AS background')]))
+      expect(sent.some((s) => s.sql.includes('WITH pages AS'))).toBe(true)
+      expect(sent.some((s) => s.sql.includes('background'))).toBe(false)
+    })
+  })
 
   for (const size of SIZES) {
     describe(`with ${size} conversations`, () => {
