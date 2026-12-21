@@ -1,0 +1,195 @@
+// The same readable attempts feed every aggregate, cursor and detail lookup.
+// Each call takes a fresh snapshot, including the reader's current base role.
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import type { Pool } from 'pg'
+import { L } from '../../shared/lang'
+import type { Params, Result } from '../../shared/rpc'
+import { OK_STATUSES } from '../../shared/types'
+import { adminError, isAdmin } from '../policy-people'
+import { drizzleOn, type Tx } from './drizzle'
+import { historyLimit } from './opening'
+import { Refusal } from './refusal'
+import {
+  agentReports, checkExecutionQuery, executionPage, monthlyUsage, PAGE, type PageResult,
+  reportWeeks, type UsageRow, usageWindow, validId, type WeekRow
+} from './report-rules'
+import { agentQuestions, agentReplies, agents, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
+import { transaction } from './transaction'
+
+const DAY = 86_400_000
+const toolNames = replyReceipts.tool.enumValues!
+const unavailable = (): never => { throw new Refusal(L('core.index.thatReplyIsntAvailable')) }
+
+type Reader = { id: string; owner: boolean; floor: number }
+
+// Owners and administrators see every agent in history, including archived
+// authors (visibleAgents). Neither role opens a closed channel or anyone
+// else's DM. Agents cannot participate in conversations between two people.
+// Test both ends of the exchange, including ties at the membership boundary.
+// Without an answer, only the requester can follow the attempt.
+function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
+  return sql`
+    SELECT r.id AS reply_id, coalesce(r.answer_id, r.id) AS id, r.answer_id, r.request_id,
+           r.agent_id, r.conversation_id, r.finished_at AS at, ask.author_kind = 'routine' AS routine,
+           greatest(0, r.finished_at - coalesce(r.started_at, r.created_at)) AS elapsed,
+           p.status AS approval, p.id IS NOT NULL OR q.id IS NOT NULL AS no_work,
+           CASE WHEN r.status IN ('refused', 'cancelled') THEN 'stopped'
+                WHEN r.reason = 'interrupted' THEN 'interrupted'
+                WHEN r.status = 'failed' THEN 'failed'
+                WHEN r.truncated THEN 'limit_reached'
+                WHEN p.status = 'pending' AND p.expires_at > ${now} THEN 'waiting_approval'
+                WHEN q.status = 'open' AND q.expires_at > ${now} THEN 'waiting_input'
+                ELSE 'done' END AS status
+    FROM ${agentReplies} r
+    JOIN ${conversations} c ON c.id = r.conversation_id
+    JOIN ${messages} ask ON ask.id = r.request_id AND ask.conversation_id = c.id
+    LEFT JOIN ${messages} answer ON answer.id = r.answer_id AND answer.conversation_id = c.id
+      AND answer.author_kind = 'agent' AND answer.author_id = r.agent_id
+    LEFT JOIN ${conversationPeople} m ON m.conversation_id = c.id AND m.person_id = ${id}
+    LEFT JOIN ${toolApprovals} p ON p.reply_id = r.id AND p.requested_by = ${id}
+      AND p.conversation_id = c.id AND p.agent_id = r.agent_id
+    LEFT JOIN ${agentQuestions} q ON q.reply_id = r.id AND q.requested_by = ${id}
+      AND q.conversation_id = c.id AND q.agent_id = r.agent_id
+    WHERE r.status IN ('done', 'failed', 'refused', 'cancelled') AND r.finished_at IS NOT NULL
+      AND (${select}) AND NOT c.pair
+      AND (answer.id IS NOT NULL OR (r.answer_id IS NULL AND r.requested_by = ${id}))
+      AND (
+        (c.kind = 'dm' AND c.name = r.agent_id AND r.requested_by = ${id}
+          AND (c.owner = ${id} OR (c.owner IS NULL AND ${owner})))
+        OR (c.kind = 'channel' AND least(ask.at, answer.at) >= ${floor}
+          AND (NOT c.closed OR m.kept_access OR
+            (least(ask.at, answer.at) >= m.joined_at AND CASE WHEN m.joined_after_seq IS NULL
+              THEN least(ask.at, answer.at) > m.joined_at
+              ELSE least(ask.seq, answer.seq) > m.joined_after_seq END)))
+      )`
+}
+
+// One attempt can have several rounds. A partial token total is not a known
+// total. Count tool calls independently from model-only rounds.
+const totals = sql`
+  SELECT x.reply_id, sum(x.ms)::bigint AS ms,
+         CASE WHEN count(x.tokens) = count(*) THEN sum(x.tokens) END AS tokens,
+         (array_agg(x.model ORDER BY x.round DESC))[1] AS model,
+         count(*) FILTER (WHERE x.tool = ANY(${sql.param(toolNames)}::text[])) AS tools
+    FROM ${replyReceipts} x JOIN readable v ON v.reply_id = x.reply_id
+   GROUP BY x.reply_id`
+
+export class PostgresReports {
+  constructor(private readonly pool: Pool) {}
+
+  private read<T>(id: string, load: (db: Tx, reader: Reader) => Promise<T>): Promise<T> {
+    return transaction(this.pool, async (c) => {
+      const db = drizzleOn(c)
+      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, id), isNull(people.removedAt)))
+      if (!person || !isAdmin(person)) throw new Refusal(adminError())
+      const owner = person.role === 'owner'
+      return load(db, { id, owner, floor: owner ? 0 : await historyLimit(c) })
+    }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+  }
+
+  report(personId: string, { week }: Params<'report'> = {}, now = Date.now()): Promise<Result<'report'>> {
+    return this.read(personId, async (db, reader) => {
+      const { since, until, starts } = reportWeeks(week ?? now)
+      const team = await db.select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt)).orderBy(agents.createdAt, agents.id)
+      const period = (start: number) => visible(reader, sql`r.finished_at >= ${start} AND r.finished_at < ${Math.min(until, now + 1)}`, now)
+      const weeks = await db.execute<WeekRow>(sql`
+        WITH readable AS (${period(starts[0]!)}), receipts AS (${totals}),
+        classified AS (
+          SELECT v.*, t.tokens, t.ms, width_bucket(v.at, ${sql.param(starts)}::bigint[]) AS week,
+                 CASE WHEN v.status = 'failed' THEN 'failed' WHEN v.status = 'limit_reached' THEN 'cut'
+                      WHEN v.approval = 'refused' THEN 'refused' END AS problem
+          FROM readable v LEFT JOIN receipts t USING (reply_id)
+        ), ranked AS (
+          SELECT *, row_number() OVER (PARTITION BY agent_id, week, problem IS NOT NULL ORDER BY at DESC, id DESC) AS n
+          FROM classified
+        )
+        SELECT agent_id, week, count(*)::int AS replies,
+               count(*) FILTER (WHERE status = ANY(${sql.param([...OK_STATUSES])}::text[]))::int AS ok,
+               count(*) FILTER (WHERE status = 'failed')::int AS failed,
+               count(*) FILTER (WHERE status = 'limit_reached')::int AS cut,
+               count(approval)::int AS asked, count(*) FILTER (WHERE approval = 'refused')::int AS refused,
+               coalesce(round(avg(tokens)), 0)::float8 AS avg_tokens, coalesce(round(avg(ms)), 0)::float8 AS avg_ms,
+               coalesce(jsonb_agg(jsonb_build_object('kind', problem, 'at', at, 'conversationId', conversation_id,
+                 'messageId', coalesce(answer_id, request_id)) ORDER BY n)
+                 FILTER (WHERE week = ${starts.length} AND problem IS NOT NULL AND n <= 6), '[]') AS problems
+        FROM ranked GROUP BY agent_id, week`)
+      const tools = await db.execute<{ tool: string; uses: number; p95: number; errorRate: number }>(sql`
+        WITH readable AS (${period(since)})
+        SELECT x.tool, count(*)::int AS uses,
+               (percentile_disc(0.95) WITHIN GROUP (ORDER BY x.ms))::float8 AS p95,
+               count(*) FILTER (WHERE x.status = 'failed')::float8 / count(*) AS "errorRate"
+          FROM readable JOIN ${replyReceipts} x USING (reply_id)
+         WHERE x.tool = ANY(${sql.param(toolNames)}::text[])
+         GROUP BY x.tool ORDER BY p95 DESC, x.tool`)
+      return { since, until, agents: agentReports(team.map(a => a.id), starts, weeks.rows), tools: tools.rows, skills: [], work: [] }
+    })
+  }
+
+  usage(personId: string, now = Date.now()): Promise<Result<'usage'>> {
+    return this.read(personId, async (db, reader) => {
+      const period = usageWindow(now)
+      const { starts, lastStart, lastUntil } = period
+      const result = await db.execute<UsageRow>(sql`
+        WITH readable AS (${visible(reader, sql`r.finished_at BETWEEN ${lastStart} AND ${now}`, now)}),
+        rounds AS (
+          SELECT width_bucket(v.at, ${sql.param(starts)}::bigint[]) AS day, v.agent_id, x.model, x.reply_id, x.ms,
+                 CASE WHEN v.at < ${lastUntil} OR v.at >= ${starts[0]} THEN x.tokens END AS tokens
+          FROM readable v JOIN ${replyReceipts} x USING (reply_id)
+        )
+        SELECT day, agent_id, model, sum(tokens) AS tokens, sum(ms) AS ms, count(DISTINCT reply_id)::int AS replies
+          FROM rounds GROUP BY GROUPING SETS ((day, agent_id), (day, model))
+         ORDER BY day, agent_id, model`)
+      return monthlyUsage(period, result.rows)
+    })
+  }
+
+  executions(personId: string, query: Params<'executions'>, now = Date.now()): Promise<Result<'executions'>> {
+    return this.read(personId, async (db, reader) => {
+      checkExecutionQuery(query)
+      const { days, status, agentId, beforeAt, beforeId } = query
+      const range = sql`r.finished_at BETWEEN ${now - days * DAY} AND ${now}`
+      if (agentId) range.append(sql` AND r.agent_id = ${agentId}`)
+      const filter = status === 'ok' ? sql`status = ANY(${sql.param([...OK_STATUSES])}::text[])`
+        : status === 'stopped' ? sql`status IN ('stopped', 'interrupted', 'limit_reached', 'paused')`
+        : status === 'failed' ? sql`status = 'failed'` : sql`true`
+      const cursor = beforeAt === undefined ? sql`true` : sql`(at, id) < (${beforeAt}, ${beforeId})`
+      // Keep statistics independent of the cursor. Only the page reads preview text.
+      const { rows } = await db.execute<PageResult>(sql`
+        WITH readable AS (${visible(reader, range, now)}), receipts AS (${totals}),
+        selected AS (
+          SELECT v.*, coalesce(t.ms, v.elapsed) AS ms, t.tokens, t.model, coalesce(t.tools, 0) AS tools
+          FROM readable v LEFT JOIN receipts t USING (reply_id) WHERE ${filter}
+        ), shown AS (
+          SELECT * FROM selected WHERE ${cursor} ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}
+        )
+        SELECT count(*)::int AS count, count(*) FILTER (WHERE status = 'failed')::int AS failed,
+               percentile_disc(0.50) WITHIN GROUP (ORDER BY ms) AS p50,
+               percentile_disc(0.95) WITHIN GROUP (ORDER BY ms) AS p95,
+               (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                 'id', s.id, 'conversationId', s.conversation_id, 'agentId', s.agent_id, 'at', s.at,
+                 'status', s.status, 'model', s.model, 'ms', s.ms, 'tokens', s.tokens, 'tools', s.tools,
+                 'routine', nullif(s.routine, false), 'noWork', nullif(s.no_work, false),
+                 'preview', coalesce(left(a.text, 400), '')
+               )) ORDER BY s.at DESC, s.id DESC), '[]')
+                 FROM shown s LEFT JOIN ${messages} a ON a.id = s.answer_id) AS page
+          FROM selected`)
+      return executionPage(rows[0]!)
+    })
+  }
+
+  executionSteps(personId: string, { messageId }: Params<'executionSteps'>): Promise<Result<'executionSteps'>> {
+    return this.read(personId, async (db, reader) => {
+      if (!validId(messageId)) return unavailable()
+      const match = sql`r.answer_id = ${messageId} OR (r.answer_id IS NULL AND r.id = ${messageId})`
+      const { rows } = await db.execute<{ round: number | null; tool: string | null; ms: string; status: string }>(sql`
+        WITH readable AS (${visible(reader, match, Date.now())})
+        SELECT x.round, x.tool, x.ms, x.status FROM readable
+          LEFT JOIN ${replyReceipts} x ON x.reply_id = readable.reply_id AND x.tool = ANY(${sql.param(toolNames)}::text[])
+         ORDER BY x.round`)
+      if (!rows.length) return unavailable()
+      return rows.flatMap(r => r.tool ? [{
+        id: String(r.round), label: r.tool, tool: r.tool, ms: Number(r.ms), status: r.status === 'ok' ? 'done' : 'error'
+      }] : [])
+    })
+  }
+}

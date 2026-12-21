@@ -54,6 +54,7 @@ import { peopleFor } from '../core/people-rules'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
+import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
@@ -142,9 +143,11 @@ export class PostgresChatPages {
       },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
+      receiptFailed: (e) => this.log('reply-receipt', e),
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
+    serveReports(this, pool)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
@@ -582,6 +585,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.methods.includes('listRoutines') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

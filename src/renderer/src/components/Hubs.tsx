@@ -5,7 +5,7 @@
 import { useEffect, type KeyboardEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { SidebarPart } from '../../../shared/onboarding'
-import { amAdmin, navigate, pendingMemories, useStore, type View } from '../store'
+import { reportAdmin, navigate, pendingMemories, useStore, type View } from '../store'
 import { onPostgres, serves } from '../served'
 import { InHub } from './hub-context'
 import { useSidebarParts } from './Missions'
@@ -33,7 +33,7 @@ function hubLede(hub: HubId): string | undefined {
 }
 
 const tabLabel = (tab: HubTab): string =>
-  ({ memory: L('ui.hubs.memory'), wiki: 'Wiki', skills: 'Skills', documents: L('ui.hubs.documents'), routines: L('ui.hubs.routines'), report: L('ui.hubs.report'), usage: L('ui.hubs.usageAndLimits') })[tab]
+  ({ memory: L('ui.hubs.memory'), wiki: 'Wiki', skills: 'Skills', documents: L('ui.hubs.documents'), routines: L('ui.hubs.routines'), report: L('ui.hubs.report'), usage: onPostgres() ? L('ui.usage.usage') : L('ui.hubs.usageAndLimits') })[tab]
 
 export interface Tab {
   tab: HubTab
@@ -47,14 +47,15 @@ export interface Tab {
 // looked like the others were gone. The admin-only ones only for admins.
 export function useHubTabs(hub: HubId): Tab[] {
   const parts = useSidebarParts()
-  const admin = useStore(amAdmin)
+  const admin = useStore(reportAdmin)
   const suggestions = useStore((s) => pendingMemories(s).length)
   const proposals = useStore((s) => s.skills.filter((k) => k.state === 'pending').length)
   const current = useStore((s) => hubTab(s.view))
   const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
   if (onPostgres()) {
     const available: Partial<Record<HubTab, boolean>> = {
-      memory: serves('addMemory'), wiki: serves('wiki'), documents: serves('docs'), routines: serves('listRoutines')
+      memory: serves('addMemory'), wiki: serves('wiki'), documents: serves('docs'), routines: serves('listRoutines'),
+      report: admin && serves('report'), usage: admin && serves('usage')
     }
     return TABS[hub]
       .filter((t) => available[t])

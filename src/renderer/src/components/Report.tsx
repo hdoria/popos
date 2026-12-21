@@ -2,7 +2,8 @@
 // whatever needs a look. One calendar week at a time, like the routines.
 import { L, locale } from '../../../shared/lang'
 import { useEffect, useState, type ReactNode } from 'react'
-import { agentById, amAdmin, loadReport, navigate, useStore, type AgentReport, type Problem, type Rate, type Report, type ToolStat } from '../store'
+import { agentById, amAdmin, loadReport, navigate, reportAccess, useStore, type AgentReport, type Problem, type Rate, type Report, type ToolStat } from '../store'
+import { onPostgres, serves, serverTimeZone } from '../served'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
 import { when } from './Routines'
@@ -16,42 +17,62 @@ const tone = (r: Rate): string => {
 }
 const sum = (rates: Rate[]): Rate => rates.reduce((a, r) => ({ replies: a.replies + r.replies, ok: a.ok + r.ok }), { replies: 0, ok: 0 })
 const minutes = (ms: number): string => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`)
-const day = (at: number): string => new Date(at).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })
+const day = (at: number): string => new Date(at).toLocaleDateString(locale(), { timeZone: serverTimeZone(), day: '2-digit', month: '2-digit' })
 
 const PROBLEM = (): Record<Problem['kind'], string> => ({
   failed: L('ui.report.failed'),
-  cut: L('ui.report.cutOffALoopOrItStalled'),
+  cut: onPostgres() ? L('ui.report.truncated') : L('ui.report.cutOffALoopOrItStalled'),
   paused: L('ui.report.stoppedAtThePerReplyLimit'),
   refused: L('ui.report.youRefusedAnAction')
 })
 
 export function ReportPage(): ReactNode {
-  const [week, setWeek] = useState(() => startOfWeek(Date.now()))
+  const access = useStore((s) => reportAccess(s, 'report'))
+  return access === null ? null : <WeeklyReport key={access} />
+}
+
+function WeeklyReport(): ReactNode {
+  const pg = onPostgres()
+  const [week, setWeek] = useState(() => pg ? undefined : startOfWeek(Date.now()))
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [report, setReport] = useState<Report | null>(null)
-  const thisWeek = week === startOfWeek(Date.now())
+  // The server chooses the current week and returns exact calendar boundaries, including DST changes.
+  const thisWeek = pg ? week === undefined || (report != null && report.until > Date.now()) : week === startOfWeek(Date.now())
+  const today = (): void => setWeek(pg ? undefined : startOfWeek(Date.now()))
+  const move = (n: -1 | 1): void => {
+    if (!pg) setWeek((w) => shiftWeek(w!, n))
+    else if (report && (n < 0 || !thisWeek)) setWeek(n < 0 ? report.since - 1 : report.until)
+  }
   // The team's report is the admins' (a member can still land here from the search).
   const admin = useStore(amAdmin)
 
   useEffect(() => {
     if (!admin) return
     let on = true
-    void loadReport(week).then((r) => on && setReport(r))
+    if (pg) setReport(null)
+    setFailed(false)
+    void loadReport(week).then(
+      (r) => on && setReport(r),
+      () => on && setFailed(true)
+    )
     return () => {
       on = false
     }
-  }, [week, admin])
+  }, [week, admin, pg, retry])
 
   // ← → change the week, T comes back to this one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.target as HTMLElement | null)?.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'ArrowLeft') setWeek((w) => shiftWeek(w, -1))
-      else if (e.key === 'ArrowRight') setWeek((w) => shiftWeek(w, 1))
-      else if (e.key.toLowerCase() === 't') setWeek(startOfWeek(Date.now()))
+      if (pg && e.defaultPrevented) return
+      if (e.key === 'ArrowLeft') move(-1)
+      else if (e.key === 'ArrowRight') move(1)
+      else if (e.key.toLowerCase() === 't') today()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [pg, report, thisWeek])
 
   const active = report?.agents.filter((a) => a.total.replies > 0).sort((a, b) => b.total.replies - a.total.replies) ?? []
   const quiet = report?.agents.filter((a) => a.total.replies === 0) ?? []
@@ -65,37 +86,48 @@ export function ReportPage(): ReactNode {
   return (
     <Sheet
       title={L('ui.report.report')}
-      lede={
+      lede={!pg && (
         <>
-          {weekRange(week)}
+          {weekRange(week!)}
           {!thisWeek && (
             <>
               {' · '}
-              <button className="text-btn" onClick={() => setWeek(startOfWeek(Date.now()))}>
+              <button className="text-btn" onClick={today}>
                 {L('ui.report.backToThisWeek')}
               </button>
             </>
           )}
         </>
-      }
+      )}
       actions={
         <div className="cal-nav">
-          <button title={L('ui.report.previousWeek')} onClick={() => setWeek(shiftWeek(week, -1))}>
+          <button title={L('ui.report.previousWeek')} disabled={pg && !report} onClick={() => move(-1)}>
             <Icon name="back" size={14} />
           </button>
-          <button title={L('ui.report.thisWeekT')} disabled={thisWeek} onClick={() => setWeek(startOfWeek(Date.now()))}>
+          <button title={L('ui.report.thisWeekT')} disabled={thisWeek} onClick={today}>
             {L('ui.report.today')}
           </button>
-          <button title={L('ui.report.nextWeek')} disabled={thisWeek} onClick={() => setWeek(shiftWeek(week, 1))}>
+          <button title={L('ui.report.nextWeek')} disabled={thisWeek || (pg && !report)} onClick={() => move(1)}>
             <Icon name="back" size={14} />
           </button>
         </div>
       }
     >
-      {!report ? (
+      {failed ? (
+        <p role="alert" className="read-empty">
+          {L('ui.report.loadFailed')}{' '}
+          <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>{L('ui.peopleRoles.tryAgain')}</button>
+        </p>
+      ) : !report ? (
         <p className="read-empty">{L('ui.report.doingTheMath')}</p>
       ) : (
         <>
+          {pg && (
+            <p className="muted small">
+              <strong>{new Intl.DateTimeFormat(locale(), { timeZone: serverTimeZone(), day: 'numeric', month: 'short', year: 'numeric' }).formatRange(report.since, report.until - 1)}</strong>
+              {' · '}{L('ui.report.visibleAttempts', { zone: serverTimeZone() ?? 'UTC' })}
+            </p>
+          )}
           <Headline report={report} thisWeek={thisWeek} />
 
           {active.length > 0 && (
@@ -104,13 +136,13 @@ export function ReportPage(): ReactNode {
               {active.map((a) => (
                 <AgentLine key={a.agentId} report={a} />
               ))}
-              {quiet.length > 0 && <Quiet ids={quiet.map((a) => a.agentId)} />}
+              {!pg && quiet.length > 0 && <Quiet ids={quiet.map((a) => a.agentId)} />}
             </section>
           )}
 
           <ToolsSection tools={report.tools} />
 
-          {report.work.length > 0 && (
+          {!pg && report.work.length > 0 && (
             <section className="read-group">
               <h2>
                 {L('ui.report.byTask')}<span>{L('ui.report.whatEachIssueMentionedThis')}</span>
@@ -141,6 +173,7 @@ function Headline({ report, thisWeek }: { report: Report; thisWeek: boolean }): 
     start: report.agents[0]!.weeks[i]!.start,
     rate: sum(report.agents.map((a) => a.weeks[i]!.rate))
   }))
+  const pg = onPostgres()
   const now = weeks.at(-1)?.rate ?? { replies: 0, ok: 0 }
   const before = weeks.at(-2)?.rate
   const x = ratio(now)
@@ -152,15 +185,15 @@ function Headline({ report, thisWeek }: { report: Report; thisWeek: boolean }): 
     <section className="rep-head">
       <div className="rep-head__text">
         {now.replies === 0 ? (
-          <h2>{thisWeek ? L('ui.report.noRepliesFromTheAgentsYet') : L('ui.report.noRepliesFromTheAgentsThis')}</h2>
+          <h2>{pg ? L('ui.report.noAttempts') : thisWeek ? L('ui.report.noRepliesFromTheAgentsYet') : L('ui.report.noRepliesFromTheAgentsThis')}</h2>
         ) : (
           <>
             <h2>
-              {mood}: <span className={tone(now)}>{pct(now)}</span> {L('ui.report.ofRepliesRepliesEndedWell', { replies: now.replies })}
+              {!pg && `${mood}: `}<span className={tone(now)}>{pct(now)}</span> {pg ? L('ui.report.attemptsEndedWell', { count: now.replies }) : L('ui.report.ofRepliesRepliesEndedWell', { replies: now.replies })}
             </h2>
             <p>
               {diff === undefined
-                ? L('ui.report.firstWeekWithReplies')
+                ? pg ? null : L('ui.report.firstWeekWithReplies')
                 : diff === 0
                   ? L('ui.report.sameAsTheWeekBefore')
                   : L('ui.report.absPointsBelowTheWeekBefore', { abs: Math.abs(diff), diff: diff > 0 })}
@@ -169,9 +202,9 @@ function Headline({ report, thisWeek }: { report: Report; thisWeek: boolean }): 
           </>
         )}
       </div>
-      <div className="rep-strip" title={L('ui.report.repliesPerWeekTheFilledPart')}>
+      <div className="rep-strip" title={pg ? L('ui.report.last6Weeks') : L('ui.report.repliesPerWeekTheFilledPart')}>
         {weeks.map((w, i) => (
-          <div key={w.start} className={`rep-strip__col ${i === weeks.length - 1 ? 'is-this' : ''}`} title={L('ui.report.weekOfDayOkOfRepliesEnded', { day: day(w.start), ok: w.rate.ok, replies: w.rate.replies })}>
+          <div key={w.start} className={`rep-strip__col ${i === weeks.length - 1 ? 'is-this' : ''}`} title={pg ? undefined : L('ui.report.weekOfDayOkOfRepliesEnded', { day: day(w.start), ok: w.rate.ok, replies: w.rate.replies })}>
             <span className={`rep-strip__bar ${w.rate.replies ? '' : 'is-empty'}`} style={{ height: `${Math.max(4, (w.rate.replies / top) * 100)}%` }}>
               <i style={{ height: w.rate.replies ? `${(w.rate.ok / w.rate.replies) * 100}%` : 0 }} />
             </span>
@@ -185,21 +218,25 @@ function Headline({ report, thisWeek }: { report: Report; thisWeek: boolean }): 
 
 function AgentLine({ report: r }: { report: AgentReport }): ReactNode {
   const agent = useStore((s) => agentById(s, r.agentId))
-  if (!agent) return null
+  const pg = onPostgres()
+  const Who = pg ? 'div' : 'button'
+  if (!agent && !pg) return null
   const top = Math.max(1, ...r.weeks.map((w) => w.rate.replies))
   const more = r.failed + r.cut + r.paused + r.approvals.refused - r.problems.length
   return (
     <div className="rep-line">
       <div className="rep-line__main">
-        <button className="rep-line__who" onClick={() => navigate({ kind: 'agent', id: agent.id })}>
-          <AgentAvatar agent={agent} size={28} />
+        <Who className="rep-line__who" onClick={pg ? undefined : () => navigate({ kind: 'agent', id: r.agentId })}>
+          {agent && <AgentAvatar agent={agent} size={28} />}
           <span className="rep-line__name">
-            <strong>{agent.name}</strong>
+            <strong>{agent?.name ?? L('ui.executions.deletedAgent')}</strong>
             <span>
-              {r.total.replies === 1 ? L('ui.report.n1Reply') : L('ui.report.repliesReplies', { replies: r.total.replies })} · {L('ui.report.tokensTokensAndMinutesOn', { tokens: tokens(r.avgTokens), minutes: minutes(r.avgMs) })}
+              {pg ? L('ui.report.attempts', { count: r.total.replies }) : r.total.replies === 1 ? L('ui.report.n1Reply') : L('ui.report.repliesReplies', { replies: r.total.replies })}
+              {(!pg || r.avgTokens > 0) && <> · {L('ui.report.tokensTokensAndMinutesOn', { tokens: tokens(r.avgTokens), minutes: minutes(r.avgMs) })}</>}
+              {pg && !r.avgTokens && r.avgMs > 0 && <> · {L('ui.usage.averageTime')} {durationOrDash(r.avgMs)}</>}
             </span>
           </span>
-        </button>
+        </Who>
         <span className="rep-spark" title={L('ui.report.last6Weeks')}>
           {r.weeks.map((w) => (
             <span key={w.start} className={`rep-spark__bar ${w.rate.replies ? '' : 'is-empty'}`} style={{ height: `${Math.max(8, (w.rate.replies / top) * 100)}%` }}>
@@ -209,28 +246,31 @@ function AgentLine({ report: r }: { report: AgentReport }): ReactNode {
         </span>
         <span className={`rep-line__rate ${tone(r.total)}`}>{pct(r.total)}</span>
       </div>
-      {r.problems.length === 0 ? (
+      {!pg && r.problems.length === 0 && (
         <p className="rep-line__fine">
           <Icon name="check" size={12} /> {L('ui.report.nothingFailedStalledOrWas')}
         </p>
-      ) : (
+      )}
+      {r.problems.length > 0 && (
         <ul className="rep-problems">
           {r.problems.map((p) => (
             <li key={`${p.kind}-${p.messageId}`}>
               <button onClick={() => navigate({ kind: 'conversation', id: p.conversationId, message: p.messageId })} title={p.detail}>
                 <span className={`status-dot ${p.kind === 'failed' ? 'is-danger' : 'is-warn'}`} />
                 <span className="rep-problems__what">{p.kind === 'refused' && p.detail ? L('ui.report.youRefusedDetail', { detail: p.detail }) : PROBLEM()[p.kind]}</span>
-                <span className="rep-problems__when">{when(p.at)}</span>
-                <span className="rep-problems__go">{L('ui.report.seeTheReply')}</span>
+                <span className="rep-problems__when">{pg ? new Date(p.at).toLocaleString(locale(), { timeZone: serverTimeZone(), day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : when(p.at)}</span>
+                <span className="rep-problems__go">{pg ? L('ui.executions.openInConversation') : L('ui.report.seeTheReply')}</span>
               </button>
             </li>
           ))}
           {more > 0 && <li className="rep-problems__more">{L('ui.report.andMoreMore', { more })}</li>}
         </ul>
       )}
-      <button className="text-btn rep-line__runs" onClick={() => navigate({ kind: 'usage', executions: { agentId: agent.id, days: 7 } })}>
-        {L('ui.report.seeExecutions')}
-      </button>
+      {serves('usage', 'executions') && (
+        <button className="text-btn rep-line__runs" onClick={() => navigate({ kind: 'usage', executions: { agentId: r.agentId, days: 7 } })}>
+          {pg ? L('ui.report.last7Days') : L('ui.report.seeExecutions')}
+        </button>
+      )}
     </div>
   )
 }
@@ -253,7 +293,7 @@ export function ToolsSection({ tools }: { tools: ToolStat[] }): ReactNode {
             <span />
             <span className="num">p95</span>
             <span className="num">{L('ui.report.uses')}</span>
-            <span className="num">{L('ui.report.errors')}</span>
+            <span className="num">{onPostgres() ? L('ui.report.invalidCalls') : L('ui.report.errors')}</span>
           </div>
           {tools.map((t) => {
             const failed = Math.round(t.errorRate * t.uses)

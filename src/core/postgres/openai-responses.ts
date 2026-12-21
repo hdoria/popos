@@ -73,8 +73,11 @@ export interface ReplyRequest {
 export type ServiceFailure = Exclude<ReplyFailure, 'not-configured' | 'interrupted' | 'revoked'>
 
 // An answer, `cut` when the service stopped it at the token limit, with the function calls it sent (only where tools
-// were offered); or why there is none.
-export type ReplyOutcome = { ok: true; text: string; cut: boolean; calls?: ToolCall[]; continuation?: ReadContinuation } | { ok: false; reason: ServiceFailure }
+// were offered); or why there is none. A failed response can also report usage.
+export type ReplyOutcome = { tokens?: number } & (
+  | { ok: true; text: string; cut: boolean; calls?: ToolCall[]; continuation?: ReadContinuation }
+  | { ok: false; reason: ServiceFailure }
+)
 
 export interface AgentService {
   readonly model: string
@@ -126,7 +129,13 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
       if (answer.status === 408 || answer.status >= 500) return { ok: false, reason: 'unavailable' }
       if (answer.status < 200 || answer.status >= 300) return { ok: false, reason: 'rejected' }
       try {
-        return read(await answer.json(), request.tools ?? [])
+        const body = await answer.json() as ResponseBody | null
+        const outcome = read(body, request.tools ?? [])
+        // Missing usage stays unknown. Even when the parts are present the provider owns the total.
+        const tokens = body?.usage?.total_tokens
+        return typeof tokens === 'number' && Number.isInteger(tokens) && tokens >= 0 && tokens <= 2_147_483_647
+          ? { ...outcome, tokens }
+          : outcome
       } catch {
         return { ok: false, reason: signal.aborted ? 'timeout' : 'unavailable' }
       }
@@ -137,6 +146,7 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
 interface ResponseBody {
   status?: unknown
   output?: unknown
+  usage?: { total_tokens?: unknown }
 }
 
 // The text of a response, from its output messages (output_text is an SDK's convenience, not in the HTTP body), and

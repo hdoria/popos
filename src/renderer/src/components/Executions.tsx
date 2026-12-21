@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { EXECUTION_DAYS, isTeam, type ExecutionFilter, type ExecutionPage, type ExecutionQuery, type ExecutionRow, type ExecutionStep, type RunStatus } from '../../../shared/types'
-import { agentById, amAdmin, loadExecutions, loadExecutionSteps, modelInfo, navigate, useStore } from '../store'
+import { agentById, amAdmin, loadExecutions, loadExecutionSteps, modelInfo, navigate, reportAccess, useStore } from '../store'
+import { onPostgres, serves, serverTimeZone } from '../served'
 import { Select } from './Select'
 import { AgentAvatar, durationOrDash, share, shortTime, tokens } from './ui'
 
@@ -67,6 +68,7 @@ function Choice<T>({ label, options, value, onChange }: { label: string; options
 }
 
 function Steps({ row }: { row: ExecutionRow }): ReactNode {
+  const pg = onPostgres()
   const [steps, setSteps] = useState<ExecutionStep[] | null>(null)
   const [failed, setFailed] = useState(false)
   const admin = useStore(amAdmin)
@@ -87,53 +89,75 @@ function Steps({ row }: { row: ExecutionRow }): ReactNode {
       ) : !steps ? (
         <p className="read-empty">{L('ui.executions.opening')}</p>
       ) : steps.length === 0 ? (
-        <p className="read-empty">{L('ui.executions.noToolsUsed')}</p>
+        <p className="read-empty">{pg ? L('ui.executions.noSteps') : L('ui.executions.noToolsUsed')}</p>
       ) : (
         steps.map((s) => (
           <div key={s.id} className={`exec-step ${s.status === 'error' ? 'is-error' : ''}`}>
-            <span className="truncate" title={s.detail}>
-              <strong>{s.tool ?? s.label}</strong> {s.detail}
+            <span className="truncate" title={pg ? undefined : s.detail}>
+              <strong>{s.tool ?? s.label}</strong> {pg ? (s.status === 'error' ? L('ui.executions.failed2') : 'OK') : s.detail}
             </span>
             <span className="exec-step__bar">{s.ms !== undefined && <i style={{ width: `${(s.ms / longest) * 100}%` }} />}</span>
             <span className="num">{durationOrDash(s.ms)}</span>
-            {s.error && <p className="exec-step__error">{s.error}</p>}
+            {!pg && s.error && <p className="exec-step__error">{s.error}</p>}
           </div>
         ))
       )}
-      <button className="btn btn--ghost btn--sm" onClick={() => navigate({ kind: 'conversation', id: row.conversationId, message: row.id })}>
-        {L('ui.executions.openInConversation')}
-      </button>
+      {/* With no answer the row id identifies the attempt and cannot anchor a message. */}
+      {(!pg || (row.preview && !failed)) && (
+        <button className="btn btn--ghost btn--sm" onClick={() => navigate({ kind: 'conversation', id: row.conversationId, message: row.id })}>
+          {L('ui.executions.openInConversation')}
+        </button>
+      )}
     </div>
   )
 }
 
 function Row({ row, open, onToggle }: { row: ExecutionRow; open: boolean; onToggle: () => void }): ReactNode {
+  const pg = onPostgres()
+  const steps = serves('executionSteps')
+  const Entry = steps ? 'button' : 'div'
   const agent = useStore((s) => agentById(s, row.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === row.conversationId))
+  const date = new Date(row.at)
+  const timeZone = serverTimeZone()
   const status = row.blocked ? { tone: 'danger' as const, label: L('ui.executions.couldntDoIt') } : statusOf(row.status)
   const asker = useStore((s) => (row.askedBy ? agentById(s, row.askedBy) : undefined))
   return (
     <>
-      <button className="usage-receipt" aria-expanded={open} onClick={onToggle}>
+      <Entry className="usage-receipt" aria-expanded={steps ? open : undefined} onClick={steps ? onToggle : undefined}>
         <span>{agent && <AgentAvatar agent={agent} size={20} />}</span>
         <span className="truncate">
           <strong>{agent?.name ?? L('ui.executions.deletedAgent')}</strong>
-          {asker && <span className="exec-asked">{L('ui.executions.askedByName', { name: asker.name })}</span>} <span className="muted">{row.preview}</span>
+          {asker && <span className="exec-asked">{L('ui.executions.askedByName', { name: asker.name })}</span>} <span className="muted">{pg && !row.preview ? L('ui.executions.noAnswer') : row.preview}</span>
         </span>
         <span className="muted truncate">{conv?.kind === 'channel' ? `#${conv.name}` : 'DM'}</span>
-        <span className="muted truncate">{row.model ? (modelInfo(row.model)?.label ?? row.model) : '—'}</span>
+        <span className="muted truncate" title={pg ? row.model : undefined}>{row.model ? (pg ? row.model : modelInfo(row.model)?.label ?? row.model) : '—'}</span>
         <span className="muted num">{durationOrDash(row.ms)}</span>
         <span className="muted num">{row.tools || '—'}</span>
         <span className="mono num">{row.tokens === undefined ? '—' : tokens(row.tokens)}</span>
         <span className={`exec-status truncate is-${status.tone}`} title={row.blocked}>{status.label}</span>
-        <span className="muted num">{shortTime(row.at)}</span>
-      </button>
-      {open && <Steps row={row} />}
+        <span className="muted num">
+          {pg ? (
+            <>
+              {date.toLocaleDateString(locale(), { timeZone, day: '2-digit', month: '2-digit' })}<br />
+              {date.toLocaleTimeString(locale(), { timeZone, hour: '2-digit', minute: '2-digit' })}
+            </>
+          ) : shortTime(row.at)}
+        </span>
+      </Entry>
+      {steps && open && <Steps row={row} />}
     </>
   )
 }
 
-export function Executions({ filter, refresh }: { filter?: { agentId?: string; days?: number }; refresh?: unknown }): ReactNode {
+type ExecutionsProps = { filter?: { agentId?: string; days?: number }; refresh?: unknown }
+
+export function Executions(props: ExecutionsProps): ReactNode {
+  const access = useStore((s) => reportAccess(s, 'executions'))
+  return access === null ? null : <ExecutionList key={access} {...props} />
+}
+
+function ExecutionList({ filter, refresh }: ExecutionsProps): ReactNode {
   const [days, setDays] = useState(filter?.days ?? 1)
   const [agentId, setAgentId] = useState(filter?.agentId)
   const [status, setStatus] = useState<ExecutionFilter>()
@@ -147,7 +171,8 @@ export function Executions({ filter, refresh }: { filter?: { agentId?: string; d
   const paged = useRef(false) // past the first page, a new reply doesn't pull the list back to the top
   const query = useMemo<ExecutionQuery>(() => ({ days, ...(agentId ? { agentId } : {}), ...(status ? { status } : {}) }), [days, agentId, status])
 
-  // A page that can't load leaves no numbers from another filter behind; one more that can't, keeps what's shown.
+  // On PostgreSQL a refusal, including a subsequent page, may mean access changed.
+  useEffect(() => () => { asked.current++ }, [])
   const load = useCallback((q: ExecutionQuery, apply: (p: ExecutionPage) => void, first = true): void => {
     const n = ++asked.current
     loadExecutions(q).then(
@@ -159,7 +184,7 @@ export function Executions({ filter, refresh }: { filter?: { agentId?: string; d
       () => {
         if (n !== asked.current) return
         setFailed(true)
-        if (first) setPage(null)
+        if (first || onPostgres()) setPage(null)
       }
     )
   }, [])
@@ -179,6 +204,7 @@ export function Executions({ filter, refresh }: { filter?: { agentId?: string; d
   useEffect(() => {
     paged.current = false
     setOpen(undefined)
+    if (onPostgres()) setPage(null)
   }, [query])
 
   useEffect(() => {
@@ -201,8 +227,9 @@ export function Executions({ filter, refresh }: { filter?: { agentId?: string; d
     <section className="read-group" id="executions">
       <h2>
         {L('ui.executions.executions')}
-        <span>{L('ui.executions.openARowToSeeWhereTheTime')}</span>
+        {serves('executionSteps') && <span>{L('ui.executions.openARowToSeeWhereTheTime')}</span>}
       </h2>
+      {onPostgres() && <p className="muted small">{L('ui.executions.visibleAttempts')}</p>}
       <div className="exec-filters">
         <Choice label={L('ui.executions.period')} options={EXECUTION_DAYS.map((d) => ({ id: d, label: periodLabel(d) }))} value={days} onChange={setDays} />
         <Choice label="Status" options={FILTERS()} value={status} onChange={setStatus} />
@@ -214,7 +241,8 @@ export function Executions({ filter, refresh }: { filter?: { agentId?: string; d
           options={[{ value: ALL, label: L('ui.executions.allAgents') }, ...agents.map((a) => ({ value: a.id, label: a.name }))]}
         />
       </div>
-      {failed && <p className="read-empty">{L('ui.executions.couldntLoadTheExecutions')}</p>}
+      {failed && <p role="alert" className="read-empty">{L('ui.executions.couldntLoadTheExecutions')}</p>}
+      {onPostgres() && !failed && !page && <p className="read-empty">{L('ui.executions.opening')}</p>}
       {page && (
         <>
           <div className="exec-stats">

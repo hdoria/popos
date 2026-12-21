@@ -363,6 +363,8 @@ export const agentReplies = pgTable(
   },
   (t) => [
     index('agent_replies_request').on(t.requestId),
+    index('agent_replies_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)')),
+    index('agent_replies_finished').on(t.finishedAt).where(sql.raw('(finished_at IS NOT NULL)')),
     uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
@@ -375,6 +377,30 @@ export const agentReplies = pgTable(
     check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),
     index('agent_replies_open').on(t.createdAt, t.id).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`)),
     index('agent_replies_open_by_person').on(t.requestedBy).where(sql.raw(`(status = ANY (ARRAY['pending'::text, 'running'::text]))`))
+  ]
+)
+
+// 0040: the service calls of each reply attempt, without their content.
+const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read'] as const
+export const replyReceipts = pgTable(
+  'reply_receipts',
+  {
+    replyId: text('reply_id').notNull().references(() => agentReplies.id, { onDelete: 'cascade' }),
+    round: integer('round').notNull(),
+    model: text('model').notNull(),
+    tokens: integer('tokens'),
+    ms: int8('ms').notNull(),
+    tool: text('tool', { enum: RECEIPT_TOOLS }),
+    status: text('status', { enum: ['ok', 'failed'] }).notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.replyId, t.round] }),
+    check('reply_receipts_round_check', sql.raw('(round >= 1)')),
+    check('reply_receipts_model_check', sql.raw(`(model ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'::text)`)),
+    check('reply_receipts_tokens_check', sql.raw('(tokens >= 0)')),
+    check('reply_receipts_ms_check', sql.raw('(ms >= 0)')),
+    check('reply_receipts_tool_check', sql.raw(`(tool = ANY (${textArray(RECEIPT_TOOLS)}))`)),
+    check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`))
   ]
 )
 

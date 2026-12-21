@@ -37,8 +37,8 @@
 //
 // Stopping (cancelAgentReply): whoever asked, while they still read the conversation, ends their own reply that is
 // waiting or with the service, as cancelled, in one guarded update; anyone else's id reads as not found. A reply
-// still waiting is never sent; one with the service has its call ended here, and whatever comes back later writes
-// nothing, since every write checks the reply is still running. A reply that already ended stays as it is.
+// still waiting is never sent; one with the service has its call ended here. A returned round may leave a usage
+// receipt, but publishing its answer always requires the reply to still be running.
 //
 // One AgentReplies serves an installation (one server runs it). `start` takes back what a stopped server left:
 // a reply that was with the service ends as interrupted, one still waiting runs.
@@ -77,6 +77,7 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
+import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
@@ -94,6 +95,7 @@ export interface AgentRepliesOptions {
   // Told once a change to a reply committed (queued, with the service, ended): whose it is and where. Must not
   // throw or wait; the server reads the person's replies again (src/server/postgres-agents.ts).
   changed?: (personId: string, conversationId: string) => void
+  receiptFailed?: (error: unknown) => void
 }
 
 interface Reading {
@@ -164,7 +166,7 @@ export class AgentReplies implements ChatAgents {
   private readonly running = new Map<string, AbortController>()
   private readonly jobs = new Set<Promise<void>>()
   private readonly interrupted = new Set<string>()
-  // Replies whose person stopped them while with the service here: what comes back is dropped unread.
+  // Replies whose person stopped them while with the service here: no answer goes through.
   private readonly cancelled = new Set<string>()
   private filling: Promise<void> | undefined
   private again = false
@@ -568,24 +570,41 @@ export class AgentReplies implements ChatAgents {
     const state: Reading = { contextAt: Date.now(), results: [], exchanges: [] }
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
-      if (this.stopped || dispatched === 'ended') return
-      if (!dispatched) return this.end(row, 'refused', 'revoked')
-      if (dispatched === 'offline') return this.fail(row, 'not-configured')
-      if (dispatched === 'timeout') return this.fail(row, 'timeout')
-      const outcome = await dispatched.response
+      if (!dispatched || typeof dispatched === 'string') {
+        if (this.stopped || dispatched === 'ended') return
+        if (!dispatched) return this.end(row, 'refused', 'revoked')
+        return this.fail(row, dispatched === 'offline' ? 'not-configured' : 'timeout')
+      }
+      const { outcome, receipt } = await dispatched.response
+      // Measure whether the proposed call passed validation. Executing an
+      // approved action later is a separate event, outside the service round.
+      const calls = outcome.ok ? outcome.calls : undefined
+      const proposal = calls ? proposalOf(calls, dispatched.offered) : undefined
+      const question = dispatched.asks && calls ? questionOf(calls, this.questionLimits) : undefined
+      const lookup = calls ? readCall(calls, dispatched.reads) : undefined
+      const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
+      const next = lookup && continuation && !state.exchanges.some(e => e.callId === continuation.callId)
+        ? { call: lookup, continuation } : undefined
+      if (receipt) {
+        const invalid = receipt.tool && !lookup && !proposal && !question
+        try {
+          await recordReplyReceipt(this.pool, {
+            replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
+          })
+        } catch (error) {
+          // A missing measurement must not discard or retry an answer.
+          this.options.receiptFailed?.(error)
+        }
+      }
       if (this.stopped || this.cancelled.has(row.id)) return
       if (!outcome.ok) return this.fail(row, outcome.reason)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(READ_TOOLS, t.name))) {
-        const next = readCall(outcome.calls, dispatched.reads)
-        const continuation = outcome.continuation
-        if (!next || !continuation || outcome.cut || state.exchanges.some(e => e.callId === continuation.callId)) return this.fail(row, 'incomplete')
-        state.next = { call: next, continuation }
+        if (!next) return this.fail(row, 'incomplete')
+        state.next = next
         continue
       }
-      const proposal = outcome.calls ? proposalOf(outcome.calls, dispatched.offered) : undefined
       if (proposal) return this.answer(row, proposalNote(proposal, dispatched.dm), 'done', undefined, Date.now(), { proposal })
-      const question = dispatched.asks && outcome.calls ? questionOf(outcome.calls, this.questionLimits) : undefined
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
       if (!outcome.text) return this.fail(row, 'empty')
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
@@ -594,17 +613,26 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The service's outcome, or a timeout once the limit passed, whatever the service does.
-  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, remaining: number): Promise<ReplyOutcome> {
+  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, remaining: number): Promise<{
+    outcome: ReplyOutcome
+    receipt?: Omit<ReplyReceipt, 'replyId' | 'round'>
+  }> {
     let timer: NodeJS.Timeout | undefined
-    const late = new Promise<ReplyOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        call.abort()
-        resolve({ ok: false, reason: 'timeout' })
-      }, remaining)
-      call.signal.addEventListener('abort', () => resolve({ ok: false, reason: 'timeout' }), { once: true })
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => call.abort(), remaining)
+      call.signal.addEventListener('abort', () => resolve(), { once: true })
     })
     try {
-      return await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens }, call.signal).catch((): ReplyOutcome => ({ ok: false, reason: 'unavailable' })), late])
+      const started = performance.now()
+      const outcome = await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens }, call.signal), late])
+      // A local abort is not a result from the service. Never infer its cost.
+      if (!outcome) return { outcome: { ok: false, reason: 'timeout' } }
+      const ms = Math.round(performance.now() - started)
+      const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
+      const tool = request.tools?.find(t => t.name === name)?.name
+      return { outcome, receipt: { model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
+    } catch {
+      return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {
       clearTimeout(timer)
     }
