@@ -4,8 +4,8 @@
 // A person's message calls the agent of the DM it is written in, or the agents it names by @handle in a channel,
 // and only agents that person sees. Calling takes INVOKE_NEEDS, read in the message's own transaction: a call that
 // may not happen refuses the message, and the reply is queued in that transaction, so a message and its replies
-// commit together or not at all. An agent's message never calls anyone: there are no cycles. One reply per message
-// and agent (a unique key), claimed once (pending to running, SKIP LOCKED), answered once (running to done, in the
+// commit together or not at all. An agent's message never calls anyone: there are no cycles. One first attempt per message
+// and agent, one successor per attempt. Each is claimed once (pending to running, SKIP LOCKED), answered once (running to done, in the
 // answer's transaction).
 //
 // What goes to the service is short and bounded: the agent's instructions, and the calling message with the few
@@ -115,13 +115,16 @@ interface ReplyRow {
   status: ReplyStatus
   reason: ReplyFailure | null
   answer_id: string | null
+  parent_reply_id: string | null
+  retry_note: string | null
+  truncated: boolean
   shares_files: boolean
   shares_personal_docs: boolean
   finished_at: string | null
   created_at: string
 }
 
-const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, shares_files, shares_personal_docs, finished_at, created_at'
+const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_personal_docs, finished_at, created_at'
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'dm-only': 'core.postgresAgentFiles.dmOnly',
@@ -147,6 +150,7 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   ...(r.reason ? { reason: r.reason } : {}),
   ...(r.finished_at ? { finishedAt: Number(r.finished_at) } : {}),
   ...(r.answer_id ? { answerId: r.answer_id } : {}),
+  ...(r.truncated ? { truncated: true } : {}),
   createdAt: Number(r.created_at)
 })
 
@@ -210,12 +214,7 @@ export class AgentReplies implements ChatAgents {
     }
     // A file without a prompt stays in the chat even when a service is available.
     if (!s.message.text || !this.options.service) return
-    // A DM and a channel have different locks but share this person's allowance.
-    await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [s.person.id])
-    // If the last status update failed during an outage, even a person at the limit can try again.
-    if (this.interrupted.size) await this.releaseInterrupted(c, now)
-    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [s.person.id])).rows[0]!.n)
-    if (open + agents.length > this.limits.pendingPerPerson) refuseAgent('busy')
+    await this.reserve(c, s.person.id, agents.length, now)
     for (const agent of agents) {
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, status, shares_files, shares_personal_docs, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8, $9)`,
@@ -223,6 +222,61 @@ export class AgentReplies implements ChatAgents {
       )
     }
     this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
+  }
+
+  // A DM and a channel have different locks but share this person's allowance.
+  private async reserve(c: PoolClient, person: string, count: number, now: number): Promise<void> {
+    await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [person])
+    // If the last status update failed during an outage, even a person at the limit can try again.
+    if (this.interrupted.size) await this.releaseInterrupted(c, now)
+    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [person])).rows[0]!.n)
+    if (open + count > this.limits.pendingPerPerson) refuseAgent('busy')
+  }
+
+  retry(actorId: string, id: string, note?: string, now = Date.now()): Promise<void> {
+    return this.attempt(actorId, id, 'retry', note, now)
+  }
+
+  continue(actorId: string, id: string, now = Date.now()): Promise<void> {
+    return this.attempt(actorId, id, 'continue', undefined, now)
+  }
+
+  // Changing the note is a different request. Never run it under a receipt for the first one.
+  private async attempt(actorId: string, id: string, mode: 'retry' | 'continue', note: string | undefined, now: number): Promise<void> {
+    if (note !== undefined && (typeof note !== 'string' || note.includes('\0'))) refuseAgent('invalid')
+    const direction = note?.trim() || null
+    if (direction && direction.length > this.limits.retryNote) refuseAgent('too-long')
+    const queued = await transaction(this.pool, async (c) => {
+      await shareAdministration(c)
+      const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
+      const row = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 AND requested_by = $2`, [id, person.id])).rows[0]
+      if (!row || !(await stillAsked(c, row, 'attempt'))) return refuseAgent('not-found')
+      // Only terminal states qualify. Lock the parent after its conversation so a second tab waits
+      // for the first commit, then reads the child before it tries to reserve another slot.
+      const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 FOR UPDATE`, [id])).rows[0]
+      if (!parent) return refuseAgent('not-found')
+      const canContinue = parent.status === 'done' && parent.truncated && parent.answer_id
+      const canRetry = parent.status === 'failed' || parent.status === 'cancelled'
+      if (!(mode === 'retry' ? canRetry : canContinue)) refuseAgent('invalid')
+      const child = (await c.query<{ retry_note: string | null }>('SELECT retry_note FROM agent_replies WHERE parent_reply_id = $1', [id])).rows[0]
+      if (child) {
+        if (child.retry_note !== direction) refuseAgent('invalid')
+        return
+      }
+      if (!this.options.service) throw new Refusal(L('core.postgresTasks.offline'))
+      await this.reserve(c, actorId, 1, now)
+      // Sharing consent belongs to the original send. Both flags default to false.
+      await c.query(
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [randomUUID(), parent.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, now]
+      )
+      return { conversationId: parent.conversation_id }
+    })
+    if (queued) {
+      this.tell(actorId, queued.conversationId)
+      this.kick()
+    }
   }
 
   committed(message: Message): void {
@@ -295,16 +349,27 @@ export class AgentReplies implements ChatAgents {
         const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
         const conv = await conversationAt(c, conversationId)
         if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
-        const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE conversation_id = $1 AND requested_by = $2 ORDER BY created_at DESC, id`, [conversationId, person.id])
+        const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies r WHERE conversation_id = $1 AND requested_by = $2
+          AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id)
+          ORDER BY created_at DESC, id`, [conversationId, person.id])
         if (!rows.length) return []
         const now = Date.now()
         const proposals = await proposalsOn(c, person.id, conversationId, now)
         const questions = await questionsOn(c, person.id, conversationId, now)
-        return rows.filter((r) => seesAgent(person, [], r.agent_id)).map((r) => {
+        const result: AgentReplyView[] = []
+        for (const r of rows) {
+          if (!seesAgent(person, [], r.agent_id)) continue
           const proposal = proposals.get(r.id)
           const question = questions.get(r.id)
-          return { ...toView(r), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) }
-        })
+          const view = toView(r)
+          // Only the latest request has controls, at most one per mentioned agent. This is a
+          // read-only snapshot. The write checks the same permission again under lock.
+          if ((!result.length || r.request_id === result[0]!.requestId) && (r.status === 'cancelled' || r.status === 'failed' || r.truncated)) {
+            if (!(await stillAsked(c, r, 'offer'))) view.attemptUnavailable = true
+          }
+          result.push({ ...view, ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
+        }
+        return result
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
     )
@@ -451,7 +516,11 @@ export class AgentReplies implements ChatAgents {
       // a removed attachment or a memory the person has since forgotten.
       if (!request || (state.initial && !isDeepStrictEqual(state.initial, request))) return undefined
       state.initial = request
-      const knowledge = await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next?.call)
+      // An explicit new attempt uses only this conversation. It cannot repeat a tool, pose a new
+      // question or query external sources under the original request's permissions.
+      const knowledge = row.parent_reply_id
+        ? { offered: [], result: undefined }
+        : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next?.call)
       if (!knowledge) return undefined
       if (state.next) {
         if (!knowledge.result) return undefined
@@ -460,9 +529,9 @@ export class AgentReplies implements ChatAgents {
       }
       // External text cannot start a write or pose a question. The final
       // round only answers, with no additional tool offered.
-      const offered = state.results.length ? [] : await offeredTools(c, a.person.id)
+      const offered = row.parent_reply_id || state.results.length ? [] : await offeredTools(c, a.person.id)
       const dm = a.conversation.kind === 'dm'
-      const asks = dm && !state.results.length
+      const asks = dm && !row.parent_reply_id && !state.results.length
       const reads = state.results.length < MAX_READS ? knowledge.offered : []
       const tools = [...offered.map(t => TOOL_SPECS[t]), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t])]
       const instructions = reads.length || state.results.length
@@ -488,6 +557,7 @@ export class AgentReplies implements ChatAgents {
       const outcome = await dispatched.response
       if (this.stopped || this.cancelled.has(row.id)) return
       if (!outcome.ok) return this.fail(row, outcome.reason)
+      if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(READ_TOOLS, t.name))) {
         const next = readCall(outcome.calls, dispatched.reads)
         const continuation = outcome.continuation
@@ -501,7 +571,7 @@ export class AgentReplies implements ChatAgents {
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
       if (!outcome.text) return this.fail(row, 'empty')
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
-      return this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results })
+      return this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, truncated: outcome.cut || outcome.text.length > this.limits.answer })
     }
   }
 
@@ -530,7 +600,7 @@ export class AgentReplies implements ChatAgents {
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
   // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
   // With a question, only in their DM, and the question is written with the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { proposal?: Proposal; question?: Question; reads?: KnowledgeRead[] } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question } = carries
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
@@ -543,7 +613,7 @@ export class AgentReplies implements ChatAgents {
         return !proposal || (await offeredTools(c, row.requested_by)).includes(proposal.tool)
       },
       written: async (c, message) => {
-        await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5 WHERE id = $1', [row.id, status, reason ?? null, message.id, now])
+        await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, message.id, now, !!carries.truncated])
         if (proposal) await insertProposal(c, reply, proposal, now, this.toolLimits)
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
@@ -557,6 +627,29 @@ export class AgentReplies implements ChatAgents {
   private async end(row: ReplyRow, status: 'refused' | 'failed', reason: ReplyFailure, now = Date.now()): Promise<void> {
     await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason, now])
     this.tell(row.requested_by, row.conversation_id)
+  }
+
+  // Only the published part of this answer can go back. Exclude later comments, private reasoning
+  // and tool results. A retry goes back to the original request with its optional direction.
+  private async followUp(c: PoolClient, row: ReplyRow, seq: string, floor: number, room: number): Promise<ReplyTurn[] | undefined> {
+    // One root per request and agent, one successor per attempt. Once a fragment is published,
+    // failures and cancellations further down the same chain must still resume from that fragment.
+    const previous = (await c.query<{ text: string | null }>(
+      `SELECT m.text FROM agent_replies p
+         LEFT JOIN messages m ON m.id = p.answer_id AND m.conversation_id = p.conversation_id
+           AND m.author_kind = 'agent' AND m.author_id = p.agent_id AND m.at >= $5
+           AND m.thread_id IS NOT DISTINCT FROM p.thread_id AND m.seq > $6
+       WHERE p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
+       ORDER BY m.seq DESC NULLS FIRST LIMIT 1`,
+      [row.request_id, row.agent_id, row.requested_by, row.conversation_id, floor, seq]
+    )).rows[0]
+    if (!previous) return row.retry_note ? [{ role: 'user', text: row.retry_note }] : []
+    if (!previous.text) return undefined
+    const instruction = 'Continue the answer from where it stopped, in the same language, without repeating the earlier text.'
+    const text = row.retry_note ? instruction + '\n' + row.retry_note : instruction
+    const budget = room - text.length
+    if (budget < 1) return undefined
+    return [{ role: 'assistant', text: previous.text.slice(-budget) }, { role: 'user', text }]
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
@@ -589,6 +682,7 @@ export class AgentReplies implements ChatAgents {
       ].map((r) => [r.id, r.name])
     )
     const input: ReplyTurn[] = []
+    const follow: ReplyTurn[] = []
     let calling: ReplyTurn | undefined
     let used = 0
     for (const m of rows) {
@@ -597,12 +691,22 @@ export class AgentReplies implements ChatAgents {
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.
-      if (input.length && used + text.length > this.limits.context) break
+      if (input.length && (used + text.length > this.limits.context || input.length + follow.length >= this.limits.contextMessages)) break
       used += text.length
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
-      if (m.id === row.request_id) calling = turn
+      if (m.id === row.request_id) {
+        calling = turn
+        if (row.parent_reply_id) {
+          const extra = await this.followUp(c, row, a.seq, floor, this.limits.context - used)
+          if (!extra) return undefined
+          follow.push(...extra)
+          used += extra.reduce((n, t) => n + t.text.length, 0)
+        }
+      }
       input.unshift(turn)
     }
+    if (row.parent_reply_id && (!calling || used > this.limits.context)) return undefined
+    input.push(...follow)
     if (row.shares_files) {
       const files = await this.filesOf(c, row, a)
       if (!files || calling?.role !== 'user') return undefined
@@ -616,14 +720,17 @@ export class AgentReplies implements ChatAgents {
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
     // The last message answered or declined a question this agent asked here (agent-questions.ts).
-    const settled = conv.kind === 'dm' ? await answeredBy(c, row.request_id, a.agent.id) : undefined
+    const settled = conv.kind === 'dm' && !follow.length ? await answeredBy(c, row.request_id, a.agent.id) : undefined
     const after =
       settled === 'declined'
         ? ' The last message declines the question you asked: go on without that answer, and do not ask it again.'
         : settled === 'answered'
           ? ' The last message comes after the question you asked: read it as their answer, unless it is about something else.'
           : ''
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} Answer the last message, briefly, in its language.${after}`, a.agent.instructions].filter(Boolean).join('\n\n')
+    const task = follow.length
+      ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
+      : `Answer the last message, briefly, in its language.${after}`
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input }
   }
 

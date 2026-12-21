@@ -38,7 +38,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -98,6 +98,11 @@ export class PostgresAgentPages {
       }],
       ['cancelQuestion', async ({ person, params, now }) => replies.changeQuestion(person.id, checked('cancelQuestion', params).messageId, null, now)],
       ['cancelAgentReply', async ({ person, params, now }) => replies.cancel(person.id, checked('cancelAgentReply', params).id, now)],
+      ['retryAgentReply', async ({ person, params, now }) => {
+        const p = checked('retryAgentReply', params)
+        await replies.retry(person.id, p.id, p.note, now)
+      }],
+      ['continueAgentReply', async ({ person, params, now }) => replies.continue(person.id, checked('continueAgentReply', params).id, now)],
       [
         'decideApproval',
         async ({ person, params, now }) => {

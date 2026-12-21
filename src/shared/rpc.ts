@@ -125,6 +125,8 @@ export interface Api {
   createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
   updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
+  retryAgentReply(p: { id: string; note?: string }): void
+  continueAgentReply(p: { id: string }): void
   agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)

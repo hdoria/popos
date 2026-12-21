@@ -100,6 +100,14 @@ The person whose message called an agent can stop that reply while it waits or r
 
 The desktop's `stopRun` stops any run its viewer can see and marks the agent's message as stopped. This server has no agent message until the answer, and keeps a reply to its requester. Only the requester can stop it. Managers and administrators cannot stop someone else's reply here.
 
+## Trying again and continuing an answer
+
+The requester can try again after a failure or cancellation. They can continue a text answer that stopped at the provider's token limit or the server's character limit. The chat offers these actions on the latest request while the service is available. The requester must still have access to the agent, the conversation and the original request. A channel request from before the first invitation cannot start a new attempt.
+
+The server checks access when queuing the attempt, at dispatch and at publication. The new attempt keeps the request, agent and answer destination. It reserves one slot and creates no new user message. The previous reply id identifies one successor. Another tab or a retry after restart gets the same result without another call. A different direction conflicts. Only the latest attempt per request and agent appears in the board, the reply list and the corresponding events.
+
+The service gets the usual conversation context through the original request, including eligible private context in a DM. A continuation also includes as much as fits of the last published fragment, even when a previous continuation failed. A retry can include a direction of up to 1,000 characters. The server stores it with the attempt and sends it to the provider. The answer can quote it to everyone in the conversation. A new attempt has no tools, file attachments or document access. It can incur a new provider charge.
+
 ## Queue and restart
 
 One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. On restart the worker resumes pending replies and marks interrupted requests without sending them again. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
@@ -108,7 +116,7 @@ If dispatch or saving the answer fails in the database, the worker checks access
 
 ## In the browser
 
-The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and adds six methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
+The web server builds the chat with its agents once (`PostgresChatPages`, `src/server/postgres-chat.ts`) and registers agent methods through `src/server/postgres-agents.ts`. Each one reads the person from the server's sign-in and checks the rule again in the database.
 
 | Method | What it does | Who |
 |---|---|---|
@@ -117,6 +125,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
+| `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |
+| `continueAgentReply({ id })` | Continue a truncated answer | the requester |
 | `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
 
 Talking to an agent, and answering its question, needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
@@ -140,8 +150,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
-npx vitest run test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
+npx vitest run test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

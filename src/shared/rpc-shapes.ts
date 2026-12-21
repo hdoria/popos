@@ -49,6 +49,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   createAgent: { name: 's', handle: 's?', instructions: 's?', wiki: 's?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', instructions: 's?', wiki: 's?' },
   cancelAgentReply: { id: 's' },
+  retryAgentReply: { id: 's', note: 's?' },
+  continueAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },
   tasks: {},
   saveTask: { task: 'o' },

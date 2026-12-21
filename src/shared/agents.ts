@@ -15,6 +15,7 @@ export const AGENT_LIMITS = {
   agents: 100, // agents in an installation
   name: 40, // characters of an agent's name
   instructions: 4000, // characters of an agent's instructions
+  retryNote: 1000, // optional direction for this attempt only
   input: 4000, // characters of a message that calls an agent
   context: 12_000, // characters sent to the AI service, the instructions apart
   contextMessages: 12, // messages sent to the AI service, the one that calls included
@@ -127,6 +128,8 @@ export interface AgentReplyView {
   status: ReplyStatus
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
+  attemptUnavailable?: true // the latest request no longer meets the access checks
+  truncated?: boolean // the last text answer stopped at the token or character limit
   finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)

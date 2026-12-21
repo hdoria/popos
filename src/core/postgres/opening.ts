@@ -185,7 +185,11 @@ async function boardProgress(c: PoolClient, personId: string, requests: string[]
     .from(r)
     .leftJoin(p, and(eq(p.replyId, r.id), eq(p.requestedBy, personId), eq(p.status, 'pending')))
     .leftJoin(q, and(eq(q.replyId, r.id), eq(q.requestedBy, personId), eq(q.status, 'open')))
-    .where(and(eq(r.requestedBy, personId), sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`))
+    .where(and(
+      eq(r.requestedBy, personId),
+      sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`,
+      sql`NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = ${r.id})`
+    ))
 }
 
 export { activeAgents } from './agent-rows'

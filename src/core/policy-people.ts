@@ -110,6 +110,8 @@ export const NEEDS: Record<Method, Need> = {
   createAgent: 'anyone', // PostgreSQL only: the core refuses them
   updateAgent: 'anyone',
   cancelAgentReply: 'anyone',
+  retryAgentReply: 'anyone',
+  continueAgentReply: 'anyone',
   agentReplies: 'anyone',
   // one's own to-dos on the board: each handler checks it's theirs
   tasks: 'anyone',
