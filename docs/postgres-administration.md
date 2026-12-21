@@ -28,6 +28,14 @@ The sidebar remembers the Channels, People and Agents sections, plus the list of
 
 In People, pick or remove your picture. `setMyPicture` changes only the signed-in person's row, under the administration lock, so a removed person cannot set one. Send no picture, or an empty one, to remove it. The app shrinks a photo to a 128 px WebP before it sends it. The server accepts only an inline PNG, JPEG or WebP data URL of at most 40,000 characters whose first bytes match the declared type (`isPersonPictureContent` in `src/shared/person-picture.ts`). It refuses addresses, SVG and text sent under an image type. The column `people.picture` (migration 0014) also caps the length. After commit, a `person_picture` event updates just that member on connected pages. Openings and team changes include pictures only for current members. Removing someone clears their picture and their personal to-dos. The server checks the image header only. A client calling the API directly should strip metadata before upload. A picture change writes no audit row, as on SQLite.
 
+## Workspace picture
+
+The owner or an administrator can set the workspace picture in People. Everyone signed in sees it in the sidebar. A valid invite also shows it before sign-in, including in its JSON preview. Clearing the picture restores the sidebar initial. Previously viewed copies can remain on other devices.
+
+`setWorkspacePicture` accepts an inline PNG, JPEG or WebP of up to 40,000 characters. The server checks the media type and file signature. It refuses remote addresses and SVG. Send `{}` to remove the picture. The server checks the current role inside the same transaction as the change.
+
+Migration `0049_workspace_picture.sql` adds one shared row per installation. A change advances its revision even when clearing the picture. The server sends a `workspace_picture` event after commit and drops late results from older revisions. Personal settings events leave the shared image alone.
+
 ## Permissions
 
 A person has one base role (owner, admin or member) and, if they are a member, any number of custom roles. A custom role has a name and a set of permissions from this catalog (`src/shared/administration.ts`):

@@ -4831,15 +4831,15 @@ function NotifyTest(): ReactNode {
 }
 
 // On a server: the picture at the top of everyone's sidebar, in place of the workspace's initial.
-function ServerPictureRow(): ReactNode {
+export function ServerPictureRow(): ReactNode {
   const name = useStore((s) => workspaceLabel(s.settings))
   const pic = useWorkspacePicture()
   return (
     <div className="key-row server-picture">
-      <WorkspaceMark className="workspace__logo server-picture__mark" name={name} picture={pic.picture} />
+      <WorkspaceMark key={pic.picture} className="workspace__logo server-picture__mark" name={name} picture={pic.picture} />
       <div className="grow">
         <strong>{L('ui.pages.workspacePicture')}</strong>
-        <p className="muted small">{L('ui.pages.showsAtTheTopOfEveryones')}</p>
+        <p className="muted small">{onPostgres() ? L('ui.pages.workspacePictureAudience') : L('ui.pages.showsAtTheTopOfEveryones')}</p>
       </div>
       <button className="btn btn--sm" onClick={pic.pick}>
         {pic.picture ? L('ui.pages.change2') : L('ui.pages.pickAPicture')}

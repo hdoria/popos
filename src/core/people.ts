@@ -414,6 +414,7 @@ export class People {
       case 'docs': // a signal only: each page reads docs() again and gets what it may see
         return event
       // PostgreSQL's own page events.
+      case 'workspace_picture':
       case 'person_picture':
       case 'routines_changed':
       case 'channel_summary_changed':

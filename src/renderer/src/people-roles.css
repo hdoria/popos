@@ -52,10 +52,15 @@
   opacity: 0.55;
   cursor: default;
 }
+.people-roles .server-picture {
+  margin-top: 0;
+}
+.people-roles .server-picture,
 .people-roles__theme {
   flex-wrap: wrap;
 }
 /* On a phone the choice goes under its words instead of squeezing them into a column. */
+.people-roles .server-picture > .grow,
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }

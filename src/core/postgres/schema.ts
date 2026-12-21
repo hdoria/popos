@@ -47,6 +47,19 @@ export const revocationRegistry = meta.table(
   () => [check('revocation_registry_singleton_check', sql.raw('singleton'))]
 )
 
+export const workspacePicture = pgTable(
+  'workspace_picture',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    picture: text('picture'),
+    revision: int8('revision').notNull()
+  },
+  () => [
+    check('workspace_picture_singleton_check', sql.raw('singleton')),
+    check('workspace_picture_picture_check', sql.raw('((length(picture) >= 1) AND (length(picture) <= 40000))'))
+  ]
+)
+
 export const people = pgTable(
   'people',
   {

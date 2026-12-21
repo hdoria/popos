@@ -996,8 +996,17 @@ function apply(e: CoreEvent): void {
       case 'store_catalog':
         setStore(e.items.map(fromData))
         return { ...s }
+      case 'workspace_picture': {
+        const settings = { ...s.settings }
+        if (e.picture) settings.workspacePicture = e.picture
+        else delete settings.workspacePicture
+        return { ...s, settings }
+      }
       case 'settings':
-        return withSettings(s, e.settings)
+        // On PostgreSQL a personal change never includes the installation's shared picture.
+        return withSettings(s, onPostgres() && s.settings.workspacePicture
+          ? { ...e.settings, workspacePicture: s.settings.workspacePicture }
+          : e.settings)
       case 'connector':
         return { ...s, connectors: upsert(s.connectors, e.connector) }
       case 'connector_removed':

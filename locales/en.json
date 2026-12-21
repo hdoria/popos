@@ -8140,6 +8140,7 @@
   "ui.pages.workspaceContextIsIncluded": "Workspace context is included in every conversation. Add only what is specific to {hasName2, select, true {{name}} other {this agent}}.",
   "ui.pages.workspaceName": "Workspace name",
   "ui.pages.workspacePicture": "Workspace picture",
+  "ui.pages.workspacePictureAudience": "The picture appears in everyone's sidebar and on valid invitation pages.",
   "ui.pages.write": "write",
   "ui.pages.write2": "Write",
   "ui.pages.writeItAsYouWouldForANew": "Write it as you would for a new colleague: what to do, what to avoid, when to ask.",

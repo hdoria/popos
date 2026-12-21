@@ -23,7 +23,7 @@ import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
-import { Card, LanguagePicker, Page } from './Pages'
+import { Card, LanguagePicker, Page, ServerPictureRow } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamWhatsApp } from './WhatsApp'
@@ -90,6 +90,11 @@ export function PeopleRolesPage(): ReactNode {
         <ProfileCard />
         <AppearanceCard />
         <DevicesCard />
+        {admin && !down && onPostgres() && serves('setWorkspacePicture') && (
+          <Card title={L('ui.pages.workspace')}>
+            <ServerPictureRow key={me.id} />
+          </Card>
+        )}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">

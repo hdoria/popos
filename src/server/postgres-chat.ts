@@ -49,6 +49,7 @@ import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
+import { isPersonPictureContent } from '../shared/person-picture'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { peopleFor } from '../core/people-rules'
@@ -518,10 +519,13 @@ export class PostgresChatPages {
 
   // The whole opening the app reads, for this person.
   private async snapshot(person: Person, opening: Opening): Promise<Snapshot> {
-    const prefs = (await this.pool.query<{ prefs: Record<string, unknown> | null }>('SELECT prefs FROM people WHERE id = $1', [person.id])).rows[0]?.prefs ?? {}
+    const appearance = (await this.pool.query<{ prefs: Record<string, unknown> | null; picture: string | null }>(
+      'SELECT prefs, (SELECT picture FROM workspace_picture) AS picture FROM people WHERE id = $1', [person.id])).rows[0]
+    const prefs = appearance?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
     const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
     snap.inbox = await inboxFor(this.pool, this.documents, person.id)
