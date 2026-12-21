@@ -76,7 +76,7 @@ import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
-import { talkTo } from './PostgresAgents'
+import { talkTo, useCanDeleteAgents } from './PostgresAgents'
 
 // The wiki stays lit on any of its pages, and the Loja on any of its own.
 const same = (a: View | null, b: View): boolean => (b.kind === 'wiki' || b.kind === 'store' ? a?.kind === b.kind : JSON.stringify(a) === JSON.stringify(b))
@@ -373,6 +373,7 @@ export function Sidebar(): ReactNode {
   // with it, or its page when there's none.
   // A deleted one stays only while there's a DM with it to read (like Slack), its name struck out.
   const restoresAgents = makesAgents && serves('archiveAgent')
+  const deletesAgents = useCanDeleteAgents()
   const archived = agents.filter((a) => a.archived && a.kind !== 'tuca' && (dmOf.has(a.id) || (!a.deleted && (!agentAccess || restoresAgents))))
   const groups = useMemo(() => groupAgents(agents, settings.agentOrder, settings.sectorOrder), [agents, settings.agentOrder, settings.sectorOrder])
   const [menu, setMenu] = useState<MenuState>(null)
@@ -515,11 +516,11 @@ export function Sidebar(): ReactNode {
     { label: L('ui.sidebar.newGroupWithThisChannel'), icon: 'plus', onClick: () => newGroup(c.id) }
   ]
   // One menu for an agent's row: what the DM's menu had and what the agent's had.
-  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agentAccess ? [
+  const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : agentAccess ? [
     ...(!agent.archived ? [{ label: L('ui.sidebar.sendAMessage'), icon: 'send' as const, onClick: () => talkTo(agent.id) }] : []),
-    ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? L('ui.sidebar.reactivate') : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openDialog({ kind: 'agent-editor', agentId: agent.id }) }] : []),
+    ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? (deletesAgents ? L('ui.sidebar.nameSSettings', { name: agent.name }) : L('ui.sidebar.reactivate')) : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openDialog({ kind: 'agent-editor', agentId: agent.id }) }] : []),
     ...(dm ? dmMenu(dm, agent.name) : [])
-  ] : agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : [
+  ] : [
     { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => void openDm(agent.id) },
     admin && !agent.archived
       ? { label: L('ui.sidebar.edit'), icon: 'edit', onClick: () => navigate({ kind: 'agent', id: agent.id }) }
@@ -986,15 +987,16 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   const attention = !!dm && waits > 0
   const pgAccess = useAgentAccess()
   const pgManages = !!pgAccess && managesAgents(false)
+  const deletesAgents = useCanDeleteAgents()
   if (!agent) return null
   // No monthly limit, no dot: undefined share, so nothing here can read as spent.
   const pct = usedShare(agent.used, agent.limit)
-  const settingsLabel = pgAccess && agent.archived ? L('ui.postgresAgents.restoreTitle', { name: agent.name }) : L('ui.sidebar.nameSSettings', { name: agent.name })
+  const settingsLabel = pgAccess && agent.archived && !deletesAgents ? L('ui.postgresAgents.restoreTitle', { name: agent.name }) : L('ui.sidebar.nameSSettings', { name: agent.name })
   const open = (): void => {
     if (dm) navigate({ kind: 'conversation', id: dm })
     else if (!agent.archived) talkTo(id)
     else if (!pgAccess) navigate({ kind: 'agent', id })
-    else if (pgManages && serves('archiveAgent')) openDialog({ kind: 'agent-editor', agentId: id })
+    else if (!agent.deleted && pgManages && serves('archiveAgent')) openDialog({ kind: 'agent-editor', agentId: id })
   }
   return (
     <>

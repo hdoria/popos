@@ -12,8 +12,8 @@ import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
 import { call } from '../rpc'
-import { serves } from '../served'
-import { agentById, openDm, toast, useStore } from '../store'
+import { onPostgres, serves } from '../served'
+import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { message } from './Invite'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
@@ -25,6 +25,12 @@ import '../postgres-agents.css'
 // nothing typed anywhere touched.
 export const talkTo = (agentId: string): void =>
   void Promise.resolve(openDm(agentId)).catch((e: unknown) => toast(`${L('ui.store.iCouldntOpenTheConversation')} ${message(e)}`.trim()))
+
+// Managing agents can be delegated to a member. Permanent deletion cannot.
+export function useCanDeleteAgents(): boolean {
+  const role = useStore((s) => youPerson(s)?.role)
+  return onPostgres() && serves('deleteAgent') && (role === 'owner' || role === 'admin')
+}
 
 // The new agent's page, or an agent's: its name, the @handle it is called by, its instructions and whether it reads
 // the team wiki (off for a new one). Shown only to whoever manages agents; the server checks again on save. The wiki
@@ -42,13 +48,18 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const [saving, setSaving] = useState(false)
   const submitted = useRef(false)
   const [archived] = useState(!!agent?.archived)
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState<'archive' | 'delete'>()
+  const [typed, setTyped] = useState('')
+  const deleting = confirming === 'delete'
+  const canDelete = useCanDeleteAgents() && archived && !agent?.deleted
   // Another tab can retire or restore this agent while a confirmation is open. Never reverse
   // the action under the person's cursor. Losing access also hides the draft immediately.
-  const stale = !access?.manage || (!!id && (!agent || archived !== agent.archived)) || (archived && !serves('archiveAgent'))
+  const stale = !access?.manage || (!!id && (!agent || agent.deleted || archived !== agent.archived)) || (archived && !serves('archiveAgent')) || (deleting && !canDelete)
   useEffect(() => {
     if (stale) onClose()
   }, [stale, onClose])
+  // A pushed change can close this editor before the RPC returns. Leave the next dialog alone.
+  useEffect(() => () => { submitted.current = false }, [])
   if (stale) return null
   const failed = (e: unknown): void => {
     submitted.current = false
@@ -56,28 +67,43 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
     setError(message(e))
   }
   if (agent && (archived || confirming)) {
+    const blocked = deleting && typed.trim().toLowerCase() !== agent.name.trim().toLowerCase()
     const cancel = (): void => {
       if (submitted.current) return
       setError(null)
       if (archived) onClose()
-      else setConfirming(false)
+      else setConfirming(undefined)
     }
     const confirm = (): void => {
-      if (submitted.current) return
+      if (submitted.current || blocked) return
       submitted.current = true
       setSaving(true)
-      call('archiveAgent', { id: agent.id, archived: !archived }).then(onClose, failed)
+      const done = deleting ? call('deleteAgent', { id: agent.id }) : call('archiveAgent', { id: agent.id, archived: !archived })
+      done.then(() => { if (submitted.current) onClose() }, failed)
     }
+    const title = deleting ? L('ui.postgresAgents.deleteTitle', { name: agent.name }) : archived ? L('ui.postgresAgents.restoreTitle', { name: agent.name }) : L('ui.pages.archiveName', { name: agent.name })
+    const body = deleting ? L('ui.postgresAgents.deleteBody') : archived ? L('ui.postgresAgents.restoreBody') : L('ui.postgresAgents.archiveBody')
     return (
-      <Modal title={archived ? L('ui.postgresAgents.restoreTitle', { name: agent.name }) : L('ui.pages.archiveName', { name: agent.name })} onClose={cancel}>
+      <Modal title={title} onClose={cancel}>
         <p className="muted small">@{agent.handle}</p>
-        <p className="small modal__lead">{archived ? L('ui.postgresAgents.restoreBody') : L('ui.postgresAgents.archiveBody')}</p>
+        <p className="small modal__lead">{body}</p>
+        {deleting && (
+          <label className="field">
+            <span className="small">{L('ui.dialogs.typeTypetoconfirmToConfirm', { typeToConfirm: agent.name })}</span>
+            <input type="text" autoFocus disabled={saving} value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && confirm()} />
+          </label>
+        )}
         {error && <p className="field__error" role="alert">{error}</p>}
         <footer className="modal__foot row--wrap">
+          {canDelete && !deleting && (
+            <button className="btn btn--ghost btn--sm" disabled={saving} onClick={() => { setError(null); setConfirming('delete') }}>
+              <Icon name="trash" size={14} /> {L('ui.dialogs.deleteForGood')}
+            </button>
+          )}
           <span className="grow" />
-          <button className="btn btn--ghost btn--sm" autoFocus disabled={saving} onClick={cancel}>{L('ui.dialogs.cancel')}</button>
-          <button className="btn btn--primary btn--sm" disabled={saving} onClick={confirm}>
-            {archived ? L('ui.dialogs.reactivate') : L('ui.pages.archiveName2', { name: agent.name })}
+          <button className="btn btn--ghost btn--sm" autoFocus={!deleting} disabled={saving} onClick={cancel}>{L('ui.dialogs.cancel')}</button>
+          <button className={`btn btn--sm ${deleting ? 'btn--danger' : 'btn--primary'}`} disabled={saving || blocked} onClick={confirm}>
+            {deleting ? L('ui.postgresAgents.deleteConfirm') : archived ? L('ui.dialogs.reactivate') : L('ui.pages.archiveName2', { name: agent.name })}
           </button>
         </footer>
       </Modal>
@@ -121,7 +147,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
       )}
       <footer className="modal__foot row--wrap">
         {agent && serves('archiveAgent') && (
-          <button className="btn btn--ghost btn--sm" disabled={saving} onClick={() => { setError(null); setConfirming(true) }}>
+          <button className="btn btn--ghost btn--sm" disabled={saving} onClick={() => { setError(null); setConfirming('archive') }}>
             <Icon name="archive" size={14} /> {L('ui.pages.archive')}
           </button>
         )}
