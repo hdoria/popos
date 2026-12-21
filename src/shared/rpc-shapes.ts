@@ -329,7 +329,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setPersonAccess: { id: 's', access: 'o' },
   purgePerson: { id: 's' },
   leave: {},
-  activity: { personId: 's?', kind: 's?', before: 'n?' },
+  activity: { personId: 's?', kind: 's?', before: 'n?', beforeId: 's?' },
   inbox: {},
   answerQuestion: { id: 's', text: 's' },
   removeTucaLeave: { id: 's' },

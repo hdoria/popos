@@ -1,0 +1,79 @@
+// The two read-only views in docs/postgres-team-history.md. A page is one snapshot, including who may read it.
+import { and, between, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
+import type { Pool } from 'pg'
+import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS, permissionsFor } from '../../shared/administration'
+import type { Params, Result } from '../../shared/rpc'
+import type { ActivityEntry } from '../../shared/types'
+import { adminError, isAdmin } from '../policy-people'
+import { drizzleOn, type Tx } from './drizzle'
+import { Refusal } from './refusal'
+import { activity, people } from './schema'
+import { transaction } from './transaction'
+
+const REMOVED_WINDOW = 30 * 86_400_000
+const actor = alias(people, 'actor')
+const isRole = (value: unknown): boolean => value === 'member' || value === 'admin'
+
+// An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public
+// "from" and "to" values. Never pass through arbitrary details, even for a known kind.
+function publicDetail(kind: string, raw: string | null): ActivityEntry['detail'] {
+  if (!raw || !['person.role', 'person.joined', 'invite.created', 'invite.renewed'].includes(kind)) return
+  let detail: unknown
+  try {
+    detail = JSON.parse(raw)
+  } catch {
+    return
+  }
+  if (!detail || typeof detail !== 'object') return
+  if (kind === 'person.role') {
+    if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }
+  } else if ('role' in detail && isRole(detail.role)) return { role: detail.role }
+}
+
+export class PostgresTeamHistory {
+  constructor(private readonly pool: Pool) {}
+
+  private read<T>(reader: string, load: (db: Tx) => Promise<T>): Promise<T> {
+    return transaction(this.pool, async (c) => {
+      const db = drizzleOn(c)
+      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, reader), isNull(people.removedAt)))
+      // Only the base role matters here. Even a member granted manage_members cannot open the team log.
+      if (!person || !isAdmin(person) || !permissionsFor(person.role, [], []).includes('manage_members')) throw new Refusal(adminError())
+      return load(db)
+    }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+  }
+
+  activity(reader: string, { personId, kind, before, beforeId }: Params<'activity'> = {}): Promise<Result<'activity'>> {
+    return this.read(reader, async (db) => {
+      const kinds = AUDIT_KINDS.filter((k) => !kind || k === kind || k.startsWith(`${kind}.`))
+      if (!kinds.length) return []
+      const older = before == null ? undefined : beforeId
+        ? sql`(${activity.at}, ${activity.id}) < (${before}, ${beforeId})`
+        : lt(activity.at, before)
+      const rows = await db
+        .select({ id: activity.id, at: activity.at, personId: actor.id, kind: activity.kind, target: people.id, detail: activity.detail })
+        .from(activity)
+        .leftJoin(actor, eq(actor.id, activity.personId))
+        .leftJoin(people, eq(people.id, activity.target))
+        .where(and(inArray(activity.kind, kinds), personId ? eq(activity.personId, personId) : undefined, older))
+        .orderBy(desc(activity.at), desc(activity.id))
+        .limit(ACTIVITY_PAGE_SIZE)
+      return rows.map(({ id, at, personId, kind, target, detail: raw }) => {
+        const detail = publicDetail(kind, raw)
+        return { id, at, kind, ...(personId ? { personId } : {}), ...(kind.startsWith('person.') && target ? { target } : {}), ...(detail ? { detail } : {}) }
+      })
+    })
+  }
+
+  removedPeople(reader: string, now = Date.now()): Promise<Result<'removedPeople'>> {
+    return this.read(reader, async (db) => {
+      const rows = await db
+        .select({ id: people.id, name: people.name, role: people.role, removedAt: people.removedAt })
+        .from(people)
+        .where(between(people.removedAt, now - REMOVED_WINDOW, now))
+        .orderBy(desc(people.removedAt), desc(people.id))
+      return rows.map(({ id, name, role, removedAt }) => ({ id, name, role, removedAt: removedAt!, about: '' }))
+    })
+  }
+}

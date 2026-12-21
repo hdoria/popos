@@ -1,0 +1,26 @@
+# Team history on PostgreSQL
+
+In People and roles, the owner and administrators can review changes to the installation and see who left in the last 30 days. Both views are read-only.
+
+The server identifies the reader from the session. For each request, including each new page, it checks the reader’s active base role and `manage_members` permission in the same read-only `REPEATABLE READ` transaction as the results. A member who holds `manage_members` through a [custom role](postgres-administration.md#permissions) cannot open either view. Once a removal or demotion commits, the next request sees that change.
+
+## Activity
+
+`activity` returns up to 50 entries, newest first. It accepts two optional filters.
+
+- `personId` selects the person who performed the action. To find actions by a former member, use that person’s ID.
+- `kind` matches one action such as `person.removed` or a family such as `person`, `invite`, `role`, `members` or `agent`. An unknown kind returns an empty page.
+
+For the next page, keep the filters and send the last entry’s `at` as `before` and its `id` as `beforeId`. The server orders both fields descending. This lets a page end midway through a millisecond without losing the remaining entries. Sending only `before` requests entries strictly earlier than that millisecond.
+
+Only actions in [AUDIT_KINDS](../src/shared/administration.ts) appear. Each entry contains the event ID, time in milliseconds, kind and actor ID when available. Actions on people can include the affected person’s ID. Joins, invites and base role changes can include the base roles involved. The response omits invite codes and hashes, permission lists, custom role IDs, free text and conversation contents.
+
+## Recent departures
+
+`removedPeople` lists people whose removal time falls between the server’s current time minus 30 days and the current time, inclusive. The most recent departure appears first. Each entry contains the person’s ID, name, base role and removal time. The required `about` field is empty. Pictures, access settings and preferences stay on the server.
+
+The 30 days apply only to this list. Older administrative activity can still appear with a generic label when a name is unavailable. This view offers no account recovery or data retention guarantee.
+
+## Verification
+
+Run `npm test -- test/postgres-team-history.test.ts test/postgres-team-history-ui.test.tsx` for the RPC and screen checks. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-team-history.test.ts` for the [PostgreSQL proof](postgres-proof.md), including tied timestamps, permission changes, the 30-day cutoff and isolation between installations.

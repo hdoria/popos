@@ -27,6 +27,7 @@ import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
 import { serveWikiReview } from './postgres-wiki-review'
 import { serveWikiChanges } from './postgres-wiki-changes'
+import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
@@ -693,6 +694,7 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool)
+  serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)

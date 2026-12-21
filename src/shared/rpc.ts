@@ -399,7 +399,7 @@ export interface Api {
   revokeInvite(p: { id: string }): void
   renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number } // a new link for an invite not used yet: the old one stops, the new one says the same
   listInvites(): Invite[]
-  removedPeople(): (Person & { removedAt: number })[] // admins: who left in the last 30 days (still restorable)
+  removedPeople(): (Person & { removedAt: number })[] // admins: who left in the last 30 days
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
   setPush(p: { handle: string | null; tag?: string }): { on: boolean } // this phone's push handle (the relay's), or none; on: this Tucano sends pushes
   removeDevice(p: { id: string }): void // one of mine signs out now (Device.id)
@@ -427,7 +427,7 @@ export interface Api {
   setMemberPermissions(p: { add: Permission[]; remove: Permission[] }): void // the owner's: what every member holds without a role, turned on and off
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
-  activity(p: { personId?: string; kind?: string; before?: number }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)
+  activity(p: { personId?: string; kind?: string; before?: number; beforeId?: string }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)
   inbox(): Inbox
   answerQuestion(p: { id: string; text: string }): void // a question an agent asked me (or someone I cover for)
   removeTucaLeave(p: { id: string }): void // takes back something I let the Tuca do himself
