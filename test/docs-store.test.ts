@@ -288,7 +288,6 @@ describe('what a person sees', () => {
     expect(docs.search(maria, 'zebrinha')).toEqual([])
     expect(docs.search(maria, 'zebrinha', folder('Financeiro').id)).toEqual([])
     expect(docs.fileOf(maria, doc.id)).toBeNull()
-    expect(docs.excerpts(maria, 'zebrinha', {})).toEqual([])
   })
 
   it('shows it once access is given, as edit or view', async () => {

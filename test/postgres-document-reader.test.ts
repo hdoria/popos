@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
-import { extractFile } from '../src/core/wiki-extract'
+import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
-import { wordFile } from './helpers/word-file'
+import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
 const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
 const bytes = Buffer.from('example')
@@ -19,6 +19,26 @@ it('extracts the words of a Word document for search and keeps no text from a da
   const damaged = data.subarray(0, -22)
   expect(fileKind(name, damaged).kind).toBe('docx')
   expect(await bodyOf(kind, name, damaged, extractFile)).toBeNull()
+})
+
+it('recognizes a Word file but extracts no text when its ZIP declares 300 MiB unpacked', async () => {
+  const data = await oversizedWordFile()
+  const name = 'contrato.docx'
+  const { kind } = fileKind(name, data)
+  expect(kind).toBe('docx')
+  expect(() => checkZip(data)).toThrow()
+  await expect(extractFile(name, data)).rejects.toThrow()
+  expect(await bodyOf(kind, name, data, extractFile)).toBeNull()
+})
+
+it('accepts a small ZIP and rejects too many entries or an unknown unpacked size', async () => {
+  const { data, entries, firstSize } = await wordArchive()
+  expect(() => checkZip(data)).not.toThrow()
+  const many = Buffer.from(data)
+  many.writeUInt16LE(6000, entries)
+  expect(() => checkZip(many)).toThrow()
+  data.writeUInt32LE(0xffffffff, firstSize)
+  expect(() => checkZip(data)).toThrow()
 })
 
 it('bounds concurrent readers, stops a stalled parser and admits more work afterwards', async () => {

@@ -15,7 +15,7 @@ import type { FolderAccessInput, Params } from '../shared/rpc'
 import type { Agent, Person } from '../shared/types'
 import { gone, noFolder, trashedError as trashed, unsupported } from './docs-core'
 import { DocsIndex } from './docs-db'
-import { DocsFiling } from './docs-filing'
+import { DocsStatus } from './docs-status'
 import { safeJoin } from './docs-fs'
 import { ensureRoots, scanDocs } from './docs-scan'
 import { ftsQuery } from './wiki'
@@ -28,7 +28,7 @@ export type AgentFolder = DocFolder & { path: string }
 // A document as agents see it: with its path ("Financeiro/Relatórios/maio.pdf").
 export type AgentDoc = Doc & { path: string }
 
-export class Docs extends DocsFiling {
+export class Docs extends DocsStatus {
   loaded: Promise<void> = Promise.resolve() // the first scan of the folder
   failure: unknown = null // why it did not open
   private scanning = false
