@@ -290,7 +290,43 @@ it('chains local edits using the revision returned by the preceding write', asyn
   expect(numbers[0]?.name).toBe('Segunda')
 })
 
+it('keeps a draft when the same phone reconnects without a revision change', async () => {
+  numbers = [{ ...number, status: 'connecting', qr: undefined }]
+  await open()
+  const field = 'input[aria-label="' + L('ui.whatsApp.name') + '"]'
+  const input = document.querySelector<HTMLInputElement>(field)!
+  await act(async () => void input.dispatchEvent(new window.Event('focusin', { bubbles: true })))
+  await fill(field, 'Rascunho')
+  numbers = [{ ...numbers[0]!, status: 'connected' }]
+  await refresh()
+  expect(text()).toContain(L('ui.whatsAppParts.connected'))
+  expect(document.querySelector<HTMLInputElement>(field)!.value).toBe('Rascunho')
+  await act(async () => void input.dispatchEvent(new window.Event('focusout', { bubbles: true })))
+  expect(rpc).toHaveBeenCalledWith('whatsappUpdate', { id: number.id, revision: 'r1', name: 'Rascunho' })
+})
+
+it.each(['event', 'write reply'])('keeps queued saves when reconnection arrives in the %s', async via => {
+  numbers = [{ ...number, status: 'connecting', qr: undefined }]
+  await open()
+  let finish!: (reply: WhatsAppNumber) => void
+  rpc.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await rename('Primeira')
+  await rename('Segunda')
+  numbers = [{ ...numbers[0]!, status: 'connected' }]
+  if (via === 'event') await refresh()
+  numbers = [{ ...numbers[0]!, name: 'Primeira', revision: 'r2' }]
+  await act(async () => finish(numbers[0]!))
+  expect(text()).not.toContain(L('shared.whatsapp.changed'))
+  expect(rpc.mock.calls.filter(([m]) => m === 'whatsappUpdate')).toEqual([
+    ['whatsappUpdate', { id: number.id, name: 'Primeira', revision: 'r1' }],
+    ['whatsappUpdate', { id: number.id, name: 'Segunda', revision: 'r2' }]
+  ])
+  expect(document.querySelector('.wa-saved')?.textContent).toBe(L('ui.whatsApp.saved'))
+  expect(numbers[0]?.name).toBe('Segunda')
+})
+
 it.each([
+  { phone: '10000000001' },
   { revision: 'r3', phone: '10000000001' },
   { revision: 'r3', status: 'disconnected' as const },
   { revision: 'r3' }

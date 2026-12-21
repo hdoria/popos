@@ -79,7 +79,8 @@ function useNumberConfirmation(readOnly: boolean, revision?: string) {
 }
 
 const numberKey = (n: WhatsAppNumber) => `${n.id}:${n.createdAt}`
-const accountKey = (n: WhatsAppNumber) => `${numberKey(n)}:${n.phone}:${n.status}`
+// Connection status can change during a save without changing the linked account.
+const accountKey = (n: WhatsAppNumber) => `${numberKey(n)}:${n.phone}`
 const writeBatch = (revision?: string) => ({ last: revision, revisions: new Set([revision]), pending: 0 })
 
 // `onOpen`: told when one number's screen opens or closes, so the tab can show it alone.
