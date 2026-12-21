@@ -16,7 +16,7 @@ const KEPT: Record<string, string[]> = {
     'ui.account.youSignInForYourselfThis', 'ui.account.youSignOutOfTheAccountOn', 'ui.account.youSignedInForYourselfThis', 'ui.account.yourTucanos',
     'ui.settingsStructure.tucanoAccount', 'ui.settingsStructure.yourTucanos', 'ui.intro.meetTucanoPro', 'ui.intro.onTucanosCloud', 'ui.intro.afterPayingTheLinkToYour',
     'ui.intro.alreadySubscribedFromThe', 'ui.intro.joinTheListThereWhenYour', 'ui.intro.lotsOfPeopleKeepTheirTucano', 'ui.intro.paymentHappensOnTheSiteThrough',
-    'ui.pages.exportAgentsConversations', 'ui.pages.occasionallyShowsASidebar'
+    'ui.pages.occasionallyShowsASidebar'
   ],
   // The Store's official items and authors are the upstream's
   'the upstream store': [

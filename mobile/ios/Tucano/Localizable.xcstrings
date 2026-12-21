@@ -8,7 +8,6 @@
     "Confirmar importação": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Confirm import"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Confirmar importação"}}}},
     "Importar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Import"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Importar"}}}},
     "Os agentes do ZIP serão importados para este espaço.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Agents from the ZIP will be imported into this workspace."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Os agentes do ZIP serão importados para este espaço."}}}},
-    "Último backup feito por aqui": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Last backup made here"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Último backup feito por aqui"}}}},
     "Conversas recentes": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Recent conversations"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Conversas recentes"}}}},
     "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved on this device. Pending items will refresh when the connection returns."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Dados salvos no aparelho. As pendências serão atualizadas quando a conexão voltar."}}}},
     "Abrir documento": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open document"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Abrir documento"}}}},
@@ -3402,38 +3401,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ação por ação"
-          }
-        }
-      }
-    },
-    "Backup feito": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup done"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup feito"
-          }
-        }
-      }
-    },
-    "Backup feito em %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup done at %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup feito em %@"
           }
         }
       }
@@ -6972,22 +6939,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Faz tudo sozinho, sem pedir. O que você marcou como alto risco ainda pede."
-          }
-        }
-      }
-    },
-    "Fazer backup agora": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back up now"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fazer backup agora"
           }
         }
       }
@@ -15619,22 +15570,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Time"
-          }
-        }
-      }
-    },
-    "Time e backup": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Team and backup"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time e backup"
           }
         }
       }

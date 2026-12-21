@@ -2,6 +2,12 @@
 
 This page describes how to copy one installation of the [PostgreSQL proof](postgres-proof.md) and restore it in a new, empty place. Recovery starts with the people, messages and unread counts in the copy. It reapplies later channel removals, conversation deletions and permanent agent deletions. Keys and open invites from the copy stop working. People still here sign in again with new keys. The copy and the restoration work only on the proof's disposable installations. Nothing in the app uses them yet.
 
+## Older desktop backups
+
+This server cannot import a SQLite database or a desktop backup ZIP. An older client cannot trigger a backup or replace files over RPC. If a previous installation left a confirmed restore in the data directory, startup stops before connecting to PostgreSQL. Keep the original files and use the matching historical release for recovery.
+
+The local export and restore code and its tests remain in Git at `74f631e6`. The current suite checks the startup guard, the server's refusal of the old requests and ZIP handling separately. The procedures below apply only to the PostgreSQL proof.
+
 ## Scope
 
 A copy holds what an installation of the proof needs:

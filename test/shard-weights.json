@@ -252,7 +252,6 @@
     "test/reply-order.test.ts": 5,
     "test/reserve-account.test.ts": 2,
     "test/reserve.test.ts": 1,
-    "test/restore.test.ts": 1,
     "test/retry-history.test.ts": 1,
     "test/reveal-artifact.test.ts": 2,
     "test/routine-news.test.ts": 1,

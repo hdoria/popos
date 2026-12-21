@@ -1959,28 +1959,6 @@ export interface WikiReview {
   findings: WikiFinding[] // still open
 }
 
-// A whole Tucano in one .zip (Settings › General › Export everything), and what a server finds in
-// one before restoring it (src/core/restore.ts).
-export interface RestorePreview extends BackupSummary {
-  restoreId: string
-  databaseOnly: boolean
-}
-
-export interface BackupSummary {
-  version: 1
-  madeAt: number
-  app: string
-  workspace: string
-  schema: number
-  agents: number
-  channels: number
-  messages: number
-  memories: number
-  wikiPages: number
-  files: number
-  filesLeftOut: number // the agents' files that didn't fit in one upload
-}
-
 // A message the ⌘K search found (core/message-search.ts).
 export interface MessageHit {
   conversationId: string

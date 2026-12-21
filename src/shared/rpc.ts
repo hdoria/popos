@@ -11,7 +11,7 @@ import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
-import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
+import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
@@ -309,15 +309,6 @@ export interface Api {
   // adding nothing. Throws, in the person's words, when the folder isn't Hermes's or has nothing to bring.
   hermesPreview(p: { path?: string }): HermesPreview
   importHermes(p: { path: string; profiles: string[] }): string // the chosen profiles (by key) as agents; what was added
-  backupNow(): string // where the copy went
-  // Everything in one .zip, to take this Tucano to a server (desktop): where it went, and what's in it.
-  exportBackup(): { path: string } & BackupSummary
-  // On a server, the owner: a backup sent up (/upload) checked and set apart; nothing changes yet.
-  restoreCheck(p: { path: string }): RestorePreview
-  restoreApply(p: { restoreId: string }): void // the checked backup replaces everything: the server restarts with it
-  restoreCancel(p: { restoreId: string }): void
-  restoreInfo(): { at: number; routines: number } | null // the last restore, for what to redo after it
-  openBackups(): void
   report(p: { week?: number }): Report // the calendar week starting at `week` (a Monday); this one by default
   usage(): UsageReport
   executions(p: { days: number; agentId?: string; status?: ExecutionFilter; beforeAt?: number; beforeId?: string }): ExecutionPage // finished replies the viewer may read, a page at a time

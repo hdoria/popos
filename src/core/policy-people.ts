@@ -307,11 +307,6 @@ export const NEEDS: Record<Method, Need> = {
   // Owner: with no path, these read the server's own ~/.hermes (the owner's SOUL.md and USER.md).
   hermesPreview: 'owner',
   importHermes: 'owner',
-  exportBackup: 'owner',
-  restoreCheck: 'owner',
-  restoreApply: 'owner',
-  restoreCancel: 'owner',
-  restoreInfo: 'owner',
   // connectors, harnesses and this computer
   addConnector: 'admin',
   removeConnector: 'admin',
@@ -377,8 +372,6 @@ export const NEEDS: Record<Method, Need> = {
   openApps: 'anyone',
   installDesktop: 'admin',
   desktopPermissions: 'admin',
-  backupNow: 'admin',
-  openBackups: 'admin',
   report: 'admin',
   usage: 'admin',
   executions: 'admin',

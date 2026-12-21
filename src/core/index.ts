@@ -7,7 +7,7 @@ import { ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from '.
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-paths'
 import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -27,7 +27,7 @@ import { cleanRules, isAutonomy } from '../shared/actions'
 import { possibleBosses } from '../shared/org'
 import { cleanEndpoint, listModels, quietClaude, quietCodex, withChoice } from './harness'
 import { cleanLook } from './agent-look'
-import { Db, MIGRATIONS } from './db'
+import { Db } from './db'
 import { claudeEngine, userProvider } from './engines/claude'
 import { codexEngine, userCodexProvider } from './engines/codex'
 import { opencodeEngine } from './engines/opencode'
@@ -75,12 +75,11 @@ import { extractFile, extractLink } from './wiki-extract'
 import { Docs } from './docs'
 import { DocsBrain } from './docs-brain'
 import { mayApprove } from '../shared/doc-access'
-import { backup, backupIfDue, exportTeam, importTeam } from './team'
+import { backupIfDue, exportTeam, importTeam } from './team'
 import { addFromStore, giveAwaited, reviewFromStore, toBring, turnRoutinesOn, type StoreGuard } from './store'
 import { Account as TucanoAccount } from './account'
 import { OnlineStore } from './store-online'
 import { storeItem } from '../shared/store'
-import { cancelRestore, finishRestore, markRestoreReady, stageRestore, writeBackup } from './restore'
 import { applyForeignTeam, readForeignZip } from './agent-import'
 import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-import'
 import { extractZip, zipFromBuffer, zipFromFile } from './zip'
@@ -155,9 +154,6 @@ const appVersion = process.env['TUCANO_VERSION'] || (() => {
     return ''
   }
 })()
-// A backup restored at this start (src/server applied it): what only worked on the other computer goes.
-const restored = finishRestore(db, dataDir)
-if (restored !== undefined) console.log(`[core] a backup was restored; ${restored} routine(s) left off`)
 const codexHome = join(dataDir, 'codex-home')
 mkdirSync(join(codexHome, '.codex'), { recursive: true })
 // Cline's own login for the app (see cline.ts), and where its turns run.
@@ -752,7 +748,6 @@ type ToMain =
   | { type: 'open_local'; path: string; how: 'open' | 'reveal' }
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
-  | { type: 'restart' } // a server: start again, to restore a backup (src/server)
   | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[] } // to: the people it's for (a server delivers it only to them); unset: everyone
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
@@ -3783,40 +3778,6 @@ const api: Handlers = {
     for (const r2 of db.routines()) emit({ type: 'routine', routine: r2 })
     for (const m of r.memories) emit({ type: 'memory', memory: m })
     return r.summary
-  },
-  backupNow: () => backup(db, backups, workspaceLabel(db.getSettings(DEFAULTS))),
-  // Everything in one .zip in Downloads, shown in the Finder: to take to a server, which restores it.
-  exportBackup: () => {
-    if (serverMode) throw new Error(L('core.index.fullBackupComesFromTheDesktop'))
-    const downloads = join(homedir(), 'Downloads')
-    const dir = existsSync(downloads) ? downloads : backups
-    const day = new Date().toISOString().slice(0, 10)
-    let out = join(dir, `Tucano-backup-${day}.zip`)
-    for (let n = 2; existsSync(out); n++) out = join(dir, `Tucano-backup-${day} (${n}).zip`)
-    const summary = writeBackup({ db, dataDir, wikiDir: wiki.dir, wikiIndex: wikiIndex(wiki.dir), docsDir: docs.root, docsIndex: join(dataDir, 'docs.db'), out, app: appVersion })
-    toMain({ type: 'open_local', path: out, how: 'reveal' })
-    return { path: out, ...summary }
-  },
-  // On a server: a backup the owner sent up, only from the uploads folder; checked and set apart.
-  restoreCheck: ({ path }) => {
-    const uploads = join(dataDir, 'uploads')
-    if (!serverMode || typeof path !== 'string' || !resolve(path).startsWith(uploads + sep)) throw new Error(L('core.index.sendTheBackupThroughTheBrowser'))
-    return stageRestore({ file: path, dataDir, schemaMax: MIGRATIONS.length, app: appVersion })
-  },
-  // The swap happens at the next start (src/server applies it before the core opens anything).
-  restoreApply: ({ restoreId }) => {
-    if (!serverMode) throw new Error(L('core.index.onlyATucanoOnAServerRestores'))
-    markRestoreReady(dataDir, restoreId)
-    setTimeout(() => toMain({ type: 'restart' }), 500)
-  },
-  restoreCancel: ({ restoreId }) => cancelRestore(dataDir, restoreId),
-  restoreInfo: () => {
-    const at = Number(db.meta('restoredAt') ?? 0)
-    return at ? { at, routines: Number(db.meta('restoredRoutines') ?? 0) } : null
-  },
-  openBackups: () => {
-    mkdirSync(backups, { recursive: true })
-    toMain({ type: 'open_path', path: backups })
   },
   report: ({ week }, ctx) => report(db, Date.now(), week, readsReply(ctx)),
   usage: () => {

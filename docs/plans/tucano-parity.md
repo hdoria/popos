@@ -16,6 +16,8 @@ O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [
 
 A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
 
+Os 7 métodos de backup e restauração local continuam nos 188 sem correspondência. O fork retirou esses métodos do contrato atual. O servidor recusa as chamadas de clientes antigos e preserva os arquivos se encontrar uma restauração SQLite pendente. A [prova de restauração do PostgreSQL](../postgres-restore.md) usa instalações descartáveis.
+
 ## Ordem de trabalho
 
 1. **Conversas e equipe.** O dono e os administradores podem [escolher agentes e canais abertos](../postgres-member-access.md) por membro ou convite. Quem convidou recebe um aviso quando a pessoa entra e pode dispensá-lo em todos os seus aparelhos. Quem sai por vontade própria [apaga seus dados privados](../postgres-person-exit.md). O dono pode fazer o mesmo para quem já foi removido. O servidor permite editar nome e assunto do canal, nome, descrição e [foto do perfil](../postgres-administration.md#your-picture). Em canais de equipe, o agente responde na thread de quem o chamou. Quem trabalha sozinho ou conversa em particular com um agente pode [escolher onde receber a resposta](../postgres-channels.md#where-agents-answer). Quem cuida de um canal fechado já pode [passá-lo a outra pessoa](../postgres-channels.md#handing-a-closed-channel-on). Também dá para sair, guardar e recuperar o canal, escolher os agentes fixos e [apagar canais e conversas com agentes](../postgres-channels.md#deleting-a-conversation). Cada pessoa pode [consultar e desconectar seus aparelhos](../postgres-devices.md).

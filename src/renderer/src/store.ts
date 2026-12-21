@@ -68,8 +68,6 @@ import {
   type VoiceModelId,
   type VoiceStatus,
   type ProposalsResult,
-  type BackupSummary,
-  type RestorePreview,
   type NodeInfo,
   type FeedbackDraft
 } from '../../shared/types'
@@ -2136,16 +2134,9 @@ export const importTeam = (text: string): Promise<string> => call('importTeam', 
 export const reviewFromStore = (item: string): Promise<StoreReview> => call('reviewFromStore', { item, version: storeItem(item)?.version ?? 0 })
 // A store item, made here after its review (handles: a team's, the agents to bring; routinesOn: its switch).
 export const addFromStore = (item: string, handles?: string[], routinesOn = false): Promise<StoreAdded> => call('addFromStore', { item, version: storeItem(item)?.version ?? 0, ...(handles ? { handles } : {}), ...(routinesOn ? { routinesOn } : {}) })
-export const exportBackup = (): Promise<{ path: string } & BackupSummary> => call('exportBackup')
-export const restoreCheck = (path: string): Promise<RestorePreview> => call('restoreCheck', { path })
-export const restoreApply = (restoreId: string): Promise<void> => call('restoreApply', { restoreId })
-export const restoreCancel = (restoreId: string): Promise<void> => call('restoreCancel', { restoreId })
-export const restoreInfo = (): Promise<{ at: number; routines: number } | null> => call('restoreInfo')
 export const importAgents = (p: { path?: string; data?: string }): Promise<string> => call('importAgents', p)
 export const hermesPreview = (path?: string): Promise<HermesPreview> => call('hermesPreview', { path })
 export const importHermes = (path: string, profiles: string[]): Promise<string> => call('importHermes', { path, profiles })
-export const backupNow = (): Promise<string> => call('backupNow')
-export const openBackups = (): void => void fire(L('ui.store.iCouldntOpenTheBackupsFolder'), 'openBackups')
 export const loadReport = (week?: number): Promise<Report> => call('report', { week })
 export const loadUsage = (): Promise<UsageReport> => call('usage')
 export const loadExecutions = (q: ExecutionQuery): Promise<ExecutionPage> => call('executions', q)

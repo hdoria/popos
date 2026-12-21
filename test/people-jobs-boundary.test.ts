@@ -14,7 +14,7 @@ import type { Person } from '../src/shared/types'
 
 const ROOT = resolve(__dirname, '..')
 const LEGACY = ['src/core/db.ts', 'src/core/people.ts', 'src/core/jobs.ts'].map((f) => join(ROOT, f))
-const SQLITE = ['wiki.ts', 'docs-db.ts', 'restore.ts', 'whatsapp/store.ts'].map(f => join(ROOT, 'src/core', f))
+const SQLITE = ['wiki.ts', 'docs-db.ts', 'whatsapp/store.ts'].map(f => join(ROOT, 'src/core', f))
 const NEUTRAL = ['src/core/people-rules.ts', 'src/core/job-goal.ts', 'src/core/message-snippet.ts'].map((f) => join(ROOT, f))
 
 const files = (dir: string): string[] =>
@@ -73,6 +73,11 @@ describe('the PostgreSQL server and the SQLite core', () => {
 
   it('keeps the shared rules independent of the SQLite core', () => {
     expect(chainsTo([...LEGACY, ...SQLITE], NEUTRAL)).toEqual([])
+  })
+
+  it('keeps ZIP handling and the legacy restore warning independent of local stores', () => {
+    const paths = ['src/core/restore-pending.ts', 'src/core/zip-write.ts', 'test/zip-write.test.ts'].map(f => join(ROOT, f))
+    expect(chainsTo([...LEGACY, ...SQLITE], paths)).toEqual([])
   })
 
   it('keeps the pairing and phone tests independent of the legacy stores', () => {
