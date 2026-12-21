@@ -148,6 +148,17 @@ interface Out<T> {
 }
 const same = <T>(value: T): Out<T> => ({ value, touched: [] })
 
+// An identical upload makes no revision, but its text fills a current file whose read had failed. Only the text and an
+// empty summary change; version, status and dates stay. Text already there is kept as it was first read.
+async function textOnceRead(db: Tx, d: DocRow, content: { body: string | null; summary: string }): Promise<DocRow | undefined> {
+  if (!content.body) return undefined
+  const [row] = await db.update(documents)
+    .set({ body: content.body, summary: sql`CASE WHEN ${documents.summary} = '' THEN ${content.summary} ELSE ${documents.summary} END` })
+    .where(and(eq(documents.id, d.id), eq(documents.version, d.version), or(isNull(documents.body), eq(documents.body, ''))))
+    .returning(META)
+  return row
+}
+
 // What a write runs with: its connection, Drizzle on it, and the actor's world as it was when the write took its turn.
 interface Ctx {
   c: PoolClient
@@ -538,8 +549,12 @@ export class PostgresDocuments {
       if (expected.audience !== undefined && expected.audience !== audienceOf(w)(d.folderId)) return refuse(L('core.postgresDocuments.changed'))
       if ('upload' in source) {
         checkFormat(d, source.upload)
-        // Only an upload can be a duplicate. An explicit restore records the decision.
-        if (source.upload.content.hash === d.hash) return same(docFromRow(d))
+        // Only an upload can be a duplicate. An explicit restore records the decision. The same bytes read again may
+        // give the text a failed first read left out; nothing else about the file moves.
+        if (source.upload.content.hash === d.hash) {
+          const read = await textOnceRead(db, d, source.upload.content)
+          return read ? { value: docFromRow(read), touched: [d.folderId] } : same(docFromRow(d))
+        }
       } else if (source.n === d.version) return refuse(L('core.docs.thatIsAlreadyTheCurrentVersion'))
       if (d.version >= 1000) return refuse(L('core.postgresDocuments.tooManyVersions'))
       const content = 'upload' in source ? source.upload.content : await archivedContent(db, id, source.n, me)
