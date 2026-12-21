@@ -1,6 +1,7 @@
 // The disposable PostgreSQL proof (docs/postgres-proof.md). The isolation tests start two real
 // PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1, as the PostgreSQL proof
 // workflow does; the cleanup guards need no Docker and run everywhere.
+import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
@@ -12,11 +13,15 @@ import {
   connection,
   defaultRevocations,
   discardRevocations,
+  ensureRoot,
+  ensureServer,
   FIXTURE,
   loadProof,
   POSTGRES_VERSION,
   prepareProof,
+  proofInstallation,
   restartProof,
+  SECRETS_FILE,
   startInstallation,
   startServer,
   stopServer,
@@ -99,6 +104,31 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
+  it('publishes the actual Docker port after a collision and an interrupted first setup', async () => {
+    const used = loadProof(root)[0]!
+    const scratch = join(mkdtempSync(join(tmpdir(), 'pg-collision-')), 'proof')
+    mkdirSync(scratch)
+    const { path, id } = ensureRoot(scratch)
+    try {
+      const first = proofInstallation(path, id, 'alpha', { id: 'unused', port: used.port }, {
+        adminPassword: randomBytes(24).toString('hex'),
+        appPassword: randomBytes(24).toString('hex'),
+        serverKey: randomBytes(32).toString('base64')
+      })
+      mkdirSync(first.home)
+      writeFileSync(join(first.home, SECRETS_FILE), JSON.stringify(first.secrets), { mode: 0o600, flag: 'wx' })
+      // Use a port already bound inside the Docker VM. Leave the new container without installation.json.
+      await ensureServer(first)
+      expect(first.port).not.toBe(used.port)
+      await prepareProof(scratch)
+      expect(loadProof(scratch)[0]!.port).toBe(first.port)
+      expect(loadProof(root)[0]!.port).toBe(used.port)
+    } finally {
+      await cleanProof(scratch)
+      discardRevocations(defaultRevocations(scratch))
+    }
+  }, 180_000)
+
   it('gives the same ids different people and content in each installation', async () => {
     const report = await verifyProof(root)
     expect(report.serverVersion.startsWith(POSTGRES_VERSION)).toBe(true)
@@ -121,7 +151,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
 
     await prepareProof(root)
     const after = loadProof(root)
-    expect(after.map((i) => [i.identity, i.secrets])).toEqual(before.map((i) => [i.identity, i.secrets]))
+    expect(after.map((i) => [i.identity, i.secrets, i.port])).toEqual(before.map((i) => [i.identity, i.secrets, i.port]))
     const again = await startInstallation(after[0]!)
     const { rows } = await again.query(`SELECT text FROM messages WHERE id = 'message-kept'`)
     await again.end()
