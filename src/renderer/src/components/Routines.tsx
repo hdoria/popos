@@ -16,6 +16,9 @@ import {
   MAX_TIMES,
   nextRun,
   POLL_MINUTES,
+  QUIET_DAY_MAX,
+  QUIET_IDLE_STOP,
+  QUIET_MINUTES,
   timesOf,
   toast,
   validTime,
@@ -53,7 +56,7 @@ import { Card, Field, Sheet, Toggle } from './Pages'
 import { AgentAvatar, Icon, ownColor, shiftWeek, startOfWeek, weekRange } from './ui'
 import { Modal } from './Modal'
 import { Select } from './Select'
-import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
+import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 
 // Sunday first, seven separated by commas in each catalog.
@@ -108,13 +111,14 @@ export function webhookWhen(outside?: HookOutside, server = windowless()): strin
   if (outside) return capital(calledWords(outside))
   return server ? L('ui.routines.whenCalledOnTheServer') : L('ui.routines.whenCalledOnThisComputer')
 }
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+const capital = (s: string): string => s.charAt(0).toLocaleUpperCase(locale()) + s.slice(1)
 
 // "Todo dia às 9h", "A cada 5 min, quando aparecer algo novo em Linear · list_issues"
 export function describeRoutine(r: Pick<Routine, 'schedule' | 'trigger'>, connectorName?: string): string {
   const t = r.trigger
   if (!t) return describeSchedule(r.schedule)
   if (t.kind === 'webhook') return webhookWhen(t.outside)
+  if (t.kind === 'quiet') return capital(quietWords(t.minutes))
   return L('ui.routines.everyEveryminutesMinWhen', { everyMinutes: t.everyMinutes, connectorName, hasConnectorName: connectorName != null, tool: t.tool })
 }
 
@@ -1196,7 +1200,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const [setup, setSetup] = useState<{ id: string; made?: string } | null>(null)
 
   const invalidSchedule = !t ? noDays || !!timeError || (past && draft.enabled)
-    : t.kind === 'poll' ? !!argsError || !t.tool : !source
+    : t.kind === 'poll' ? !!argsError || !t.tool : t.kind === 'webhook' && !source
   const cannotSave = locked || saving || !serves('saveRoutine') || !agent || missingTarget ||
     (!available && draft.enabled) || !draft.name.trim() || !draft.prompt.trim() || invalidSchedule
   const submitting = useRef(false)
@@ -1259,7 +1263,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
               [
                 ['clock', L('ui.routines.atATime')],
                 ['poll', L('ui.routines.whenSomethingNewShowsUp')],
-                ['webhook', L('ui.routines.whenAServiceCalls')]
+                ['webhook', L('ui.routines.whenAServiceCalls')],
+                ['quiet', L('ui.routines.whenItGoesQuiet')]
               ] as const
             ).map(([k, label]) => (
               <button
@@ -1268,7 +1273,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
                 role="radio"
                 aria-checked={(t?.kind ?? 'clock') === k}
                 className={(t?.kind ?? 'clock') === k ? 'is-active' : ''}
-                onClick={() => (setPreview(null), set({ trigger: k === 'clock' ? undefined : k === 'poll' ? pollTrigger() : { kind: 'webhook', token: '' } }))}
+                onClick={() => (setPreview(null), set({ trigger: k === 'clock' ? undefined : k === 'poll' ? pollTrigger() : k === 'quiet' ? { kind: 'quiet', minutes: t?.kind === 'quiet' ? t.minutes : 30 } : { kind: 'webhook', token: '' } }))}
               >
                 {label}
               </button>
@@ -1319,6 +1324,16 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
               </div>
             </>
           ))}
+        {t?.kind === 'quiet' && (
+          <Field label={L('ui.routines.quietFor')} hint={L('ui.routines.quietHint', { stop: QUIET_IDLE_STOP, max: QUIET_DAY_MAX })}>
+            <Select
+              value={String(t.minutes)}
+              onChange={(v) => { if (v) set({ trigger: { kind: 'quiet', minutes: Number(v) } }) }}
+              options={[...new Set([...QUIET_MINUTES, t.minutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: m < 60 ? `${m} min` : L('ui.routines.quietHours', { n: m / 60 }) }))}
+              placeholder={L('ui.routines.pickAnInterval')}
+            />
+          </Field>
+        )}
         {t?.kind === 'webhook' && (
           <Field group label={L('ui.routines.whereDoesTheCallComeFrom')}>
             <SourcePicker value={source} onChange={setSource} disabled={locked} />
@@ -1489,7 +1504,9 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
               ? L('ui.routines.whatExistsNowDoesntTrigger')
               : t?.kind === 'webhook'
                 ? L('ui.routines.runsOncePerCallIfItsStill')
-                : L('ui.routines.ifTheAppIsClosedAtThatTime')}
+                : t?.kind === 'quiet'
+                  ? L('ui.routines.quietRunsWhereItPosts')
+                  : L('ui.routines.ifTheAppIsClosedAtThatTime')}
           </span>
           <div className="row">
             {error && <span className="field__error">{error}</span>}

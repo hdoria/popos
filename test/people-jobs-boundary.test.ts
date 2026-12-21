@@ -103,12 +103,16 @@ describe('the PostgreSQL server and the SQLite core', () => {
     expect(search.snippetOf).toBe(snippetOf)
   })
 
-  it('only shows access settings to the person, an admin or the owner', () => {
-    const person: Person = { id: 'm', name: 'Lia Exemplo', about: '', role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: ['c'] } }
+  it('only shows access settings and sign-in email details to the person, an admin or the owner', () => {
+    const person: Person = { id: 'm', name: 'Lia Exemplo', about: '', role: 'member' }
+    const email = { email: 'lia@example.com', emailBy: 'admin', emailAt: 123 }
+    const access = { mode: 'picked' as const, sectors: [], agents: [], channels: ['c'] }
     const other = { id: 'p', role: 'member' } as const
-    expect(rules.peopleFor(other, [person])[0]).not.toHaveProperty('access')
-    for (const viewer of [person, { ...other, role: 'admin' }, { ...other, role: 'owner' }] as const)
-      expect(rules.peopleFor(viewer, [person])[0]?.access?.channels).toEqual(['c'])
+    for (const profile of [{ ...person, access }, { ...person, ...email }, { ...person, ...email, access }]) {
+      expect(rules.peopleFor(other, [profile])).toStrictEqual([person])
+      for (const viewer of [person, { ...other, role: 'admin' }, { ...other, role: 'owner' }] as const)
+        expect(rules.peopleFor(viewer, [profile])).toStrictEqual([profile])
+    }
   })
 
   it('answers as before for made-up people', () => {
