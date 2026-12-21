@@ -9,6 +9,10 @@ on:
   pull_request:
     paths: &paths
       - 'db/migrations/**'
+      - 'native/whatsapp/**'
+      - 'scripts/whatsapp-link.mjs'
+      - 'scripts/whatsapp-session.ts'
+      - 'test/whatsapp-link.test.ts'
       - 'src/**'
       - 'test/helpers/**'
       - 'vitest.config.ts'
@@ -47,7 +51,7 @@ jobs:
   proof:
     name: Two isolated installations
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       # Enforce the same boundary in the build, proof CLI, test workers and child servers.
       NODE_OPTIONS: --no-experimental-sqlite
@@ -64,6 +68,12 @@ jobs:
         run: node -e "require('node:assert/strict').equal(require('node:module').isBuiltin('node:sqlite'), false)"
       - name: Build the server and the web app for the browser test
         run: npm run build
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: native/whatsapp/go.mod
+          cache-dependency-path: native/whatsapp/go.sum
+      - name: Build the WhatsApp link for the offline isolation tests
+        run: node scripts/whatsapp-link.mjs linux x64
       - name: Install the browser for the chat test
         run: npx --no-install playwright install --with-deps chromium
       - name: Prepare both installations
@@ -75,9 +85,10 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
+          WHATSAPP_LINK_PROOF: '1'
       - name: Remove the proof
         if: always()
         run: $PROOF clean
