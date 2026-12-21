@@ -245,7 +245,11 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
       'content-disposition': `inline; filename="quadro.png"; filename*=UTF-8''quadro.png`,
       'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
     })
-    const saved = await get(`${path}?download=1`, memberKey)
+    const downloadUrl = `${path}?download=1`
+    const saved = await get(downloadUrl, memberKey)
+    expect((await get(downloadUrl)).status).toBe(401)
+    expect((await get(downloadUrl, memberKey, { 'sec-fetch-site': 'cross-site' })).status).toBe(404)
+    expect((await get(`/artifact/${shown.id}/outro.png?download=1`, memberKey)).status).toBe(404)
     expect([saved.status, saved.headers.get('content-type'), saved.headers.get('content-disposition')]).toEqual([200, 'application/octet-stream', `attachment; filename="quadro.png"; filename*=UTF-8''quadro.png`])
     expect((await get(path)).status).toBe(401)
     expect((await get(`/artifact/${shown.id}/outro.png`, memberKey)).status).toBe(404)
@@ -261,9 +265,11 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     await admin.query('UPDATE conversations SET closed = true WHERE id = $1', [shown.conversation_id])
     await admin.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, 0), ($1, $3, 0)', [shown.conversation_id, ownerPerson.id, memberId])
     expect((await get(path, outsiderKey)).status).toBe(404)
+    expect((await get(downloadUrl, outsiderKey)).status).toBe(404)
     expect((await get(path, memberKey)).status).toBe(200)
     await admin.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2', [shown.conversation_id, memberId])
     expect((await get(path, memberKey)).status).toBe(404)
+    expect((await get(downloadUrl, memberKey)).status).toBe(404)
     await admin.query('DELETE FROM conversation_people WHERE conversation_id = $1', [shown.conversation_id])
     await admin.query('UPDATE conversations SET closed = false WHERE id = $1', [shown.conversation_id])
 

@@ -11,7 +11,7 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
   expect(new Set(inherited).size).toBe(inherited.length)
   // Upstream added email after the fork. Keep the retired SQLite operations
   // in the historical inventory too, without exposing them to current clients.
-  const absent = ['setPersonEmail', ...inventory.areas.recovery]
+  const absent = ['setPersonEmail', 'revealArtifact', 'saveArtifact', ...inventory.areas.recovery]
   expect(inherited.filter(name => !Object.hasOwn(SHAPES, name)).sort()).toEqual(absent.sort())
   const local = inherited.filter(name => !absent.includes(name))
   expect([...local, ...inventory.forkOnly].sort()).toEqual(Object.keys(SHAPES).sort())

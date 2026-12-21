@@ -223,7 +223,7 @@ function Activity({ since, until, onClose, initial }: { since: number; until: nu
                   </span>
                   {live && row.message ? <Progress message={row.message} /> : <span className="desk-event__detail">{row.detail}</span>}
                 </button>
-                {row.file && canSaveArtifact(s) && (
+                {row.file && canSaveArtifact() && (
                   <button className="btn btn--ghost btn--sm" onClick={() => saveArtifact(row.file!)}>
                     {saveLabel()}
                   </button>

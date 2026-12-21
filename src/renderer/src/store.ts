@@ -2015,14 +2015,12 @@ export function patchAgent(agentId: string, patch: Partial<Agent>): void {
 }
 
 export const localPath = (messageId: string, path: string): Promise<LocalInfo | null> => call('localPath', { messageId, path })
-export const revealArtifact = (id: string): void => void fire(L('ui.store.iCouldntShowTheFile'), 'revealArtifact', { id })
-// A copy of what an agent sent, on this computer. In a browser (Tucano as a server) the file is on
-// the server: it comes down under its own name (src/server/artifact-http.ts). On the desktop the
-// app asks where to put it; that's the owner's, at the computer's own window, like revealArtifact.
-export const canSaveArtifact = (s: Pick<State, 'people' | 'you'>): boolean => windowless() || amOwner(s)
-export const saveLabel = (): string => (windowless() ? L('ui.store.download') : L('ui.store.save'))
+// The browser and Electron both use the signed-in server page. The server checks
+// that the person can still read the message on every download.
+export const canSaveArtifact = (): boolean => windowless()
+export const saveLabel = (): string => L('ui.store.download')
 export const saveArtifact = (a: Pick<Artifact, 'id' | 'name'>): void => {
-  if (!windowless()) return void fire(L('ui.store.iCouldntSaveTheFile'), 'saveArtifact', { id: a.id })
+  if (!canSaveArtifact()) return
   const link = document.createElement('a')
   link.href = `${artifactUrl(a)}?download=1`
   link.download = a.name

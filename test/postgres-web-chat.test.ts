@@ -329,6 +329,10 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     for (const method of parity.areas.recovery) {
       await expect(page.call(method)).rejects.toThrow(`${method} is not available on PostgreSQL yet`)
     }
+    // A paired page gets an authenticated download, never a file dialog on the server.
+    for (const method of ['revealArtifact', 'saveArtifact']) {
+      await expect(page.call(method, { id: 'file' })).rejects.toThrow(`${method} is not available on PostgreSQL yet`)
+    }
     // Without TUCANO_WHATSAPP_SESSIONS even the owner cannot call the optional methods directly.
     for (const method of parity.optional.whatsapp) {
       await expect(page.call(method)).rejects.toThrow(`${method} is not available on PostgreSQL yet`)

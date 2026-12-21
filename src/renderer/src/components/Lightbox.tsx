@@ -13,7 +13,7 @@ const FIT: View = { scale: 1, x: 0, y: 0 }
 export function Lightbox(): ReactNode {
   const box = useStore((s) => s.lightbox)
   const item = box?.items[box.index]
-  const canSave = useStore(canSaveArtifact)
+  const canSave = canSaveArtifact()
   const [view, setView] = useState<View>(FIT)
   const stage = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
