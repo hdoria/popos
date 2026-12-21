@@ -14,7 +14,7 @@
 // A #name taken by a closed channel the caller doesn't read gets a number without a word: the suffix can tell that the
 // name was taken, never anything else of that channel.
 //
-// Changes to a channel's name, topic, threads or fixed agents take the same turn as its messages and membership
+// Changes to a channel's name, label, topic, threads or fixed agents take the same turn as its messages and membership
 // changes. Lock the row before taking the names lock, as a channel proposal approved there does.
 //
 // Leaving a closed channel, passing it on and bringing one back that was set aside follow the SQLite core's rules
@@ -52,12 +52,13 @@ interface People {
   ownerId: string
 }
 
-type ChannelChange = { name?: string; topic?: string | null; threads?: boolean; agentIds?: string[] }
+type ChannelChange = { name?: string; label?: string | null; topic?: string | null; threads?: boolean; agentIds?: string[] }
 
-function topicChange(conv: Conversation, input?: string): { topic: string | null } | undefined {
+// Missing fields preserve the current value. Explicitly clearing a field stores NULL.
+function textChange(conv: Conversation, field: 'label' | 'topic', input?: string): ChannelChange | undefined {
   if (input === undefined) return
-  const topic = input.trim() || null
-  if (topic !== (conv.topic ?? null)) return { topic }
+  const value = input.trim() || null
+  if (value !== (conv[field] ?? null)) return { [field]: value }
 }
 
 // Whether each message's answers go in its thread: stored as asked, whatever agents the channel has.
@@ -143,22 +144,23 @@ export class PostgresChannels {
 
   // A channel's new #name, from `name`, or from `label` when no name is given. Taken by another channel the caller
   // reads and asked by hand: refused. Taken only where they don't read, or made from a label: numbered. The label
-  // itself isn't kept. A topic or threads submitted with the name commit in the same edit.
+  // itself, topic and reply preference commit together with the name.
   async renameChannel(who: Pick<Person, 'id'>, p: { id: string; name: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
     return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
       const typed = p.label?.trim()
-      const asked = channelName(p.name) || channelName(typed ?? '')
+      const explicit = channelName(p.name)
+      const asked = explicit || channelName(typed ?? '')
       if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
-      const rest = changed(topicChange(conv, p.topic), threadsChange(conv, p.threads))
+      const rest = changed(textChange(conv, 'label', typed), textChange(conv, 'topic', p.topic), threadsChange(conv, p.threads))
       if (asked === conv.name) return rest
       await c.query('SELECT pg_advisory_xact_lock($1)', [CHANNEL_NAMES_LOCK])
-      const name = await freeName(c, at, asked, !!typed, conv.id)
+      const name = await freeName(c, at, asked, !explicit, conv.id)
       return name === conv.name ? rest : { name, ...rest }
     })
   }
 
   setTopic(who: Pick<Person, 'id'>, p: { id: string; topic: string }): Promise<void> {
-    return this.edit(who.id, p.id, 'channel', async (_c, conv) => topicChange(conv, p.topic))
+    return this.edit(who.id, p.id, 'channel', async (_c, conv) => textChange(conv, 'topic', p.topic))
   }
 
   setThreads(who: Pick<Person, 'id'>, p: { conversationId: string; on: boolean }): Promise<void> {
@@ -262,7 +264,8 @@ export class PostgresChannels {
 // (tool-approvals.ts) makes its channel through this, in the decision's own transaction.
 export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
   const typed = p.label?.trim()
-  const asked = channelName(p.name) || channelName(typed ?? '')
+  const explicit = channelName(p.name)
+  const asked = explicit || channelName(typed ?? '')
   await shareAdministration(c)
   // The names' turn first, then who the maker is: a channel made just before by the same person (and added to
   // their picked channels) is one they read, so its #name is refused rather than numbered.
@@ -270,7 +273,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   const at = await present(c, who.id)
   if (!(await permissionsIn(c, at.person.id)).includes('create_channels')) throw new Refusal(L('core.postgresChannels.youCantCreateChannels'))
   if (!asked) throw new Refusal(L('core.index.giveTheChannelAName'))
-  const name = await freeName(c, at, asked, !!typed)
+  const name = await freeName(c, at, asked, !explicit)
   const known = new Set(at.everyone.map((q) => q.id))
   const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined
   const id = randomUUID()
@@ -279,7 +282,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
     const active = new Set((await activeAgents(c)).map((a) => a.id))
     agentIds = [...new Set(p.agentIds)].filter((a) => active.has(a) && seesAgent(at.person, [], a))
   }
-  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
+  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
   if (people) await join(c, id, people, now)
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
   // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
@@ -327,11 +330,11 @@ const reread = (c: PoolClient, at: People): Promise<People> => present(c, at.per
 // The #name a channel gets, as askedChannelName and freeChannelName on SQLite: taken by a channel the person reads,
 // asked by hand, it is refused; taken only where they don't read, or made from a typed label, it gets a number.
 // `except`: the channel being renamed, whose own name is no clash.
-async function freeName(c: PoolClient, at: People, asked: string, typed: boolean, except?: string): Promise<string> {
+async function freeName(c: PoolClient, at: People, asked: string, fromLabel: boolean, except?: string): Promise<string> {
   const names = (await c.query<{ id: string; name: string }>(`SELECT id, name FROM conversations WHERE kind = 'channel'`)).rows.filter((r) => r.id !== except)
   const clash = names.filter((r) => r.name === asked)
   if (!clash.length) return asked
-  if (!typed) {
+  if (!fromLabel) {
     for (const r of clash) {
       const conv = await conversationAt(c, r.id)
       if (conv && sees(at.person, conv, at.ownerId)) throw new Refusal(L('core.index.theresAlreadyANameChannel', { name: asked }))

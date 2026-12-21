@@ -12,6 +12,7 @@ import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresAgents } from '../src/core/postgres/agents'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { type ChatDelivery, PostgresChat } from '../src/core/postgres/chat'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -116,9 +117,10 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     await s.chat.idle()
     expect(await nameOf(open)).toBe('vendas-sul-2026')
     expect([...s.heard.values()].flat()).toEqual([])
-    // Made from a label: its #name, the label not kept. Neither: refused.
+    // Generate the #name from the label and preserve its internal spaces.
     await s.channels.renameChannel({ id: ana }, { id: open, name: '', label: 'Vendas  Sul Leste' })
     expect(await nameOf(open)).toBe('vendas-sul-leste')
+    expect((await s.chat.snapshot({ id: ana })).conversations.find(c => c.id === open)?.label).toBe('Vendas  Sul Leste')
     expect(await why(s.channels.renameChannel({ id: ana }, { id: open, name: ' # ' }))).toBe('Give the channel a name.')
 
     // The admin demoted: refused from that commit on. The maker removed: refused as no longer here.
@@ -160,6 +162,9 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     expect(await nameOf(open)).toBe('conselho-secreto-2')
     const hers = await s.channels.createChannel({ id: dora }, { name: 'rascunho-da-dora' })
     expect(await why(s.channels.renameChannel({ id: dora }, { id: hers, name: 'conselho-secreto' }))).toBe("There's already a #conselho-secreto channel.")
+    expect(await why(s.channels.renameChannel({ id: dora }, { id: hers, name: 'conselho-secreto', label: 'Comitê', topic: 'Draft' }))).toBe("There's already a #conselho-secreto channel.")
+    expect((await s.chat.snapshot({ id: dora })).conversations.find(c => c.id === hers)).toMatchObject({ name: 'rascunho-da-dora' })
+    expect(await opening(s, dora)).not.toContain('Comitê')
     await s.channels.renameChannel({ id: dora }, { id: hers, name: '', label: 'Conselho Secreto' })
     expect(await nameOf(hers)).toBe('conselho-secreto-3')
     // Its own name again: kept, not numbered against itself.
@@ -169,13 +174,19 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     // A conversation between two people: its two are told it has nothing to change, anyone else that it isn't there.
     const pair = await s.channels.openPair({ id: dora }, { personId: edu })
     const pairName = await nameOf(pair)
-    expect(await why(s.channels.renameChannel({ id: dora }, { id: pair, name: 'nosso-par' }))).toBe(NOT_YOURS)
+    expect(await why(s.channels.renameChannel({ id: dora }, { id: pair, name: 'nosso-par', label: 'Dupla' }))).toBe(NOT_YOURS)
     expect(await why(s.channels.renameChannel({ id: edu }, { id: pair, name: 'nosso-par' }))).toBe(NOT_YOURS)
     expect(await why(s.channels.renameChannel({ id: FIXTURE.owner }, { id: pair, name: 'nosso-par' }))).toBe(NOT_AVAILABLE)
     expect(await nameOf(pair)).toBe(pairName)
-    // A DM is no channel.
-    const dm = (await sql.query<{ id: string }>(`SELECT id FROM conversations WHERE kind = 'dm' LIMIT 1`)).rows[0]
-    if (dm) expect(await why(s.channels.renameChannel({ id: FIXTURE.owner }, { id: dm.id, name: 'meu-dm' }))).toBe(NOT_AVAILABLE)
+    expect((await s.chat.snapshot({ id: dora })).conversations.find(c => c.id === pair)).toMatchObject({ name: 'Edu Ficticio', label: 'Edu Ficticio' })
+    // Even the owner of a DM cannot give it a channel label.
+    const agents = new PostgresAgents(s.pool, s.chat)
+    const agent = await agents.create(FIXTURE.owner, { name: 'Pesquisa' })
+    const dm = await agents.openDm(FIXTURE.owner, agent.id)
+    expect(await why(s.channels.renameChannel({ id: FIXTURE.owner }, { id: dm.id, name: 'meu-dm', label: 'Pessoal' }))).toBe(NOT_AVAILABLE)
+    const mine = (await s.chat.snapshot({ id: FIXTURE.owner })).conversations.find(c => c.id === dm.id)
+    expect(mine).toMatchObject({ kind: 'dm', name: agent.id })
+    expect(mine).not.toHaveProperty('label')
     expect(s.early).toEqual([])
   }, 120_000)
 
@@ -239,11 +250,63 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     expect([...s.early, ...t.early]).toEqual([])
   }, 180_000)
 
-  it('serves renameChannel to signed-in pages, checks its params at the door, and checks the topic', async () => {
-    const s = await server()
+  const channelMethods = (s: Server) => {
     const answers = new Map<Method, (call: { person: { id: string }; params: unknown; now: number }) => Promise<unknown>>()
     const pages = { chat: s.chat, register: (m: Method, f: never) => void answers.set(m, f) } as unknown as PostgresChatPages
     serveChannels(pages, s.pool)
+    return answers
+  }
+
+  it('changes only the label by RPC, once for each reader, and preserves it until explicitly cleared', async () => {
+    const s = await server()
+    const answers = channelMethods(s)
+    const maker = await newcomer(s, 'Nora Ficticia')
+    const reader = FIXTURE.member
+    const call = (who: string, method: 'createChannel' | 'renameChannel', params: unknown) =>
+      answers.get(method)!({ person: { id: who }, params, now: Date.now() })
+    const name = 'pauta-mensal'
+    const limit = 'Á'.repeat(200)
+    const id = (await call(maker, 'createChannel', { name, label: limit, people: [reader], topic: 'Agenda' })) as string
+    const channel = async (who: string) => (await s.chat.snapshot({ id: who })).conversations.find(c => c.id === id)
+    await s.chat.idle()
+    expect(await channel(reader)).toMatchObject({ name, label: limit, topic: 'Agenda' })
+    s.heard.clear()
+
+    for (const label of [7, limit + 'X']) {
+      await expect(call(maker, 'createChannel', { name: 'invalid-label', label })).rejects.toThrow()
+      await expect(call(maker, 'renameChannel', { id, name, label })).rejects.toThrow()
+    }
+    expect(await why(call(reader, 'renameChannel', { id, name, label: 'Outra' }))).toBe(NOT_YOURS)
+    expect(await why(call(FIXTURE.owner, 'renameChannel', { id, name, label: 'Outra' }))).toBe(NOT_AVAILABLE)
+    await s.chat.idle()
+    expect([...s.heard.values()].flat()).toEqual([])
+    expect((await channel(reader))!.label).toBe(limit)
+
+    const label = 'Reunião  de Março'
+    await call(maker, 'renameChannel', { id, name, label: `  ${label}  ` })
+    await call(maker, 'renameChannel', { id, name, label })
+    await s.chat.idle()
+    expect([...s.heard.keys()].sort()).toEqual([maker, reader].sort())
+    for (const who of [maker, reader]) {
+      expect(heardOf(s, who, id)).toEqual([expect.objectContaining({ id, name, label, topic: 'Agenda' })])
+      expect(await channel(who)).toMatchObject({ name, label, topic: 'Agenda' })
+    }
+    expect(await opening(s, FIXTURE.owner)).not.toContain(label)
+    const renamed = 'pauta-revista'
+    await call(maker, 'renameChannel', { id, name: renamed })
+    expect(await channel(reader)).toMatchObject({ name: renamed, label })
+    await call(maker, 'renameChannel', { id, name: renamed, label: limit })
+    expect((await channel(reader))!.label).toBe(limit)
+    await call(maker, 'renameChannel', { id, name: renamed, label: '' })
+    await s.chat.idle()
+    expect(await channel(reader)).not.toHaveProperty('label')
+    expect(heardOf(s, reader, id).map(c => c.label)).toEqual([label, label, limit, undefined])
+    expect(s.heard.has(FIXTURE.owner)).toBe(false)
+  }, 120_000)
+
+  it('serves renameChannel to signed-in pages, checks its params at the door, and checks the topic', async () => {
+    const s = await server()
+    const answers = channelMethods(s)
     expect([...answers.keys()].sort()).toEqual(['createChannel', 'deleteConversation', 'leaveChannel', 'openPair', 'passChannel', 'renameChannel', 'restoreChannel', 'setChannelMembers', 'setThreads', 'setTopic'])
     const jon = await newcomer(s, 'Jon Ficticio')
     const id = (await answers.get('createChannel')!({ person: { id: jon }, params: { name: 'do-jon' }, now: Date.now() })) as string
@@ -295,22 +358,23 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
     expect(await threadsOf(open)).toBe(true)
     expect([...s.heard.values()].flat()).toEqual([])
 
-    // Name, topic and threads in one edit: one commit, one event each, all three in it.
-    await s.channels.renameChannel({ id: kai }, { id: open, name: 'fios-novos', topic: 'Conversas em fios', threads: false })
+    // Name, label, topic and threads commit together and reach each reader in a single event.
+    await s.channels.renameChannel({ id: kai }, { id: open, name: 'fios-novos', label: 'Novos Fios', topic: 'Conversas em fios', threads: false })
     await s.chat.idle()
-    const row = (await sql.query<{ name: string; topic: string | null; threads: boolean }>('SELECT name, topic, threads FROM conversations WHERE id = $1', [open])).rows[0]
-    expect(row).toEqual({ name: 'fios-novos', topic: 'Conversas em fios', threads: false })
+    const row = (await sql.query<{ name: string; label: string | null; topic: string | null; threads: boolean }>('SELECT name, label, topic, threads FROM conversations WHERE id = $1', [open])).rows[0]
+    expect(row).toEqual({ name: 'fios-novos', label: 'Novos Fios', topic: 'Conversas em fios', threads: false })
     for (const who of [kai, lia]) {
       const told = heardOf(s, who, open)
       expect(told, who).toHaveLength(1)
-      expect(told[0], who).toMatchObject({ name: 'fios-novos', topic: 'Conversas em fios' })
+      expect(told[0], who).toMatchObject({ name: 'fios-novos', label: 'Novos Fios', topic: 'Conversas em fios' })
       expect(told[0]?.threads, who).toBeUndefined()
     }
     // The name kept, only threads changed: saved through the rename too. A refused name saves none of it.
     await s.channels.renameChannel({ id: kai }, { id: open, name: 'fios-novos', threads: true })
     expect(await threadsOf(open)).toBe(true)
-    expect(await why(s.channels.renameChannel({ id: kai }, { id: open, name: 'sem-fios', topic: 'outro', threads: false }))).toBe("There's already a #sem-fios channel.")
+    expect(await why(s.channels.renameChannel({ id: kai }, { id: open, name: 'sem-fios', label: '', topic: 'outro', threads: false }))).toBe("There's already a #sem-fios channel.")
     expect(await threadsOf(open)).toBe(true)
+    expect((await s.chat.snapshot({ id: kai })).conversations.find(c => c.id === open)).toMatchObject({ name: 'fios-novos', label: 'Novos Fios', topic: 'Conversas em fios' })
     // A closed channel keeps it too, for its people only.
     const closed = await s.channels.createChannel({ id: kai }, { name: 'fios-fechados', threads: true, people: [lia] })
     expect(await threadsOf(closed)).toBe(true)

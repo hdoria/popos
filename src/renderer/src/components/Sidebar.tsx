@@ -468,7 +468,7 @@ export function Sidebar(): ReactNode {
   const channelRow = (c: (typeof channels)[number]): ReactNode =>
     channelShows(c.id) && (
       <div key={c.id} className={`channel-row${sortClass(channelSort, c.id)}`} {...(serves('updateSettings') ? channelSort.rowProps(c.id) : {})} onContextMenu={(e) => open(e, channelMenu(c))}>
-        <ChannelItem id={c.id} name={c.name} unread={c.unread} closed={!!c.people} />
+        <ChannelItem id={c.id} name={c.name} label={c.label} unread={c.unread} closed={!!c.people} />
         {(serves('updateSettings') || canDelete(c)) && <button
           type="button"
           className="icon-btn icon-btn--sm channel-row__more"
@@ -774,7 +774,7 @@ export function Sidebar(): ReactNode {
             {serves('restoreChannel') && setAside.map((c) => (
               <button key={c.id} className="nav-item nav-item--quiet" title={L('ui.sidebar.setAsideClickToBringItBack')} onClick={() => void restoreChannel(c.id).then(() => navigate({ kind: 'conversation', id: c.id }), (e: unknown) => toast(errorText(e)))}>
                 <Icon name="archive" />
-                <span className="nav-item__label">{c.name}</span>
+                <ChannelName name={c.name} label={c.label} />
               </button>
             ))}
           </Section>
@@ -929,7 +929,17 @@ function InviteItem({ invite, mine, onMenu }: { invite: Invite; mine: boolean; o
   )
 }
 
-const ChannelItem = memo(function ChannelItem({ id, name, unread, closed, person }: { id: string; name: string; unread?: number; closed?: boolean; person?: boolean }): ReactNode {
+function ChannelName({ name, label }: { name: string; label?: string }): ReactNode {
+  if (!label || !onPostgres()) return <span className="nav-item__label">{name}</span>
+  return (
+    <>
+      <span className="nav-item__label" title={label}>{label}</span>
+      <small className="channel-handle" title={`#${name}`}>#{name}</small>
+    </>
+  )
+}
+
+const ChannelItem = memo(function ChannelItem({ id, name, label, unread, closed, person }: { id: string; name: string; label?: string; unread?: number; closed?: boolean; person?: boolean }): ReactNode {
   const active = useStore((s) => s.view?.kind === 'conversation' && s.view.id === id)
   const working = useStore((s) => isWorking(s, id))
   const waiting = useWaitingTitle(id)
@@ -938,7 +948,7 @@ const ChannelItem = memo(function ChannelItem({ id, name, unread, closed, person
   return (
     <button {...chatDrop(id)} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => navigate({ kind: 'conversation', id })}>
       <Icon name={person ? 'user' : closed ? 'lock' : 'hash'} />
-      <span className="nav-item__label">{name}</span>
+      <ChannelName name={name} label={label} />
       {waiting ? <WaitingMark title={waiting} /> : <LiveDot working={working} />}
       {unread ? <span key={unread} className="badge badge--soft">{unread}</span> : null}
     </button>

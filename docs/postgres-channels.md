@@ -10,19 +10,20 @@ On an installation whose data lives in PostgreSQL, a signed-in person can create
 - The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
 - Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
-- The server stores the channel name and topic. It uses a typed label only to derive the name. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
+- A channel can also have a display label of up to 200 characters. The server trims its outer whitespace and keeps the original spelling. The sidebar and header show the label alongside the unique `#name`. Quick search accepts either. Message search shows the current label, falling back to the name. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
 - `agentIds` fixes agents in the channel (see [Fixed agents](#fixed-agents)). Ids of agents the maker doesn't see, agents set aside and unknown ids are dropped.
 
 In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
 
 ## Editing a channel
 
-`renameChannel({ id, name, label?, topic?, threads? })` changes the name. The server commits changes to the name, topic and reply preference together and sends one event per reader. If the name is taken, all three fields keep their old values.
+`renameChannel({ id, name, label?, topic?, threads? })` changes the name. The server commits changes to the name, display label, topic and reply preference together and sends one event per reader. A refused name leaves all four fields unchanged.
 
 - Whoever made the channel renames it, and in an open channel the admins do too. This is the rule of `mayEditChannel` in `src/core/people.ts`, the one SQLite uses. The server reads the caller's role and the channel from the database in the same transaction, so an admin demoted a moment before is refused. Anyone else gets "Only whoever created the channel or an admin changes its name, topic, agents and settings."
 - Only the current keeper can edit a closed channel. The owner and the admins outside it get "That channel isn't available to you.", the same answer as for an id that doesn't exist, and they hear nothing of the new name.
 - A conversation between two people and a DM keep their names. One of the two people of a pair is told they can't change it. Anyone else, and anyone asking about a DM, gets the answer for a channel that isn't there.
-- The name follows the rules for making a channel. A name taken by another channel the caller reads is refused. A name taken only by a closed channel they don't read gets a number, with no message. A name made from `label` gets a number when taken. The label itself isn't stored. Saving unchanged fields sends no event.
+- The name follows the rules for making a channel. A name taken by another channel the caller reads is refused. A name taken only by a closed channel they don't read gets a number, with no message. When the caller supplies only a label and leaves `name` empty, the server derives a name and adds a number if needed. An explicit name still follows the usual conflict rules, even with a label. Saving unchanged fields sends no event.
+- Migration `0048_channel_labels.sql` starts existing channels without a display label. During edits an omitted label leaves the current one in place. Empty text clears it. Different channels can use the same label. A label cannot change who has access.
 - `setTopic({ id, topic })` uses the same access rules. Topics accept up to 500 characters. Whitespace around the text is trimmed. Empty text clears the topic. Open the settings from the channel name or the sidebar.
 
 ## A conversation between two people
@@ -113,7 +114,7 @@ The [reply rules](postgres-agents.md#where-the-answer-goes) use the setting at t
 
 The server queues the events after commit. Each current reader gets one `conversation` event. A pair is named after the other person, as in the opening. A transaction that fails sends nothing.
 
-`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. `PostgresChat.changeMembership` does the same for a change that takes someone out (`setChannelPeople`, `leaveChannel`, `deleteConversation`). Someone removed from a closed channel receives no further updates to its name or topic.
+`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. `PostgresChat.changeMembership` does the same for a change that takes someone out (`setChannelPeople`, `leaveChannel`, `deleteConversation`). Someone removed from a closed channel receives no further updates to its name, label or topic.
 
 ## Differences from SQLite
 
