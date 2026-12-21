@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'listRoutines', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -162,6 +162,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
       const form = page.locator('.modal')
       await form.getByLabel('Nome').fill(name)
       if (role === 'Admin') await form.getByRole('radio', { name: /^Admin/ }).click()
+      else await form.locator('select').selectOption('all')
       await form.getByRole('button', { name: 'Criar convite' }).click()
       return copiedInvite(page)
     }

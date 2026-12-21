@@ -1,14 +1,16 @@
 // People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, my devices, what I may do now, who is here with
 // their base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
 // this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
-// only while the reader's own permissions, as the server last said them, allow it. Their base role alone decides
-// nothing here: a member whose role gives invite_members invites. Every change is decided again by the server, and
+// only while the reader's permissions, role and access allow it. A member with invite_members may invite if their
+// own access is unrestricted. Every change is decided again by the server, and
 // every page it touches reads its part again when the people or the invites change (the 'people' and 'invites'
 // events), without reloading.
 import { useEffect, useState, type ReactNode } from 'react'
+import { restricted } from '../../../shared/access'
 import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
+import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore, youPerson } from '../store'
 import { serves } from '../served'
@@ -16,6 +18,7 @@ import { productName } from '../brand'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
+import { MemberAccessButton, MemberAccessFields, useMemberAccess } from './MemberAccess'
 import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
@@ -44,7 +47,7 @@ export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
-  // A people event may be a demotion. Hide the history until access has been checked for this list.
+  // A people event may be a demotion. Hide history and close access editors until this list is verified.
   const [loaded, setLoaded] = useState<{ access: AccessView; view: PeopleAndRoles; people: typeof people } | null>(null)
   const { access, view } = loaded ?? {}
   const [invites, setInvites] = useState<PendingInvite[] | null>(null)
@@ -62,7 +65,10 @@ export function PeopleRolesPage(): ReactNode {
     }
   }, [people, tries])
 
-  const mayInvite = !!access && abilities(access).invite
+  const me = useStore(youPerson)
+  const verified = loaded?.people === people && !!me && me.id === access?.id && me.role === access.role
+  const mayScope = verified && (me.role === 'owner' || me.role === 'admin') && serves('setPersonAccess')
+  const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
     if (!mayInvite) return void setInvites(null)
     let live = true
@@ -92,8 +98,8 @@ export function PeopleRolesPage(): ReactNode {
         {access && view && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} />
-            {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} />}
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} />
+            {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
             {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} owner={access.role === 'owner'} />}
@@ -194,8 +200,9 @@ function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
 
 // ---------- people ----------
 
-function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles }): ReactNode {
+function PeopleCard({ access, view, profiles }: { access: AccessView; view: PeopleAndRoles; profiles: Person[] }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
+  const members = new Map(profiles.filter((p) => p.role === 'member').map((p) => [p.id, p]))
   const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
   const target = view.people.find((p) => p.id === editing)
   const remove = (p: PersonView): void =>
@@ -208,6 +215,7 @@ function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles
         {view.people.map((p) => {
           const roles = (p.roles ?? []).map(roleName).filter((n): n is string => !!n)
           const editRoles = p.role === 'member' && mayAct(access, p, 'manage_roles') && view.roles.length > 0
+          const member = p.role === 'member' && mayAct(access, p, 'manage_members') && members.get(p.id)
           return (
             <div key={p.id} className="table__row people-roles__person" data-person={p.name}>
               <PersonAvatar id={p.id} initials={initials(p.name)} size={30} />
@@ -228,6 +236,7 @@ function PeopleCard({ access, view }: { access: AccessView; view: PeopleAndRoles
                 ) : (
                   <span className={`tag ${p.role === 'owner' ? 'tag--agent' : ''}`}>{roleLabel(p.role)}</span>
                 )}
+                {member && <MemberAccessButton person={member} />}
                 {editRoles && (
                   <button className="btn btn--sm" onClick={() => setEditing(p.id)}>
                     {L('ui.peopleRoles.editRoles')}
@@ -292,19 +301,21 @@ function PersonRolesDialog({ access, person, roles, onClose }: { access: AccessV
 
 // ---------- invites ----------
 
-function InvitesCard({ access, invites, people }: { access: AccessView; invites: PendingInvite[]; people: PersonView[] }): ReactNode {
-  const [making, setMaking] = useState(false)
+function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: AccessView; invites: PendingInvite[]; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
+  // A permission check must never turn a scoped draft into an unrestricted invitation.
+  const [making, setMaking] = useState<{ access: AccessView; mayScope: boolean } | null>(null)
+  const canCreate = canIssue && serves('invitePerson')
   const now = Date.now()
   const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
   return (
     <Card
       title={L('ui.peopleRoles.invites')}
       lead={L('ui.peopleRoles.eachLinkWorksFor7Days')}
-      action={
-        <button className="btn btn--primary btn--sm" onClick={() => setMaking(true)}>
+      action={canCreate && (
+        <button className="btn btn--primary btn--sm" onClick={() => setMaking({ access, mayScope })}>
           <Icon name="plus" size={14} /> {L('ui.people.invite')}
         </button>
-      }
+      )}
     >
       {invites.length === 0 ? (
         <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>
@@ -324,21 +335,21 @@ function InvitesCard({ access, invites, people }: { access: AccessView; invites:
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {mayHandle(i) && <InviteActions invite={i} />}
+                  {mayHandle(i) && <InviteActions invite={i} canRenew={canIssue && serves('renewInvite')} />}
                 </div>
               </div>
             )
           })}
         </div>
       )}
-      {making && <InviteDialog admins={abilities(access).inviteAdmins} onClose={() => setMaking(false)} />}
+      {canCreate && making?.access === access && making.mayScope === mayScope && <InviteDialog admins={abilities(access).inviteAdmins} mayScope={mayScope} onClose={() => setMaking(null)} />}
     </Card>
   )
 }
 
 // The row is keyed by invite id. A successful renewal replaces it, so keep this row disabled
 // until the list catches up. Otherwise Cancel can target the old link and leave the new one live.
-function InviteActions({ invite }: { invite: PendingInvite }): ReactNode {
+function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: boolean }): ReactNode {
   const [busy, setBusy] = useState(false)
   const retry = (e: unknown): void => {
     setBusy(false)
@@ -361,33 +372,42 @@ function InviteActions({ invite }: { invite: PendingInvite }): ReactNode {
   }
   return (
     <>
-      <button className="btn btn--sm" disabled={busy} onClick={renew}>
-        {L('ui.invite.makeAnotherLink')}
-      </button>
-      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={revoke}>
-        {L('ui.invite.cancelInvite')}
-      </button>
+      {canRenew && (
+        <button className="btn btn--sm" disabled={busy} onClick={renew}>
+          {L('ui.invite.makeAnotherLink')}
+        </button>
+      )}
+      {serves('revokeInvite') && (
+        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={revoke}>
+          {L('ui.invite.cancelInvite')}
+        </button>
+      )}
     </>
   )
 }
 
-const summary = (role: 'admin' | 'member', about: string): string => [roleLabel(role), about.trim()].filter(Boolean).join(' · ')
+const summary = (role: 'admin' | 'member', about: string, scope?: string): string => [roleLabel(role), about.trim(), scope].filter(Boolean).join(' · ')
 
 // A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
 // once, ready to copy or send.
-function InviteDialog({ admins, onClose }: { admins: boolean; onClose: () => void }): ReactNode {
+function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope: boolean; onClose: () => void }): ReactNode {
   const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
   const [role, setRole] = useState<'member' | 'admin'>('member')
+  const scope = useMemberAccess()
+  const scoped = mayScope && role === 'member'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const disabled = busy || (scoped && scope.stale)
   const make = (): void => {
-    if (busy) return
+    if (disabled) return
     setBusy(true)
     setError('')
-    void call('invitePerson', { role, ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}) }).then(
-      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about) })),
+    const grants = scoped ? scope.access : undefined
+    const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
+    void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}) }).then(
+      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label) })),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
   }
@@ -411,20 +431,21 @@ function InviteDialog({ admins, onClose }: { admins: boolean; onClose: () => voi
         </span>
         <div className={`choices ${roles.length > 1 ? 'invite-roles' : ''}`} role="radiogroup" aria-labelledby="people-roles-invite-role">
           {roles.map((r) => (
-            <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} onClick={() => setRole(r)}>
+            <button key={r} type="button" role="radio" aria-checked={role === r} className={`choice ${role === r ? 'is-on' : ''}`} disabled={busy} onClick={() => setRole(r)}>
               <b>{roleLabel(r)}</b>
               <small>{r === 'admin' ? L('ui.peopleRoles.adminManagesMembersAndRoles') : L('ui.peopleRoles.memberDoesWhatTheirRolesAllow')}</small>
             </button>
           ))}
         </div>
       </div>
+      {scoped && <MemberAccessFields scope={scope} busy={busy} />}
       {error && <p className="note note--error">{error}</p>}
       <footer className="modal__foot">
         <span className="grow" />
         <button className="btn btn--ghost btn--sm" onClick={onClose}>
           {L('ui.invite.cancel')}
         </button>
-        <button className="btn btn--primary btn--sm" disabled={busy} onClick={make}>
+        <button className="btn btn--primary btn--sm" disabled={disabled} onClick={make}>
           {L('ui.invite.createInvite')}
         </button>
       </footer>
