@@ -54,6 +54,7 @@ import { peopleFor } from '../core/people-rules'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
+import { RoutineClock, serveRoutines } from './postgres-routines'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { base64Length, MESSAGE_ATTACHMENTS } from '../shared/message-attachments'
@@ -101,6 +102,8 @@ const OPENING_TRIES = 5
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
   readonly extractDocument = documentReader()
+  private readonly routines: ReturnType<typeof serveRoutines>
+  private readonly clock: RoutineClock
   private readonly documents: ReturnType<typeof serveDocuments>
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
@@ -142,6 +145,8 @@ export class PostgresChatPages {
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
+    this.routines = serveRoutines(this, pool)
+    this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument })
     this.replies = built.replies
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
@@ -180,6 +185,7 @@ export class PostgresChatPages {
   async start(): Promise<void> {
     await expireQuestions(this.pool, Date.now())
     await this.replies.start()
+    if (this.replies.service() === 'available') this.clock.start()
     this.sweep = setInterval(() => {
       void expireQuestions(this.pool, Date.now()).catch((e) => this.log('question-expiry', e))
     }, 60_000)
@@ -191,7 +197,7 @@ export class PostgresChatPages {
     this.stopping = true
     clearInterval(this.sweep)
     for (const line of this.lines.values()) line.end()
-    await Promise.all([this.replies.stop(), Promise.allSettled(this.active)])
+    await Promise.all([this.clock.stop(), this.replies.stop(), Promise.allSettled(this.active)])
   }
 
   // The methods that answer, in a fixed order.
@@ -486,6 +492,7 @@ export class PostgresChatPages {
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
     const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    snap.routines = await this.routines.list(person.id)
     snap.inbox = await inboxFor(this.pool, this.documents, person.id)
     return snap
   }
@@ -575,6 +582,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, ...(o.methods.includes('listRoutines') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }
