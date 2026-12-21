@@ -8,10 +8,10 @@ O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 320 métodos do [
 
 | Grupo | Contagem | O que verificar |
 | --- | ---: | --- |
-| Mesmo nome no servidor | 109 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
+| Mesmo nome no servidor | 115 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
 | Outro nome ou cobertura parcial | 6 | `retryAgentReply` e `continueAgentReply` usam o id da tentativa. `saveAgent` se divide em criação e edição. Convites usam `invitePerson` e `openInvites`. De `updateSettings`, apenas o tema está mapeado para `setMyTheme`. |
-| Sem correspondência RPC mapeada | 205 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
-| Exclusivos do fork | 17 | Incluem os substitutos acima, a gestão de papéis personalizados e o envio de uma nova versão de arquivo. Ficam fora dos 320. |
+| Sem correspondência RPC mapeada | 199 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
+| Exclusivos do fork | 18 | Incluem os substitutos acima, a gestão de papéis personalizados e o envio de uma nova versão de arquivo. Ficam fora dos 320. |
 
 A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
 
