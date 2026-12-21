@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,9 +67,26 @@ const boxed = (computed: Record<string, string>, box = { x: 4, y: 8, width: 240,
 })
 
 describe('runner arguments', () => {
+  it('offers a paired desktop capture and both standalone styles without loading a database', () => {
+    const runner = fileURLToPath(new URL('../scripts/screens.mjs', import.meta.url))
+    const result = spawnSync(process.execPath, ['--no-experimental-sqlite', runner, '--help'], { encoding: 'utf8' })
+    expect(result.status).toBe(0)
+    for (const area of ['server-chat', 'steer-field-width', 'toast-skin']) expect(result.stdout).toContain(area)
+    expect(result.stdout).not.toContain('no-limit')
+  })
+
+  it('keeps local database drivers and the old workspace file out of developer scripts', () => {
+    const root = fileURLToPath(new URL('../scripts/', import.meta.url))
+    const matches = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name =>
+      /\.[cm]?[jt]s$/.test(name) && name !== 'check-runtime.mjs' &&
+        /node:sqlite|better-sqlite3|['"]sqlite3['"]|tucano\.db/.test(readFileSync(join(root, name), 'utf8'))
+    )
+    expect(matches).toEqual([])
+  })
+
   it('rejects a missing flag value without launching Electron', () => {
     const runner = fileURLToPath(new URL('../scripts/screens.mjs', import.meta.url))
-    for (const args of [['sidebar-reorder', '--out'], ['sidebar-reorder', '--size', '--tag', 'before']]) {
+    for (const args of [['server-chat', '--out'], ['server-chat', '--size', '--tag', 'before']]) {
       const result = spawnSync(process.execPath, [runner, ...args], { encoding: 'utf8' })
       expect(result.status).toBe(1)
       expect(result.stderr).toMatch(/requires a value/)

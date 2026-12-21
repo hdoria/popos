@@ -252,7 +252,7 @@ Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verileri
 | `npm run build` | `out/` içine derler |
 | `npm run install-app` | `Tucano.app` derler ve `/Applications` içine kurar |
 | `npm run release` | `.dmg` ve `.zip` oluşturur ve `package.json` sürümünü GitHub sürümü olarak yayımlar (`-- --no-publish` yalnızca derler) |
-| `node scripts/screens.mjs <folder>` | Derlemeyi geçici bir veritabanında Playwright ile açar ve ekran görüntülerini kaydeder |
+| `node scripts/screens.mjs server-chat` | `npm run build` sonrasında [yerel örnek sunucuyla](docs/desktop-client.md#capturing-the-chat) eşleşen Electron uygulamasındaki sohbetin ekran görüntüsünü alır. Linux'ta geçici bir anahtarlık kullanın. |
 | `npm run dist:win` | Windows'ta: `dist/tucano-win-x64.exe` yükleyicisini derler (kod imzalı değildir) |
 
 **Windows'ta mısınız?** Git for Windows ile geliştirme orada da çalışır. Neye ihtiyacınız olduğu, Mac'ten nasıl farklılaştığı ve bunun için yapılan her değişiklik için [docs/windows.md](docs/windows.md) dosyasına bakın.

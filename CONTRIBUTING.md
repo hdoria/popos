@@ -39,7 +39,7 @@ npm test
 
 Both must pass, and GitHub runs them (plus the build) on macOS, Linux and Windows for every pull request. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
 
-For UI changes, attach a screenshot to the pull request. `node scripts/screens.mjs <folder>` opens the built app with Playwright on a temporary database and saves screenshots of the main screens.
+For UI changes, attach a screenshot of the affected screen to the pull request. For desktop chat, run `npm run build` and then `node scripts/screens.mjs server-chat`. This pairs a temporary Electron profile with a [loopback server](docs/desktop-client.md#capturing-the-chat) that serves fixed messages without a database. On Linux, use a disposable, unlocked Secret Service keyring.
 
 ## How the code is laid out
 

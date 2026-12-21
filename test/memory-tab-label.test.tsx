@@ -1,6 +1,6 @@
 // The Memory page's tab for your own memories is one word, so it fits the tab strip at
 // narrow widths: "You" / "Você". It used to read "About you", which wrapped to two lines
-// once a few agents had notes of their own (see scripts/screens-memory-you.mjs).
+// once a few agents had notes of their own.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'

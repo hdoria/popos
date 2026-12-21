@@ -47,7 +47,7 @@ npm run dev
 - **Electron's binary.** Electron 44 downloads its binary the first time it runs, not at `npm install`. If `npm run dev` stops on that (offline, proxy), run `node node_modules/electron/install.js` once.
 - **Data folder.** `npm run dev` keeps its data in `%APPDATA%\Tucano Dev`; the installed app uses `%APPDATA%\Tucano`. `TUCANO_DATA`, `TUCANO_FAKE_ENGINES=1` and `TUCANO_SEED` work as on the Mac (in PowerShell: `$env:TUCANO_FAKE_ENGINES = '1'; npm run dev`).
 - **Checks:** `npm run typecheck` and `npm test`. The Docker tests run when Docker Desktop is running and `node:22-bookworm` is pulled; otherwise they are skipped.
-- **Screenshots:** `node scripts/screens.mjs <folder>` works as on the Mac.
+- **Chat screenshot.** Run `npm run build` and then `node scripts/screens.mjs server-chat`. A temporary Electron profile pairs with a [loopback server](desktop-client.md#capturing-the-chat) that serves fixed messages without a database.
 
 ### Packaging
 
@@ -158,6 +158,8 @@ Shortcuts (Ctrl off a Mac), their labels (`shortcut(platform, key)`), the menu a
 | `CONTRIBUTING.md` | Windows in Setup (and its dev data folder), and a convention: OS differences live in `platform.ts`, paths go through `path`, commands through `spawnable`/`shellCommand` |
 
 ## What was verified, on Windows 10 (19045), Node 24.20, Electron 44.8
+
+The screenshot counts below refer to the former local desktop. Its capture scripts are available at `b77583c7`, the last revision before the switch to a server client.
 
 - `npm run typecheck`: clean.
 - `npm test`: every test passes, including the 17 Docker tests with Docker Desktop 29.6 running. Without Docker running, those are skipped, as on the Mac.

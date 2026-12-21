@@ -253,7 +253,7 @@ You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in
 | `npm run build` | Builds into `out/` |
 | `npm run install-app` | Builds `Tucano.app` and installs it in `/Applications` |
 | `npm run release` | Builds the `.dmg` and `.zip` and publishes `package.json`'s version as a GitHub release (`-- --no-publish` only builds) |
-| `node scripts/screens.mjs <folder>` | Opens the build with Playwright on a temporary database and saves screenshots |
+| `node scripts/screens.mjs server-chat` | After `npm run build`, captures the Electron chat with a [local sample server](docs/desktop-client.md#capturing-the-chat). On Linux, use a disposable keyring. |
 | `npm run dist:win` | On Windows: builds the installer, `dist/tucano-win-x64.exe` (not code-signed) |
 
 **On Windows?** Development works there too, with Git for Windows. See [docs/windows.md](docs/windows.md) for what you need, how it differs from the Mac, and every change made for it.

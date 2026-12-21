@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 // Runs one screenshot story and reports what it wrote.
 //
-//   node scripts/screens.mjs <area> [--out <dir>] [--size WxH] [--tag before|after] [--app <dir|exe>]
+//   node scripts/screens.mjs <area> [--out <dir>] [--size WxH] [--tag before|after] [--app <built-checkout>]
 //   node scripts/screens.mjs <area> -- <extra args for a legacy script>
 //
-// `<area>` is the name a story file already has: `session-buttons` runs
-// `scripts/screens-session-buttons.mjs`. A story that imports `scripts/screens/lib.mjs` runs through
-// the harness; one that still opens Electron itself is run as it always was, with its own out dir as
-// the first argument, and the runner says which of the two it did.
-//
+// The paired desktop uses the shared harness. The standalone stylesheet
+// examples take the output directory as their first argument.
 // The exit code is non-zero when a story throws (a failed assertion) or when its windows logged a page
 // error or a console error. A story that only prints a warning and carries on is not proof, so the
 // harness has no way to report one.
@@ -16,7 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cleanup, closeAll, runErrors, runInfo, runOutput, setRun } from './screens/lib.mjs'
+import { runErrors, runInfo, runOutput, setRun } from './screens/lib.mjs'
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(SCRIPTS, '..')
@@ -29,7 +26,7 @@ const usage = () => {
     .filter((name) => name.startsWith('screens-') && name.endsWith('.mjs'))
     .map((name) => name.replace(/^screens-/, '').replace(/\.mjs$/, ''))
     .sort()
-  return `usage: node scripts/screens.mjs <area> [--out <dir>] [--size WxH] [--tag before|after] [--app <dir|exe>]
+  return `usage: node scripts/screens.mjs <area> [--out <dir>] [--size WxH] [--tag before|after] [--app <built-checkout>]
 
 areas: ${areas.join(', ')}
 `
@@ -74,7 +71,7 @@ function fail(message) {
   process.exitCode = 1
 }
 
-// A story from before the harness: it launches Electron itself and takes its out dir as argv[2].
+// A standalone story: it launches Chromium itself and takes its out dir as argv[2].
 function runLegacy({ story, out, tag, passthrough, source }) {
   const extra = []
   if (tag === 'before' && source.includes("'--before'")) extra.push('--before')
@@ -144,17 +141,11 @@ async function main() {
   try {
     await runLibrary({ area, story, out, size: args.size, tag, app: args.app, passthrough: args.passthrough })
   } finally {
-    try {
-      await closeAll()
-      await report(story)
-    } finally {
-      cleanup()
-    }
+    await report(story)
   }
 }
 
 main().catch((error) => {
   console.error(`screens: ${error instanceof UsageError ? error.message : (error?.stack ?? error)}`)
-  cleanup()
   process.exitCode = 1
 })
