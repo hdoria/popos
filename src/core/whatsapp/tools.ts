@@ -10,6 +10,7 @@ import { REACTION_PREFIX, shortId } from './store-types'
 
 export { REACTION_PREFIX } from './store-types'
 
+export const WHATSAPP = 'whatsapp' // The connector id on send approvals.
 export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit'])
 
 export const READ_DEFAULT = 30
