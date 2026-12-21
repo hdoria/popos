@@ -545,22 +545,36 @@ export function attachedTo(s: State, messageId: string): Artifact[] {
   return byMessage.get(messageId) ?? NO_ARTIFACTS
 }
 
+// A thread's conversation is only known when the answer arrives. Remember when each
+// conversation was lost, even if it has since been granted again. A snapshot replaces all grants.
+let historyClock = 0
+let historyOpening = 0
+const removedAt = new Map<string, number>()
+export const conversationRevision = (id: string): number => removedAt.get(id) ?? historyOpening
+const withdrawn = (id: string): boolean => removedAt.has(id) && !state.conversations.some(c => c.id === id)
+
 // Older messages, a page at a time as the scroll gets there, or back to `through` (a message to show).
 const loadingOlder = new Map<string, Promise<void>>()
 export function loadOlder(conversationId: string, through?: string): Promise<void> {
+  const read = conversationRevision(conversationId)
   const busy = loadingOlder.get(conversationId)
-  if (busy) return through ? busy.then(() => loadOlder(conversationId, through)) : busy
+  if (busy) return through ? busy.then(() => {
+    if (read === conversationRevision(conversationId)) return loadOlder(conversationId, through)
+  }) : busy
   const before = state.history[conversationId]
   if (!before) return Promise.resolve()
   const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
-    .then(({ messages, since }) =>
+    .then(({ messages, since }) => {
+      if (read !== conversationRevision(conversationId)) return
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
         return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
       })
-    )
+    })
     .catch(() => {}) // the next scroll asks again
-    .finally(() => loadingOlder.delete(conversationId))
+    .finally(() => {
+      if (loadingOlder.get(conversationId) === p) loadingOlder.delete(conversationId)
+    })
   loadingOlder.set(conversationId, p)
   return p
 }
@@ -577,9 +591,11 @@ export async function loadTasks(): Promise<void> {
 
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 export async function loadThread(rootId: string): Promise<void> {
+  const read = historyClock
   const list = await call('threadMessages', { rootId }).catch((): Message[] => [])
   const id = list[0]?.conversationId
-  if (id) set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list) }, artifacts: withAttached(s.artifacts, list) }))
+  if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
+  set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
 }
 
 // A finished reply arrives with its steps in brief (labels only). The whole steps, when a list of them opens.
@@ -877,7 +893,18 @@ function apply(e: CoreEvent): void {
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
     if (lost || e.type === 'docs' || e.type === 'agent_replies') refreshInbox()
   }
-  if (e.type === 'conversation_removed') forgetAgentReplies(e.id)
+  if (e.type === 'conversation_removed') {
+    removedAt.set(e.id, ++historyClock)
+    loadingOlder.delete(e.id)
+    lastIndex.delete(e.id)
+    if (openNext?.conversationId === e.id) openNext = null
+    forgetAgentReplies(e.id)
+  }
+  if (onPostgres() && (
+    (e.type === 'message' && withdrawn(e.message.conversationId)) ||
+    (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
+    (e.type === 'agent_replies' && withdrawn(e.conversationId))
+  )) return
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
@@ -964,21 +991,32 @@ function apply(e: CoreEvent): void {
       case 'routine':
         return { ...s, routines: upsert(s.routines, e.routine) }
       case 'conversation_removed': {
-        thoughts.clear(messagesIn(s, e.id).map((message) => message.id))
+        const ids = messagesIn(s, e.id).map((message) => message.id)
+        thoughts.clear(ids)
+        for (const id of ids) live.delete(id)
         const left = s.conversations.filter((c) => c.id !== e.id)
         const here = s.view?.kind === 'conversation' && s.view.id === e.id
-        const first = left.find((c) => c.kind === 'channel') ?? left[0]
         const { [e.id]: _gone, ...messages } = s.messages
         const { [e.id]: _from, ...history } = s.history
+        const recents = s.recents.filter(id => id !== e.id)
+        if (recents.length !== s.recents.length) writeSession('recent', JSON.stringify(recents))
+        const files = new Set(s.artifacts.filter(a => a.conversationId === e.id).map(a => a.id))
+        const closes = (p: Panel | null) => here || (p?.kind === 'artifact' && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
+        const closesPanel = closes(s.panel)
+        const closesDialog = s.dialog?.kind === 'search' ? s.dialog.conversationId === e.id :
+          (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people') && s.dialog.id === e.id
         // Never walk back (or forward) into a conversation that no longer exists.
         const notGone = (v: View): boolean => !(v.kind === 'conversation' && v.id === e.id)
         return {
           ...s,
           conversations: left,
+          recents,
+          dialog: closesDialog ? null : s.dialog,
+          leaving: s.leaving && notGone(s.leaving) ? s.leaving : null,
+          lightbox: s.lightbox?.items.some(item => item.artifact && files.has(item.artifact.id)) ? null : s.lightbox,
           ...(onPostgres() ? {
             artifacts: s.artifacts.filter(a => a.conversationId !== e.id),
-            channelSummaryRev: s.channelSummaryRev + 1,
-            channelSummaryChanges: {},
+            channelSummaryChanges: { ...s.channelSummaryChanges, [e.id]: (s.channelSummaryChanges[e.id] ?? 0) + 1 },
             reportsRev: s.reportsRev + 1,
             docsRev: s.docsRev + 1
           } : {}),
@@ -987,9 +1025,10 @@ function apply(e: CoreEvent): void {
           history,
           navBack: s.navBack.filter(notGone),
           navForward: s.navForward.filter(notGone),
-          view: here ? (first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' }) : s.view,
-          panel: here ? null : s.panel,
-          panelWide: here ? false : s.panelWide
+          view: here ? chatStart(left) : s.view,
+          panel: closesPanel ? null : s.panel,
+          panelUnder: closesPanel || closes(s.panelUnder) ? null : s.panelUnder,
+          panelWide: closesPanel ? false : s.panelWide
         }
       }
       case 'routine_removed':
@@ -1079,6 +1118,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
   if (view.kind === 'people') return peoplePageServed() ? view : undefined
+  if (view.kind === 'approvals') return serves('inbox') ? view : undefined
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
@@ -1153,13 +1193,18 @@ export async function start(): Promise<void> {
     if (root !== thread) writeSession('thread', thread = root)
   })
   thoughts.clear() // A replacement snapshot may no longer grant access to previously shown replies.
+  historyOpening = ++historyClock
+  removedAt.clear()
+  loadingOlder.clear()
+  lastIndex.clear()
+  live.clear()
   for (const b of snap.browsers) showFrame(b.lane, b.frame)
   // Someone who just came in with an invite opens once on their welcome (see arrivalView).
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
-    const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
     const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
-    const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
+    const current = snap.postgres && s.view?.kind === 'conversation' ? stillThere(s.view, snap) : s.view
+    const view: View = current ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : chatStart(snap.conversations))
     return recheckReports({
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
       ready: true,
@@ -1406,6 +1451,7 @@ const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conve
 // (back to `from`) isn't a step either, and leaving it for somewhere else steps from `from`.
 export const navigate = (view: View): void =>
   set((s) => {
+    if (onPostgres() && view.kind === 'conversation' && withdrawn(view.id)) return s
     if (!reportAllowed(view, s)) return s
     const same = sameView(s.view, view)
     const opening = view.kind === 'tuca'
@@ -1482,8 +1528,16 @@ export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void 
 // other: switching lands on Leve's Início, or on Completo's first channel.
 export const LEVE_KINDS: readonly View['kind'][] = ['home', 'pedidos', 'feito', 'arquivos', 'decide', 'conversas', 'time', 'pessoas', 'espera', 'pergunta', 'rotina']
 export const isLeve = (s: Pick<State, 'settings'>): boolean => s.settings.viewMode === 'leve'
+// Opening the chat or losing the current conversation. The desktop also opens an archived channel or a pair.
+function chatStart(conversations: Conversation[]): View {
+  if (onPostgres()) return completoStart({ conversations })
+  const first = conversations.find(c => c.kind === 'channel') ?? conversations[0]
+  return first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' }
+}
 export function completoStart(s: Pick<State, 'conversations'>): View {
-  const first = s.conversations.find((c) => c.kind === 'channel' && !c.pair && !c.archived) ?? s.conversations[0]
+  const first = s.conversations.find((c) => c.kind === 'channel' && !c.pair && !c.archived) ??
+    (onPostgres() ? s.conversations.find(c => !c.archived) : s.conversations[0])
+  if (!first && onPostgres() && serves('inbox')) return { kind: 'approvals' }
   return first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' }
 }
 export function setViewMode(mode: 'leve' | 'completo'): void {
@@ -1736,7 +1790,7 @@ export const setTopic = (id: string, topic: string): Promise<void> => call('setT
 // Where a conversation's answers go: each in the thread of what it answers, or in the conversation.
 export const setThreads = (conversationId: string, on: boolean): Promise<void> => call('setThreads', { conversationId, on })
 export const setChannelMembers = (id: string, agentIds: string[]): Promise<void> => call('setChannelMembers', { id, agentIds })
-export const deleteConversation = (id: string): Promise<void> => call('deleteConversation', { id })
+export const deleteConversation = (id: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheConversation'), 'deleteConversation', { id })
 // A conversation just left (or set aside) may still be on screen for a moment: nothing to mark then.
 export const markRead = (id: string): void => { void call('markRead', { conversationId: id }).catch(() => undefined) }
 
