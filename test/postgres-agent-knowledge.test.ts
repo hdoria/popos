@@ -439,6 +439,18 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       for (const i of [1, 2, 3, 5]) expect(names(bodies[i]!)).not.toContain('search_memories')
     })
 
+    it('keeps an answer when the caller only confirms the same text', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('confirmcoupon')
+      const id = await add(coupon)
+      await fill()
+      steps.push(search, async () => {
+        await notes.save(actor, { op: 'confirm', id }, Date.now())
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
+
     it.each(['edit', 'forget'] as const)('discards an answer when the caller chooses to %s a returned note', async op => {
       const { actor, notes, add, fill, ask } = await withNotes('recall' + op)
       const id = await add(coupon)
