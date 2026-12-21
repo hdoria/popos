@@ -13,6 +13,8 @@ import { hashSecret } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { deviceIdOf, PostgresDevices } from '../src/core/postgres/devices'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { answerServer } from '../src/core/postgres/server-messages'
+import { Doors, signIn } from '../src/server/guard'
 import type { Person } from '../src/shared/types'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
@@ -51,6 +53,39 @@ describe.skipIf(!PROOF)('a person’s devices on PostgreSQL', () => {
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  it('pairs a phone without a named person as one more device of the owner', async () => {
+    const before = await devices.list(FIXTURE.owner)
+    const label = 'iPhone de Ana · ios'
+    const phone = (await people.deviceKey(null, label))!
+    expect(phone.key).toMatch(/^p_[\w-]{43}$/)
+    expect(phone.person).toMatchObject({ id: FIXTURE.owner, role: 'owner' })
+    expect(await people.authenticate(phone.key)).toEqual(phone.person)
+    const after = await devices.list(FIXTURE.owner, deviceIdOf(phone.key))
+    expect(after).toHaveLength(before.length + 1)
+    expect(after.filter(d => d.current)).toMatchObject([{ id: deviceIdOf(phone.key), label }])
+  }, 60_000)
+
+  it('never falls back to the owner for an unknown or malformed person', async () => {
+    const before = await devices.list(FIXTURE.owner)
+    expect(await people.deviceKey('nobody', 'phone')).toBeUndefined()
+    expect(await people.deviceKey(42, 'phone')).toBeUndefined()
+    expect(await devices.list(FIXTURE.owner)).toEqual(before)
+  }, 60_000)
+
+  it('signs the owner in by the paired key and distinguishes a guess from a disconnected device', async () => {
+    const { key } = (await people.deviceKey(null, 'phone'))!
+    const lookup = async (cookie: string) => {
+      const reply = await answerServer(people, { type: 'auth', key: cookie })
+      if (reply?.type !== 'auth-result') throw new Error('Missing authentication reply')
+      return reply
+    }
+    const base = { ip: '192.0.2.1', doors: new Doors(), lookup }
+    expect(await signIn({ ...base, cookie: key })).toMatchObject({ status: 'person', person: { id: FIXTURE.owner, role: 'owner' } })
+    expect((await signIn({ ...base, cookie: `p_${'x'.repeat(43)}` })).status).toBe('unauthorized')
+    expect(await devices.remove(FIXTURE.owner, deviceIdOf(key))).toBe(true)
+    expect((await signIn({ ...base, cookie: key })).status).toBe('removed')
+  }, 60_000)
 
   it('lists only the person’s own devices, newest first, marking the asking one, without a key or a hash', async () => {
     const ana = await newcomer()
@@ -104,10 +139,18 @@ describe.skipIf(!PROOF)('a person’s devices on PostgreSQL', () => {
     expect((await pool.query('SELECT 1 FROM revoked_keys WHERE hash = $1', [hashSecret(phone)])).rowCount).toBe(1)
   }, 60_000)
 
-  it('a person removed has no device to list or take out', async () => {
+  it('pairs an invited member’s phone alongside their browser and ends access on both when they are removed', async () => {
     const ana = await newcomer()
+    const phone = await deviceKey(ana.person, 'iPhone · ios')
+    expect(await people.authenticate(phone)).toMatchObject({ id: ana.person.id, role: 'member' })
+    expect((await devices.list(ana.person.id)).map(d => d.id).sort()).toEqual([deviceIdOf(ana.key), deviceIdOf(phone)].sort())
     await admin.removePerson(FIXTURE.owner, ana.person.id)
+    for (const key of [ana.key, phone]) {
+      expect(await people.authenticate(key)).toBeUndefined()
+      expect(await people.removedKey(key)).toBe(true)
+      expect(await devices.remove(ana.person.id, deviceIdOf(key))).toBe(false)
+    }
+    expect(await people.deviceKey(ana.person.id, 'another phone')).toBeUndefined()
     expect(await devices.list(ana.person.id)).toEqual([])
-    expect(await devices.remove(ana.person.id, deviceIdOf(ana.key))).toBe(false)
   }, 60_000)
 })

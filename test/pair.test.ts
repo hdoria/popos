@@ -1,13 +1,9 @@
-// Signing a phone in: one-time codes (src/server/pair-codes.ts) that become a key of a person's own
-// (People.deviceKey), for the owner as for anyone invited.
+// One-time pairing codes and links. Device keys and sign-in are covered in postgres-devices.test.ts.
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Db } from '../src/core/db'
-import { People } from '../src/core/people'
 import { browserName, CODE_MINUTES, codeMinutes, deviceLabel, MAX_CODE_MINUTES, PairCodes } from '../src/server/pair-codes'
-import { Doors, signIn } from '../src/server/guard'
 import { pairingLink, parsePairing } from '../src/shared/servers'
 
 const file = (): string => join(mkdtempSync(join(tmpdir(), 'tucano-pair-')), 'pair-codes.json')
@@ -72,53 +68,5 @@ describe('the link a code makes', () => {
     expect(pairingLink({ origin: 'https://ana.example.com', code: 'abcDEF123_-abcDEF123_-ab' })).toBe('tucano://connect?url=https%3A%2F%2Fana.example.com&code=abcDEF123_-abcDEF123_-ab')
     const p = { origin: 'https://ana.example.com', token: 'abcdefghijklmnopqrstuvwxyz' }
     expect(parsePairing(pairingLink(p))).toEqual(p)
-  })
-})
-
-describe('a key of a device of its own', () => {
-  const team = (): { db: Db; people: People } => {
-    const db = new Db(':memory:')
-    db.renamePerson(db.ownerId(), 'Ana')
-    return { db, people: new People(db) }
-  }
-
-  it("signs the owner in as themselves, counted as one more device", () => {
-    const { db, people } = team()
-    const out = people.deviceKey(null, 'iPhone de Ana · ios')!
-    expect(out.key).toMatch(/^p_[\w-]{43}$/)
-    const who = people.authenticate(out.key)!
-    expect(who.id).toBe(db.ownerId())
-    expect(who.role).toBe('owner')
-    expect(db.people().find((p) => p.id === db.ownerId())!.devices).toBe(1)
-  })
-
-  it('signs someone invited in as them, and stops when they are removed', () => {
-    const { db, people } = team()
-    const { code } = people.createInvite(db.owner(), { role: 'member' })
-    const joined = people.join(code, 'Bia')
-    if (!('person' in joined)) throw new Error(joined.error)
-    const phone = people.deviceKey(joined.person.id, 'iPhone · ios')!
-    expect(people.authenticate(phone.key)!.id).toBe(joined.person.id)
-    expect(db.people().find((p) => p.id === joined.person.id)!.devices).toBe(2) // the invite's browser and the phone
-    people.remove(db.owner(), joined.person.id)
-    expect(people.authenticate(phone.key)).toBeUndefined()
-    expect(people.removedKey(phone.key)).toBe(true)
-    expect(people.deviceKey(joined.person.id, 'x')).toBeUndefined()
-  })
-
-  it('is no one for an unknown person', () => {
-    expect(team().people.deviceKey('nobody', 'x')).toBeUndefined()
-    expect(team().people.deviceKey(42, 'x')).toBeUndefined()
-  })
-
-  it("opens the server for the owner by a person's key, never by guessing", async () => {
-    const { people } = team()
-    const { key } = people.deviceKey(null, 'phone')!
-    const lookup = async (k: string) => ({ person: people.authenticate(k) })
-    const base = { ip: '1.2.3.4', doors: new Doors(), lookup }
-    const r = await signIn({ ...base, cookie: key })
-    expect(r.status).toBe('person')
-    expect(r.status === 'person' && r.person.role).toBe('owner')
-    expect((await signIn({ ...base, cookie: `p_${'x'.repeat(43)}` })).status).toBe('unauthorized')
   })
 })
