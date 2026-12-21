@@ -10,6 +10,8 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
 | `docFolderRemove` | Removes a folder when nothing is left in it. |
 | `docAdd` | Keeps a file in a folder the caller may change. |
+| `docSaveArtifact` | Copies a person's chat attachment into a folder after confirmation. |
+| `docByArtifact` | Links readable attachments to their current visible copies. |
 | `docAddVersion` | Replaces the current bytes with a new upload in the same format. |
 | `docRestoreVersion` | Makes a previous revision current by creating another version. |
 | `docRename`, `docMove` | Renames a file, or moves it to another folder the caller may change. |
@@ -22,7 +24,15 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docToWiki` | Copies one current version to [team sources](postgres-wiki-sources.md). The caller needs edit access. The folder must be visible to everyone. Sending the same version again returns its existing copy. |
 | `docMakeOfficial` | Makes a draft, or a file that waits, count as it is. |
 
-The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, dates and reminders and keeping a file from the chat.
+The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, dates and reminders.
+
+## Saving a chat attachment
+
+Choose a destination and confirm the copy in the chat. The caller needs access to the original message and permission to edit the destination. For a team folder, the server checks the audience the page confirmed. File limits, type checks and approval rules are the same as for an upload. The server checks access, audience and the original bytes again after extracting text, before it writes.
+
+The copy has its own bytes. Folder readers can open it even if they cannot read the conversation. Removing access to the conversation or deleting the message leaves the copy in place. Its public history contains no chat reference. The link in `document_attachments` (migration 0037) disappears when either side is deleted.
+
+The chat shows a link only while the caller can see both sides. A repeat request returns the most recent visible copy outside the trash, even if someone moved it to a different folder. People can keep independent copies in folders they do not share.
 
 ## Asking about files
 
@@ -132,7 +142,7 @@ The page asks for a file at `./doc/<id>/<name>` (`docUrl` in `src/shared/docs.ts
 
 ## The page
 
-The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no Chegada (a file dropped on the page's background is ignored; a folder card still takes it) and no "Keep in Documentos" in the chat.
+A file dropped on the page background is ignored while Chegada is unavailable. A folder card still accepts uploads.
 
 ## Differences from SQLite
 
