@@ -121,6 +121,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal questions in Do
     expect(await valid(renamed)).toBe(false)
     const beforeRevision = await ask(p)
     await revise(owner, moved, 'calendula')
+    expect(await valid(beforeRevision)).toBe(true)
+    await revise(owner, moved, 'calendula in bloom')
     expect(await valid(beforeRevision)).toBe(false)
     const latest = await ask(p)
     await docs.saveFolder(owner, { ...folder, access: noAccess() })
