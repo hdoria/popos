@@ -20,6 +20,10 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes wha
 
 Each call reads one read-only `REPEATABLE READ` transaction. It takes only the caller's id. The caller's role and access, and the people in the conversation, come from the database. The history limit applies as in an opening: a member reads a channel's messages from the limit on, with one line in place of what came before.
 
+A search hit names its author when the reader can see that agent. A shared channel can include messages by agents the reader cannot see. Such messages still match, with a blank author. In a private agent conversation, the result names the agent even when the person wrote the matching message. The server reads the current access rules and resolves agent names for the returned hits in the same transaction.
+
+`test/postgres-message-search.test.ts` covers these names, the row and time limits, snippets, accents, private conversations and closed channels. `test/postgres-member-access-proof.test.ts` repeats a search after the reader loses access to a private conversation.
+
 Behavior that differs from SQLite:
 
 - **Ties at the edge of a page.** `olderMessages` never splits the messages of one millisecond. When the 100th message of a page has the same time as older messages, the page includes them too. The next page starts before that millisecond. On SQLite, the page ends at the 100th message, and the next page skips the other messages of that millisecond.

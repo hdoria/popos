@@ -12,8 +12,10 @@
 // A page and a thread carry each message's attachments' details (attachment-store.ts). One attachment's file, and a
 // text attachment's text, are read the same way, for whoever reads its message now (attachmentFile, attachmentText).
 //
-// Not here yet: agents (an agent's message is searched, but unnamed) and labels; the search's 'busy' pause.
+// Channels use their #name. Searches don't take the local core's 'busy' pause.
+import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
+import { visibleAgentIds } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
@@ -22,6 +24,8 @@ import { attachmentAt, attachmentData, withAttachments } from './attachment-stor
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
 import { historyLimit, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
+import { drizzleOn } from './drizzle'
+import { agents } from './schema'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 
@@ -117,12 +121,11 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
     for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
     const visible = [...groups.values()].flatMap((list) => pageFor(r, byId.get(list[0]!.conversationId)!, list).filter((m) => !m.id.startsWith('heritage:'))).sort((a, b) => b.at - a.at)
     const hits = visible.slice(0, SEARCH_SHOW)
-    const names = await namesOf(c, hits)
-    return hits.map((m): MessageHit => {
-      const conv = byId.get(m.conversationId)!
-      const author = m.author.kind === 'person' ? (names.people.get(m.author.id) ?? '') : m.author.kind === 'routine' ? m.routine?.name || names.routines.get(m.author.id) || L('core.messageSearch.routine') : m.author.kind === 'system' ? 'Tucano' : ''
-      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author, where: whereOf(r, conv, names.anyone), snippet: snippetOf(m.text, query) }
-    })
+    const names = await namesOf(c, r.person, byId, hits)
+    return hits.map((m): MessageHit => ({
+      conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}),
+      at: m.at, author: authorOf(m, names), where: whereOf(r, byId.get(m.conversationId)!, names), snippet: snippetOf(m.text, query)
+    }))
   })
 }
 
@@ -220,25 +223,50 @@ async function messageAt(c: PoolClient, id: string): Promise<Message | undefined
   return row && toMessage(row)
 }
 
-// Who wrote these hits, and everyone's names for a conversation between two people, in one query each.
-async function namesOf(c: PoolClient, hits: Message[]): Promise<{ people: Map<string, string>; anyone: Map<string, string>; routines: Map<string, string> }> {
-  const routineIds = hits.filter((m) => m.author.kind === 'routine').map((m) => (m.author as { id: string }).id)
+interface SearchNames {
+  people: Map<string, string>
+  anyone: Map<string, string>
+  agents: Map<string, string>
+  routines: Map<string, string>
+}
+
+// A shared channel can contain an answer by an agent the reader cannot see.
+// Resolve only visible names, including a DM's agent when the person wrote the hit.
+async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
+  const allowed = visibleAgentIds(person, [])
+  const ids = new Set<string>()
+  const routineIds: string[] = []
+  for (const m of hits) {
+    const conv = byId.get(m.conversationId)!
+    if (conv.kind === 'dm') ids.add(conv.name)
+    if (m.author.kind === 'agent') ids.add(m.author.id)
+    if (m.author.kind === 'routine') routineIds.push(m.author.id)
+  }
+  const visible = [...ids].filter(id => !allowed || allowed.has(id))
+  const authors = visible.length ? await drizzleOn(c).select({ id: agents.id, name: agents.name }).from(agents).where(inArray(agents.id, visible)) : []
   const everyone = (await c.query<{ id: string; name: string; removed: boolean }>('SELECT id, name, removed_at IS NOT NULL AS removed FROM people')).rows
   const routines = routineIds.length ? (await c.query<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ANY($1)', [routineIds])).rows : []
   return {
     // As Db.person: an author who left goes unnamed.
     people: new Map(everyone.filter((q) => !q.removed).map((q) => [q.id, q.name])),
     anyone: new Map(everyone.map((q) => [q.id, q.name])),
+    agents: new Map(authors.map(a => [a.id, a.name])),
     routines: new Map(routines.map((q) => [q.id, q.name]))
   }
 }
 
-// Where a hit is, as this person sees it: a conversation between two people by the other one's name, a
-// channel by its name, a DM by its agent's (none here yet).
-function whereOf(r: Reader, conv: Conversation, anyone: Map<string, string>): string {
+function authorOf(m: Message, names: SearchNames): string {
+  const author = m.author
+  if (author.kind === 'agent') return names.agents.get(author.id) ?? ''
+  if (author.kind === 'person') return names.people.get(author.id) ?? ''
+  if (author.kind === 'routine') return m.routine?.name || names.routines.get(author.id) || L('core.messageSearch.routine')
+  return author.kind === 'system' ? 'Tucano' : ''
+}
+
+function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
   if (conv.pair) {
     const other = conv.people?.find((q) => q.id !== r.person.id)?.id
-    return (other && anyone.get(other)) || ''
+    return (other && names.anyone.get(other)) || ''
   }
-  return conv.kind === 'channel' ? `#${conv.name}` : ''
+  return conv.kind === 'channel' ? `#${conv.name}` : names.agents.get(conv.name) ?? ''
 }

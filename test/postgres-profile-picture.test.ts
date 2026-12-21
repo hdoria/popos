@@ -14,7 +14,7 @@ import { Refusal } from '../src/core/postgres/refusal'
 import { servePeople } from '../src/server/postgres-people'
 import type { PostgresChatPages, PostgresMethod } from '../src/server/postgres-chat'
 import { L } from '../src/shared/lang'
-import { isPersonPictureContent } from '../src/shared/person-picture'
+import { isPersonPicture, isPersonPictureContent } from '../src/shared/person-picture'
 import type { Person } from '../src/shared/types'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
@@ -33,7 +33,16 @@ const WRONG = [
   'data:image/jpeg;base64,iVBORw0KGgo' // not whole base64
 ]
 
-describe('what a person picture may be on PostgreSQL', () => {
+describe('what a person picture may be', () => {
+  it('requires a small inline image, never a remote address or an SVG', () => {
+    expect(isPersonPicture(WEBP)).toBe(true)
+    expect(isPersonPicture(PNG)).toBe(true)
+    expect(isPersonPicture('https://example.com/me.png')).toBe(false)
+    expect(isPersonPicture('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false)
+    expect(isPersonPicture(`data:image/webp;base64,${'A'.repeat(40_001)}`)).toBe(false)
+    expect(isPersonPicture('')).toBe(false)
+  })
+
   it('is an inline PNG, JPEG or WebP whose bytes are what it says', () => {
     for (const ok of [WEBP, PNG, JPEG]) expect(isPersonPictureContent(ok)).toBe(true)
     for (const no of [...WRONG, 'https://example.com/me.png', 'data:image/svg+xml;base64,PHN2Zz4=', `data:image/webp;base64,${'A'.repeat(40_001)}`, '', null, 7]) expect(isPersonPictureContent(no)).toBe(false)
@@ -46,7 +55,7 @@ describe.skipIf(!PROOF)('my own picture on PostgreSQL', () => {
   let people: PostgresPeople
   let admin: PostgresAdministration
   const methods = new Map<string, PostgresMethod>()
-  let heard = 0
+  const heard: Person[] = []
   let n = 0
 
   const newcomer = async (): Promise<Person> => {
@@ -68,7 +77,13 @@ describe.skipIf(!PROOF)('my own picture on PostgreSQL', () => {
     admin = new PostgresAdministration(pool)
     const pages = {
       register: (method: string, answer: PostgresMethod) => void methods.set(method, answer),
-      pictureChanged: async () => void heard++,
+      // At notification time another person must already see the committed change.
+      pictureChanged: async (id: string) => {
+        const owner = await people.snapshot({ id: FIXTURE.owner })
+        const changed = owner.people.find(p => p.id === id)
+        if (!changed) throw new Error('The changed person is missing from the owner’s roster')
+        heard.push(changed)
+      },
       sendSettings: () => undefined,
       tell: () => undefined,
       closePerson: () => undefined
@@ -85,23 +100,29 @@ describe.skipIf(!PROOF)('my own picture on PostgreSQL', () => {
   it('sets and takes off only the signed-in person’s picture, and the people hear it after the commit', async () => {
     const ana = await newcomer()
     const bia = await newcomer()
-    const before = heard
+    const before = heard.length
     const audited = async (): Promise<number> => Number((await pool.query<{ n: string }>('SELECT count(*) AS n FROM activity')).rows[0]!.n)
     const entries = await audited()
     // Whatever the params name, the picture is the signed-in person's.
     await as(ana, { picture: `  ${WEBP} `, id: bia.id })
     expect(await pictureOf(ana.id)).toBe(WEBP)
     expect(await pictureOf(bia.id)).toBeNull()
-    expect(heard).toBe(before + 1)
+    expect(heard).toHaveLength(before + 1)
+    expect(heard.at(-1)).toMatchObject({ id: ana.id, picture: WEBP })
     await as(ana, { picture: JPEG })
     expect(await pictureOf(ana.id)).toBe(JPEG)
     // None, or an empty one, takes it off.
     await as(ana, {})
     expect(await pictureOf(ana.id)).toBeNull()
+    expect(heard.at(-1)?.id).toBe(ana.id)
+    expect(heard.at(-1)).not.toHaveProperty('picture')
     await as(bia, { picture: PNG })
     await as(bia, { picture: '   ' })
     expect(await pictureOf(bia.id)).toBeNull()
-    expect(heard).toBe(before + 5)
+    expect(heard).toHaveLength(before + 5)
+    expect(heard.slice(before).map(p => [p.id, p.picture])).toEqual([
+      [ana.id, WEBP], [ana.id, JPEG], [ana.id, undefined], [bia.id, PNG], [bia.id, undefined]
+    ])
     // Never audited: a picture says nothing of who may do what.
     expect(await audited()).toBe(entries)
   }, 60_000)
@@ -109,7 +130,8 @@ describe.skipIf(!PROOF)('my own picture on PostgreSQL', () => {
   it('refuses what is not a small inline image of what it says, writing and telling nothing', async () => {
     const caio = await newcomer()
     await as(caio, { picture: PNG })
-    const before = heard
+    const before = heard.length
+    expect(L('core.index.thatImageWontDoUseAPngJpeg')).toMatch(/imagem|image/i)
     for (const picture of [...WRONG, 'https://example.com/me.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'http://192.168.0.1/me.png']) {
       await expect(as(caio, { picture })).rejects.toThrow(new Refusal(L('core.index.thatImageWontDoUseAPngJpeg')).message)
     }
@@ -119,16 +141,16 @@ describe.skipIf(!PROOF)('my own picture on PostgreSQL', () => {
     // The store keeps its own rule, whoever calls it.
     await expect(admin.setOwnPicture(caio.id, WRONG[0]!)).rejects.toMatchObject({ code: 'invalid' })
     expect(await pictureOf(caio.id)).toBe(PNG)
-    expect(heard).toBe(before)
+    expect(heard).toHaveLength(before)
   }, 60_000)
 
   it('a removed person sets no picture', async () => {
     const duda = await newcomer()
     await admin.removePerson(FIXTURE.owner, duda.id)
-    const before = heard
+    const before = heard.length
     await expect(as(duda, { picture: WEBP })).rejects.toBeInstanceOf(Refusal)
     expect(await pictureOf(duda.id)).toBeNull()
-    expect(heard).toBe(before)
+    expect(heard).toHaveLength(before)
   }, 60_000)
 
   it('the database keeps no picture over the cap, nor an empty one', async () => {

@@ -1,82 +1,60 @@
-// My own picture on PostgreSQL's people page: the profile's picture row (MyPictureRow, the same as the SQLite core's
-// people page), shown only while the server answers setMyPicture, taking it off with setMyPicture and nothing else;
-// and the people list showing a picture only for whom this page was already told of, with it (the 'people' the
-// server sent this reader). Made-up people.
+// The actual profile row and both avatar components, driven by the opening
+// and picture events consumed by the renderer. Only the RPC transport is simulated.
 import { parseHTML } from 'linkedom'
-import { act, type ReactNode } from 'react'
+import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { CoreEvent, Method } from '../src/shared/rpc'
+import { L } from '../src/shared/lang'
+
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
-Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } })
+Object.assign(globalThis, {
+  window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+})
 
 const PIC = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
-type P = { id: string; name: string; role: string; about: string; picture?: string }
-let state: { you: string; people: P[]; settings: Record<string, unknown>; invitesRev: number }
-const setMyPicture = vi.fn(async (_picture?: string) => undefined)
-vi.mock('../src/renderer/src/store', () => ({
-  useStore: (select: (s: unknown) => unknown) => select(state),
-  youPerson: (s: typeof state) => s.people.find((p) => p.id === s.you),
-  setMyName: vi.fn(),
-  setMyPicture: (picture?: string) => setMyPicture(picture),
-  updateSettings: vi.fn(),
-  setMyTheme: vi.fn(),
-  initials: (name: string) => name.slice(0, 1),
-  inviteLink: () => '',
-  openDialog: vi.fn(),
-  roleLabel: (r: string) => r,
-  toast: vi.fn()
+const SERVED: Method[] = ['myAccess', 'peopleAndRoles', 'setMyTheme', 'setMyName', 'setMyPicture']
+const ana = { id: 'ana', name: 'Ana Lima', role: 'member', about: '' }
+const bia = { id: 'bia', name: 'Bia Souza', role: 'owner', about: '' }
+const ACCESS = { id: ana.id, role: ana.role, roles: [], permissions: ['post'] }
+// Caio appears in the roles list but the opening did not include him in this reader's roster.
+const VIEW = { people: [ana, bia, { id: 'caio', name: 'Caio Prado', role: 'member' }], roles: [], members: [] }
+const setMyPicture = vi.fn(async (_params: unknown) => undefined)
+let emit: (e: CoreEvent) => void
+vi.mock('../src/renderer/src/rpc', () => ({
+  connect: async (apply: typeof emit) => void (emit = apply),
+  disconnect() {},
+  call: async (method: string, params: unknown) => {
+    if (method === 'snapshot') return {
+      you: ana.id, people: [ana, { ...bia, picture: PIC }], settings: { language: 'pt', theme: 'system' },
+      messages: [], agents: [], conversations: [], memories: [], connectors: [], artifacts: [],
+      approvals: [], browsers: [], computers: [], routines: [], skills: [], postgres: { methods: SERVED }
+    }
+    if (method === 'myAccess') return ACCESS
+    if (method === 'peopleAndRoles') return VIEW
+    if (method === 'setMyPicture') return setMyPicture(params)
+    throw new Error(`Unexpected RPC: ${method}`)
+  }
 }))
-// What the server says of the reader's access and the people: Bia and Caio; only Bia is in the store's people.
-const ACCESS = { id: 'ana', role: 'member', roles: [], permissions: ['post'] }
-const VIEW = {
-  people: [
-    { id: 'ana', name: 'Ana Lima', role: 'member' },
-    { id: 'bia', name: 'Bia Souza', role: 'owner' },
-    { id: 'caio', name: 'Caio Prado', role: 'member' }
-  ],
-  roles: [],
-  members: []
-}
-vi.mock('../src/renderer/src/rpc', () => ({ call: async (m: string) => (m === 'myAccess' ? ACCESS : m === 'peopleAndRoles' ? VIEW : new Promise(() => undefined)) }))
-vi.mock('../src/renderer/src/picture-file', () => ({ squarePicture: vi.fn() }))
-vi.mock('../src/renderer/src/brand', () => ({ productName: () => 'Produto' }))
-vi.mock('../src/renderer/src/components/Dialogs', () => ({ confirmDialog: vi.fn() }))
-vi.mock('../src/renderer/src/components/Invite', () => ({ message: (e: unknown) => (e instanceof Error ? e.message : String(e)) }))
-vi.mock('../src/renderer/src/components/InviteFlow', () => ({ inviteDates: () => '' }))
-vi.mock('../src/renderer/src/components/Modal', () => ({ Modal: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
-vi.mock('../src/renderer/src/components/ui', () => ({
-  Icon: () => null,
-  MeAvatar: ({ initials, picture }: { initials: string; picture?: string }) => <i data-face={initials} data-picture={picture ?? ''} />
-}))
-vi.mock('../src/renderer/src/components/Pages', () => ({
-  Page: ({ children }: { children: ReactNode }) => <main>{children}</main>,
-  Card: ({ title, children }: { title: string; children: ReactNode }) => <section data-card={title}>{children}</section>,
-  Field: ({ label, children }: { label: string; children: ReactNode }) => <label data-field={label}>{children}</label>
-}))
+
 const { createRoot } = await import('react-dom/client')
 const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleRoles')
+const { PersonFace } = await import('../src/renderer/src/components/leve/team/bits')
+const { PersonAvatar } = await import('../src/renderer/src/components/PersonPicture')
 const { setServed } = await import('../src/renderer/src/served')
-const { L } = await import('../src/shared/lang')
+const store = await import('../src/renderer/src/store')
 let root: ReturnType<typeof createRoot>
 
-const profile = (): Element => document.querySelector(`[data-card="${L('ui.people.you2')}"]`) as unknown as Element
-const buttons = (): string[] => [...(profile()?.querySelectorAll('.me-photo button') ?? [])].map((b) => b.textContent ?? '')
-const draw = async (served: string[]): Promise<void> => {
-  setServed({ postgres: { methods: served } } as never)
-  await act(async () => root.render(<PeopleRolesPage />))
-}
-const SERVED = ['myAccess', 'peopleAndRoles', 'setMyTheme', 'setMyName', 'setMyPicture']
+const profile = () => [...document.querySelectorAll('.card')].find(card => card.querySelector('h2')?.textContent === L('ui.people.you2'))!
+const buttons = () => [...profile().querySelectorAll('.me-photo button')].map(b => b.textContent)
+const draw = () => act(async () => root.render(<PeopleRolesPage />))
+const pictureChanged = (id: string, picture: string | null) => act(async () => emit({ type: 'person_picture', id, picture }))
 
-beforeEach(() => {
+beforeEach(async () => {
   setMyPicture.mockClear()
-  state = {
-    you: 'ana',
-    people: [
-      { id: 'ana', name: 'Ana Lima', role: 'member', about: '' },
-      { id: 'bia', name: 'Bia Souza', role: 'owner', about: '', picture: PIC }
-    ],
-    settings: {},
-    invitesRev: 0
-  }
+  await store.start()
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -85,31 +63,56 @@ afterEach(async () => {
 })
 
 it('offers to pick my picture while the server answers setMyPicture, with nothing to take off yet', async () => {
-  await draw(SERVED)
+  await draw()
   expect(profile().textContent).toContain(L('ui.people.yourPicture'))
   expect(buttons()).toEqual([L('ui.people.pickAPicture')])
   expect(profile().querySelector('input[type="file"]')?.getAttribute('accept')).toBe('image/png,image/jpeg,image/webp')
 })
 
 it('shows my picture, and taking it off sends no picture', async () => {
-  state.people[0]!.picture = PIC
-  await draw(SERVED)
-  expect(profile().querySelector('.me-photo [data-picture]')?.getAttribute('data-picture')).toBe(PIC)
+  await draw()
+  await pictureChanged(ana.id, PIC)
+  expect(profile().querySelector('.me-photo img.avatar__photo')?.getAttribute('src')).toBe(PIC)
   expect(buttons()).toEqual([L('ui.people.change'), L('ui.people.remove2')])
-  await act(async () => (profile().querySelectorAll('.me-photo button')[1] as unknown as HTMLButtonElement).click())
-  expect(setMyPicture).toHaveBeenCalledWith(undefined)
+  await act(async () => profile().querySelectorAll<HTMLButtonElement>('.me-photo button')[1]!.click())
+  expect(setMyPicture).toHaveBeenCalledExactlyOnceWith({})
+  await pictureChanged(ana.id, null)
+  expect(profile().querySelector('.me-photo .avatar--me')?.textContent).toBe('AL')
 })
 
 it('leaves the picture out where the server does not answer setMyPicture, and keeps the name form', async () => {
-  await draw(SERVED.filter((m) => m !== 'setMyPicture'))
+  setServed({ postgres: { methods: SERVED.filter(m => m !== 'setMyPicture') } })
+  await draw()
   expect(profile().querySelector('.me-photo')).toBeNull()
   expect(profile().querySelectorAll('input').length).toBe(2)
 })
 
 it('shows a picture in the people list only as the people this page was told of carry it', async () => {
-  await draw(SERVED)
-  const face = (name: string): string | null | undefined => document.querySelector(`[data-person="${name}"] [data-picture]`)?.getAttribute('data-picture')
-  expect(face('Bia Souza')).toBe(PIC)
-  expect(face('Ana Lima')).toBe('')
-  expect(face('Caio Prado')).toBe('') // not among the people this page holds: initials only
+  await draw()
+  const face = (name: string) => document.querySelector(`[data-person="${name}"] .avatar--me`)!
+  expect(face('Bia Souza').querySelector('img.avatar__photo')?.getAttribute('src')).toBe(PIC)
+  expect(face('Ana Lima').textContent).toBe('AL')
+  expect(face('Caio Prado').textContent).toBe('CP')
+  expect(face('Ana Lima').querySelector('img')).toBeNull()
+  expect(face('Caio Prado').querySelector('img')).toBeNull()
+})
+
+it('shows the picture in place of the initials in Leve and Completo until its removal', async () => {
+  await act(async () => root.render(<>
+    <PersonFace id="bia" />
+    <PersonFace id="ana" name="Ana Lima" />
+    <PersonAvatar id="bia" initials="BS" />
+    <PersonAvatar id="ana" initials="AL" />
+  </>))
+  for (const [face, photo] of [['.lvt-face', 'img.lvt-face__photo'], ['.avatar--me', 'img.avatar__photo']] as const) {
+    const [withPhoto, without] = document.querySelectorAll(face)
+    expect(withPhoto!.querySelector(photo)?.getAttribute('src')).toBe(PIC)
+    expect(withPhoto!.textContent).toBe('')
+    expect(without!.textContent).toBe('AL')
+  }
+  await pictureChanged(bia.id, null)
+  expect(document.querySelector('img')).toBeNull()
+  for (const face of ['.lvt-face', '.avatar--me']) {
+    expect([...document.querySelectorAll(face)].map(el => el.textContent)).toEqual(['BS', 'AL'])
+  }
 })

@@ -154,6 +154,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     const target = await newcomer()
     const { id } = target
     const dm = await agents.openDm(id, outside)
+    const query = { q: 'Sunstone' }
+    await chat.sendMessage(target, { conversationId: dm.id, text: 'Sunstone' })
+    expect(await chat.searchMessages(target, query)).toMatchObject([{ where: 'Amber', author: target.name }])
+    expect(await chat.searchMessages(manager, query)).toEqual([])
     const pair = await channels.openPair(target, { personId: member })
     const group = await channels.createChannel({ id: member }, { name: 'editorial', people: [id] })
     const message = await chat.sendMessage({ id: owner }, { conversationId: room, text: 'Chrysanthemum before' })
@@ -166,6 +170,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     for (const grant of [selected, general, group, pair, dm.id]) expect(JSON.stringify(changes)).not.toContain(grant)
     expect((await ids(id)).sort()).toEqual([general, group, pair].sort())
     expect(await chat.searchMessages(target, { q: 'Chrysanthemum' })).toEqual([])
+    expect(await chat.searchMessages(target, query)).toEqual([])
     await expect(chat.threadMessages(target, { rootId: message!.id })).rejects.toBeInstanceOf(Refusal)
     for (const conversationId of [room, dm.id]) {
       await expect(chat.sendMessage(target, { conversationId, text: 'Stale tab' })).rejects.toBeInstanceOf(Refusal)
