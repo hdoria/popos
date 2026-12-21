@@ -42,6 +42,7 @@ import { Refusal } from './refusal'
 export const OPENING_PAGE = 100
 
 export interface Opening {
+  summaryFloor?: number
   you: string
   people: Person[]
   conversations: Conversation[]
@@ -88,7 +89,7 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
     LEFT JOIN conversation_people member ON member.conversation_id = place.id AND member.person_id = ${reader}
     WHERE place.id = m.conversation_id AND (
       (place.kind = 'dm' AND place.owner = ${reader}) OR
-      (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR
+      (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR member.kept_access OR
         (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
     )
   ) THEN jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at, 'until', m.thread_summary_until) END AS thread_summary`
@@ -182,7 +183,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const seen = new Set(agents.map((a) => a.id))
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
-  return { ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: peopleFor(person, everyone), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as

@@ -38,7 +38,10 @@ describe('text sent for one thread', () => {
   it('refuses an offline generation and invalid edits before opening a transaction', async () => {
     const offline = new ThreadSummaries({ connect: () => { throw new Error('unexpected connection') } } as never)
     await expect(offline.summarize(owner, 'start')).rejects.toBeInstanceOf(Refusal)
-    for (const text of ['x'.repeat(20_001), 'x\0']) await expect(offline.edit(owner, 'start', text)).rejects.toBeInstanceOf(Refusal)
+    for (const text of ['x'.repeat(20_001), 'x\0']) await expect(offline.edit(owner, 'start', text, 0)).rejects.toBeInstanceOf(Refusal)
+    for (const version of [undefined, -1, 1.1, NaN]) {
+      await expect(offline.edit(owner, 'start', 'Draft', version as number)).rejects.toBeInstanceOf(Refusal)
+    }
   })
 })
 
@@ -121,7 +124,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summaries on Post
     const store = new ThreadSummaries(pool, { model: 'fake', reply: async r => { calls.push(r); return answer } })
     for (const [id, rootId] of [[member, 'other'], [member, 'race'], [owner, 'pair-root'], [owner, 'archived'], [owner, 'dm-root'],
       [owner, welcome], [owner, 'missing'], [owner, 'reply'], ['removed', 'start']] as const) {
-      await expect(store.edit(id, rootId, 'no')).rejects.toBeInstanceOf(Refusal)
+      await expect(store.edit(id, rootId, 'no', 0)).rejects.toBeInstanceOf(Refusal)
       await expect(store.summarize(id, rootId)).rejects.toBeInstanceOf(Refusal)
     }
     expect(calls).toEqual([])
@@ -193,7 +196,75 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summaries on Post
     await store.edit(owner, 'inside', 'For earlier readers', 0)
     expect(savedTexts.filter(t => t.includes('/inside/'))).toEqual(['room/inside/For earlier readers'])
     await pool.query(`UPDATE conversations SET created_by = $1 WHERE id = 'room'`, [member])
-    await expect(store.edit(member, 'inside', 'override')).rejects.toBeInstanceOf(Refusal)
+    await expect(store.edit(member, 'inside', 'override', Number((await read('inside')).at))).rejects.toBeInstanceOf(Refusal)
     await expect(store.summarize(member, 'inside')).rejects.toBeInstanceOf(Refusal)
+  })
+
+  it('keeps a continuing reader’s access when closing an open channel, still bounded by the first invitation', async () => {
+    await pool.query(`INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ('closing', 'channel', 'closing', $1, 1)`, [owner])
+    await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, text, at) VALUES
+      ('prior', 'closing', 'person', 'Private history', 1), ('kept', 'closing', 'person', 'Shared', $1)`, [at])
+    await chat.setChannelPeople({ id: owner }, { id: 'closing', people: [owner, member] }, at + 1)
+    const calls: ReplyRequest[] = []
+    const store = new ThreadSummaries(pool, { model: 'fake', reply: async r => { calls.push(r); return answer } })
+    await expect(store.edit(owner, 'prior', 'Private', 0)).rejects.toBeInstanceOf(Refusal)
+    await expect(store.summarize(owner, 'prior')).rejects.toBeInstanceOf(Refusal)
+    await store.edit(owner, 'kept', 'Draft', 0)
+    await store.summarize(owner, 'kept')
+    expect(calls.map(r => r.input)).toEqual([[{ role: 'user', text: 'Shared' }]])
+    expect(await read('kept')).toMatchObject({ text: 'Agreed', until: String(at) })
+  })
+
+  it('skips blank replies before the limit, allows new replies and rejects edits to the original input', async () => {
+    const send = (text: string, now: number, threadId?: string) => chat.sendMessage({ id: owner }, { conversationId: general, text, threadId }, now)
+    const { id } = (await send('First', at))!
+    const reply = (await send('Selected', at + 1, id))!
+    await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, text, at, thread_id)
+      SELECT 'blank-' || n, $1, 'person', E' \\t\\n ', $2, $3 FROM generate_series(1, $4::int) n`,
+      [general, at + 2, id, AGENT_LIMITS.contextMessages])
+    const calls: string[][] = []
+    const store = new ThreadSummaries(pool, { model: 'fake', reply: async r => {
+      calls.push(r.input.map(m => m.text))
+      if (calls.length === 1) await send('Later', at + 3, id)
+      else await pool.query(`UPDATE messages SET text = 'Corrected' WHERE id = $1`, [reply.id])
+      return answer
+    } })
+    await store.summarize(owner, id)
+    const saved = await read(id)
+    expect(saved).toMatchObject({ text: 'Agreed', until: String(at + 1) })
+    await expect(store.summarize(owner, id)).rejects.toBeInstanceOf(Refusal)
+    expect(calls).toEqual([['First', 'Selected'], ['First', 'Selected', 'Later']])
+    expect(await read(id)).toEqual(saved)
+  })
+
+  it('reports a successful save even if the post-commit callback fails', async () => {
+    const { id } = (await chat.sendMessage({ id: owner }, { conversationId: general, text: 'Delivery' }, at))!
+    const fail = () => { throw new Error('notification failed') }
+    await new ThreadSummaries(pool, undefined, fail).edit(owner, id, 'Saved', 0)
+    const first = await read(id)
+    expect(first.text).toBe('Saved')
+    await new ThreadSummaries(pool, undefined, async () => fail()).edit(owner, id, 'Saved again', Number(first.at))
+    expect((await read(id)).text).toBe('Saved again')
+  })
+
+  it('handles a late provider rejection after the dispatch transaction fails to commit', async () => {
+    const failing = { connect: async () => {
+      const client = await pool.connect()
+      return {
+        query(...args: unknown[]) {
+          if (args[0] === 'COMMIT') throw new Error('commit failed')
+          return Reflect.apply(client.query, client, args)
+        },
+        release: client.release.bind(client)
+      }
+    } }
+    let fail!: () => void
+    const store = new ThreadSummaries(failing as never, { model: 'fake', reply: () => new Promise((_, reject) => {
+      fail = () => reject(new Error('provider failed'))
+    }) })
+    await expect(store.summarize(owner, 'other')).rejects.toThrow('commit failed')
+    fail()
+    await new Promise(resolve => setImmediate(resolve))
+    expect((await read('other')).text).toBeNull()
   })
 })

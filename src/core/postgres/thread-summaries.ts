@@ -1,7 +1,7 @@
 // The summary belongs to the root. Check who may change it and who reads the thread
 // under the chat's locks, both when sending text and when saving a generated answer.
 import { isDeepStrictEqual } from 'node:util'
-import { and, desc, eq, gt, gte, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS } from '../../shared/agents'
@@ -50,11 +50,14 @@ async function reach(c: PoolClient, actorId: string, rootId: string, generate: b
   if (conv.kind === 'dm') return { ...thread, audience: { agent: conv.name, owner: actorId } }
   if (conv.people) {
     const cp = conversationPeople
-    const members = await db.select({ id: cp.personId, at: cp.joinedAt, after: cp.joinedAfterSeq })
+    const members = await db.select({ id: cp.personId, at: cp.joinedAt, after: cp.joinedAfterSeq, kept: cp.keptAccess })
       .from(cp).where(eq(cp.conversationId, conv.id)).orderBy(cp.personId)
     const join = members.find(m => m.id === actorId)
-    // Legacy memberships have no sequence boundary. A timestamp tie there is ambiguous.
-    if (!join || root.at < join.at || (join.after === null ? root.at === join.at : root.seq <= join.after)) return denied()
+    if (!join) return denied()
+    // Continuing readers keep access when a channel closes. For a new membership,
+    // a timestamp tie is ambiguous unless there is also a sequence boundary.
+    const afterJoin = join.after === null ? root.at > join.at : root.at >= join.at && root.seq > join.after
+    if (!join.kept && !afterJoin) return denied()
     return { ...thread, audience: { members } }
   }
   // Accepting an invitation changes an open channel's readers independently of chat writes.
@@ -89,13 +92,15 @@ export function threadInput(root: Line, newest: Line[]) {
 }
 
 type Thread = Awaited<ReturnType<typeof reach>>
-async function context(c: PoolClient, rootId: string, thread: Thread) {
+async function context(c: PoolClient, rootId: string, thread: Thread, through?: number) {
   const { conversationId, root } = thread
-  const newest = await drizzleOn(c).select(source).from(messages).where(and(
+  // Reconstruct the original input, even if new replies arrived while the service worked.
+  const newest = await drizzleOn(c).select({ ...source, seq: messages.seq }).from(messages).where(and(
     eq(messages.conversationId, conversationId), eq(messages.threadId, rootId),
-    gt(messages.seq, root.seq), gte(messages.at, root.at), inArray(messages.authorKind, ['person', 'agent']), ne(messages.text, '')
+    gt(messages.seq, root.seq), through === undefined ? undefined : lte(messages.seq, through),
+    gte(messages.at, root.at), inArray(messages.authorKind, ['person', 'agent']), sql`${source.text} ~ '[^[:space:]]'`
   )).orderBy(desc(messages.seq)).limit(AGENT_LIMITS.contextMessages)
-  return { ...thread, ...threadInput(root, newest) }
+  return { ...thread, lastSeq: newest[0]?.seq ?? root.seq, ...threadInput(root, newest) }
 }
 
 type Draft = Awaited<ReturnType<typeof context>>
@@ -105,7 +110,7 @@ export class ThreadSummaries {
   private readonly busy = new Set<string>()
   constructor(private readonly pool: Pool, private readonly service?: AgentService, private readonly changed?: Changed) {}
 
-  edit(actorId: string, rootId: string, text: string, expectedAt?: number): Promise<void> {
+  edit(actorId: string, rootId: string, text: string, expectedAt: number): Promise<void> {
     return this.save(actorId, rootId, text, expectedAt)
   }
 
@@ -121,29 +126,35 @@ export class ThreadSummaries {
         if (!draft.input.length) throw new Refusal(L('core.dmSummary.empty'))
         this.busy.add(rootId)
         started = true
+        // Observe a rejection immediately, even if COMMIT fails and nobody awaits the answer.
         const response = service.reply({ instructions, input: draft.input, maxOutputTokens: AGENT_LIMITS.outputTokens }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs))
+          .catch(() => undefined)
         return { draft, response }
       })
       const result = await response
-      if (!result.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
+      if (!result?.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(actorId, rootId, result.text, draft.root.version ?? 0, draft)
     } finally {
       if (started) this.busy.delete(rootId)
     }
   }
 
-  private async save(actorId: string, rootId: string, text: string, expectedAt?: number, draft?: Draft): Promise<void> {
-    if (text.length > 20_000 || text.includes('\0')) throw new Refusal(L('core.postgresTasks.invalid'))
+  private async save(actorId: string, rootId: string, text: string, expectedAt: number, draft?: Draft): Promise<void> {
+    if (!Number.isSafeInteger(expectedAt) || expectedAt < 0 || text.length > 20_000 || text.includes('\0')) throw new Refusal(L('core.postgresTasks.invalid'))
     const { conversationId } = await transaction(this.pool, async (c) => {
       const thread = await reach(c, actorId, rootId, !!draft)
-      if (expectedAt !== undefined && (thread.root.version ?? 0) !== expectedAt) throw new Refusal(L('core.dmSummary.changed'))
-      if (draft && !isDeepStrictEqual(draft, await context(c, rootId, thread))) return denied()
+      if ((thread.root.version ?? 0) !== expectedAt) throw new Refusal(L('core.dmSummary.changed'))
+      if (draft && !isDeepStrictEqual(draft, await context(c, rootId, thread, draft.lastSeq))) return denied()
       await database(drizzleOn(c).update(messages).set({
         threadSummary: text.trim(), threadSummaryAt: Math.max(Date.now(), (thread.root.version ?? 0) + 1),
         threadSummaryUntil: draft?.until ?? thread.root.until ?? 0
       }).where(eq(messages.id, rootId)))
       return { conversationId: thread.conversationId }
     })
-    await this.changed?.(conversationId, rootId)
+    try {
+      await this.changed?.(conversationId, rootId)
+    } catch {
+      // The save committed. A reader who missed this event gets it on the next opening.
+    }
   }
 }

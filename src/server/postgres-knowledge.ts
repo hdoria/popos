@@ -5,6 +5,7 @@ import { DmSummaries } from '../core/postgres/dm-summaries'
 import { PersonalMemories } from '../core/postgres/memories'
 import type { AgentService } from '../core/postgres/openai-responses'
 import { Refusal } from '../core/postgres/refusal'
+import { L } from '../shared/lang'
 import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
@@ -28,7 +29,10 @@ export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell
   on('forgetMemory', (who, { id, reason }, now) => notes.save(who, { op: 'forget', id, reason }, now))
   on('purgeMemory', (who, { id }, now) => notes.save(who, { op: 'purge', id }, now))
   on('editSummary', (who, { conversationId, text }) => summaries.save(who, conversationId, text))
-  on('editThreadSummary', (who, { rootId, text, expectedAt }) => threads.edit(who, rootId, text, expectedAt))
+  on('editThreadSummary', (who, { rootId, text, expectedAt }) => {
+    if (expectedAt === undefined) throw new Refusal(L('core.postgresTasks.invalid'))
+    return threads.edit(who, rootId, text, expectedAt)
+  })
   on('summarizeThreadNow', (who, { rootId }) => threads.summarize(who, rootId))
   on('summarizeNow', (who, { conversationId }) => summaries.generate(who, conversationId))
 }

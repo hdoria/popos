@@ -201,3 +201,21 @@ it('keeps the unversioned edit on the legacy client', async () => {
   await click(save())
   expect(request).toHaveBeenCalledWith('editThreadSummary', { rootId: 'first', text: 'After' })
 })
+
+it('drops earlier channel summaries at the first invite, including stale message and summary deliveries', async () => {
+  const recap = { text: 'Before the team', at: 8, until: 1 }
+  await show()
+  await click(toggle())
+  act(() => saved(recap.text, recap.at))
+  expect(field().value).toBe(recap.text)
+  act(() => emit({ type: 'invites', summaryFloor: 2 }))
+  expect(toggle()).toBeNull()
+  expect(field()).toBeNull()
+  act(() => {
+    saved('Delayed', 9)
+    emit({ type: 'message', message: { ...first, threadSummary: recap } })
+  })
+  expect(store.getState().messages[channel.id]![0]!.threadSummary).toBeUndefined()
+  await show({ kind: 'dm', owner: 'me' }, { threadSummary: recap })
+  expect(store.getState().messages[channel.id]![0]!.threadSummary).toEqual(recap)
+})
