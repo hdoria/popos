@@ -23,8 +23,7 @@ export const plain = (s: string, max: number): string => s.replace(/[@"`<>[\]{}]
 
 // What tells two names apart on a disk that ignores case and accents' spelling (macOS).
 export const sameName = (a: string): string => a.normalize('NFC').toLowerCase()
-// A name with the accents and case gone, for finding a folder by what someone typed.
-export const looseName = (a: string): string => a.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+export { looseName } from '../shared/docs'
 
 // `name`, or `name (2)`, `name (3)`… when `taken` says it's in use.
 export function uniqueName(name: string, taken: (candidate: string) => boolean): string {

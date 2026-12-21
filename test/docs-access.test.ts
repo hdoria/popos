@@ -3,7 +3,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentFolderIds, agentMay, agentMayFor, approvalNeeded, cleanFolderAccess, effectiveAccess, mayApprove, personMay, visibleFolderIds, type Who } from '../src/shared/doc-access'
-import { acceptsDoc, DOC_EXTENSIONS, docKind, folderPath, folderPathWithin, noAccess, parseActor, type DocFolder, type FolderAccess } from '../src/shared/docs'
+import { acceptsDoc, DOC_EXTENSIONS, docKind, folderPath, folderPathWithin, noAccess, parseActor, resolveDocFolder, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import { cleanFileName, cleanName, isInside, looseName, plain, safeJoin, uniqueName } from '../src/core/docs-fs'
 
 type Lite = Pick<DocFolder, 'id' | 'parentId' | 'access' | 'privateTo'>
@@ -287,6 +287,46 @@ describe('folder paths', () => {
     const loop = [{ id: 'a', parentId: 'b', name: 'A' }, { id: 'b', parentId: 'a', name: 'B' }]
     expect(folderPath(loop, 'a')).toEqual(['B', 'A'])
     expect(folderPathWithin(loop, 'a', new Set(['a', 'b']))).toEqual(['B', 'A'])
+  })
+})
+
+describe('resolveDocFolder', () => {
+  const folder = (id: string, parent: string | null, name: string): DocFolder =>
+    ({ ...dir(id, parent, null), name, rule: '', needsApproval: false, createdBy: 'person:ana', createdAt: 1 })
+  const reports = folder('reports', 'ops', 'Relatórios anuais')
+  const tree = [folder('ops', null, 'Operações'), reports, folder('signed', 'reports', 'Assinados')]
+  const all = new Set(tree.map(f => f.id))
+
+  it('prefers an allowed id over a matching name and ignores a hidden id', () => {
+    const sameName = folder('other', null, 'reports')
+    expect(resolveDocFolder(' reports ', new Set([...all, 'other']), [...tree, sameName])).toBe(reports)
+    expect(resolveDocFolder('reports', new Set(['ops']), tree)).toBeUndefined()
+  })
+
+  it('matches names, paths and unique suffixes regardless of case, accents and extra spaces', () => {
+    expect(resolveDocFolder('OPERACOES', all, tree)?.id).toBe('ops')
+    expect(resolveDocFolder('operacoes / RELATORIOS   anuais', all, tree)).toBe(reports)
+    expect(resolveDocFolder('Operações › Relatórios anuais › assinados', all, tree)?.id).toBe('signed')
+    expect(resolveDocFolder('Relatorios anuais > assinados', all, tree)?.id).toBe('signed')
+    expect(resolveDocFolder(' / ', all, tree)).toBeUndefined()
+  })
+
+  it('stops at a hidden parent but can use readable ancestors without selecting them', () => {
+    const allowed = new Set(['reports'])
+    expect(resolveDocFolder('Relatórios anuais', allowed, tree)).toBe(reports)
+    expect(resolveDocFolder('Operações/Relatórios anuais', allowed, tree)).toBeUndefined()
+    expect(resolveDocFolder('Operações/Relatórios anuais', allowed, tree, all)).toBe(reports)
+    expect(resolveDocFolder('Operações', allowed, tree, all)).toBeUndefined()
+  })
+
+  it('rejects ambiguous suffixes and exact paths, preferring a single exact path over suffixes', () => {
+    const other = folder('other', 'ops', 'Assinados')
+    const both = new Set([...all, 'other'])
+    expect(resolveDocFolder('Assinados', both, [...tree, other])).toBeUndefined()
+    expect(resolveDocFolder('Assinados', all, [...tree, other])?.id).toBe('signed')
+    expect(resolveDocFolder('Assinados', new Set(['signed', 'other']), [...tree, other])).toBeUndefined()
+    const root = folder('root', null, 'Assinados')
+    expect(resolveDocFolder('Assinados', new Set([...both, 'root']), [...tree, other, root])).toBe(root)
   })
 })
 

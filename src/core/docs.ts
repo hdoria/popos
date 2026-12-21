@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAll, visibleFolderIds, type Requester } from '../shared/doc-access'
-import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
+import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, looseName, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { FolderAccessInput, Params } from '../shared/rpc'
@@ -16,7 +16,7 @@ import type { Agent, Person } from '../shared/types'
 import { gone, noFolder, trashedError as trashed, unsupported } from './docs-core'
 import { DocsIndex } from './docs-db'
 import { DocsFiling } from './docs-filing'
-import { looseName, safeJoin } from './docs-fs'
+import { safeJoin } from './docs-fs'
 import { ensureRoots, scanDocs } from './docs-scan'
 import { ftsQuery } from './wiki'
 
@@ -415,17 +415,7 @@ export class Docs extends DocsFiling {
   // A folder by id or path, among `allowedIds` (paths are read through `pathIds`: what the agent may read); undefined when none (or more than one) matches.
   resolveFolder(ref: string, allowedIds: Set<string>, folders?: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | undefined {
     this.need()
-    const all = folders ?? this.index.folders()
-    const text = ref.trim()
-    const byId = all.find((f) => f.id === text && allowedIds.has(f.id))
-    if (byId) return byId
-    const want = text.split(/[/›>]/).map(looseName).filter(Boolean)
-    if (!want.length) return undefined
-    const mine = all.filter((f) => allowedIds.has(f.id)).map((f) => ({ f, path: folderPathWithin(all, f.id, pathIds).map(looseName) }))
-    const exact = mine.filter((x) => x.path.length === want.length && x.path.every((s, i) => s === want[i]))
-    if (exact.length) return exact.length === 1 ? exact[0]!.f : undefined
-    const tail = mine.filter((x) => x.path.length >= want.length && want.every((s, i) => s === x.path[x.path.length - want.length + i]))
-    return tail.length === 1 ? tail[0]!.f : undefined
+    return resolveDocFolder(ref, allowedIds, folders ?? this.index.folders(), pathIds)
   }
 
   // A document by id or path, in the folders of `allowedIds` (a trashed one is never found this way).

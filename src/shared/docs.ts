@@ -213,3 +213,21 @@ export function folderPathWithin(folders: Pick<DocFolder, 'id' | 'parentId' | 'n
   }
   return out
 }
+
+// A name with the accents and case gone, for finding a folder by what someone typed.
+export const looseName = (a: string): string => a.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+// Only allowed folders can match. A path may include readable ancestors outside that set.
+// Prefer an id, then an exact path, then a unique suffix of a visible path.
+export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | undefined {
+  const text = ref.trim()
+  const byId = folders.find((f) => f.id === text && allowedIds.has(f.id))
+  if (byId) return byId
+  const want = text.split(/[/›>]/).map(looseName).filter(Boolean)
+  if (!want.length) return undefined
+  const mine = folders.filter((f) => allowedIds.has(f.id)).map((f) => ({ f, path: folderPathWithin(folders, f.id, pathIds).map(looseName) }))
+  const exact = mine.filter((x) => x.path.length === want.length && x.path.every((s, i) => s === want[i]))
+  if (exact.length) return exact.length === 1 ? exact[0]!.f : undefined
+  const tail = mine.filter((x) => x.path.length >= want.length && want.every((s, i) => s === x.path[x.path.length - want.length + i]))
+  return tail.length === 1 ? tail[0]!.f : undefined
+}
