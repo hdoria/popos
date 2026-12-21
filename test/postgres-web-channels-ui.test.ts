@@ -23,7 +23,8 @@ const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const SHOTS = process.env['CHANNELS_SHOTS']
 const FIELD = '.composer__field textarea'
-const SERVED = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const SERVED = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'editThreadSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const SUMMARY = 'Reunião reservada na terça-feira.'
 
 interface Watch {
   methods: Set<string>
@@ -164,6 +165,15 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     const brunoWatch = watch(bruno)
     const caio = await join_('Caio Ficticio', true)
     const caioWatch = watch(caio)
+    // Check what reaches the outsider's browser, including the snapshot after restart.
+    const stream = await caio.context().newCDPSession(caio)
+    await stream.send('Network.enable')
+    let sawPublic = false
+    let sawPrivate = false
+    stream.on('Network.eventSourceMessageReceived', ({ data }) => {
+      sawPublic ||= data.includes('Bom dia no mural')
+      sawPrivate ||= data.includes(SUMMARY) || data.includes('Pauta reservada do projeto')
+    })
     await expect.poll(() => sidebar(owner)).toContain('Caio Ficticio')
 
     // Wide: the owner's new channel, closed to Bruno, from its dialog.
@@ -195,6 +205,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await bruno.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
     await expect.poll(() => bruno.locator('.topbar__topic').innerText()).toBe('Pauta final')
     await shot(bruno, 'wide-closed-channel-as-member')
+    await checkThreadSummary(owner, bruno)
 
     // Phone: Caio makes an open channel from the drawer; everyone hears of it.
     await caio.locator('.mobile-nav').click()
@@ -320,9 +331,33 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await expect.poll(() => sidebar(caio)).toContain('mural')
     await caio.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
     await caio.getByText('Combinado, so entre nos', { exact: true }).waitFor()
+    await expect.poll(() => sawPublic).toBe(true)
+    expect(sawPrivate).toBe(false)
+    await stream.detach()
     await owner.goto(`${url()}/`)
     await owner.locator(FIELD).waitFor()
     expect(await owner.locator('body').innerText()).not.toMatch(/so entre nos|conversa so nossa/)
     expect(caioWatch.errors).toEqual([])
   }, 300_000)
 })
+
+// The member sees the keeper's edit live, read-only. Reopening the thread loads the saved text.
+async function checkThreadSummary(owner: Page, member: Page): Promise<void> {
+  const open = async (page: Page) => {
+    const root = page.locator('article.msg', { hasText: 'Pauta reservada do projeto' })
+    await root.hover()
+    await root.getByRole('button', { name: 'Responder na thread' }).click()
+    await page.getByRole('button', { name: 'Resumo da thread' }).click()
+    return page.getByRole('textbox', { name: 'Resumo da thread' })
+  }
+  const reader = await open(member)
+  expect(await reader.isEditable()).toBe(false)
+  const editor = await open(owner)
+  await editor.fill(SUMMARY)
+  await owner.getByRole('button', { name: 'Salvar resumo' }).click()
+  await expect.poll(() => reader.inputValue()).toBe(SUMMARY)
+  await owner.reload()
+  const restored = await open(owner)
+  expect(await restored.inputValue()).toBe(SUMMARY)
+  for (const page of [owner, member]) await page.getByRole('button', { name: 'Fechar a thread' }).click()
+}
