@@ -31,12 +31,23 @@ it('recognizes a Word file but extracts no text when its ZIP declares 300 MiB un
   expect(await bodyOf(kind, name, data, extractFile)).toBeNull()
 })
 
-it('accepts a small ZIP and rejects too many entries or an unknown unpacked size', async () => {
-  const { data, entries, firstSize } = await wordArchive()
+it('allows 5000 ZIP entries and rejects 5001', () => {
+  // The size check inspects only the central directory and its end record.
+  const directory = (entries: number) => {
+    const end = entries * 46
+    const data = Buffer.alloc(end + 22)
+    for (let at = 0; at < end; at += 46) data.writeUInt32LE(0x02014b50, at)
+    data.writeUInt32LE(0x06054b50, end)
+    data.writeUInt16LE(entries, end + 10)
+    return data
+  }
+  expect(() => checkZip(directory(5000))).not.toThrow()
+  expect(() => checkZip(directory(5001))).toThrow()
+})
+
+it('accepts a small ZIP and rejects an unknown unpacked size', async () => {
+  const { data, firstSize } = await wordArchive()
   expect(() => checkZip(data)).not.toThrow()
-  const many = Buffer.from(data)
-  many.writeUInt16LE(6000, entries)
-  expect(() => checkZip(many)).toThrow()
   data.writeUInt32LE(0xffffffff, firstSize)
   expect(() => checkZip(data)).toThrow()
 })
