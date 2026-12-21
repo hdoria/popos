@@ -6,6 +6,8 @@ import { restricted, seesAgent, seesChannel, visibleAgentIds } from '../shared/a
 import type { Agent, Conversation, Person, Routine } from '../shared/types'
 import type { Db } from './db'
 
+export { accessVisibleTo, peopleFor } from './people-rules'
+
 type Who = Pick<Person, 'role' | 'access'>
 
 export const hiddenAgentError = (): string => L('core.accessPolicy.thatAgentIsntAvailableTo')
@@ -46,19 +48,6 @@ export function grantOwnChannel(db: Db, person: Person, channelId: string): void
 export function membersFor(db: Db, person: Person, current: string[], asked: string[]): string[] {
   const seen = visibleAgentIds(person, db.agents())
   return seen ? [...asked.filter((a) => seen.has(a)), ...current.filter((a) => !seen.has(a))] : asked
-}
-
-// What a person is told of another: their access only goes to admins and to themself.
-export function accessVisibleTo(viewer: Pick<Person, 'id' | 'role'>, who: Pick<Person, 'id'>): boolean {
-  return viewer.role === 'owner' || viewer.role === 'admin' || viewer.id === who.id
-}
-
-export function peopleFor(viewer: Pick<Person, 'id' | 'role'>, people: Person[]): Person[] {
-  return people.map((p) => {
-    if (!p.access || accessVisibleTo(viewer, p)) return p
-    const { access: _a, ...rest } = p
-    return rest
-  })
 }
 
 // A reply by an agent this person can't see is not theirs to retry or continue.
