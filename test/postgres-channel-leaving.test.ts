@@ -178,6 +178,21 @@ describe.skipIf(!PROOF)('leaving, passing on and setting aside a closed channel 
     for (const who of [leaving, maker, FIXTURE.owner]) expect(heardOf(s, who, id)).toEqual([])
   }, 120_000)
 
+  it('skips a live announcement dated before the reader joined even when the sequence is later', async () => {
+    const s = await server()
+    const [maker, next, recent] = [await newcomer(s), await newcomer(s), await newcomer(s)]
+    const now = Date.now()
+    const id = await s.channels.createChannel({ id: maker }, { name: 'relogios', people: [next] }, now)
+    await s.chat.setChannelPeople({ id: maker }, { id, people: [next, recent] }, now + 5)
+    const changes = await s.admin.removePerson(FIXTURE.owner, maker, now + 1)
+    await s.chat.idle()
+    s.heard.clear()
+    await s.chat.refreshChannel(id, changes.keeperMessages?.[id])
+    await s.chat.idle()
+    expect(heardOf(s, next, id).some(e => e.startsWith('system:'))).toBe(true)
+    expect(heardOf(s, recent, id)).toEqual([expect.stringContaining(`conversation keeper=${next}`)])
+  })
+
   it('takes out whoever leaves as a revocation: recorded, removed from their pages, refused from then on', async () => {
     const s = await server()
     const [ana, bia, caio] = [await newcomer(s, 'Ana Ficticia'), await newcomer(s, 'Bia Ficticia'), await newcomer(s, 'Caio Ficticio')]

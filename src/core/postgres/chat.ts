@@ -441,6 +441,7 @@ export class PostgresChat {
       const { rows } = await c.query<{ text: string; at: string; recipients: string[] }>(
         `SELECT m.text, m.at, ARRAY(
            SELECT cp.person_id FROM conversation_people cp WHERE cp.conversation_id = m.conversation_id
+             AND m.at >= cp.joined_at
              AND CASE WHEN cp.joined_after_seq IS NULL THEN m.at > cp.joined_at ELSE m.seq > cp.joined_after_seq END
          ) AS recipients FROM messages m
          WHERE m.conversation_id = $1 AND m.id = $2 AND m.author_kind = 'system'`, [id, keeperMessageId]
@@ -582,7 +583,8 @@ export class PostgresChat {
         const conv = w.conversation
         const author = w.by === 'routine' ? { kind: 'routine' as const, id: w.id } : w.by === 'person' ? { kind: 'person' as const, id: w.person.id } : { kind: 'agent' as const, id: w.agentId }
         const message: NewMessage = { id: randomUUID(), conversationId: conv.id, author, text: w.text, at: now, ...(w.threadId ? { threadId: w.threadId } : {}) }
-        const to = addressees(message, conv, readers(at, conv), (id) => this.viewing.get(id) === conv.id, limit)
+        const audience = readers(at, conv)
+        const to = addressees(message, conv, audience, (id) => this.viewing.get(id) === conv.id, limit)
         if (w.by === 'routine') {
           message.routine = w.run
           to.unread = []
@@ -618,7 +620,7 @@ export class PostgresChat {
           if (w.task.newDm) events.unshift(...(await conversationEvents(c, conv, [w.person])))
           events.push({ to: w.person.id, event: { type: 'tasks', for: w.person.id } })
         }
-        if (to.unread.length) events.push(...(await conversationEvents(c, conv, to.shown, at.everyone)))
+        if (to.unread.length) events.push(...(await conversationEvents(c, conv, audience, to.shown)))
         return { message, events, by: w.by }
       })
       if (!out) return undefined
@@ -722,10 +724,11 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
   return conversationEvents(c, conv, all)
 }
 
-// Each reader gets the same name as in their opening, and their own unread count.
-export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], active = all): Promise<ChatDelivery[]> {
-  if (conv.people && !conv.pair) conv = activeMembers(conv, new Set(active.map(p => p.id)))
-  const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
+// Pass all readers even when the history limit narrows delivery to some of them.
+// Each recipient gets the same membership and name as in their opening, and their own unread count.
+export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], recipients = all): Promise<ChatDelivery[]> {
+  if (conv.people && !conv.pair) conv = activeMembers(conv, new Set(all.map(p => p.id)))
+  const counts = await unreadCounts(c, [conv.id], recipients.map((q) => q.id))
   const names = new Map<string, string>()
   if (conv.pair) {
     for (const q of all) names.set(q.id, q.name)
@@ -736,7 +739,7 @@ export async function conversationEvents(c: PoolClient, conv: Conversation, all:
       for (const row of rows) names.set(row.id, row.name)
     }
   }
-  return all.map((viewer) => {
+  return recipients.map((viewer) => {
     const { id } = viewer
     const conversation = { ...forReader(conv, viewer, names), unread: counts.get(`${id} ${conv.id}`) ?? 0 }
     return { to: id, event: { type: 'conversation', conversation } }
