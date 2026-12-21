@@ -24,7 +24,7 @@ import type { Params } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
-import { audienceOf, depthOf, isAdmin, isTeam, loadWorld, may, seen, subtree, viewersOf, type World } from './document-access'
+import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, seen, subtree, viewersOf, type World } from './document-access'
 import { documentEvents, documentFolderAccess, documentFolders, documents } from './documents-schema'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
@@ -58,6 +58,11 @@ const META = {
 type DocRow = { [K in keyof typeof META]: (typeof documents.$inferSelect)[K] }
 
 const actorOf = (id: string | null): string => (id ? actorOfPerson(id) : OUTSIDE)
+
+// The same folder projection applies to the tree and to every save result, including a no-op.
+function visibleFolder(f: DocFolder, sees: (id: string) => boolean): DocFolder {
+  return f.parentId && !sees(f.parentId) ? { ...f, parentId: null } : f
+}
 
 // A file as the contract has it: the current version, with none of the team's workflow (approval, routines, filing).
 export function docFromRow(row: DocRow): Doc {
@@ -149,7 +154,7 @@ export class PostgresDocuments {
       this.read(actorId, async ({ db, w, me }) => {
         if (!w.folders.some((f) => f.privateTo === me && f.parentId === null)) return undefined
         const ids = seen(w)
-        const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => (f.parentId && !ids.has(f.parentId) ? { ...f, parentId: null } : f))
+        const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => visibleFolder(f, (id) => ids.has(id)))
         const can: DocsTree['can'] = {}
         const audience = audienceOf(w)
         for (const f of folders) {
@@ -244,7 +249,7 @@ export class PostgresDocuments {
       const f = w.rows.get(id)
       if (!f || !may(w, id, 'view')) return folderGone()
       if (!may(w, id, 'edit')) return notAllowed()
-      const current = w.folders.find((x) => x.id === id)!
+      const current = visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view'))
       if (!f.team && access) return notShared()
       approval(f.team)
       if (!f.team && f.parentId === null) {
@@ -255,7 +260,7 @@ export class PostgresDocuments {
       }
       if (!name) return refuse(L('core.docsCore.giveTheFolderAName'))
       // A folder shown at the top because its parent is out of sight stays where it is.
-      const hidden = f.parentId !== null && !may(w, f.parentId, 'view')
+      const hidden = current.parentId !== f.parentId
       const to = parentId === null && hidden ? f.parentId : parentId
       const moving = to !== f.parentId
       if (moving) {
@@ -620,10 +625,8 @@ export class PostgresDocuments {
   private async folderNow(db: Tx, w: World, id: string): Promise<DocFolder> {
     const [row] = await db.select().from(documentFolders).where(eq(documentFolders.id, id))
     const grants = row!.ownAccess ? await db.select().from(documentFolderAccess).where(eq(documentFolderAccess.folderId, id)) : []
-    const access: FolderAccess | null = row!.ownAccess
-      ? { ...(row!.everyone ? { everyone: row!.everyone } : {}), people: Object.fromEntries(grants.filter((g) => w.people.has(g.personId)).map((g) => [g.personId, g.level])), sectors: {}, agents: {} }
-      : null
-    return { id: row!.id, parentId: row!.parentId, name: row!.name, rule: row!.rule, access, privateTo: row!.team ? null : row!.owner, needsApproval: false, createdBy: actorOf(row!.createdBy), createdAt: row!.createdAt }
+    const folder = folderOf(row!, grants, (person) => w.people.has(person))
+    return visibleFolder(folder, (id) => may(w, id, 'view'))
   }
 
   // Keep the author and time of each grant or level change.

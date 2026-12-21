@@ -153,6 +153,14 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     const nowCaio = await s.docs.tree(caio)
     expect(nowCaio.folders.map((f) => [f.id, f.parentId])).toContainEqual([closed.id, null])
     expect(names(nowCaio)).not.toContain('Projetos ficticios')
+    const edit = { id: closed.id, name: closed.name, rule: 'Updated', parentId: null }
+    for (const changed of [true, false]) {
+      const saved = await s.docs.saveFolder(caio, edit)
+      expect(saved.changed).toBe(changed)
+      expect(saved.value.parentId).toBeNull()
+      expect(JSON.stringify(saved.value)).not.toContain(top.id)
+    }
+    expect((await s.docs.tree(FIXTURE.owner)).folders.find((f) => f.id === closed.id)?.parentId).toBe(top.id)
     // Caio's search over everything he sees never reaches the folder above.
     expect((await s.docs.search(caio, 'plano')).length).toBe(0)
     // Everyone, then back to following the folder above.
