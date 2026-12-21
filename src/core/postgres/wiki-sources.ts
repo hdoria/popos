@@ -1,13 +1,16 @@
-// Only explicit team contributions. Sources never fetch a URL, read a conversation or call a model.
+// Only an explicit link import contacts a site. Reading a saved source never fetches it again.
 import { randomUUID } from 'node:crypto'
+import { isIP } from 'node:net'
 import { and, count, desc, eq, or, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { L } from '../../shared/lang'
+import { blockedAddress } from '../../shared/net'
 import type { Params, Result } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind } from './documents-rules'
 import type { Tx } from './drizzle'
+import { Refusal } from './refusal'
 import { activity } from './schema'
 import { PostgresWiki, WIKI_LOCK } from './wiki'
 import { refuseSourceChanges } from './wiki-changes'
@@ -17,14 +20,17 @@ import { cleanTitle, clip, invalid, refuse, WIKI_LIMITS } from './wiki-rules'
 import { wikiInstructions, wikiSources as sources } from './wiki-sources-schema'
 
 type Extract = (name: string, data: Buffer) => Promise<string>
-export interface WikiSourcesOptions { extract?: Extract }
+export interface WikiSourcesOptions {
+  extract?: Extract
+  readLink?: (url: string) => Promise<{ title: string; text: string } | undefined>
+}
 type Revision = { documentId: string; documentVersion: number }
-type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'>
-const META = { id: sources.id, file: sources.file, title: sources.title, kind: sources.kind, addedAt: sources.addedAt, addedBy: sources.addedBy }
+type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'> & { url?: string }
+const META = { id: sources.id, file: sources.file, title: sources.title, kind: sources.kind, url: sources.url, addedAt: sources.addedAt, addedBy: sources.addedBy }
 type Meta = Pick<typeof sources.$inferSelect, keyof typeof META>
 
-function view(row: Meta, changes: number): WikiSource {
-  const origin = row.kind === 'file' ? { original: `fontes/arquivos/${row.id}/${row.title}` } : {}
+function view({ url, ...row }: Meta, changes: number): WikiSource {
+  const origin = url ? { url } : row.kind === 'file' ? { original: `fontes/arquivos/${row.id}/${row.title}` } : {}
   return { ...row, origin, status: 'done', changes }
 }
 
@@ -41,6 +47,19 @@ export function wikiNote(input: Params<'wikiAddNote'>): Contribution {
   const first = cleanTitle(body.split('\n', 1)[0]!.replace(/^#+\s*/, ''))
   const title = clip(cleanTitle(given), 200, 800) || clip(first, 60, 240) || L('core.index.note')
   return { title, body, kind: 'note', data: null }
+}
+
+// The worker also checks DNS answers and every redirect through safeFetch. Only the
+// address used for the request belongs in the team copy. Fragments can contain private state.
+function publicLink(value: unknown): URL {
+  const raw = textOf(value, 4000).trim()
+  if (!/^https?:\/\//i.test(raw) || /[\u0000-\u001f\u007f\\]/.test(raw)) return invalid()
+  const url = URL.parse(raw)
+  if (!url || url.username || url.password) return invalid()
+  url.hash = ''
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if (url.href.length > 4000 || (isIP(host) && blockedAddress(host))) return invalid()
+  return url
 }
 
 function readableFile(name: string, data: Buffer) {
@@ -105,14 +124,14 @@ export async function addWikiFile(db: Tx, person: Person, input: { name: string;
 
 export function checkSourceSpace(used: { n: number; bytes: number }, source: Contribution): void {
   if (used.n >= DOC_LIMITS.teamFiles) refuse(L('core.postgresWiki.tooManySources', { max: DOC_LIMITS.teamFiles }))
-  const bytes = Buffer.byteLength(source.body) + (source.data?.length ?? 0)
+  const bytes = Buffer.byteLength(source.body) + Buffer.byteLength(source.url ?? '') + (source.data?.length ?? 0)
   if (used.bytes + bytes > DOC_LIMITS.teamBytes) refuse(L('core.postgresWiki.noSpace'))
 }
 
 async function insertSource(db: Tx, person: Person, source: Contribution, now: number, revision?: Revision): Promise<WikiSource> {
   const [used] = await db.select({
     n: count(),
-    bytes: sql<number>`coalesce(sum(octet_length(${sources.body}) + coalesce(octet_length(${sources.data}), 0)), 0)`.mapWith(Number)
+    bytes: sql<number>`coalesce(sum(octet_length(${sources.body}) + coalesce(octet_length(${sources.url}), 0) + coalesce(octet_length(${sources.data}), 0)), 0)`.mapWith(Number)
   }).from(sources)
   checkSourceSpace(used!, source)
 
@@ -132,6 +151,8 @@ export async function wikiInstructionsFor(db: Tx): Promise<string> {
 }
 
 export class PostgresWikiSources extends PostgresWiki {
+  private readonly readingLinks = new Set<string>()
+
   constructor(pool: Pool, private readonly options: WikiSourcesOptions = {}) {
     super(pool)
   }
@@ -169,6 +190,28 @@ export class PostgresWikiSources extends PostgresWiki {
   async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now()): Promise<WikiSource> {
     const file = await wikiFile(input, this.options.extract ?? (async () => ''))
     return this.write(actorId, (db, person) => insertSource(db, person, file, now))
+  }
+
+  async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now()): Promise<WikiSource> {
+    const url = publicLink(input?.url)
+    // Release the connection before starting the worker. write() checks membership again.
+    await this.read(actorId, async () => undefined)
+    const unreadable = (): never => refuse(L('core.postgresWiki.pageUnreadable'))
+    if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
+    this.readingLinks.add(actorId)
+    let page
+    try {
+      page = await this.options.readLink?.(url.href)
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      return unreadable()
+    } finally {
+      this.readingLinks.delete(actorId)
+    }
+    if (!page?.text.trim()) return unreadable()
+    const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
+    const body = textOf(page.text, WIKI_LIMITS.body).trim()
+    return this.write(actorId, (db, person) => insertSource(db, person, { kind: 'link', title, body, url: url.href, data: null }, now))
   }
 
   removeSource(actorId: string, id: string, now = Date.now()): Promise<boolean> {

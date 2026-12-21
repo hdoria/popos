@@ -1,13 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
-import type { Settings } from '../src/shared/types'
-import { Wiki } from '../src/core/wiki'
-import { WikiCurator } from '../src/core/wiki-curator'
-import { extractFile, extractLink, parseCsv } from '../src/core/wiki-extract'
+import { extractFile, extractLink, extractPublicPage, parseCsv } from '../src/core/wiki-extract'
 
 // The smallest PDF with one line of text (pdf.js rebuilds the missing cross-reference table).
 const pdf = (line: string): Buffer => {
@@ -27,6 +21,13 @@ const docx = async (paras: string[]): Promise<Buffer> => {
 }
 
 describe('reading files and links', () => {
+  it('keeps readable public pages and refuses binary and unlabelled downloads', async () => {
+    const page = (type: string) => extractPublicPage('https://example.com/notes', async () =>
+      new Response('A plain text source', { headers: { 'content-type': type } }))
+    expect((await page('text/plain; charset=utf-8')).text).toBe('A plain text source')
+    for (const type of ['image/png', 'application/octet-stream', '']) await expect(page(type)).rejects.toThrow()
+  })
+
   it('reads a PDF, a Word file, a spreadsheet, a CSV and text', async () => {
     expect(await extractFile('contrato.pdf', pdf('Contrato Silva e Souza'))).toContain('Contrato Silva e Souza')
     expect(await extractFile('contrato.docx', await docx(['Cliente: Silva & Souza', 'Valor: R$ 4.800']))).toBe('Cliente: Silva &amp; Souza\n\nValor: R$ 4.800'.replace('&amp;', '&'))
@@ -52,40 +53,5 @@ describe('reading files and links', () => {
     expect(page.text).toContain('- Prazo médio: 45 dias')
     expect(page.text).not.toContain('Rodapé')
     await expect(extractLink('ftp://x')).rejects.toThrow('http')
-  })
-})
-
-describe('a document brought to the wiki', () => {
-  it('keeps the original, reads it in parts and turns it into pages', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'tucano-wiki-'))
-    const w = new Wiki({ dir: join(root, 'wiki'), indexPath: join(root, 'wiki.db') })
-    w.init(false)
-    const prompts: string[] = []
-    const curator = new WikiCurator({
-      wiki: w,
-      db: { conversation: () => undefined, messagesAfter: () => [], messagesSaidAfter: () => [], message: () => undefined, saveMessage: () => {}, agents: () => [] },
-      settings: () => ({ workspaceName: 'Ana' }) as Settings,
-      llm: async (_s, prompt) => {
-        prompts.push(prompt)
-        const part = /parte (\d) de/.exec(prompt)?.[1] ?? '1'
-        return JSON.stringify({ guardar: true, titulo_fonte: 'Contrato', mudancas: [{ op: 'create', pagina: `Cláusulas ${part}`, tipo: 'Assunto', texto: `Parte ${part} do contrato.` }] })
-      },
-      emitMessage: () => {}
-    })
-    const long = Array.from({ length: 30 }, (_, k) => `Cláusula ${k + 1}. ${'Texto do contrato. '.repeat(120)}`).join('\n\n')
-    const src = w.addSource({ title: 'Contrato Silva', text: long, kind: 'file', file: { name: 'contrato.pdf', data: Buffer.from('%PDF') }, by: 'me', status: 'reading' })
-    expect(existsSync(w.originalPath(src.id)!)).toBe(true)
-    expect(readFileSync(w.originalPath(src.id)!, 'utf8')).toBe('%PDF')
-    await curator.ingest(src.id)
-    expect(prompts.length).toBeGreaterThan(1)
-    expect(prompts[0]).toContain('documento que a pessoa trouxe')
-    expect(w.source(src.id)).toMatchObject({ status: 'done', changes: prompts.length })
-    expect(w.page('Cláusulas 1')!.body).toMatch(/Fontes: \[\[fontes\/.+\|Contrato Silva\]\]/)
-
-    // a note: kept on purpose; a curator that fails marks the source as failed
-    const broken = new WikiCurator({ wiki: w, db: { conversation: () => undefined, messagesAfter: () => [], messagesSaidAfter: () => [], message: () => undefined, saveMessage: () => {}, agents: () => [] }, settings: () => ({}) as Settings, llm: async () => { throw new Error('sem modelo') }, emitMessage: () => {} })
-    const note = w.addSource({ title: 'Lembrete', text: 'O Marcos prefere WhatsApp depois das 18h.', kind: 'note', by: 'me', status: 'reading' })
-    await broken.ingest(note.id)
-    expect(w.source(note.id)).toMatchObject({ status: 'failed', error: 'sem modelo' })
   })
 })

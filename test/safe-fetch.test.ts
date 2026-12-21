@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { blockedAddress, safeFetch } from '../src/core/safe-fetch'
-import { extractLink } from '../src/core/wiki-extract'
+import { extractLink, MAX_FILE } from '../src/core/wiki-extract'
 
 describe('an address of the inside', () => {
   it('is any private, loopback, link-local, CGNAT, metadata or unspecified one, v4 or v6', () => {
@@ -23,6 +23,16 @@ describe('a guarded fetch', () => {
   beforeAll(async () => {
     server = createServer((req, res) => {
       hits.push(`${req.headers.host} ${req.url}`)
+      if (req.url === '/large-header') {
+        res.writeHead(200, { 'content-length': MAX_FILE + 1 }).flushHeaders()
+        return // The reader should refuse the size without waiting for the body.
+      }
+      if (req.url === '/large-stream') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.write(Buffer.alloc(MAX_FILE))
+        res.write('x')
+        return // No final chunk. The reader must stop as soon as it knows.
+      }
       if (req.url === '/to-metadata') return void res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }).end()
       if (req.url === '/to-private-name') return void res.writeHead(301, { location: 'http://intranet.test/' }).end()
       if (req.url === '/to-ok') return void res.writeHead(302, { location: '/ok' }).end()
@@ -39,6 +49,20 @@ describe('a guarded fetch', () => {
   const asPublic = (ip: string): boolean => ip !== '127.0.0.1' && blockedAddress(ip)
   const names: Record<string, string> = { 'site.test': '127.0.0.1', 'intranet.test': '10.0.0.5' }
   const resolve = async (host: string): Promise<{ address: string; family: number }[]> => [{ address: names[host] ?? host, family: names[host]?.includes(':') ? 6 : 4 }]
+
+  it.each(['large-header', 'large-stream'])('closes an oversized response without waiting for its end (%s)', async path => {
+    const read = safeFetch({ resolve, blocked: asPublic })
+    await expect(read(`http://site.test:${port}/${path}`, { signal: AbortSignal.timeout(5000) })).rejects.toThrow(/20 MB/i)
+  }, 10_000)
+
+  it('refuses nonstandard ports before resolving a server wiki address', async () => {
+    const seen: string[] = []
+    const read = safeFetch({ standardPortsOnly: true, resolve: async host => { seen.push(host); return [] } })
+    await expect(read('https://example.com:8443/')).rejects.toThrow()
+    expect(seen).toEqual([])
+    await expect(read('https://example.com:443/')).rejects.toThrow()
+    expect(seen).toEqual(['example.com'])
+  })
 
   it('refuses a loopback, private or metadata address outright, before any connection', async () => {
     const before = hits.length

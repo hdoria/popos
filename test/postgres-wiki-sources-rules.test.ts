@@ -73,12 +73,16 @@ describe('explicit wiki sources', () => {
     serveWikiSources({ register: (m, action) => void methods.set(m, action), tell }, { connect } as never)
     expect([...methods.keys()].sort()).toEqual([...WIKI_SOURCE_METHODS].sort())
     expect(methods.has('wikiKeepMessage')).toBe(false)
-    expect(methods.has('wikiAddLink')).toBe(false)
+    expect(methods.has('wikiAddLink')).toBe(true)
     const person = { id: 'ficticia', name: 'Pessoa Fictícia', role: 'admin', about: '' } as const
     for (const [method, params] of [
       ['wikiSources', []], ['wikiSource', {}], ['wikiOpenOriginal', { id: 1 }], ['wikiRemoveSource', { id: null }],
       ['wikiAddNote', { text: 'x'.repeat(1_000_001) }], ['wikiAddNote', { text: 'x', title: 't'.repeat(201) }],
       ['wikiAddFile', { data: 'abc' }], ['wikiAddFile', upload('ata.txt', ' ')],
+      ['wikiAddLink', {}], ['wikiAddLink', { url: 1 }],
+      ...[' ', 'http://', 'file:///tmp/a', 'https://user:pass@example.com', 'https://example.com/\na',
+        'https://127.0.0.1', 'http://[::1]/', 'https://example.com/' + 'a'.repeat(4000),
+        'https://example.com/' + 'é'.repeat(900)].map(url => ['wikiAddLink', { url }] as const),
       ['wikiSchema', false], ['wikiSaveSchema', { text: '\0' }], ['wikiSaveSchema', { text: 'x'.repeat(1_000_001) }]
     ] as const) await expect(methods.get(method)!({ person, params, now: 1 }), method).rejects.toBeInstanceOf(Refusal)
     expect(connect).not.toHaveBeenCalled()

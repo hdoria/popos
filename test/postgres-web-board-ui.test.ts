@@ -529,8 +529,16 @@ async function checkTeamWiki(page: Page): Promise<void> {
 async function checkProposedEdit(page: Page): Promise<void> {
   await page.locator('.wk-foot button', { hasText: /fontes/i }).first().click()
   const add = page.locator('.wk-add')
-  expect(await add.locator('input[placeholder^="https"]').count()).toBe(0)
-  await add.locator('input:not([type=file])').fill('Encontro fictício na quinta')
+  // A failed import shows a generic error and leaves the form usable.
+  // safe-fetch.test.ts checks which requests actually reach a site.
+  const link = add.getByRole('textbox', { name: 'Um link' })
+  await add.getByText(/Use um link público/).waitFor()
+  const local = 'http://localhost/'
+  await link.fill(local)
+  await link.press('Enter')
+  await add.getByText(/Não consegui ler essa página/).waitFor()
+  expect(await link.inputValue()).toBe(local)
+  await add.locator('input:not([type=file]):not([placeholder^="https"])').fill('Encontro fictício na quinta')
   await add.getByRole('button', { name: 'Guardar', exact: true }).click()
   await page.locator('.wk-source', { hasText: 'Encontro fictício na quinta' }).click()
   const ask = page.getByRole('button', { name: 'Pedir uma proposta à IA', exact: true })

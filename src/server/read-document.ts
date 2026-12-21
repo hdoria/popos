@@ -1,9 +1,15 @@
-// One PDF, Word document or spreadsheet. A file without readable text remains available for download.
+// One file or link. The server uses the public page reader's guarded fetch.
 import { parentPort, workerData } from 'node:worker_threads'
-import { extractFile } from '../core/wiki-extract'
+import { extractFile, extractPublicPage } from '../core/wiki-extract'
+import type { ReadRequest } from './document-reader'
 
-const { name, data } = workerData as { name: string; data: Uint8Array }
-void extractFile(name, Buffer.from(data.buffer, data.byteOffset, data.byteLength)).then(
-  (text) => parentPort!.postMessage(text),
-  () => parentPort!.postMessage('')
+async function read(request: ReadRequest) {
+  if ('url' in request) return extractPublicPage(request.url)
+  const { name, data } = request
+  return extractFile(name, Buffer.from(data.buffer, data.byteOffset, data.byteLength))
+}
+
+void read(workerData).then(
+  (result) => parentPort!.postMessage(result),
+  () => parentPort!.postMessage(undefined)
 )

@@ -6,13 +6,13 @@ import { Refusal } from '../core/postgres/refusal'
 import { PostgresWikiSources, type WikiSourcesOptions } from '../core/postgres/wiki-sources'
 import type { Method, Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { documentReader } from './document-reader'
+import { documentReader, linkReader } from './document-reader'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const WIKI_SOURCE_METHODS = ['wikiSources', 'wikiSource', 'wikiRemoveSource', 'wikiAddNote', 'wikiAddFile', 'wikiOpenOriginal', 'wikiSchema', 'wikiSaveSchema', 'wikiIngestAgain', 'wikiRedoChange'] as const satisfies readonly Method[]
+export const WIKI_SOURCE_METHODS = ['wikiSources', 'wikiSource', 'wikiRemoveSource', 'wikiAddNote', 'wikiAddFile', 'wikiAddLink', 'wikiOpenOriginal', 'wikiSchema', 'wikiSaveSchema', 'wikiIngestAgain', 'wikiRedoChange'] as const satisfies readonly Method[]
 
 export function serveWikiSources(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, options: WikiSourcesOptions & { service?: AgentService } = {}): PostgresWikiSources {
-  const store = new PostgresWikiSources(pool, { extract: options.extract ?? documentReader() })
+  const store = new PostgresWikiSources(pool, { extract: options.extract ?? documentReader(), readLink: options.readLink ?? linkReader() })
   const changed = (): void => pages.tell({ type: 'wiki' })
   pages.register('wikiSources', async ({ person, params }) => {
     checked('wikiSources', params)
@@ -30,6 +30,11 @@ export function serveWikiSources(pages: Pick<PostgresChatPages, 'register' | 'te
   })
   pages.register('wikiAddFile', async ({ person, params, now }) => {
     const source = await store.addFile(person.id, checked('wikiAddFile', params), now)
+    changed()
+    return source
+  })
+  pages.register('wikiAddLink', async ({ person, params, now }) => {
+    const source = await store.addLink(person.id, checked('wikiAddLink', params), now)
     changed()
     return source
   })

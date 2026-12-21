@@ -1,6 +1,6 @@
 # Fontes e orientações da wiki no PostgreSQL
 
-Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota ou um arquivo à [wiki](postgres-wiki.md). Todos os membros podem ler o texto e baixar os originais, inclusive quem só vê alguns canais. Só o dono e os administradores podem remover uma fonte ou mudar as orientações de escrita.
+Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota, um link público ou um arquivo à [wiki](postgres-wiki.md). Todos os membros podem ler o texto e baixar os originais, inclusive quem só vê alguns canais. Só o dono e os administradores podem remover uma fonte ou mudar as orientações de escrita.
 
 ## O que o servidor recebe
 
@@ -8,23 +8,32 @@ Na instalação, qualquer pessoa com acesso ativo pode adicionar uma nota ou um 
 | --- | --- |
 | `wikiAddNote` | Guarda o texto e o título informado. Sem título, usa até 60 caracteres da primeira linha ou o nome padrão de uma nota. |
 | `wikiAddFile` | Lê o arquivo uma vez. Guarda o texto extraído e os bytes originais juntos. |
+| `wikiAddLink` | Lê uma página pública por HTTP ou HTTPS e guarda o endereço e uma cópia do texto. |
 | `wikiKeepMessage` | A pedido da pessoa, salva o texto de uma mensagem de canal aberto como nota da equipe. |
 | `docToWiki` | Publica na wiki uma cópia da versão atual de um documento da equipe. |
 | `wikiSources` | Lista os metadados das 100 fontes mais recentes, com a quantidade de propostas de cada uma. |
 | `wikiSource` | Localiza uma fonte pelo `id` ou pelo destino `file` do link. Inclui o texto com o título em Markdown. Se a fonte foi removida, devolve `null`. |
-| `wikiOpenOriginal` | Devolve o nome seguro e o arquivo em base64. Para notas e fontes ausentes devolve `null`. |
+| `wikiOpenOriginal` | Devolve o nome seguro e o arquivo em base64. Para notas, links e fontes ausentes devolve `null`. |
 | `wikiRemoveSource` | Apaga o texto e o arquivo original. As páginas e o histórico continuam disponíveis. |
 | `wikiSchema` | Mostra as orientações de escrita da instalação. Até a primeira gravação, usa o texto inicial no idioma do servidor. |
 | `wikiSaveSchema` | Substitui as orientações. Uma gravação de texto vazio deixa as orientações em branco. |
 
-A inclusão só termina quando há texto para ler. A fonte fica com `status: 'done'`. Salvar uma fonte não aciona um modelo, não busca links externos e não cria páginas automaticamente. O dono ou um administrador pode solicitar uma [proposta de mudança](postgres-wiki-changes.md) separadamente. Cada fonte recebe um link `[[fontes/…]]` próprio. Mesmo que alguém apague a fonte e envie outra com o mesmo título no mesmo minuto, a citação antiga continua apontando para a fonte removida.
+A inclusão só termina quando há texto para ler. A fonte fica com `status: 'done'`. Salvar uma fonte dispensa o uso da IA. A wiki só busca uma página externa quando a pessoa pede para importar o link. O dono ou um administrador pode solicitar uma [proposta de mudança](postgres-wiki-changes.md) separadamente. Cada fonte recebe um link `[[fontes/…]]` próprio. Mesmo que alguém apague a fonte e envie outra com o mesmo título no mesmo minuto, a citação antiga continua apontando para a fonte removida.
+
+## Links públicos
+
+A migração `0050_wiki_links.sql` acrescenta o tipo `link` e o campo `url`. Toda a equipe pode ler o endereço e o texto, inclusive quem entrar depois. A wiki guarda os parâmetros da consulta e descarta o fragmento depois de `#`. Use um endereço público, sem códigos de acesso. O site recebe uma requisição do servidor.
+
+O servidor confere se a pessoa ainda participa da equipe antes de iniciar a leitura e outra vez na gravação. O endereço de até 4.000 caracteres precisa usar HTTP ou HTTPS na porta padrão, sem usuário ou senha. O leitor usa [safeFetch](../src/core/safe-fetch.ts), que confere os endereços de rede a cada redirecionamento e recusa a rede interna. A conexão com o banco fica livre durante a leitura.
+
+Cada processo pode ler dois links ao mesmo tempo, um por pessoa. O leitor tem até 20 segundos por pedido e aceita páginas de texto e PDFs de até 20 MiB. Falhas e páginas sem texto deixam a wiki como estava. A fonte mostra o texto simples, sem carregar as imagens da página. Consultar a cópia dispensa outro acesso ao site. O botão para pedir uma proposta à IA continua exclusivo do dono e de administradores.
 
 ## Arquivos e limites
 
 - A wiki aceita PDF, DOCX, XLSX, CSV, TXT, MD, MARKDOWN, JSON, LOG, YML e YAML de até 10 MiB por arquivo. Aplica as verificações de nome, base64, tamanho, formato e conteúdo de [Documentos](postgres-documents.md).
 - O leitor de PDF, Word e Excel é compartilhado com Documentos e roda fora da transação. Dois arquivos podem ser lidos ao mesmo tempo. O leitor tem até 20 segundos por arquivo. Se a leitura falhar ou o texto estiver vazio, nada é gravado.
 - A wiki guarda até 400.000 caracteres extraídos por arquivo e preserva todo o original. Cada nota e o texto das orientações podem ter até 1.000.000 de caracteres.
-- O conjunto de fontes da instalação pode ter até 10.000 itens e ocupar até 4 GiB, somando os textos e os originais. Esse espaço é contabilizado separadamente de Documentos.
+- O conjunto de fontes da instalação pode ter até 10.000 itens e ocupar até 4 GiB, somando os textos, os endereços e os originais. Esse espaço é contabilizado separadamente de Documentos.
 
 Enquanto houver um convite válido de membro ainda sem uso, a publicação de um documento exige que a pasta conceda leitura ou edição a todos. Concessões individuais não incluem quem ainda vai entrar. Um convite de administrador não muda a regra porque administradores já leem as pastas da equipe. A cópia fica na wiki, mesmo se a pasta original perder acesso mais tarde.
 
@@ -53,6 +62,6 @@ A remoção recusa propostas pendentes ou em conflito ligadas à fonte. O histó
 Os testes usam conteúdo fictício. O primeiro comando dispensa banco. O segundo cria instalações descartáveis em Docker e também compara o esquema Drizzle com o catálogo migrado.
 
 ```sh
-npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts
+NODE_OPTIONS=--no-experimental-sqlite npx vitest run test/postgres-wiki-sources-rules.test.ts test/postgres-wiki-sources-ui.test.tsx test/wiki-extract.test.ts test/safe-fetch.test.ts test/postgres-document-reader.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-wiki-sources.test.ts test/postgres-wiki-messages.test.ts test/postgres-documents-wiki.test.ts test/postgres-drizzle-schema.test.ts
 ```

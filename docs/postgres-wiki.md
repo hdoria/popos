@@ -14,11 +14,11 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 | `wikiHistory({ title })` | The last 100 versions of a page, newest first, including renames and deletion. |
 | `wikiRestore({ id, expectedHash? })` | Puts an earlier version's text back as a new edit. |
 
-See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. The permission grants no access to source files. The server leaves URL import, held pages, directory selection, Obsidian import and Git out of its method list.
+See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033 and 0050. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. The permission grants no access to source files. Anyone on the team can import the text of a public HTTP or HTTPS page as a source. The server leaves held pages, directory selection, Obsidian import and Git out of its method list.
 
 ## An edit suggested from a source
 
-An owner or administrator requests one proposal at a time. The user confirms the request in the source view. Saving a note, file, message or document as a source makes no model call. The local review of links and page histories also runs without a model.
+An owner or administrator requests one proposal at a time. The user confirms the request in the source view. Saving a note, file, web page, message or document as a source makes no model call. The local review of links and page histories also runs without a model.
 
 `wikiIngestAgain` sends up to 12,000 characters of the selected text and 4,000 characters of the team's writing instructions to the configured AI service. It sends no original bytes, page content or other sources. The model has no tools. The server chooses the page from the source title, proposes creating the page or appending Markdown to an existing one and adds a source reference. It rejects an empty, incomplete or oversized response. The proposal waits for a person to approve it.
 

@@ -116,13 +116,24 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
 
 export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>
 
+// Server wiki imports accept public web pages and PDFs. Other downloads can be
+// binary even if their URL looks like a page.
+export function extractPublicPage(url: string, fetcher: Fetcher = safeFetch({ standardPortsOnly: true })) {
+  return extractLink(url, async (address, init) => {
+    const response = await fetcher(address, init)
+    const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    if (type?.startsWith('text/') || type === 'application/xhtml+xml' || type === 'application/pdf') return response
+    throw new Error(L('core.postgresWiki.pageUnreadable'))
+  })
+}
+
 // A web page's main content, and its title. Fetched through the guard against the inside (see
 // safe-fetch) unless the caller passes the plain fetch: the desktop's own person, on their computer.
 export async function extractLink(url: string, fetcher: Fetcher = safeFetch()): Promise<{ title: string; text: string }> {
   if (!/^https?:\/\//i.test(url)) throw new Error(L('core.wikiExtract.linkMustStartWithHttpOrHttps'))
   const res = await fetcher(url, { headers: { 'user-agent': 'Mozilla/5.0 (Tucano wiki)', accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' }, signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw new Error(L('core.wikiExtract.pageAnsweredStatus', { status: res.status }))
-  const type = res.headers.get('content-type') ?? ''
+  const type = res.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? ''
   const buf = Buffer.from(await res.arrayBuffer())
   if (buf.length > MAX_FILE) throw new Error(L('core.wikiExtract.pageIsOver20Mb'))
   const last = new URL(res.url || url).pathname.split('/').pop() || 'arquivo'

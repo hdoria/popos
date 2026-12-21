@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
 import { bodyOf } from '../src/core/postgres/documents-rules'
-import { documentReader } from '../src/server/document-reader'
+import { documentReader, linkReader } from '../src/server/document-reader'
 
 const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
 const bytes = Buffer.from('example')
@@ -23,4 +23,43 @@ it('keeps the file without text if a parser fails and never forwards the server 
     parentPort.postMessage(JSON.stringify([Object.keys(process.env), process.execArgv, Buffer.from(workerData.data).toString()]))
   `))
   expect(JSON.parse(await inspect('example.pdf', bytes))).toEqual([['TUCANO_LOCALE'], [], 'example'])
+})
+
+it('gives the isolated worker only the URL and returns only the page title and text', async () => {
+  const read = linkReader(worker(`
+    import { parentPort, workerData } from 'node:worker_threads'
+    const text = JSON.stringify([workerData, Object.keys(process.env), process.execArgv])
+    parentPort.postMessage({ title: 'Example', text, details: 'internal' })
+  `))
+  const url = 'https://example.com/page?q=1'
+  expect(await read(url)).toEqual({ title: 'Example', text: JSON.stringify([{ url }, ['TUCANO_LOCALE'], []]) })
+})
+
+it('discards failed or malformed link results without forwarding worker errors', async () => {
+  const url = 'https://example.com/'
+  const reply = (value: unknown) => worker(`
+    import { parentPort } from 'node:worker_threads'
+    parentPort.postMessage(${JSON.stringify(value)})
+  `)
+  for (const entry of [
+    'invalid-worker-path', worker("throw Error('internal')"), worker('process.exit(1)'),
+    reply('file text'), reply({ title: 'Example' }), reply({ title: 42, text: 'body' }), reply({ title: 'Example', text: 42 })
+  ]) {
+    expect(await linkReader(entry)(url)).toBeUndefined()
+  }
+  expect(await documentReader(reply({ title: 'Example', text: 'body' }))('example.pdf', bytes)).toBe('')
+})
+
+it('limits each link reader to two workers and frees their slots after a timeout', async () => {
+  const stalled = linkReader(worker('setInterval(() => {}, 1000)'), 100)
+  const other = linkReader(worker(`
+    import { parentPort } from 'node:worker_threads'
+    parentPort.postMessage({ title: 'Example', text: 'Body' })
+  `))
+  const url = 'https://example.com/'
+  const pending = [stalled(url), stalled(url)]
+  await expect(stalled(url)).rejects.toBeInstanceOf(Refusal)
+  expect(await other(url)).toEqual({ title: 'Example', text: 'Body' })
+  expect(await Promise.all(pending)).toEqual([undefined, undefined])
+  expect(await stalled(url)).toBeUndefined()
 })
