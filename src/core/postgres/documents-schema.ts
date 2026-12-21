@@ -11,7 +11,7 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
 
 export const DOCUMENT_KINDS = ['pdf', 'docx', 'xlsx', 'csv', 'markdown', 'text', 'html', 'image'] as const
-export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted', 'approved', 'changes-asked', 'made-official'] as const
+export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted', 'approved', 'changes-asked', 'made-official', 'sent-to-wiki'] as const
 export const DOCUMENT_STATUSES = ['draft', 'review', 'official'] as const
 export const DOCUMENT_LEVELS = ['view', 'edit'] as const
 // What an agent may do in a team folder on this server: read, and nothing more.

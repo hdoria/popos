@@ -23,7 +23,10 @@ import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
-import type { Person } from '../../shared/types'
+import type { Person, WikiSource } from '../../shared/types'
+import { effectiveAccess, seenByAll } from '../../shared/doc-access'
+import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
+import { NAME_LOCK } from './person-names'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
@@ -167,10 +170,12 @@ export class PostgresDocuments {
         if (!w.folders.some((f) => f.privateTo === me && f.parentId === null)) return undefined
         const ids = seen(w)
         const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => shownTo(w, visibleFolder(f, (id) => ids.has(id))))
+        const forAll: string[] = []
         const can: DocsTree['can'] = {}
         const audience = audienceOf(w)
         for (const f of folders) {
           can[f.id] = may(w, f.id, 'edit') ? 'edit' : 'view'
+          if (!f.privateTo && sharedWithEveryone(w, f.id)) forAll.push(f.id)
           if (!f.privateTo && can[f.id] === 'edit') f.audience = audience(f.id)
         }
         const docs = await db
@@ -178,7 +183,7 @@ export class PostgresDocuments {
           .from(documents)
           .where(inArray(documents.folderId, [...ids]))
           .orderBy(desc(documents.updatedAt), asc(documents.id))
-        return { folders, docs: docs.map(docFromRow), dates: [], can, forAll: [] }
+        return { folders, docs: docs.map(docFromRow), dates: [], can, forAll }
       })
     const tree = await read()
     if (tree) return tree
@@ -535,6 +540,28 @@ export class PostgresDocuments {
     })
   }
 
+  // Publishing a file copies its bytes to a team source. Check the editor and current audience
+  // before looking up a previous publication, even when a page is just retrying the same request.
+  async toWiki(actorId: string, input: Params<'docToWiki'>, now = Date.now()): Promise<Changed<WikiSource>> {
+    if (!validVersion(input?.version)) return invalid()
+    const id = idOf(input.id) ?? docGone()
+    return this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'edit')
+      if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
+      if (!d.team || !sharedWithEveryone(w, d.folderId)) return refuse(L('core.docs.onlyADocumentTheWholeTeam'))
+      if (input.version !== d.version) return refuse(L('core.docsStatus.newVersionOfThisFileArrived'))
+      if (d.status === 'review' || d.status === 'draft') return refuse(L('core.docs.thisDocumentIsStillWaiting'))
+      const revision = { documentId: d.id, documentVersion: d.version }
+      const existing = await publishedSource(db, revision)
+      if (existing) return same(existing)
+      const [file] = await db.select({ data: documents.data, body: documents.body }).from(documents).where(eq(documents.id, d.id))
+      if (!file) return docGone()
+      const source = await addWikiFile(db, w.actor, { name: d.name, data: file.data, text: file.body ?? '' }, now, revision)
+      await db.insert(documentEvents).values({ documentId: id, at: now, action: 'sent-to-wiki', byPerson: me })
+      return { value: source, touched: [d.folderId] }
+    }, 'publish')
+  }
+
   // To the trash, still in its folder; a name is free again there. One there already stays as it is.
   async trash(actorId: string, docId: unknown, now = Date.now()): Promise<Changed<Doc>> {
     const id = idOf(docId) ?? docGone()
@@ -704,12 +731,17 @@ export class PostgresDocuments {
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
   // before it or sees one after it is told.
-  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>): Promise<Changed<T>> {
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish'): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
-      await lockDocs(c)
       const db = drizzleOn(c)
+      // Same order as agent reads. A join also changes the wiki audience.
+      if (mode === 'publish') {
+        await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
+        await lockWiki(db)
+      }
+      await lockDocs(c)
       const before = await loadWorld(c, actor)
       const out = await fn({ c, db, w: before, me: actor.id })
       if (!out.touched.length) return { value: out.value, changed: false, tell: [] as string[] }
@@ -804,6 +836,13 @@ export class PostgresDocuments {
           .limit(1)
       ).length > 0
   }
+}
+
+// Resolve inheritance once per folder rather than scanning the full tree
+// for every member of the team.
+function sharedWithEveryone(w: World, id: string): boolean {
+  const resolved = { id, parentId: null, ...effectiveAccess(w.folders, id) }
+  return seenByAll([...w.people.values()], [resolved], id)
 }
 
 // Whether two accesses say the same: who sees, who edits, for everyone, and which agents read.

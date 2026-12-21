@@ -18,9 +18,10 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docHistory` | The file's versions and what happened to it, as far as the caller may know. |
 | `docSearch` | Finds the files the caller sees, by name and text. |
 | `docDecide` | Approves a file that waits in a team folder that asks for approval, or sends it back with what to change. |
+| `docToWiki` | Copies one current version to [team sources](postgres-wiki-sources.md). The caller needs edit access. The folder must be visible to everyone. Sending the same version again returns its existing copy. |
 | `docMakeOfficial` | Makes a draft, or a file that waits, count as it is. |
 
-The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, questions to the documents, dates and reminders, publishing a document to the wiki and keeping a file from the chat.
+The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, questions to the documents, dates and reminders and keeping a file from the chat.
 
 ## Who sees what
 
@@ -122,7 +123,7 @@ The page asks for a file at `./doc/<id>/<name>` (`docUrl` in `src/shared/docs.ts
 
 ## The page
 
-The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no Chegada (a file dropped on the page's background is ignored; a folder card still takes it), no questions to the documents, no "Send to the wiki" and no "Keep in Documentos" in the chat.
+The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no Chegada (a file dropped on the page's background is ignored; a folder card still takes it), no questions to the documents, and no "Keep in Documentos" in the chat.
 
 ## Differences from SQLite
 

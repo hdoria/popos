@@ -67,7 +67,7 @@ export function useDocUpload(): { sending: Sending[]; refused: Refusal[]; dismis
       setSending((s) => s.filter((x) => x.key !== key))
     }
     // Kept, and one step from the wiki when the folder is everyone's: nobody sends the same file twice.
-    const toWiki = forAll && serves('docToWiki') && docs.length ? { label: docs.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => docs.forEach((d) => sendToWiki(d, true)) } : undefined
+    const toWiki = forAll && serves('docToWiki') && docs.length ? { label: docs.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => void sendToWiki(docs, true) } : undefined
     if (kept) toast(kept === 1 ? L('ui.docs.upload.keptInFoldername', { folderName }) : L('ui.docs.upload.keptFilesKeptInFoldername', { kept, folderName }), toWiki)
   }
   return { sending, refused, dismiss: (key) => setRefused((r) => r.filter((x) => x.key !== key)), send }
