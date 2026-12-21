@@ -68,12 +68,13 @@ async function serve(dir: string, settings: Record<string, string>): Promise<Sta
 interface Page {
   events: () => CoreEvent[]
   call: <T = unknown>(method: string, params?: unknown) => Promise<T>
+  view: (conversationId: string) => Promise<void>
   close: () => void
 }
 
 // One page as the bridge drives it: its line, its opening first, then calls answered on the line. `hear` runs
-// as each event arrives.
-async function openPage(server: Started, key: string, hear: (e: CoreEvent) => void = () => undefined): Promise<Page> {
+// as each event arrives. A late page waits to ask for its first opening.
+async function openPage(server: Started, key: string, hear: (e: CoreEvent) => void = () => undefined, late = false): Promise<Page> {
   const base = `http://127.0.0.1:${server.port}`
   const headers = { cookie: `tucano=${key}`, origin: base }
   const ac = new AbortController()
@@ -121,9 +122,13 @@ async function openPage(server: Started, key: string, hear: (e: CoreEvent) => vo
       if (a.error !== undefined) throw new Error(a.error)
       return a.result as T
     },
+    view: async (conversationId) => {
+      const r = await fetch(`${base}/viewing?c=${encodeURIComponent(hello)}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ conversationId }) })
+      expect(r.status).toBe(204)
+    },
     close: () => ac.abort()
   }
-  await page.call('snapshot', {})
+  if (!late) await page.call('snapshot', {})
   return page
 }
 
@@ -193,14 +198,15 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     const keys = { owner: await keyFor(FIXTURE.owner), member: await keyFor(FIXTURE.member), rita: await keyFor(rita), sam: await keyFor(sam) }
 
     let server = await start()
-    // Every conversation a page hears of is in the database by then.
+    // A page hears of a conversation only after its creation or deletion commits.
     const early: string[] = []
     const check = (e: CoreEvent): void => {
       if (e.type === 'conversation') void sql.query('SELECT 1 FROM conversations WHERE id = $1', [e.conversation.id]).then((r) => r.rowCount || early.push(e.conversation.id))
+      if (e.type === 'conversation_removed') void sql.query('SELECT 1 FROM conversations WHERE id = $1', [e.id]).then((r) => r.rowCount && early.push(e.id))
     }
     const pages = { owner: await openPage(server, keys.owner, check), member: await openPage(server, keys.member, check), rita: await openPage(server, keys.rita, check), sam: await openPage(server, keys.sam, check) }
     const snap = await pages.member.call<Snapshot>('snapshot', {})
-    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair', 'renameChannel']))
+    expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['createChannel', 'openPair', 'renameChannel', 'deleteConversation']))
     expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['setTopic', 'setThreads']))
 
     const heardOf = (p: Page, id: string): boolean => p.events().some((e) => e.type === 'conversation' && e.conversation.id === id)
@@ -324,6 +330,62 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
       await admin.setMemberPermissions(FIXTURE.owner, [...MEMBER_DEFAULTS])
     }
 
+    // Only an admin can delete an open channel, even if a member made it. A pair belongs to both people.
+    const removals = (p: Page, id: string) => p.events().filter((e) => e.type === 'conversation_removed' && e.id === id)
+    await expect(pages.member.call('deleteConversation', { id: a })).rejects.toThrow(/^A conversation between two people/)
+    const publicId = await pages.member.call<string>('createChannel', { name: 'temporary-public' })
+    await expect(pages.member.call('deleteConversation', { id: publicId })).rejects.toThrow('Only an admin can do that.')
+    await settled()
+    await expect(pages.sam.call('deleteConversation', { id: publicId })).resolves.toBeUndefined()
+    for (const p of Object.values(pages)) await waitFor('the public removal', () => removals(p, publicId).length === 1)
+
+    // The second tab connects before the message, but asks for its opening only after the keeper deletes the
+    // channel. Even events queued before the deletion must omit its name and text.
+    const second = await openPage(server, keys.member, undefined, true)
+    const privateId = await pages.member.call<string>('createChannel', { name: 'temporary-private', people: [rita] })
+    await pages.member.view(privateId)
+    await expect(pages.rita.call('deleteConversation', { id: privateId })).rejects.toThrow(/^Only whoever created/)
+    await expect(pages.owner.call('deleteConversation', { id: privateId })).resolves.toBeUndefined()
+    await pages.rita.call('sendMessage', { conversationId: privateId, text: 'Private memorandum' })
+    await waitFor('the private message', () => heardText(pages.member, 'Private memorandum'))
+    await settled()
+    for (const p of Object.values(pages)) expect(removals(p, privateId)).toHaveLength(0)
+    await pages.member.call('deleteConversation', { id: privateId })
+    await pages.member.call('deleteConversation', { id: privateId })
+    const late = await second.call<Snapshot>('snapshot', {})
+    for (const p of [pages.member, pages.rita, second]) await waitFor('the private removal', () => removals(p, privateId).length === 1)
+    expect(JSON.stringify([late, second.events()])).not.toMatch(/temporary-private|Private memorandum/)
+    expect(late.conversations.map((c) => c.id)).not.toContain(privateId)
+    for (const p of [pages.member, pages.rita, second]) {
+      expect(await p.call('searchMessages', { q: 'memorandum' })).toEqual([])
+      await expect(p.call('olderMessages', { conversationId: privateId, before: Date.now() + 1 })).rejects.toThrow()
+    }
+
+    // Switch tabs. Only the DM's owner can delete it, and reopening the same agent starts a fresh conversation.
+    const agent = await pages.owner.call<{ id: string }>('createAgent', { name: 'Temporary assistant' })
+    const dm = await second.call<string>('openDm', { agentId: agent.id })
+    await second.view(dm)
+    await pages.owner.call('deleteConversation', { id: dm })
+    await second.call('sendMessage', { conversationId: dm, text: 'Private reminder' })
+    await waitFor('the DM in both tabs', () => [pages.member, second].every((p) => heardText(p, 'Private reminder')))
+    await settled()
+    for (const p of [pages.member, second]) expect(removals(p, dm)).toHaveLength(0)
+    await second.call('deleteConversation', { id: dm })
+    for (const p of [pages.member, second]) await waitFor('the DM removal', () => removals(p, dm).length === 1)
+    const fresh = await pages.member.call<string>('openDm', { agentId: agent.id })
+    expect(fresh).not.toBe(dm)
+    await pages.member.view(fresh)
+    const reopened = await second.call<Snapshot>('snapshot', {})
+    expect(reopened.conversations.map((c) => c.id)).toContain(fresh)
+    expect(JSON.stringify(reopened)).not.toContain(dm)
+    expect(JSON.stringify(reopened)).not.toContain('Private reminder')
+    await settled()
+    for (const p of [pages.member, pages.rita, second]) expect(removals(p, privateId)).toHaveLength(1)
+    for (const p of [pages.owner, pages.sam]) expect(JSON.stringify(p.events())).not.toContain(privateId)
+    for (const p of [pages.owner, pages.sam, pages.rita]) expect(JSON.stringify(p.events())).not.toContain(dm)
+    for (const p of [...Object.values(pages), second]) expect(removals(p, a)).toHaveLength(0)
+    second.close()
+
     // Rita removed: no one opens a conversation with her, and her page is closed.
     await admin.removePerson(FIXTURE.owner, rita)
     expect(await refused(pages.member.call('openPair', { personId: rita }))).toBe("That person isn't here any more.")
@@ -343,7 +405,9 @@ describe.skipIf(!PROOF)('channels and pairs through the web server on PostgreSQL
     server = await start()
     const back = await openPage(server, keys.member)
     const after = await back.call<Snapshot>('snapshot', {})
-    expect(after.conversations.map((c) => c.id)).toEqual(expect.arrayContaining([open, closed, a]))
+    expect(after.conversations.map((c) => c.id)).toEqual(expect.arrayContaining([open, closed, a, fresh]))
+    for (const id of [publicId, privateId, dm]) expect(JSON.stringify(after)).not.toContain(id)
+    expect(JSON.stringify(after)).not.toMatch(/temporary-private|Private memorandum|Private reminder/)
     expect(after.messages.map((m) => m.text)).toEqual(expect.arrayContaining(['Orcamento do projeto x', 'Conversa so nossa @lia']))
     expect(await refused(back.call('openPair', { personId: rita }))).toBe("That person isn't here any more.")
     const owner = await openPage(server, keys.owner)

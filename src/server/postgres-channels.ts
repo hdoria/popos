@@ -11,10 +11,14 @@ import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
-type ChannelMethod = 'createChannel' | 'renameChannel' | 'setTopic' | 'setThreads' | 'setChannelMembers' | 'leaveChannel' | 'passChannel' | 'restoreChannel' | 'openPair'
+type ChannelMethod = 'deleteConversation' | 'createChannel' | 'renameChannel' | 'setTopic' | 'setThreads' | 'setChannelMembers' | 'leaveChannel' | 'passChannel' | 'restoreChannel' | 'openPair'
 
 export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresChannels {
-  const channels = new PostgresChannels(pool, pages.chat)
+  const channels = new PostgresChannels(pool, pages.chat, (ids) => pages.replies.deleted(ids))
+  pages.register('deleteConversation', async ({ person, params, now }) => {
+    checked('deleteConversation', params)
+    await channels.deleteConversation(person, params as Params<'deleteConversation'>, now)
+  })
   pages.register('createChannel', async ({ person, params, now }) => {
     checked('createChannel', params)
     const { name, label, people, topic, threads, agentIds } = params as Params<'createChannel'>

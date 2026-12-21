@@ -159,7 +159,7 @@ interface SentBefore {
 // What a person's send carries.
 export type SendParams = SentContent & { conversationId: string; clientId?: string }
 
-type Lock = 'FOR NO KEY UPDATE' | 'FOR SHARE'
+type Lock = 'FOR UPDATE' | 'FOR NO KEY UPDATE' | 'FOR SHARE'
 
 export class PostgresChat {
   // The conversation each person has open on a page, as the SQLite core keeps it: what arrives there is read

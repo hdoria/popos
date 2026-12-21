@@ -316,7 +316,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.postgres?.methods).toEqual([...parity.sameName, ...parity.forkOnly].sort())
     // No AI key in this server's environment: agents don't answer, and the opening says so.
     expect(snap.postgres?.agents).toEqual({ service: 'unavailable', manage: true })
-    expect(snap.postgres?.methods).not.toContain('deleteConversation')
+    expect(snap.postgres?.methods).toContain('deleteConversation')
     expect(snap.conversations).toEqual([expect.objectContaining({ kind: 'channel', name: expect.stringMatching(/^(geral|general)$/), unread: 0 })])
     expect(snap.messages).toEqual([])
     for (const empty of ['agents', 'connectors', 'approvals', 'memories', 'artifacts', 'computers', 'browsers', 'routines', 'skills'] as const) expect(snap[empty], empty).toEqual([])
@@ -324,7 +324,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.needsName).toBeFalsy()
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
-    await expect(page.call('deleteConversation', { id: snap.conversations[0]!.id })).rejects.toThrow(/deleteConversation is not available on PostgreSQL yet/)
+    await expect(page.call('typing', { conversationId: snap.conversations[0]!.id })).rejects.toThrow(/typing is not available on PostgreSQL yet/)
     // Without TUCANO_WHATSAPP_SESSIONS even the owner cannot call the optional methods directly.
     for (const method of parity.optional.whatsapp) {
       await expect(page.call(method)).rejects.toThrow(`${method} is not available on PostgreSQL yet`)

@@ -30,6 +30,7 @@ import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people-rules'
 import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
+import { eraseConversation } from '../../src/core/postgres/conversation-removal'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
@@ -357,7 +358,10 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
     for (const r of recorded) {
       if (done.has(r.id)) continue
       const conv = (await c.query<{ kind: string; closed: boolean; pair: boolean }>('SELECT kind, closed, pair FROM conversations WHERE id = $1 FOR UPDATE', [r.conversationId])).rows[0]
-      if (conv?.kind === 'channel' && !conv.pair) {
+      if (r.deleted && conv) {
+        if (conv.pair) throw new Error('The revocation registry cannot delete a conversation between two people')
+        await eraseConversation(c, r.conversationId)
+      } else if (conv?.kind === 'channel' && !conv.pair) {
         if (conv.closed) {
           await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = ANY($2)', [r.conversationId, r.removed])
         } else {
@@ -379,7 +383,7 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       reapplied.push(r.id)
     }
     const db = drizzleOn(c)
-    // The registry only tracks channel removals. Any agent's read grant may have been revoked
+    // The registry only tracks conversation removals. Any agent's read grant may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
     await db.delete(documentFolderAgentAccess)

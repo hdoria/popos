@@ -11,6 +11,8 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAgents } from '../src/core/postgres/agents'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -18,6 +20,7 @@ import { linkSchema, provisionLink } from '../src/core/postgres/whatsapp-session
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
+import { PostgresTasks } from '../src/core/postgres/tasks'
 import type { CoreEvent } from '../src/shared/rpc'
 import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
 import { cleanProof, connection, defaultRevocations, discardRevocations, docker, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer, verifyProof } from './helpers/postgres-proof'
@@ -456,6 +459,58 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       }
     } finally {
       await ends(source)
+      if (existsSync(join(target, 'proof.json'))) await cleanProof(target)
+      discardBackup(snapshot)
+    }
+  }, 180_000)
+
+  it('replays channel and agent DM deletions after the copy, keeping the pair and the task’s unavailable destination', async () => {
+    const source = await server(beta)
+    const work = scratch('pg-restore-conversations-')
+    const snapshot = join(work, 'copy')
+    const target = join(work, 'restored')
+    try {
+      const owner = { id: FIXTURE.owner }
+      const member = { id: FIXTURE.member }
+      const channels = new PostgresChannels(source.pool, source.chat)
+      const agents = new PostgresAgents(source.pool, source.chat)
+      const agent = await agents.create(owner.id, { name: 'Review helper' })
+      const room = await channels.createChannel(owner, { name: 'review', people: [member.id], agentIds: [agent.id] })
+      const { id: dm } = await agents.openDm(member.id, agent.id)
+      const pair = await channels.openPair(owner, { personId: member.id })
+      await source.call(member.id, 'sendMessage', { conversationId: room, text: 'Channel notes' })
+      await source.call(member.id, 'sendMessage', { conversationId: dm, text: 'Private request' })
+      await source.call(member.id, 'sendMessage', { conversationId: pair, text: 'Keep this exchange' })
+      const task = await new PostgresTasks(source.pool).save(member.id, { title: 'Review notes', agentId: agent.id, conversationId: room })
+      expect((await source.opening(member.id)).messages.map((m) => m.conversationId)).toEqual(expect.arrayContaining([room, dm, pair]))
+      await backupInstallation(root, 'beta', snapshot)
+
+      await channels.deleteConversation(owner, { id: room })
+      await channels.deleteConversation(member, { id: dm })
+      const losses = revocationsOf(beta).read().filter((r) => r.conversationId === room || r.conversationId === dm)
+      expect(losses).toMatchObject([
+        { conversationId: room, deleted: true, members: [], removed: expect.arrayContaining([owner.id, member.id]) },
+        { conversationId: dm, deleted: true, members: [], removed: [member.id] }
+      ])
+      const { installation, reapplied } = await restoreBackup(snapshot, target, defaultRevocations(root))
+      expect(reapplied).toEqual(losses.map((r) => r.id))
+      const back = await server(installation, revocationsOf(installation, defaultRevocations(root)))
+      try {
+        expect((await back.pool.query('SELECT id FROM conversations WHERE id = ANY($1)', [[room, dm]])).rows).toEqual([])
+        expect((await back.pool.query('SELECT id FROM messages WHERE conversation_id = ANY($1)', [[room, dm]])).rows).toEqual([])
+        for (const { id } of [owner, member]) {
+          const opening = await back.opening(id)
+          expect(opening.conversations.find((c) => c.id === pair)?.pair).toBe(true)
+          expect(opening.messages.filter((m) => m.conversationId === pair).map((m) => m.text)).toEqual(['Keep this exchange'])
+        }
+        expect((await back.pool.query('SELECT conversation_id, deleted_conversation_id FROM tasks WHERE id = $1', [task.id])).rows)
+          .toEqual([{ conversation_id: null, deleted_conversation_id: room }])
+        expect(await new PostgresTasks(back.pool).list(member.id)).toContainEqual(task)
+      } finally {
+        await ends(back.pool)
+      }
+    } finally {
+      await ends(source.pool)
       if (existsSync(join(target, 'proof.json'))) await cleanProof(target)
       discardBackup(snapshot)
     }
