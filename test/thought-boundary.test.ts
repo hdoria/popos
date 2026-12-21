@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import { expect, it } from 'vitest'
@@ -9,7 +11,17 @@ import { expect, it } from 'vitest'
 // exist", so the file never once ran in CI — it only ever went red for a reason that had nothing to
 // do with the reasoning it checks. It runs on a machine that has the browser, as it does locally.
 it.skipIf(!existsSync(chromium.executablePath()))('preserves a retained passage across prefix eviction without changing folding or following', async () => {
-  const server = await createServer({ configFile: false, server: { host: '127.0.0.1', port: 0, hmr: false }, appType: 'custom', oxc: { jsx: { runtime: 'automatic' } }, optimizeDeps: { include: ['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-markdown', 'remark-gfm', 'open-bot-avatar', 'open-bot-avatar/dom', 'qrcode-generator', 'gsap'] }, resolve: { dedupe: ['react', 'react-dom'] } })
+  // The HTML below lives in middleware. Scan its real entry before loading it, so a dependency
+  // discovered mid-test cannot reload the page. Each test run owns its temporary cache.
+  const server = await createServer({
+    configFile: false,
+    cacheDir: join(tmpdir(), 'thought-boundary-vite'),
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    appType: 'custom',
+    oxc: { jsx: { runtime: 'automatic' } },
+    optimizeDeps: { entries: ['test/fixtures/thought-boundary.tsx'], include: ['react/jsx-runtime', 'react/jsx-dev-runtime'] },
+    resolve: { dedupe: ['react', 'react-dom'] }
+  })
   server.middlewares.use((req, res, next) => {
     if (req.url !== '/') return next()
     res.setHeader('Content-Type', 'text/html')
