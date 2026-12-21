@@ -17,6 +17,7 @@ import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/ope
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { lang, setLang } from '../src/shared/lang'
+import type { Message } from '../src/shared/types'
 import views from './fixtures/chat-baseline/views.json' with { type: 'json' }
 import { comparable, countingPool, stats, type Sent } from './helpers/postgres-opening'
 import { FIRST_INVITE, historicalView, referenceOpening, seedOpening, VIEWERS, type Who } from './helpers/postgres-opening-fixture'
@@ -184,6 +185,100 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       const { sent } = await counted.record(() => Promise.all([openingFor(counted.pool, { id: 'member' }), app.query('SELECT 1 AS background')]))
       expect(sent.filter((s) => s.sql.includes('WITH pages AS'))).toHaveLength(1)
       expect(sent.some((s) => s.sql.includes('background'))).toBe(false)
+    })
+
+    describe('message history at the page boundary', () => {
+      const owner = { id: 'owner' }
+      const scribe = { kind: 'agent', id: 'scribe' } as const
+      const rows: Message[] = []
+      beforeEach(async () => {
+        rows.length = 0
+        await admin.query('DELETE FROM messages')
+        await admin.query("UPDATE conversations SET agent_ids = '{scribe,planner}', threads = (id = 'general') WHERE id IN ('general', 'ops')")
+      })
+
+      function post(text: string, fields: Partial<Pick<Message, 'at' | 'conversationId' | 'author' | 'threadId'>> = {}): Message {
+        const m: Message = { id: `m-${rows.length}`, conversationId: 'general', author: { kind: 'person', id: owner.id }, text, at: FIRST_INVITE + 1000 + rows.length, ...fields }
+        rows.push(m)
+        return m
+      }
+      const roots = (count: number) => Array.from({ length: count }, (_, i) => post(`message ${i}`))
+      const older = (before: number, through?: string) => chat.olderMessages(owner, { conversationId: 'general', before, through })
+      async function open(page?: number): Promise<Opening> {
+        // Keep insertion order even for equal timestamps. Only the opening accepts a smaller page.
+        await admin.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+          SELECT id, "conversationId", author->>'kind', author->>'id', text, at, "threadId"
+          FROM jsonb_to_recordset($1::jsonb) AS r(n int, id text, "conversationId" text, author jsonb, text text, at bigint, "threadId" text)
+          ORDER BY n`, [JSON.stringify(rows.map((m, n) => ({ ...m, n })))])
+        return page === undefined ? chat.snapshot(owner) : openingFor(app, owner, page)
+      }
+
+      it('opens each conversation with its latest roots, their replies and a cursor only for incomplete history', async () => {
+        const all = roots(6)
+        const reply = post('reply to the latest', { author: scribe, threadId: all[5]!.id })
+        const other = post('another channel', { conversationId: 'ops' })
+        const opening = await open(3)
+        expect(opening.messages).toStrictEqual([...all.slice(3), reply, other])
+        expect(opening.since).toEqual({ general: all[3]!.at })
+      })
+
+      it('counts replies before grouping threads and keeps every reply of each selected root', async () => {
+        const quiet = post('quiet')
+        post('old reply', { threadId: quiet.id })
+        const busy = post('busy')
+        const first = post('first reply', { threadId: busy.id })
+        const recent = post('recent')
+        const latest = post('latest')
+        const second = post('second reply', { threadId: busy.id })
+        const third = post('third reply', { threadId: busy.id })
+        const one = post('one', { conversationId: 'ops' })
+        const two = post('two', { conversationId: 'ops' })
+        const opening = await open(2)
+        expect(opening.messages).toStrictEqual([busy, first, recent, latest, second, third, one, two])
+        expect(opening.since).toEqual({ general: recent.at })
+      })
+
+      it('keeps a millisecond together without offering an empty older page in the complete channel', async () => {
+        const old = post('older')
+        for (const conversationId of ['general', 'ops']) {
+          const first = post('first', { conversationId })
+          post('second', { conversationId, at: first.at })
+          post('latest', { conversationId })
+        }
+        const opening = await open(2)
+        expect(opening.messages).toStrictEqual(rows.slice(1))
+        expect(opening.since).toEqual({ general: old.at + 1 })
+        expect(await older(opening.since!['general']!)).toStrictEqual({ messages: [old], since: 0 })
+      })
+
+      it('keeps an active old thread and the routine with the reply from its assigned agent', async () => {
+        const root = post('an old question')
+        const ask = post('Summarize the day', { author: { kind: 'routine', id: 'daily' } })
+        post('unrelated reply', { author: { kind: 'agent', id: 'planner' } })
+        const answer = post('the summary', { author: scribe })
+        const later = roots(5)
+        const reply = post('still answering', { author: scribe, threadId: root.id })
+        expect((await open(2)).messages).toStrictEqual([root, ask, answer, ...later.slice(3), reply])
+      })
+
+      it('pages through older roots with their replies in time order until the last page', async () => {
+        const all = roots(201)
+        const reply = post('reply to message 1', { author: scribe, threadId: all[1]!.id })
+        const first = await open()
+        expect(first.since).toEqual({ general: all[101]!.at })
+        const page = await older(first.since!['general']!)
+        expect(page).toStrictEqual({ messages: [...all.slice(1, 101), reply], since: all[1]!.at })
+        expect(await older(page.since)).toStrictEqual({ messages: [all[0]], since: 0 })
+      })
+
+      it('jumps back more than a page to a message and leaves the cursor alone for one already shown', async () => {
+        const all = roots(208)
+        const first = await open()
+        expect(first.since).toEqual({ general: all[108]!.at })
+        const before = first.since!['general']!
+        expect(await older(before, all[3]!.id)).toStrictEqual({ messages: all.slice(3, 108), since: all[3]!.at })
+        expect(await older(before, all[207]!.id)).toStrictEqual({ messages: [], since: before })
+      })
     })
   })
 
