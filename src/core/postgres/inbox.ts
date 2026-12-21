@@ -5,7 +5,7 @@ import type { Pool } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { missingFor, refuseAgent } from '../../shared/agents'
 import type { Inbox } from '../../shared/types'
-import { JOINED_NOTICE_DAYS } from '../people-rules'
+import { NOTICE_MS, nextDeadline } from '../../shared/inbox-expiry'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import type { PostgresDocuments } from './documents'
@@ -15,7 +15,6 @@ import { agentQuestions, agentReplies, agents, conversationPeople, conversations
 import { proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
 
-const NOTICE_MS = JOINED_NOTICE_DAYS * 86_400_000
 const recentJoin = (issuer: string, now: number) => and(
   eq(invites.createdBy, issuer), between(invites.usedAt, now - NOTICE_MS, now), not(invites.joinedNoticeSeen)
 )
@@ -50,7 +49,6 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       .orderBy(desc(invites.usedAt), people.id).limit(200)
     if (joined.length) {
       inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))
-      inbox.refreshInMs = joined.at(-1)!.at! + NOTICE_MS + 1 - now
     }
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }
@@ -90,8 +88,6 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       if (!row || row.conversationId !== p.conversationId || row.agentId !== p.agentId) continue
       ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, proposal: proposalOfRow(p, now) })
     }
-    const deadlines = [...inbox.questions.map(q => q.deadlineAt), ...(inbox.toolProposals ?? []).map(p => p.proposal.expiresAt)]
-    if (deadlines.length) inbox.refreshInMs = Math.min(inbox.refreshInMs ?? Infinity, Math.min(...deadlines) - now)
     return { inbox, admin }
   }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 
@@ -102,5 +98,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
   }
   const dates = await docs.datesFor(id, now)
   if (dates?.length) result.inbox.docDates = dates
+  const deadline = nextDeadline(result.inbox)
+  if (Number.isFinite(deadline)) result.inbox.refreshInMs = deadline - now
   return result.inbox
 }
