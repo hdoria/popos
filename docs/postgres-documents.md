@@ -10,6 +10,8 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
 | `docFolderRemove` | Removes a folder when nothing is left in it. |
 | `docAdd` | Keeps a file in a folder the caller may change. |
+| `docSaveArtifact` | Copies a person's chat attachment into a folder after confirmation. |
+| `docByArtifact` | Links readable attachments to their current visible copies. |
 | `docAddVersion` | Replaces the current bytes with a new upload in the same format. |
 | `docRestoreVersion` | Makes a previous revision current by creating another version. |
 | `docRename`, `docMove` | Renames a file, or moves it to another folder the caller may change. |
@@ -17,11 +19,28 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 | `docText` | The file's text, for the viewer. |
 | `docHistory` | The file's versions and what happened to it, as far as the caller may know. |
 | `docSearch` | Finds the files the caller sees, by name and text. |
+| `docAsk` | Answers one question from files the person can read, after confirmation. |
 | `docDecide` | Approves a file that waits in a team folder that asks for approval, or sends it back with what to change. |
 | `docToWiki` | Copies one current version to [team sources](postgres-wiki-sources.md). The caller needs edit access. The folder must be visible to everyone. Sending the same version again returns its existing copy. |
 | `docMakeOfficial` | Makes a draft, or a file that waits, count as it is. |
 
-The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, questions to the documents, dates and reminders and keeping a file from the chat.
+The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): Chegada and its cataloguer, dates and reminders.
+
+## Saving a chat attachment
+
+Choose a destination and confirm the copy in the chat. The caller needs access to the original message and permission to edit the destination. For a team folder, the server checks the audience the page confirmed. File limits, type checks and approval rules are the same as for an upload. The server checks access, audience and the original bytes again after extracting text, before it writes.
+
+The copy has its own bytes. Folder readers can open it even if they cannot read the conversation. Removing access to the conversation or deleting the message leaves the copy in place. Its public history contains no chat reference. The link in `document_attachments` (migration 0037) disappears when either side is deleted.
+
+The chat shows a link only while the caller can see both sides. The link opens the newest visible copy outside the trash. A repeat save reuses a copy in the confirmed destination only. Choosing a different folder creates a separate copy there. People can keep independent copies in folders they do not share.
+
+## Asking about files
+
+Each question requires confirmation, including a retry. Choose a file, a folder and its visible descendants, or all visible files. The server checks the caller's `talk_to_agents` permission and current access to each file. A person can ask directly without giving an agent access. Ordinary searches stay local to the installation.
+
+The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no match in its text can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
+
+The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. The service can still charge for a request it received.
 
 ## Who sees what
 
@@ -123,7 +142,7 @@ The page asks for a file at `./doc/<id>/<name>` (`docUrl` in `src/shared/docs.ts
 
 ## The page
 
-The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no Chegada (a file dropped on the page's background is ignored; a folder card still takes it), no questions to the documents, and no "Keep in Documentos" in the chat.
+A file dropped on the page background is ignored while Chegada is unavailable. A folder card still accepts uploads.
 
 ## Differences from SQLite
 

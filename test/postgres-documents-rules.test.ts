@@ -192,7 +192,8 @@ describe('the methods on the pages', () => {
       ['docSearch', { q: 'x'.repeat(1_001) }]
     ] as const)
       await expect(call(method, params), method).rejects.toBeInstanceOf(Refusal)
-    expect(methods.has('docByArtifact')).toBe(false)
+    expect(methods.has('docByArtifact')).toBe(true)
+    expect(methods.has('docSaveArtifact')).toBe(true)
     expect(told).toEqual([])
   })
 })

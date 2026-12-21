@@ -6,6 +6,7 @@ import { agentById, amAdmin, amOwner, canSaveArtifact, getState, isLeve, navigat
 import { galleryLayout } from '../gallery'
 import { openImageMenu } from '../image-menu'
 import { call } from '../rpc'
+import { onPostgres } from '../served'
 import { Icon, ownColor, type IconName } from './ui'
 import { PanelResize } from './SidebarResize'
 import { bytes, FileViewer, parseCsv } from './FileViewer'
@@ -62,6 +63,9 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
       {saveLabel()}
     </button>
   )
+  // Images and download-only files never open the panel with its Keep action.
+  const onlySave = windowless() && a.kind === 'file'
+  const keepHere = onPostgres() && (onlySave || a.kind === 'image') && <SaveToDocs artifact={a} />
   if (a.kind === 'image')
     return (
       <div className="artifact-image">
@@ -76,14 +80,13 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
         >
           <img src={artifactUrl(a)} alt={a.title} />
         </button>
-        <span className="artifact-image__caption">
-          <span className="grow">{a.title}</span>
+        <div className={keepHere ? 'artifact-image__caption row--wrap' : 'artifact-image__caption'}>
+          <span className={keepHere ? 'grow truncate' : 'grow'} style={keepHere ? { flexBasis: '8rem' } : undefined}>{a.title}</span>
           {save}
-        </span>
+          {keepHere}
+        </div>
       </div>
     )
-  // On a server, a file no browser shows (a .docx, a .zip) is only good downloaded: the panel would be empty.
-  const onlySave = windowless() && a.kind === 'file'
   const show = (): void => (onlySave ? saveArtifact(a) : openPanel({ kind: 'artifact', id }))
   const actions = (
     <>
@@ -98,8 +101,8 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
   if (a.kind === 'video')
     return <VideoAttachmentCard src={artifactUrl(a)} title={a.title} name={a.name} sizeLabel={bytes(a.size)} actions={actions} />
   return (
-    <div className={`artifact-card ${plain ? 'artifact-card--plain' : ''} ${open ? 'is-open' : ''}${stacked ? ' is-stacked' : ''}`}>
-      <button className="artifact-card__main" onClick={show}>
+    <div className={`artifact-card ${plain ? 'artifact-card--plain' : ''} ${open ? 'is-open' : ''}${stacked ? ' is-stacked' : ''}${keepHere ? ' row--wrap' : ''}`}>
+      <button className="artifact-card__main" onClick={show} style={keepHere ? { flexBasis: '10rem' } : undefined}>
         <span className="artifact-card__icon">
           <Icon name={a.kind === 'html' ? 'globe' : plain ? 'doc' : 'edit'} size={16} />
         </span>
@@ -117,6 +120,7 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
         </span>
       </button>
       <div className="artifact-card__actions">{actions}</div>
+      {keepHere}
     </div>
   )
 }

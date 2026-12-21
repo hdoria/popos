@@ -32,14 +32,14 @@ vi.mock('../src/renderer/src/store', async (original) => {
 let answers: Record<string, (p: unknown) => unknown> = {}
 const call = vi.fn(async (method: string, p?: unknown): Promise<unknown> => (answers[method] ? answers[method](p) : ['harnessMcps', 'installedApps', 'openApps', 'vaultKeys', 'vaultLogins'].includes(method) ? [] : undefined))
 vi.mock('../src/renderer/src/rpc', () => ({ call: (m: string, p?: unknown) => call(m, p), connect: vi.fn(), disconnect: vi.fn() }))
-const confirmDialog = vi.fn(async (_o: { title: string; body?: string; confirm: string; danger?: boolean }) => true)
-vi.mock('../src/renderer/src/components/Dialogs', async (original) => ({ ...(await original<object>()), confirmDialog: (o: Parameters<typeof confirmDialog>[0]) => confirmDialog(o) }))
 vi.mock('../src/renderer/src/components/Modal', () => ({ Modal: ({ title, children }: { title: string; children: ReactNode }) => <div role="dialog" aria-label={title}>{children}</div> }))
 const real = await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
 const { BrowserCard, SidePanel } = await import('../src/renderer/src/components/Panel')
 const { VaultPage } = await import('../src/renderer/src/components/Vault')
 const { AgentPage } = await import('../src/renderer/src/components/Pages')
+// Dialogs imports Pages and Vault indirectly, so spy on the shared export once all three have loaded.
+const confirmDialog = vi.spyOn(await import('../src/renderer/src/components/Dialogs'), 'confirmDialog')
 
 const renata: Person = { id: 'renata', name: 'Renata Costa', role: 'owner', about: '' }
 const julia: Person = { id: 'julia', name: 'Júlia Souza', role: 'member', about: '' }

@@ -1,13 +1,16 @@
 // Asking the documents: the box that also searches, the answer (with the files it came from) and the
 // small panel at the bottom of an open file. The answer cites its files as numbered chips; a chip
 // takes you to its file. Editing the text drops the answer; an error shows the sentence it came with.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { L } from '../../../../shared/lang'
-import type { Doc, DocAnswer, DocsTree } from '../../../../shared/docs'
+import type { Doc, DocAnswer, DocFolder, DocsTree } from '../../../../shared/docs'
+import { useAgentAccess } from '../../postgres-agents'
 import { call } from '../../rpc'
-import { serves } from '../../served'
-import { navigate } from '../../store'
+import { onPostgres, serves } from '../../served'
+import { navigate, useStore } from '../../store'
 import { message } from '../Invite'
+import { Modal } from '../Modal'
 import { Icon } from '../ui'
 import { DocRow } from './doc-ui'
 import { pathText } from './useDocs'
@@ -23,6 +26,8 @@ const IDLE: AskState = { status: 'idle' }
 
 export interface Asking {
   state: AskState
+  available: boolean
+  confirmation: ReactNode
   // True while the question is being read and while its answer shows: the file results below hide then.
   answering: boolean
   ask: (q: string) => void
@@ -30,35 +35,90 @@ export interface Asking {
   clear: () => void
 }
 
-// `scope`: ask in one folder (and under it) or about one file; nothing: every file I see.
-export function useAsk(scope: { folderId?: string; docId?: string } = {}): Asking {
+// Only Documents offers confirmation. Leve's automatic search calls useAsk() without a scope.
+type AskScope = 'all' | { folder: DocFolder; doc?: never } | { doc: Doc; folder?: never }
+export function useAsk(scope?: AskScope): Asking {
+  const { folder, doc } = scope && scope !== 'all' ? scope : {}
+  const pg = onPostgres()
+  const access = useAgentAccess()
+  const rev = useStore((s) => s.docsRev)
+  const you = useStore((s) => s.you)
+  const eligible = !doc || (doc.trashedAt === null && doc.kind !== 'image' && doc.filing?.state !== 'pending' &&
+    (doc.status === null || (doc.status === 'official' && doc.officialVersion === doc.version)))
+  const available = serves('docAsk') && (!pg || (!!scope && eligible && access?.service === 'available'))
   const [state, setState] = useState<AskState>(IDLE)
+  const [pending, setPending] = useState('')
   const seq = useRef(0)
   const last = useRef('')
-  const ask = (q: string): void => {
-    const text = q.trim()
-    if (!text) return
+  const send = (text: string): void => {
+    setPending('')
     last.current = text
     const mine = ++seq.current
     setState({ status: 'busy' })
-    call('docAsk', { q: text, ...(scope.folderId ? { folderId: scope.folderId } : {}), ...(scope.docId ? { docId: scope.docId } : {}) }).then(
+    call('docAsk', { q: text, ...(folder ? { folderId: folder.id } : {}), ...(doc ? { docId: doc.id } : {}), ...(pg ? { consent: true } : {}) }).then(
       (answer) => mine === seq.current && setState({ status: 'done', answer }),
       (e: unknown) => mine === seq.current && setState({ status: 'error', text: message(e) })
     )
   }
+  const ask = (q: string): void => {
+    const text = q.trim()
+    if (!text || !available) return
+    if (pg) setPending(text)
+    else send(text)
+  }
   const clear = (): void => {
     seq.current++
+    setPending('')
     setState((s) => (s.status === 'idle' ? s : IDLE))
   }
+  // Drop both consent and answers before painting a different set of files or permissions.
+  useLayoutEffect(() => {
+    if (pg) clear()
+  }, [pg, you, access?.service, available, folder?.id, doc?.id])
+  useLayoutEffect(() => {
+    if (!pg) return
+    seq.current++
+    setPending('')
+    setState(s => {
+      if (s.status === 'busy') return { status: 'error', text: L('ui.docs.docAsk.changed') }
+      return s.status === 'done' ? IDLE : s
+    })
+  }, [pg, rev, folder?.name, doc?.name, doc?.version])
+  const confirmation = pending && available && pg && (
+    <QuestionConsent
+      question={pending}
+      scope={doc ? L('ui.docs.docAsk.scopeFile', { name: doc.name }) : folder ? L('ui.docs.docAsk.scopeFolder', { name: folder.name }) : L('ui.docs.docAsk.scopeAll')}
+      onCancel={() => setPending('')}
+      onConfirm={() => send(pending)}
+    />
+  )
   const answering = state.status === 'busy' || state.status === 'done'
-  return { state, answering, ask, retry: () => ask(last.current), clear }
+  return { state, available, confirmation, answering, ask, retry: () => ask(last.current), clear }
+}
+
+function QuestionConsent({ question, scope, onCancel, onConfirm }: { question: string; scope: string; onCancel: () => void; onConfirm: () => void }): ReactNode {
+  return createPortal(
+    <Modal title={L('ui.docs.docAsk.confirmTitle')} onClose={onCancel}>
+      <p className="modal__lead" style={{ overflowWrap: 'anywhere' }}><strong>{question}</strong></p>
+      <p className="modal__lead">{L('ui.docs.docAsk.disclosure')}</p>
+      <p className="modal__lead" style={{ overflowWrap: 'anywhere' }}>{scope}</p>
+      <p className="small modal__lead">{L('ui.docs.docAsk.latest')}</p>
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button className="btn btn--ghost btn--sm" autoFocus onClick={onCancel}>{L('ui.dialogs.cancel')}</button>
+        <button className="btn btn--primary btn--sm" onClick={onConfirm}>{L('ui.docs.docAsk.send')}</button>
+      </footer>
+    </Modal>,
+    document.body
+  )
 }
 
 // ---------- the box ----------
 
-export function SearchBox({ value, onChange, onAsk, busy, placeholder, label, always }: { value: string; onChange: (v: string) => void; onAsk: () => void; busy: boolean; placeholder: string; label: string; always?: boolean }): ReactNode {
-  // Where questions aren't answered (on PostgreSQL), the box only finds files.
-  const canAsk = serves('docAsk') && !!value.trim() && (always || askable(value))
+export function SearchBox({ value, onChange, asking, placeholder, label, always }: { value: string; onChange: (v: string) => void; asking: Asking; placeholder: string; label: string; always?: boolean }): ReactNode {
+  const canAsk = asking.available && value.trim().length >= (onPostgres() ? 3 : 1) && (always || askable(value))
+  const busy = asking.state.status === 'busy'
+  const onAsk = (): void => asking.ask(value)
   const field = useRef<HTMLInputElement>(null)
   return (
     <label className="dc-search">
@@ -71,8 +131,8 @@ export function SearchBox({ value, onChange, onAsk, busy, placeholder, label, al
           // Enter asks only when the text reads as a question; otherwise the live file results already answer it.
           if (e.key === 'Enter' && canAsk && !busy && !e.nativeEvent.isComposing) (e.preventDefault(), onAsk())
         }}
-        placeholder={placeholder}
-        aria-label={label}
+        placeholder={asking.available ? placeholder : L('ui.docs.docAsk.findFile')}
+        aria-label={asking.available ? label : L('ui.docs.docAsk.findFile')}
         maxLength={300}
       />
       {value && (
@@ -121,6 +181,7 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   const { state } = asking
+  if (asking.confirmation) return asking.confirmation
   if (state.status === 'idle') return null
   if (state.status === 'busy')
     return (
@@ -182,12 +243,9 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
 // ---------- at the bottom of an open file ----------
 
 export function DocAskPanel({ doc }: { doc: Doc }): ReactNode {
-  return serves('docAsk') ? <AskPanel doc={doc} /> : null
-}
-
-function AskPanel({ doc }: { doc: Doc }): ReactNode {
   const [q, setQ] = useState('')
-  const asking = useAsk({ docId: doc.id })
+  const asking = useAsk({ doc })
+  if (!asking.available) return null
   return (
     <section className="dc-askdoc">
       <h2 className="dc-eyebrow">{L('ui.docs.docAsk.askThisDocument')}</h2>
@@ -195,8 +253,7 @@ function AskPanel({ doc }: { doc: Doc }): ReactNode {
       <SearchBox
         value={q}
         onChange={(v) => (setQ(v), asking.clear())}
-        onAsk={() => asking.ask(q)}
-        busy={asking.state.status === 'busy'}
+        asking={asking}
         placeholder={L('ui.docs.docAsk.eGWhatIsTheDeadlineHowMuch')}
         label={L('ui.docs.docAsk.askThisDocument')}
         always

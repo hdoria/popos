@@ -176,6 +176,25 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(SIDE)
     await member.locator('.artifact-card', { hasText: 'notas.txt' }).waitFor()
 
+    // A private copy is created only after the recipient chooses a folder and confirms.
+    const imageCard = member.locator('.artifact-image').first()
+    const copy = async () => {
+      await imageCard.getByRole('button', { name: 'Guardar em Documentos' }).click({ timeout: 7000 })
+      await member.locator('.dc-picker .dc-pick').first().click({ timeout: 5000 })
+      await member.locator('.dc-picker .btn--primary').click()
+      const dialog = member.locator('.modal__card:not(.dc-picker)', { hasText: 'quadro.png' })
+      await dialog.waitFor({ timeout: 5000 })
+      expect(await dialog.innerText()).toContain('perder o acesso')
+      return dialog
+    }
+    await (await copy()).getByRole('button', { name: 'Cancelar' }).click()
+    expect((await admin.query('SELECT * FROM document_attachments')).rowCount).toBe(0)
+    await (await copy()).locator('.btn--primary').click()
+    const kept = imageCard.getByRole('button', { name: 'Abrir em Documentos' })
+    await kept.waitFor({ timeout: 5000 })
+    expect((await admin.query('SELECT name, data FROM documents WHERE name = $1', ['quadro.png'])).rows).toEqual([{ name: 'quadro.png', data: PNG }])
+    expect(await owner.locator('.artifact-image .dc-saved').count()).toBe(0)
+
     // Pasted: a picture with no text. Dropped: a PDF with no text. Each goes alone.
     await member.locator(FIELD).evaluate((field, bytes) => {
       const dt = new DataTransfer()
@@ -266,6 +285,9 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
       await page.locator('.artifact-card', { hasText: 'contrato.pdf' }).waitFor()
     }
     expect((await get(path, memberKey)).status).toBe(200)
+
+    await kept.waitFor({ timeout: 5000 })
+    expect(await owner.locator('.artifact-image .dc-saved').count()).toBe(0)
 
     // Six attachments share a single allowance, whether picked together or in batches.
     const picker = owner.locator('.composer input[type="file"]')

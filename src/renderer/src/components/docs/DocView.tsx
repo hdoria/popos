@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { docUrl, type Doc, type DocFolder, type DocKind, type DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { onPostgres } from '../../served'
 import { navigate, useStore } from '../../store'
 import { message } from '../Invite'
 import { ContextMenu, type MenuState } from '../Dialogs'
@@ -164,7 +165,7 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
             )}
             <DocStatusBanner doc={doc} tree={tree} />
             <div className="dc-viewer">{!full && viewer}</div>
-            <DocAskPanel key={doc.id} doc={doc} />
+            {(!onPostgres() || !older) && <DocAskPanel key={doc.id} doc={doc} />}
           </article>
         </div>
       </div>

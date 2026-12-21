@@ -1,7 +1,7 @@
 // A message's attachments written and read with Drizzle in the caller's transaction (drizzle.ts): written with
 // their message (chat.ts), their details put on the messages a reader gets (opening.ts, history.ts), and one
-// attachment's bytes read for its download, once the reader's access to it was checked (history.ts). Only that last
-// read ever selects `data`. What to write is decided by attachments.ts.
+// attachment's bytes read for a download or an explicit copy to Documents after checking message access.
+// What to write is decided by attachments.ts.
 import { asc, eq, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import type { Message } from '../../shared/types'

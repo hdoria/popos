@@ -30,9 +30,12 @@ import { NAME_LOCK } from './person-names'
 import { invites } from './schema'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
+import { attachmentData } from './attachment-store'
+import { readableAttachments } from './history'
+import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversation, type AttachmentSource } from './document-attachments'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
 import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
-import { documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
+import { documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
@@ -146,6 +149,19 @@ interface Ctx {
   db: Tx
   w: World
   me: string
+}
+
+interface Upload {
+  name: string
+  data: Buffer
+  summary?: string
+  source?: AttachmentSource & { audience?: string }
+}
+
+function checkUpload(w: World, folderId: string, copy?: { audience?: string }): void {
+  if (!w.rows.has(folderId) || !may(w, folderId, 'view')) folderGone()
+  if (!may(w, folderId, 'edit')) notAllowed()
+  if (copy && isTeam(w, folderId) && copy.audience !== audienceOf(w)(folderId)) refuse(L('core.postgresDocuments.audienceChanged'))
 }
 
 export class PostgresDocuments {
@@ -364,24 +380,66 @@ export class PostgresDocuments {
     if (p['summary'] !== undefined && typeof p['summary'] !== 'string') invalid()
     const name = cleanFileName(p['name'] as string) || notAKind()
     const data = decodeUpload(p['data'])
+    return this.addFile(actorId, folderId, { name, data, summary: p['summary'] as string | undefined }, now)
+  }
+
+  async docByArtifact(actorId: string): Promise<Record<string, { docId: string; folderId: string }>> {
+    return this.read(actorId, async ({ db, c, me, w }) => {
+      const links = await readableAttachments(c, me, await linkedDocuments(db, w))
+      return Object.fromEntries(links.map(({ attachmentId, docId, folderId }) => [attachmentId, { docId, folderId }]))
+    })
+  }
+
+  // A retry can return a visible document without fetching or extracting any bytes.
+  async saveFromArtifact(actorId: string, p: Params<'docSaveArtifact'>, now = Date.now()): Promise<Doc> {
+    if (p?.consent !== true) return refuse(L('core.miniApps.needsConfirmation'))
+    const artifactId = idOf(p.artifactId) ?? attachmentGone()
+    if (artifactId.includes('\0')) return attachmentGone()
+    const folderId = idOf(p.folderId) ?? folderGone()
+    const { audience } = p
+    const result = await this.read(actorId, async ({ c, db, w, me }) => {
+      checkUpload(w, folderId, { audience })
+      const source = await attachmentSource(c, db, me, artifactId)
+      const kept = await this.keptDocument(db, w, artifactId, folderId)
+      if (kept) return { kept }
+      const name = cleanFileName(source.name) || notAKind()
+      const data = (await attachmentData(c, artifactId)) ?? attachmentGone()
+      return { upload: { name, data, source: { ...source, audience } } }
+    })
+    return result.kept ?? this.addFile(actorId, folderId, result.upload, now)
+  }
+
+  private async keptDocument(db: Tx, w: World, attachmentId: string, folderId: string): Promise<Doc | undefined> {
+    const [link] = await linkedDocuments(db, w, attachmentId, folderId)
+    return link && docFromRow(await this.doc(db, w, link.docId, 'view'))
+  }
+
+  private async addFile(actorId: string, folderId: string, upload: Upload, now: number): Promise<Doc> {
+    const { name, data, source } = upload
     if (data.length > this.limits.bytes) refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
     const { kind, mime } = fileKind(name, data)
     const body = await bodyOf(kind, name, data, this.extract)
-    const summary = cleanText((p['summary'] as string | undefined) ?? '', this.limits.summary) || summaryOf(body ?? '')
-    return (await this.write(actorId, async ({ db, w, me }) => {
-      if (!w.rows.has(folderId) || !may(w, folderId, 'view')) return folderGone()
-      if (!may(w, folderId, 'edit')) return notAllowed()
+    const hash = sha256(data)
+    const summary = cleanText(upload.summary ?? '', this.limits.summary) || summaryOf(body ?? '')
+    return (await this.write(actorId, async ({ c, db, w, me }) => {
+      checkUpload(w, folderId, source)
+      if (source) {
+        await attachmentSource(c, db, me, source.id, { ...source, hash })
+        const kept = await this.keptDocument(db, w, source.id, folderId)
+        if (kept) return same(kept)
+      }
       const team = isTeam(w, folderId)
       await this.roomForFiles(db, team ? null : me, 1, data.length)
       const id = randomUUID()
       const status = statusOnSave(w, folderId, me, 1, now)
       const [row] = await db
         .insert(documents)
-        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash: sha256(data), data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
+        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash, data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
         .returning(META)
+      if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
       await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
       return { value: docFromRow(row!), touched: [folderId] }
-    })).value
+    }, source)).value
   }
 
   async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {
@@ -733,16 +791,15 @@ export class PostgresDocuments {
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
   // before it or sees one after it is told.
-  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish'): Promise<Changed<T>> {
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | AttachmentSource): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
       const db = drizzleOn(c)
-      // Same order as agent reads. A join also changes the wiki audience.
-      if (mode === 'publish') {
-        await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
-        await lockWiki(db)
-      }
+      // Same order as agent reads. A join can change the folder or wiki audience.
+      if (mode && mode !== 'publish') await lockSourceConversation(db, mode.conversationId)
+      if (mode) await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
+      if (mode === 'publish') await lockWiki(db)
       await lockDocs(c)
       const before = await loadWorld(c, actor)
       const out = await fn({ c, db, w: before, me: actor.id })

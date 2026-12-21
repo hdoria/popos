@@ -29,7 +29,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
   const [renaming, setRenaming] = useState(false)
   const [dropping, setDropping] = useState(0)
   const [query, setQuery] = useState('')
-  const asking = useAsk({ folderId: folder.id })
+  const asking = useAsk({ folder })
   const input = useRef<HTMLInputElement>(null)
   const actions = useDocActions()
   const subs = childFolders(tree, folder.id)
@@ -151,8 +151,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
           <SearchBox
             value={query}
             onChange={(v) => (setQuery(v), asking.clear())}
-            onAsk={() => asking.ask(query)}
-            busy={asking.state.status === 'busy'}
+            asking={asking}
             placeholder={L('ui.docs.docFolder.findOrAskSomethingInName', { name: folder.name })}
             label={L('ui.docs.docFolder.findOrAskInThisFolder')}
           />

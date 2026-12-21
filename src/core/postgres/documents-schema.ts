@@ -1,10 +1,11 @@
-// 0018, 0020, 0025 and 0028: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts,
+// 0018, 0020, 0025, 0028 and 0037: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts,
 // document-approvals.ts). The migrations db/migrations/0018_documents.sql, 0020_shared_documents.sql,
-// 0025_document_approvals.sql and 0028_document_agent_access.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
+// 0025_document_approvals.sql, 0028_document_agent_access.sql and 0037_document_attachments.sql are the authority.
+// This describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
 // them back), so test/postgres-drizzle-schema.test.ts compares it once schema.ts lists these tables.
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
-import { agents, people } from './schema'
+import { agents, messageAttachments, people } from './schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
@@ -148,6 +149,16 @@ export const documents = pgTable(
     index('documents_by_owner').on(t.owner, t.updatedAt),
     index('documents_by_folder').on(t.folderId, t.updatedAt)
   ]
+)
+
+// A chat reader who can also see the document may follow this link from the attachment.
+export const documentAttachments = pgTable(
+  'document_attachments',
+  {
+    documentId: text('document_id').primaryKey().references(() => documents.id, { onDelete: 'cascade' }),
+    attachmentId: text('attachment_id').notNull().references(() => messageAttachments.id, { onDelete: 'cascade' })
+  },
+  (t) => [index('document_attachments_by_attachment').on(t.attachmentId)]
 )
 
 // What happened to a file, by whom, for its history; `privateTo`: only that person reads it (it happened while the
