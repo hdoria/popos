@@ -16,12 +16,14 @@ vi.mock('../src/renderer/src/store', async (original) => {
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, {
   window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true,
+  matchMedia: () => ({ matches: false }),
   ResizeObserver: class { observe(): void {} disconnect(): void {} },
   CSS: { supports: () => false, escape: (value: string) => value }
 })
 Object.assign(window.HTMLElement.prototype, { scrollIntoView: vi.fn() })
 const { createRoot } = await import('react-dom/client')
-const { MessageList } = await import('../src/renderer/src/components/Conversation')
+const { Composer, MessageList, ReplyText } = await import('../src/renderer/src/components/Conversation')
+const { setComposerDraft } = await import('../src/renderer/src/composer-drafts')
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
 const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
@@ -38,6 +40,26 @@ const shown = async (conversationId: string): Promise<string> => {
   act(() => root.unmount())
   return html
 }
+
+it('on PostgreSQL, leaves archived handles as typed in messages and drafts alongside active mentions', async () => {
+  setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } })
+  const active = { ...lia, id: 'a2', name: 'Leo', handle: 'leo' }
+  fake = { ready: true, agents: [{ ...lia, archived: true }, active], people: [ana], you: 'ana', conversations: [geral] }
+  const text = '@Lia e @leo'
+  setComposerDraft(geral.id, text)
+  const root = createRoot(document.getElementById('root')!)
+  try {
+    await act(async () => root.render(<><ReplyText text={text} /><Composer conversationId={geral.id} members={[]} placeholder="" /></>))
+    expect(document.querySelector('p')?.innerHTML).toMatch(/^@Lia e /)
+    expect(document.querySelector('.mention')?.textContent).toContain('@leo')
+    expect(document.querySelector('.composer__mirror')?.textContent?.trim()).toBe(text)
+    expect([...document.querySelectorAll('.composer__mirror mark')].map((m) => m.textContent)).toEqual(['@leo'])
+  } finally {
+    act(() => root.unmount())
+    setComposerDraft(geral.id, '')
+    setServed({})
+  }
+})
 
 describe('an @handle in a conversation between two people', () => {
   afterEach(() => setServed({}))

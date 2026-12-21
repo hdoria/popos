@@ -1,4 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
+import { setServed } from '../src/renderer/src/served'
+import { setAgentAccess } from '../src/renderer/src/postgres-agents'
+import { toAgent } from '../src/shared/agents'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Message } from '../src/shared/types'
 
@@ -28,8 +31,25 @@ const back = (m: Partial<Message> & { id: string; conversationId: string }): voi
   emit({ type: 'message', message: { author: { kind: 'person', id: 'me' }, text: 'hi', at: Date.now(), ...m } as Message })
 
 beforeEach(() => {
+  setServed({})
+  setAgentAccess(undefined)
   store.openPanel(null)
   sent.length = 0
+})
+
+it('on PostgreSQL, opens a thread only when the mention can call an active agent', async () => {
+  setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'markRead'] } })
+  setAgentAccess({ service: 'available', manage: false })
+  store.navigate({ kind: 'conversation', id: 'threads' })
+  const agent = toAgent({ id: 'desk', name: 'Desk', handle: 'desk', instructions: '', wiki: 'none', createdAt: 1, updatedAt: 1 }, false)
+  emit({ type: 'agent', agent: { ...agent, archived: true } })
+  expect(await store.sendMessage('threads', '@Desk')).toBe(true)
+  back({ id: 'archived', conversationId: 'threads', text: '@Desk' })
+  expect(store.getState().panel).toBeNull()
+  emit({ type: 'agent', agent })
+  expect(await store.sendMessage('threads', '@Desk')).toBe(true)
+  back({ id: 'restored', conversationId: 'threads', text: '@Desk' })
+  expect(store.getState().panel).toEqual({ kind: 'thread', id: 'restored' })
 })
 
 it('opens the thread of what I wrote in a conversation that answers in threads', () => {

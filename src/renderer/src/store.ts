@@ -803,9 +803,13 @@ function syncRoutines(e: CoreEvent): void {
     case 'conversation_removed':
       keep = (r) => r.conversationId !== e.id
       break
-    case 'agent':
+    case 'agent': {
+      // A role change sends every visible agent again, even when only instructions changed.
+      const was = agentById(state, e.agent.id)
+      if (was && was.archived === e.agent.archived && was.deleted === e.agent.deleted) return
       if (e.agent.archived || e.agent.deleted) keep = (r) => r.agentId !== e.agent.id
       break
+    }
     case 'agent_removed':
       keep = (r) => r.agentId !== e.id
       break
@@ -1674,7 +1678,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
   // team chat, attachments without a prompt, or an unavailable service.
   const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
-    (!onPostgres() || (agentsCanAnswer() && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).length > 0)))
+    (!onPostgres() || (agentsCanAnswer() && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {

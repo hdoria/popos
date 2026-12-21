@@ -2903,6 +2903,7 @@ function MentionSpan({ node: _, ...props }: ComponentProps<'span'> & ExtraProps)
 function Mention({ handle }: { handle: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.handle.toLowerCase() === handle.toLowerCase()))
   if (!agent) return <strong>@{handle}</strong>
+  if (onPostgres() && !isTeam(agent)) return `@${handle}`
   return (
     <AgentCardButton agentId={agent.id} className={`mention c-${agent.color}`} style={ownColor(agent)} title={agent.role ? `${agent.name} · ${agent.role}` : agent.name}>
       <AgentAvatar agent={agent} size={16} />
@@ -4050,8 +4051,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     m.style.height = `${el.clientHeight}px`
     m.scrollTop = el.scrollTop
   }
+  const paintedAgents = onPostgres() ? allAgents : agents
   const painted = splitMentions(text).map((p, i) => {
-    const a = 'handle' in p && !plainPair ? agents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
+    const a = 'handle' in p && !plainPair ? paintedAgents.find((x) => x.handle.toLowerCase() === p.handle.toLowerCase()) : undefined
     return a ? (
       <mark key={i} className={`c-${a.color}`} style={ownColor(a)}>
         {p.text}
