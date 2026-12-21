@@ -165,6 +165,59 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
 
 Never expose port 7337 on a public address without HTTPS. While the process is listening, an anonymous `GET /` answers `401` even if the pool cannot reach the database. Losing the lock connection stops the process. Configure the supervisor to restart it. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
 
+## Several workspaces on one server
+
+Run one [installation](adr/0001-postgresql-por-instalacao.md) per workspace. Each needs a PostgreSQL database with its own credentials, a stable installation ID, two persistent volumes and a separate HTTPS origin. Give each process a local port and set resource limits based on the load you expect.
+
+Build the image from this fork. Prepare `$HOME/.config/popos/a.env` and `b.env` outside the checkout, readable only by the operator. In each file set `TUCANO_DATABASE_URL` and, for a separate migration role, `TUCANO_DATABASE_MIGRATION_URL` as in [the Compose example](#with-docker-compose). Both URLs in one file must reach the same database from inside that container. Use a different database for the other file.
+
+```bash
+docker build -t popos-server:local .
+
+start_popos_installation() {
+  local name="$1" port="$2"
+  docker run -d --name "tucano-$name" --restart unless-stopped --init --stop-timeout 30 \
+    --env-file "$HOME/.config/popos/$name.env" \
+    -e "TUCANO_INSTALLATION_ID=team-$name" -e "TUCANO_INSTALLATION_NAME=Team $name" \
+    -e "TUCANO_URL=https://$name.tucano.example.com" -e TUCANO_TRUST_PROXY=1 \
+    -p "127.0.0.1:$port:7337" \
+    -v "tucano-$name-state:/state" -v "tucano-$name-revocations:/revocations" \
+    --read-only --tmpfs /tmp:size=128m,mode=1777 --cap-drop=ALL \
+    --security-opt no-new-privileges=true popos-server:local
+}
+
+start_popos_installation a 7337
+start_popos_installation b 7338
+```
+
+Point each subdomain at the corresponding port. Preserve the `Host` header for `/rpc` and `/events`, disable event buffering and keep query strings out of access logs. The desktop and mobile clients keep the origin, so a path prefix cannot separate installations. A Caddyfile for a proxy on the host can use these blocks.
+
+```
+a.tucano.example.com {
+  respond /readyz 404
+  reverse_proxy 127.0.0.1:7337 {
+    flush_interval -1
+  }
+}
+b.tucano.example.com {
+  respond /readyz 404
+  reverse_proxy 127.0.0.1:7338 {
+    flush_interval -1
+  }
+}
+```
+
+Once `docker ps` shows both containers as healthy, [activate each owner](#activating-the-owner) once. Run `pair` privately for each device and check the subdomain before opening its link.
+
+```bash
+docker exec tucano-a node out/main/server.js owner "Example Owner A"
+docker exec tucano-b node out/main/server.js owner "Example Owner B"
+docker exec tucano-a node out/main/server.js pair
+docker exec tucano-b node out/main/server.js pair
+```
+
+Keep each installation's name and ID stable. Keep its state, revocation registry and database backups separate. If using Compose, use distinct project names and change the second project's published port. The [desktop client](desktop-client.md) can pair with both installations and switch between them under **Servers**.
+
 ## Keeping it running
 
 From the source, run Tucano as a systemd service, under your own user. Keep the settings in an environment file only that user reads (`chmod 600`), and save this as `/etc/systemd/system/tucano.service`, with your user and paths:

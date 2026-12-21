@@ -63,6 +63,9 @@ const database = (() => {
 setLang(langOf(process.env['TUCANO_LOCALE']))
 // `link` signed a browser in with the SQLite server's token, which this server has none of.
 if (process.argv[2] === 'link') refuseToStart(new Error('`link` signed a browser in with a server token, and this server has none: the owner is a person with a key of their own. Activate them with `server.js owner <name>` once, then sign a browser in with `server.js pair`'))
+if (process.argv[2] === 'email' || process.env['TUCANO_ACCOUNT'] === 'on') {
+  refuseToStart(new Error('Hosted Tucano account sign-in is unavailable on PostgreSQL. Use `server.js pair` to sign in.'))
+}
 const dataDir = process.env['TUCANO_DATA'] || join(homedir(), '.tucano-server')
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
 const port = Number(process.env['TUCANO_PORT'] || 7337)
@@ -395,6 +398,7 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
 // the requests go up by POST; what only the desktop does is left out quietly.
 const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.__TUCANO_WEB__ = true
+  window.__TUCANO_ACCOUNT__ = false
   // The opening screen, still the server's own before the app's script runs: past a while, it says so.
   setTimeout(() => {
     const wait = document.querySelector('.boot-wait')
@@ -560,7 +564,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     try {
       title = JSON.parse(document.getElementById('brand-data').textContent).name || title
     } catch {}
-    const body = document.documentElement.lang !== 'en' ? 'As notificações estão chegando.' : 'Notifications are coming through.'
+    const body = document.documentElement.lang.startsWith('pt') ? 'As notificações estão chegando.' : 'Notifications are coming through.'
     if (desktop) desktop.notify({ title, body })
     else new Notification(title, { body })
     return 'shown'
@@ -568,7 +572,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // The server's folders, in the app's own dialog look: a browser can't show the server's disk.
   const pickFolder = (o) =>
     new Promise((done) => {
-      const pt = document.documentElement.lang !== 'en'
+      const pt = document.documentElement.lang.startsWith('pt')
       const t = (a, b) => (pt ? a : b)
       const el = (tag, cls, text) => {
         const e = document.createElement(tag)
