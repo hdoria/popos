@@ -3,7 +3,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
@@ -36,7 +36,17 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
   const state = async () => (await owner.call<WhatsAppState>('whatsappState')).numbers
   const messages = async () => (await sql.query('SELECT id, text FROM whatsapp_messages WHERE number_id = $1', [id])).rows
   const commands = () => readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n')
-  const scan = (phone = '10000000000') => writeFileSync(join(dir, 'scan'), phone, { flag: 'wx' })
+  const scan = (phone = '10000000000') => {
+    // The fake watches for the marker in a different process. Publish the complete number
+    // at once and still fail if it has not consumed the previous scan.
+    const pending = join(dir, 'scan.pending')
+    writeFileSync(pending, phone, { flag: 'wx' })
+    try {
+      linkSync(pending, join(dir, 'scan'))
+    } finally {
+      unlinkSync(pending)
+    }
+  }
 
   beforeAll(async () => {
     if (!existsSync(built)) throw new Error('Run npm run build before testing the web server')
