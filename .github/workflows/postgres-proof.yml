@@ -17,7 +17,13 @@ on:
       - 'scripts/postgres-restore.ts'
       - 'test/helpers/postgres-proof.ts'
       - 'test/helpers/postgres-backup.ts'
-      - 'test/postgres-*.test.ts'
+      - 'test/postgres-*.test.ts*'
+      - 'test/server-postgres-mode.test.ts'
+      - 'test/fixtures/postgres-*/**'
+      - 'test/helpers/postgres-opening*.ts'
+      - 'scripts/postgres-opening.mjs'
+      - 'src/main/**'
+      - 'src/preload/**'
       - 'test/fixtures/tucano-rpc.json'
       - 'src/shared/agent-files.ts'
       - 'src/shared/rpc-shapes.ts'
@@ -25,8 +31,7 @@ on:
       - 'src/renderer/src/components/MyNameForm.tsx'
       - 'src/renderer/src/components/PeopleRoles.tsx'
       - 'src/renderer/src/components/Sidebar.tsx'
-      # Accepting an invite is compared with the SQLite core and goes through the server's join and sign-in.
-      - 'src/core/people.ts'
+      - 'src/core/people-rules.ts'
       - 'src/core/policy-people.ts'
       - 'src/core/access-policy.ts'
       - 'src/shared/access.ts'
@@ -59,19 +64,6 @@ on:
       - 'src/renderer/src/served.ts'
       - 'src/renderer/src/rpc.ts'
       - 'src/renderer/src/store.ts'
-      - 'src/core/restore.ts'
-      - 'test/helpers/core.ts'
-      - 'test/helpers/chat-baseline.ts'
-      - 'test/helpers/postgres-opening.ts'
-      # Talking in a closed channel is compared with what the SQLite core answers and sends for the same calls.
-      - 'src/core/index.ts'
-      - 'src/core/db.ts'
-      - 'src/core/runs.ts'
-      - 'src/core/jobs.ts'
-      - 'src/shared/rpc.ts'
-      - 'src/shared/rpc-shapes.ts'
-      # Reading back and searching are compared with the SQLite core's history and search.
-      - 'src/core/message-search.ts'
       - 'src/shared/fold-text.ts'
       - 'package.json'
       - 'package-lock.json'
@@ -93,6 +85,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      # Enforce the same boundary in the build, proof CLI, test workers and child servers.
+      NODE_OPTIONS: --no-experimental-sqlite
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       PROOF: npx -y tsx@4.23.16 scripts/postgres-proof.ts
     steps:
@@ -102,6 +96,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Verify Node cannot load the local database
+        run: node -e "require('node:assert/strict').equal(require('node:module').isBuiltin('node:sqlite'), false)"
       - name: Build the server and the web app for the browser test
         run: npm run build
       - name: Install the browser for the chat test
@@ -115,7 +111,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof
