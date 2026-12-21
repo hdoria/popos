@@ -226,7 +226,7 @@ it('offers another summary when two replies arrive in the same millisecond', asy
   const reply = (id: string) => emit({ type: 'message', message: { ...first, id, threadId: first.id, at: 8 } })
   const covered = (throughId: string, at: number) => emit({
     type: 'thread_summary', rootId: first.id, conversationId: channel.id,
-    summary: { text: 'Decision', at, until: 8, throughId }
+    summary: { text: 'Decision', at, until: 8, coveredIds: throughId === 'later' ? ['included', 'later'] : ['included'] }
   })
   act(() => { reply('included'); covered('included', 9) })
   expect(generate()?.disabled).toBe(true)
@@ -234,4 +234,15 @@ it('offers another summary when two replies arrive in the same millisecond', asy
   expect(generate()?.disabled).toBe(false)
   act(() => covered('later', 10))
   expect(generate()?.disabled).toBe(true)
+})
+
+it('uses server coverage even when earlier replies load after a newer one', async () => {
+  await show({ kind: 'dm', owner: 'me' })
+  await click(toggle())
+  act(() => {
+    for (const id of ['later', 'included']) emit({ type: 'message', message: { ...first, id, threadId: first.id, at: 8 } })
+    emit({ type: 'thread_summary', rootId: first.id, conversationId: channel.id,
+      summary: { text: 'Decision', at: 10, until: 8, coveredIds: ['included'] } })
+  })
+  expect(generate()?.disabled).toBe(false)
 })

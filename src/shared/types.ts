@@ -691,7 +691,7 @@ export function asSaid(messages: Message[]): Message[] {
 
 // A thread's own summary, kept on its first message. `until`: the `at` of the last message it covers.
 export interface ThreadSummary {
-  throughId?: string // last message included, to distinguish replies in the same millisecond
+  coveredIds?: string[] // messages at the coverage timestamp, independent of page arrival order
   text: string
   until: number
   at: number

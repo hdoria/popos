@@ -93,7 +93,12 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
         (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
     )
   ) THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
-    'until', m.thread_summary_until, 'throughId', m.thread_summary_through)) END AS thread_summary`
+    'until', m.thread_summary_until, 'coveredIds', CASE WHEN m.thread_summary_through IS NOT NULL THEN ARRAY(
+      SELECT tied.id FROM messages tied JOIN messages boundary ON boundary.id = m.thread_summary_through
+      WHERE tied.conversation_id = m.conversation_id AND tied.at = m.thread_summary_until
+        AND (tied.id = m.id OR tied.thread_id = m.id) AND tied.seq BETWEEN m.seq AND boundary.seq
+      ORDER BY tied.seq
+    ) END)) END AS thread_summary`
 }
 
 export interface MessageRow {

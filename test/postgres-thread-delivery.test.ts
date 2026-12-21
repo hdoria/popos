@@ -64,7 +64,7 @@ async function site(installation: ProofInstallation) {
     const events = heard.splice(0)
     expect(events.map(d => d.to).sort()).toEqual([...recipients].sort())
     const summary = events[0]!.event.summary
-    expect(summary).toEqual({ text, at: expect.any(Number), until, ...(throughId ? { throughId } : {}) })
+    expect(summary).toEqual({ text, at: expect.any(Number), until, ...(throughId ? { coveredIds: [throughId] } : {}) })
     for (const d of events) {
       expect(d.committed).toBe(true)
       expect(d.event).toEqual({ type: 'thread_summary', conversationId: root.conversationId, rootId: root.id, summary })
@@ -120,6 +120,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summary delivery 
     await expect(a.generate(member, root)).rejects.toBeInstanceOf(Refusal)
     await a.generate(owner, root)
     const first = await a.delivered(root, both, 'Generated recap', at + 1, reply!.id)
+    await a.chat.sendMessage({ id: owner }, { conversationId: general, threadId: root.id, text: 'Later that millisecond' }, at + 1)
     await projected(a.chat, member, root, first, reply!.id)
     await a.edit(owner, root, '', first.at)
     const cleared = await a.delivered(root, both, '', first.until, reply!.id)

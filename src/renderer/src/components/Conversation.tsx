@@ -2373,9 +2373,10 @@ function ThreadSummaryPanel({ conv, root, replies, onClose }: { conv: Conversati
   const postgres = onPostgres()
   const until = postgres && !s?.text ? 0 : s?.until ?? 0
   const lines = [root, ...replies]
-  const through = postgres && s?.text && s.throughId ? lines.findIndex(m => m.id === s.throughId) : -1
-  const fresh = lines.some((m, i) => m.author.kind !== 'system' && (!postgres || m.author.kind !== 'routine') &&
-    m.text.trim() && (through >= 0 ? i > through : m.at > until))
+  // History pages can join the thread out of order. The server resolves ties by stored sequence.
+  const covered = postgres && s?.text && s.coveredIds
+  const fresh = lines.some(m => m.author.kind !== 'system' && (!postgres || m.author.kind !== 'routine') &&
+    m.text.trim() && (m.at > until || (covered && m.at === until && !covered.includes(m.id))))
   if (postgres) {
     return (
       <SummaryBox
