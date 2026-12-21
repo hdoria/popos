@@ -75,9 +75,10 @@ const META = {
   officialVersion: documents.officialVersion,
   statusBy: documents.statusBy,
   statusAt: documents.statusAt,
-  statusNote: documents.statusNote
+  statusNote: documents.statusNote,
+  textless: sql<boolean>`coalesce(${documents.body}, '') = ''`
 }
-type DocRow = { [K in keyof typeof META]: (typeof documents.$inferSelect)[K] }
+type DocRow = { [K in Exclude<keyof typeof META, 'textless'>]: (typeof documents.$inferSelect)[K] } & { textless: boolean }
 
 const actorOf = (id: string | null): string => (id ? actorOfPerson(id) : OUTSIDE)
 
@@ -111,7 +112,8 @@ export function docFromRow(row: DocRow): Doc {
     statusNote: row.statusNote,
     routineId: null,
     catalogedAt: null,
-    filing: null
+    filing: null,
+    ...(row.textless ? { textless: true as const } : {})
   }
 }
 

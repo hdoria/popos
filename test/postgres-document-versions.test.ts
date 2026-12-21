@@ -85,7 +85,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
     // The first read failed; the same bytes read now give the file its text, and nothing else moves.
     reading = 'Fictitious quarterly figures'
     const read = await again(unread)
-    expect(read).toEqual({ ...unread, summary: 'Fictitious quarterly figures' })
+    // Only the text marker the reading pane keys on, and the empty summary, move.
+    expect(unread.textless).toBe(true)
+    const { textless: _unread, ...readMeta } = unread
+    expect(read).toEqual({ ...readMeta, summary: 'Fictitious quarterly figures' })
     expect(await flaky.text(member, unread.id)).toEqual({ text: 'Fictitious quarterly figures' })
     expect((await flaky.search(member, 'quarterly figures')).map((h) => h.doc.id)).toEqual([unread.id])
     expect(await flaky.history(member, unread.id)).toEqual(before)
@@ -111,7 +114,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
     const before = await flaky.history(owner, pending.id)
     reading = 'Fictitious contract terms'
     const read = await flaky.addVersion(owner, { id: pending.id, folderId: folder.id, expectedVersion: 1, name: 'contract.pdf', data: pdf })
-    expect(read).toEqual({ ...pending, summary: 'Fictitious contract terms' })
+    const { textless: _pending, ...pendingMeta } = pending
+    expect(read).toEqual({ ...pendingMeta, summary: 'Fictitious contract terms' })
     expect(await flaky.text(member, pending.id)).toEqual({ text: 'Fictitious contract terms' })
     expect(await flaky.history(owner, pending.id)).toEqual(before)
     expect((await flaky.waitingFor(owner)).map((w) => w.doc.id)).toContain(pending.id)

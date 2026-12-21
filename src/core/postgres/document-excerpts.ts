@@ -48,7 +48,7 @@ export async function excerpts(c: PoolClient, personId: string, p: Question): Pr
   const at = sql`regexp_instr(${body}, ${pattern}, 1, 1, 0, 'i')`
   const text = sql<string>`case when ${at} > 0 then substring(${body} from greatest(1, ${at} - 500) for 1500)
     else left(${body}, ${p.docId ? 6000 : 1500}) end`
-  const rows = await drizzleOn(c).select({ ...metadata, text, offset: sql<number>`least(500, greatest(0, ${at} - 1))` }).from(files)
+  const rows = await drizzleOn(c).select({ ...metadata, textless: sql<boolean>`coalesce(${body}, '') = ''`, text, offset: sql<number>`least(500, greatest(0, ${at} - 1))` }).from(files)
     .where(and(allowed, p.docId ? undefined : matches(pattern)))
     .orderBy(desc(score), desc(files.updatedAt), asc(files.id)).limit(6)
   return rows.flatMap(row => {
