@@ -393,6 +393,8 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
 
     // Restoring access to the original folder does not return the file or disclose its private move.
     await s.docs.saveFolder(owner, { ...folder, parentId: null, access: people({ [member]: 'view' }) })
+    expect((await s.docs.tree(member)).docs.map(d => d.id)).not.toContain(doc.id)
+    expect(await why(s.docs.text(member, doc.id))).toBe(GONE_DOC)
     expect(await why(s.docs.history(member, doc.id))).toBe(GONE_DOC)
     await s.docs.move(owner, doc.id, top.id)
     expect((await s.docs.history(member, doc.id)).events.map((e) => [e.action, e.detail])).toEqual([['created', ''], ['moved', top.name]])
