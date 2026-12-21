@@ -154,6 +154,7 @@ describe('the bridge script the server sends', () => {
     const start = server.indexOf('const WEB = `') + 'const WEB = `'.length
     // The template as JS reads it (its escapes, its two shims and the server's version), then the script it makes.
     const web = new Function('INSECURE_CONTEXT_SHIM', 'ACCESS_SHIM', 'RELOAD_SHIM', 'version', 'BOOT_SLOW_MS', 'return `' + server.slice(start, server.indexOf('\n`\n', start)) + '`')(INSECURE_CONTEXT_SHIM, ACCESS_SHIM, RELOAD_SHIM, '0.0.0', 8000) as string
+    expect(web).toContain('window.__TUCANO_ACCOUNT__ = false')
     expect(() => new Function(web)).not.toThrow()
   })
 
