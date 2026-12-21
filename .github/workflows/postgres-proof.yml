@@ -17,6 +17,10 @@ on:
       - 'scripts/postgres-restore.ts'
       - 'test/postgres-*.test.ts*'
       - 'test/server-postgres-mode.test.ts'
+      - 'test/docs-access.test.ts'
+      - 'test/faster-turns.test.ts'
+      - 'test/limit-zero.test.ts'
+      - 'test/router-reserve.test.ts'
       - 'test/fixtures/postgres-*/**'
       - 'test/fixtures/chat-baseline/views.json'
       - 'scripts/postgres-opening.mjs'
@@ -71,7 +75,7 @@ jobs:
       - name: Restart both servers and check again
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts --maxWorkers=2
         env:
           POSTGRES_PROOF: '1'
       - name: Remove the proof

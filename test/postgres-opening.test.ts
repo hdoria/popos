@@ -182,7 +182,7 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
     it('counts only the opening even while the same pool runs a background query', async () => {
       const counted = countingPool(app)
       const { sent } = await counted.record(() => Promise.all([openingFor(counted.pool, { id: 'member' }), app.query('SELECT 1 AS background')]))
-      expect(sent.some((s) => s.sql.includes('WITH pages AS'))).toBe(true)
+      expect(sent.filter((s) => s.sql.includes('WITH pages AS'))).toHaveLength(1)
       expect(sent.some((s) => s.sql.includes('background'))).toBe(false)
     })
   })
