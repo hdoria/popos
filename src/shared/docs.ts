@@ -104,6 +104,9 @@ export interface Doc {
   routineId: string | null // the routine that keeps it up to date ("living" document)
   catalogedAt: number | null
   filing: DocFiling | null
+  // PostgreSQL only: the current version has no text yet (a read that failed, or a file without words). An identical
+  // re-upload can fill it without a new version, so the reading pane keys on it too.
+  textless?: true
 }
 
 export interface DocVersion {
