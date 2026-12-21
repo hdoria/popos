@@ -20,10 +20,9 @@ phone link, writes no install file and lends the computer to no server. When the
 
 ## Packages
 
-The macOS, Linux and Windows installers omit the local WhatsApp connector because it stores sessions in SQLite.
+The macOS, Linux and Windows installers omit the [server-side WhatsApp connector](postgres-whatsapp.md).
 Release jobs skip the Go build, and Electron excludes binaries left in `build/whatsapp` by earlier tests.
-The source and Go tests remain in `native/whatsapp`. Developers can still build the connector separately with
-`scripts/whatsapp-link.mjs` for the optional `test/whatsapp-smoke.test.ts` integration test.
+The server keeps device sessions in PostgreSQL. A desktop never needs the session database login.
 
 ## Pairing
 
