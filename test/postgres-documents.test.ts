@@ -3,8 +3,8 @@
 // path; a file's kind agreeing with its bytes; the text kept for reading and search; rename, move, trash, restore and
 // purge with their history; the limits counted under the documents' turn; someone removed refused from the commit on,
 // the download included; each installation apart; and the person's own pages told only after the commit. Every file
-// and name is made up. The ZIP test runs the file reader. No AI service runs. These tests start real PostgreSQL servers in Docker, so
-// they run only with POSTGRES_PROOF=1.
+// and name is made up. The ZIP test runs the file reader. No AI service runs. These tests start real PostgreSQL
+// servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

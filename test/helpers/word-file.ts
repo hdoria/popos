@@ -18,7 +18,7 @@ export async function wordArchive() {
   const data = await wordFile()
   const end = data.length - 22
   const directory = data.readUInt32LE(end + 16)
-  return { data, entries: end + 10, firstSize: directory + 24 }
+  return { data, firstSize: directory + 24 }
 }
 
 export async function oversizedWordFile(): Promise<Buffer> {
