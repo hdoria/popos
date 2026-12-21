@@ -4434,6 +4434,7 @@
   "ui.dialogs.board": "Quadro",
   "ui.dialogs.cancel": "Cancelar",
   "ui.dialogs.channel": "canal",
+  "ui.dialogs.channelLabel": "Rótulo (opcional)",
   "ui.dialogs.close": "Fechar",
   "ui.dialogs.closedChannelThatHadOther": "Um canal fechado que já teve outras pessoas não abre de novo. Crie um novo.",
   "ui.dialogs.connectName": "Conectar {name}",

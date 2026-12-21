@@ -1643,8 +1643,8 @@ export const newChannel = (name: string): Promise<string> => call('createChannel
 
 // A new channel opens with the window to pick who's in it, where the server keeps a channel's agents. `people`:
 // closed to them (and me) from the start.
-export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string } = {}): Promise<void> {
-  const id = await call('createChannel', { name, ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
+export async function createChannel(name: string, o: { threads?: boolean; people?: string[]; topic?: string; label?: string } = {}): Promise<void> {
+  const id = await call('createChannel', { name, ...(onPostgres() && o.label ? { label: o.label } : {}), ...(o.topic ? { topic: o.topic } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.people ? { people: o.people } : {}) })
   navigate({ kind: 'conversation', id })
   set((s) => ({ ...s, dialog: serves('setChannelMembers') && s.agents.some(isTeam) ? { kind: 'members', id } : null }))
 }
@@ -1753,14 +1753,17 @@ export function threadsChoice(s: Pick<State, 'people' | 'you'>, c?: Pick<Convers
 // Saves a channel editor: only what differs from `c` goes out. A new name or label goes with the rest in one
 // renameChannel; so do topic and threads changed together, under the current name. The topic alone is setTopic, the
 // threads alone setThreads. Nothing changed: nothing sent. `name` is the #name as typed, `label` the name as people
-// read it (channelTitle); an editor sends one of them.
+// read it (channelTitle). PostgreSQL edits both independently. Leve's local editor derives a #name from a new label.
 export function saveChannel(c: Pick<Conversation, 'id' | 'name' | 'label' | 'topic' | 'threads'>, next: { name?: string; label?: string; topic?: string; threads?: boolean }): Promise<void> {
+  const pg = onPostgres()
   const name = next.name !== undefined && next.name !== c.name ? next.name : undefined
-  const label = name === undefined && next.label !== undefined && next.label !== channelTitle(c) ? next.label : undefined
+  // Leve supplies only a display name, falling back to the #name when there is no label.
+  const currentLabel = pg && next.name !== undefined ? (c.label ?? '') : channelTitle(c)
+  const label = (pg || name === undefined) && next.label !== currentLabel ? next.label : undefined
   const topic = next.topic !== undefined && next.topic !== (c.topic ?? '') ? next.topic : undefined
   const threads = next.threads !== undefined && next.threads !== !!c.threads ? next.threads : undefined
   if (name !== undefined || label !== undefined || (topic !== undefined && threads !== undefined))
-    return call('renameChannel', { id: c.id, name: name ?? (label !== undefined ? '' : c.name), ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) })
+    return call('renameChannel', { id: c.id, name: name ?? (!pg && label !== undefined ? '' : c.name), ...(label !== undefined ? { label } : {}), ...(topic !== undefined ? { topic } : {}), ...(threads !== undefined ? { threads } : {}) })
   if (topic !== undefined) return setTopic(c.id, topic)
   if (threads !== undefined) return setThreads(c.id, threads)
   return Promise.resolve()

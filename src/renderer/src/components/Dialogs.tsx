@@ -122,6 +122,8 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const editable = useStore((s) => !conv || conv.kind === 'dm' || canEditChannel(s, conv))
   const where = useStore((s) => threadsChoice(s, conv))
   const [name, setName] = useState(conv?.name ?? '')
+  const keepsLabel = channel && onPostgres() && (!conv || serves('renameChannel'))
+  const [label, setLabel] = useState<string>()
   const [topic, setTopicText] = useState(conv?.topic ?? '')
   const [threads, setThreadsOn] = useState(!!conv?.threads)
   const [error, setError] = useState<string | null>(null)
@@ -142,13 +144,16 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const save = (): void => {
     if (channel && !name.trim()) return void (setInvalid(true), setShaking(true))
     const picksThreads = keepsThreads && where === 'pick'
+    const changedLabel = keepsLabel && editable && label !== undefined && label.trim() !== (conv?.label ?? '') ? { label: label.trim() } : {}
     const done = !conv
       ? createChannel(name, {
+          ...changedLabel,
           ...(whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : {}),
           ...(picksThreads && threads ? { threads } : {})
         })
       : saveChannel(conv, {
           ...(channel && editable ? { name: name.trim() } : {}),
+          ...changedLabel,
           ...(channel && editable && keepsTopic ? { topic: topic.trim() } : {}),
           ...(picksThreads ? { threads } : {})
         })
@@ -177,6 +182,14 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
               : whoReads
                 ? L('ui.dialogs.lowercaseAndHyphensNameOnly')
                 : L('ui.dialogs.lowercaseAndHyphensPayments')}
+          </span>
+        </label>
+      )}
+      {keepsLabel && (
+        <label className="field">
+          <span className="field__label">{L('ui.dialogs.channelLabel')}</span>
+          <span className="row row--center modal__input">
+            <input className="grow" type="text" aria-label={L('ui.dialogs.channelLabel')} maxLength={200} value={label ?? conv?.label ?? ''} readOnly={!editable} onChange={(e) => setLabel(e.target.value)} onKeyDown={enter} />
           </span>
         </label>
       )}
@@ -593,7 +606,10 @@ export const PAGES = (admin = !onPostgres() || reportAdmin(getState())): { label
 function hits(s: State): Hit[] {
   const agents = serves('openDm') ? s.agents.filter(isTeam) : []
   return [
-    ...s.conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived).map((c): Hit => ({ key: c.id, label: `#${c.name}`, detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id }) })),
+    ...s.conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived).map((c): Hit => ({
+      key: c.id, label: onPostgres() && c.label ? `#${c.name} · ${c.label}` : `#${c.name}`,
+      detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id })
+    })),
     ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => talkTo(a.id) })),
     ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
     ...PAGES(reportAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),

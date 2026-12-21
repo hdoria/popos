@@ -4434,6 +4434,7 @@
   "ui.dialogs.board": "Board",
   "ui.dialogs.cancel": "Cancel",
   "ui.dialogs.channel": "channel",
+  "ui.dialogs.channelLabel": "Label (optional)",
   "ui.dialogs.close": "Close",
   "ui.dialogs.closedChannelThatHadOther": "A closed channel that had other people in it doesn't open again. Make a new one.",
   "ui.dialogs.connectName": "Connect {name}",

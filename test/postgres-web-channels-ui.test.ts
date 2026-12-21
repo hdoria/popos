@@ -26,6 +26,16 @@ const FIELD = '.composer__field textarea'
 const SERVED = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'editThreadSummary', 'channelSummary', 'editSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
 const CHANNEL_SUMMARY = 'A equipe reservou o auditório para terça.'
 const SUMMARY = 'Reunião reservada na terça-feira.'
+const FIRST_LABEL = 'Comissão do projeto'
+const CLOSED_LABEL = 'Comitê de orçamento'
+const OPEN_LABEL = 'Notícias da equipe'
+const labelField = (page: Page) => page.locator('.modal').getByRole('textbox', { name: 'Rótulo (opcional)', exact: true })
+
+async function labeledChannel(page: Page, label: string, name: string): Promise<void> {
+  const title = page.locator('.topbar__name')
+  await title.getByText(label, { exact: true }).waitFor()
+  await title.getByText(`#${name}`, { exact: true }).waitFor()
+}
 
 interface Watch {
   methods: Set<string>
@@ -169,11 +179,12 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     // Check what reaches the outsider's browser, including the snapshot after restart.
     const stream = await caio.context().newCDPSession(caio)
     await stream.send('Network.enable')
+    const privateText = ['channel_summary_changed', CHANNEL_SUMMARY, SUMMARY, 'Pauta reservada do projeto', FIRST_LABEL, CLOSED_LABEL]
     let sawPublic = false
     let sawPrivate = false
     stream.on('Network.eventSourceMessageReceived', ({ data }) => {
       sawPublic ||= data.includes('Bom dia no mural')
-      sawPrivate ||= data.includes('channel_summary_changed') || data.includes(CHANNEL_SUMMARY) || data.includes(SUMMARY) || data.includes('Pauta reservada do projeto')
+      sawPrivate ||= privateText.some(text => data.includes(text))
     })
     await expect.poll(() => sidebar(owner)).toContain('Caio Ficticio')
 
@@ -185,7 +196,8 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await dialog.getByText('Todo o time lê. Pra escolher quem lê, desmarque Todo o time primeiro.', { exact: true }).waitFor()
     expect(await dialog.getByRole('button', { name: /Bruno Ficticio/ }).isDisabled()).toBe(true)
     await dialog.locator('input').first().fill('Projeto Inicial')
-    await dialog.locator('input').nth(1).fill('Primeira pauta')
+    await labelField(owner).fill(FIRST_LABEL)
+    await dialog.getByRole('textbox', { name: /^Tema/ }).fill('Primeira pauta')
     await dialog.getByRole('button', { name: 'Todo o time' }).click()
     await dialog.getByRole('button', { name: /Bruno Ficticio/ }).click()
     await dialog.getByText(/Só você e as pessoas marcadas leem/).waitFor()
@@ -194,19 +206,31 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await dialog.getByRole('button', { name: 'Criar canal' }).click()
     await expect.poll(() => owner.locator('.modal').count()).toBe(0)
     await expect.poll(() => sidebar(owner)).toContain('projeto-inicial')
+    await labeledChannel(owner, FIRST_LABEL, 'projeto-inicial')
+    await expect.poll(() => sidebar(bruno)).toContain(FIRST_LABEL)
     await expect.poll(() => owner.locator('.topbar__topic').innerText()).toBe('Primeira pauta')
     await owner.locator('button.topbar__name').click()
+    expect(await labelField(owner).inputValue()).toBe(FIRST_LABEL)
     await dialog.locator('input').first().fill('Projeto Sigiloso')
-    await dialog.locator('input').nth(1).fill('Pauta final')
+    await labelField(owner).fill(CLOSED_LABEL)
+    await dialog.getByRole('textbox', { name: /^Tema/ }).fill('Pauta final')
     await dialog.getByRole('button', { name: 'Salvar' }).click()
     await expect.poll(() => sidebar(owner)).toContain('projeto-sigiloso')
+    await labeledChannel(owner, CLOSED_LABEL, 'projeto-sigiloso')
     await say(owner, 'Pauta reservada do projeto')
     await expect.poll(() => sidebar(bruno)).toContain('projeto-sigiloso')
-    await bruno.locator('.sidebar').getByText('projeto-sigiloso').click()
+    await bruno.locator('.sidebar .nav-item', { hasText: CLOSED_LABEL }).filter({ hasText: '#projeto-sigiloso' }).click()
+    await labeledChannel(bruno, CLOSED_LABEL, 'projeto-sigiloso')
     await bruno.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
     await expect.poll(() => bruno.locator('.topbar__topic').innerText()).toBe('Pauta final')
     await shot(bruno, 'wide-closed-channel-as-member')
+    await bruno.locator('button.topbar__name').click()
+    expect(await labelField(bruno).inputValue()).toBe(CLOSED_LABEL)
+    expect(await labelField(bruno).isEditable()).toBe(false)
+    await bruno.keyboard.press('Escape')
+    await bruno.locator('.modal').waitFor({ state: 'hidden' })
     await checkThreadSummary(owner, bruno)
+    await labeledChannel(owner, CLOSED_LABEL, 'projeto-sigiloso')
     const reader = await openChannelSummary(bruno)
     expect(await reader.isEditable()).toBe(false)
     const editor = await openChannelSummary(owner)
@@ -222,17 +246,31 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await small.getByText('Quem lê', { exact: true }).waitFor()
     await small.getByText(/desmarque Todo o time primeiro/).waitFor()
     await small.locator('input').first().fill('Mural')
+    await labelField(caio).fill(OPEN_LABEL)
     await fits(caio)
     await shot(caio, 'phone-new-open-channel')
     await small.getByRole('button', { name: 'Criar canal' }).click()
     await expect.poll(() => caio.locator('.modal').count()).toBe(0)
     await caio.locator(FIELD).waitFor()
+    await labeledChannel(caio, OPEN_LABEL, 'mural')
+    await fits(caio)
+    for (const page of [owner, bruno]) await expect.poll(() => sidebar(page)).toContain(OPEN_LABEL)
+    // Clearing only the label restores the #name for readers already in the app.
+    await caio.locator('button.topbar__name').click()
+    expect(await labelField(caio).inputValue()).toBe(OPEN_LABEL)
+    await labelField(caio).fill('')
+    await fits(caio)
+    await small.getByRole('button', { name: 'Salvar' }).click()
+    await small.waitFor({ state: 'hidden' })
+    await expect.poll(() => caio.locator('.topbar__name h1').innerText()).toBe('mural')
+    for (const page of [owner, bruno]) await expect.poll(() => sidebar(page)).not.toContain(OPEN_LABEL)
     await caio.locator(`${FIELD}[placeholder*="mural"]`).waitFor()
     await say(caio, 'Bom dia no mural')
     for (const page of [owner, bruno]) await expect.poll(() => sidebar(page)).toContain('mural')
     // Not the closed one: neither its name nor what was said there.
     await caio.locator('.mobile-nav').click()
     expect(await sidebar(caio)).not.toContain('projeto-sigiloso')
+    expect(await sidebar(caio)).not.toContain(CLOSED_LABEL)
     expect(await caio.locator('body').innerText()).not.toContain('Pauta reservada')
 
     // Phone: Caio opens his conversation with Bruno by his name, and writes an @ that calls no one.
@@ -337,6 +375,8 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await caio.locator(FIELD).waitFor()
     await caio.locator('.mobile-nav').click()
     await expect.poll(() => sidebar(caio)).toContain('mural')
+    expect(await sidebar(caio)).not.toContain(OPEN_LABEL)
+    expect(await sidebar(caio)).not.toContain(CLOSED_LABEL)
     await caio.locator('.sidebar .person-item', { hasText: 'Bruno Ficticio' }).click()
     await caio.getByText('Combinado, so entre nos', { exact: true }).waitFor()
     await expect.poll(() => sawPublic).toBe(true)
@@ -345,7 +385,15 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await owner.goto(`${url()}/`)
     await owner.locator(FIELD).waitFor()
     expect(await owner.locator('body').innerText()).not.toMatch(/so entre nos|conversa so nossa/)
-    await owner.locator('.sidebar').getByText('projeto-sigiloso').click()
+    await owner.locator('.sidebar .nav-item', { hasText: CLOSED_LABEL }).getByText('#projeto-sigiloso', { exact: true }).waitFor()
+    // A readable label never displaces the #name in the quick switcher.
+    await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
+    await owner.locator(`${FIELD}[placeholder*="geral"]`).waitFor()
+    const mod = await owner.evaluate(() => /Mac/.test(navigator.platform) ? 'Meta' : 'Control')
+    await owner.keyboard.press(mod + '+k')
+    await owner.locator('.search input').fill('#projeto-sigiloso')
+    await owner.getByRole('option', { name: /#projeto-sigiloso/ }).filter({ hasText: CLOSED_LABEL }).click()
+    await labeledChannel(owner, CLOSED_LABEL, 'projeto-sigiloso')
     await owner.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
     const restored = await openChannelSummary(owner)
     expect(await restored.inputValue()).toBe(CHANNEL_SUMMARY)

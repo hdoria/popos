@@ -284,6 +284,14 @@ export function ConversationView({ id }: { id: string }): ReactNode {
     )
   const dmAgent = conv.kind === 'dm' ? members[0] : undefined
   const pgChannel = onPostgres() && conv.kind === 'channel'
+  const label = pgChannel && !conv.pair ? conv.label : undefined
+  const channelHeading = (
+    <>
+      <Icon name={conv.people ? 'lock' : 'hash'} />
+      <h1 className={label ? 'channel-label' : undefined}>{label || title}</h1>
+      {label && <small className="channel-handle" title={`#${conv.name}`}>#{conv.name}</small>}
+    </>
+  )
   const membership = conv.people?.find((p) => p.id === viewer?.id)
   const offersSummary = pgChannel
     ? serves('channelSummary') && !conv.pair && !conv.archived && !!viewer && (conv.people ? !!membership : seesChannel(viewer, id))
@@ -335,15 +343,11 @@ export function ConversationView({ id }: { id: string }): ReactNode {
               </span>
             ) : serves('setTopic', 'renameChannel') ? (
               <button className="topbar__name" title={L('ui.conversation.channelSettings')} onClick={() => openDialog({ kind: 'settings', id })}>
-                <Icon name={conv.people ? 'lock' : 'hash'} />
-                <h1>{title}</h1>
+                {channelHeading}
               </button>
             ) : (
               // Its settings don't answer on this server (served.ts): the name only.
-              <span className="topbar__name">
-                <Icon name={conv.people ? 'lock' : 'hash'} />
-                <h1>{title}</h1>
-              </span>
+              <span className="topbar__name">{channelHeading}</span>
             )}
             {conv.pair && <span className="tag">{L('ui.conversation.onlyTheTwoOfYouReadIt')}</span>}
             {conv.kind === 'channel' && !conv.pair && conv.people && (
