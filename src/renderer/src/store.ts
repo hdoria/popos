@@ -789,7 +789,8 @@ function withSettings(s: State, settings: Settings): State {
 
 let inboxRead = 0
 let expires: ReturnType<typeof setTimeout> | undefined
-function refreshInbox(keepJoined = false): void {
+function refreshInbox(keepJoined = false, retryIn = 2000): void {
+  clearTimeout(expires)
   const read = ++inboxRead
   void call('inbox').then((inbox) => {
     if (read !== inboxRead) return
@@ -798,7 +799,10 @@ function refreshInbox(keepJoined = false): void {
   }, () => {
     // A failed dismissal is retryable even if the follow-up read also fails.
     // Revocation events clear the inbox before reading, so never restore old grants here.
-    if (read === inboxRead) set((s) => ({ ...s, inbox: { approvals: [], questions: [], ...(keepJoined && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
+    if (read !== inboxRead) return
+    set((s) => ({ ...s, inbox: { approvals: [], questions: [], ...(keepJoined && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
+    // An arrival can be the last event on an idle page. A fresh read, push or snapshot cancels the retry.
+    expires = setTimeout(() => refreshInbox(keepJoined, Math.min(60_000, retryIn * 2)), retryIn)
   })
 }
 
