@@ -325,6 +325,10 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
     await expect(page.call('deleteConversation', { id: snap.conversations[0]!.id })).rejects.toThrow(/deleteConversation is not available on PostgreSQL yet/)
+    // Without TUCANO_WHATSAPP_SESSIONS even the owner cannot call the optional methods directly.
+    for (const method of parity.optional.whatsapp) {
+      await expect(page.call(method)).rejects.toThrow(`${method} is not available on PostgreSQL yet`)
+    }
     expect(await page.call('inbox')).toEqual(snap.inbox)
 
     // Talking there: the message reaches the page after its commit.
