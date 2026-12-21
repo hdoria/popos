@@ -38,7 +38,7 @@ type Folder = Pick<DocFolder, 'id' | 'name'>
 export interface KnowledgeRead {
   call: ReadCall
   output: string
-  notes?: Pick<Memory, 'id' | 'text' | 'confirmedAt'>[]
+  notes?: Pick<Memory, 'id' | 'text'>[]
   pages?: Page[]
   recipes?: { id: string; updatedAt: number }[]
   documents?: File[]
@@ -192,9 +192,9 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
     if (!privateChat || reads.length || !searchable.length) return undefined
     const notes: NonNullable<KnowledgeRead['notes']> = []
     let room = TEXT
-    for (const { id, text, confirmedAt } of rankMemories(searchable, next.query, 5)) {
+    for (const { id, text } of rankMemories(searchable, next.query, 5)) {
       if (text.length > room) break
-      notes.push({ id, text, confirmedAt })
+      notes.push({ id, text })
       room -= text.length
     }
     const output = JSON.stringify({ notes: notes.map(m => m.text) })
@@ -206,7 +206,7 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
     const current = new Map((await memoriesOf(c, a.person.id, true)).map(m => [m.id, m]))
     for (const note of notes) {
       const row = current.get(note.id)
-      if (!row || row.text !== note.text || row.confirmedAt !== note.confirmedAt) return undefined
+      if (!row || row.text !== note.text) return undefined
     }
     return { offered: [], result: undefined }
   }
