@@ -880,6 +880,8 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
+  // A delayed update cannot restore a deleted agent. A new session starts from its own snapshot.
+  if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
   syncSkills(e)
   if (e.type === 'skills_changed') return
   syncRoutines(e)
@@ -942,8 +944,15 @@ function apply(e: CoreEvent): void {
         const here = s.view?.kind === 'conversation' && s.view.id === id
         return { ...s, messages, artifacts, ...(here ? { panel: { kind: 'thread' as const, id: m.id } } : {}) }
       }
-      case 'agent':
-        return { ...s, agents: upsert(s.agents, e.agent) }
+      case 'agent': {
+        const agents = upsert(s.agents, e.agent)
+        if (!onPostgres() || !e.agent.deleted) return { ...s, agents }
+        // The deletion event also removes channel pins. DMs keep their agent for the history.
+        const conversations = s.conversations.map((c) => c.kind === 'channel' && c.members.includes(e.agent.id)
+          ? { ...c, members: c.members.filter((id) => id !== e.agent.id) }
+          : c)
+        return { ...s, agents, conversations }
+      }
       case 'agent_removed': {
         // Its page leaves the history with it, like a removed conversation's.
         const notGone = (v: View): boolean => !(v.kind === 'agent' && v.id === e.id)

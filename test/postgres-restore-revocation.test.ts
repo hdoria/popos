@@ -183,7 +183,7 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     const betaAdmin = admin(beta)
     const betaBefore = await databaseState(betaAdmin)
     const betaRegistry = readFileSync(RevocationLog.fileIn(registries, beta.identity.id), 'utf8')
-    expect(revocationsOf(alpha, registries).read().map((r) => r.removed)).toEqual([[ids.bia]])
+    expect(revocationsOf(alpha, registries).read().map((r) => 'agentId' in r ? r.agentId : r.removed)).toEqual([[ids.bia]])
 
     // Caio leaves once the copy's recovery point is fixed, before the copy is written: not in the copy.
     copy = join(scratch('pg-revoked-copy-'), 'copy')
@@ -208,7 +208,7 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     await source.call(ids.owner, 'setChannelPeople', { id: later, people: [ids.ana, ids.tito] })
     await channels.leaveChannel(owner, { id: later, to: ids.tito })
     const recorded = revocationsOf(alpha, registries).read()
-    expect(recorded.map((r) => [r.conversationId, r.removed.includes(ids.caio)])).toEqual([[ROOM, false], [ROOM, true], [GENERAL, true], [handover, false], [later, false]])
+    expect(recorded.map((r) => 'agentId' in r ? r.agentId : [r.conversationId, r.removed.includes(ids.caio)])).toEqual([[ROOM, false], [ROOM, true], [GENERAL, true], [handover, false], [later, false]])
 
     // The original goes away before the restore: stopped, and its directory unreadable.
     await ends(source.pool)

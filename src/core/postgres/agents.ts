@@ -9,11 +9,13 @@
 // Events go out once their change committed, each to its one person, through the chat's queue (PostgresChat.announce):
 // an agent to everyone who sees it, its instructions only to those who manage agents; a DM to its person only.
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_LIMITS, type AgentRecord, type AgentWiki, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
 import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shared/types'
+import { isAdmin } from '../policy-people'
+import { retireAgent } from './agent-deletion'
 import { cleanName, nameKey } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
 import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
@@ -74,7 +76,7 @@ async function checkIdentity(c: PoolClient, name: string, handle: string, action
   // The handle remains reserved while archived. A new person may share its first
   // name, just as while the agent is active. Restoration does not claim a new identity.
   if (action !== 'restore' && await matchesPerson(c, name, handle)) refuseAgent('name-taken')
-  const rows = await drizzleOn(c).select({ id: agents.id, name: agents.name, handle: agents.handle, archived: agents.archivedAt }).from(agents)
+  const rows = await drizzleOn(c).select({ id: agents.id, name: agents.name, handle: agents.handle, archived: agents.archivedAt }).from(agents).where(isNull(agents.deletedAt))
   const key = nameKey(name) || name
   const renaming = action === 'create' || (action === 'edit' && rows.find(r => r.id === id)?.name !== name)
   if (rows.some((r) => r.id !== id && (r.handle === handle || (renaming && (nameKey(r.name) || r.name) === key)))) refuseAgent('name-taken')
@@ -198,6 +200,7 @@ export class PostgresAgents {
       await this.manager(c, actorId, id)
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       const old = toRecord((await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 FOR UPDATE`, [id])).rows[0] ?? refuseAgent('not-found'))
+      if (old.deleted) refuseAgent('not-found')
       if (old.archived === archived) return
       if (!archived) await checkIdentity(c, old.name, old.handle, 'restore', id)
       const db = drizzleOn(c)
@@ -217,6 +220,32 @@ export class PostgresAgents {
     if (!change) return
     this.announce(change.out)
     this.replies?.archived(change.ended)
+  }
+
+  // Permanent removal needs a base administrator role. A delegated agent
+  // manager may archive or restore an agent, but cannot erase its settings.
+  async delete(actorId: string, id: string, now = Date.now()): Promise<void> {
+    if (typeof id !== 'string' || !id.trim() || id.length > 128 || id.includes('\0')) refuseAgent('invalid')
+    const out = await transaction(this.pool, async (c) => {
+      await lockAdministration(c)
+      const actor = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
+      if (!isAdmin(actor)) refuseAgent('not-allowed')
+      await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      const row = (await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 FOR UPDATE`, [id])).rows[0]
+      if (!row || row.deleted_at != null) return
+      if (row.archived_at == null) refuseAgent('archive-first')
+      const affected = await retireAgent(c, id, now)
+      if (!affected) return
+      await this.audit(c, actorId, 'agent.deleted', id, now, ['deleted'])
+      const events = await this.agentEvents(c, toRecord({ ...row, deleted_at: String(now), updated_at: String(now) }))
+      // A personal reminder's suggested date goes with its routine. Only the
+      // affected pages need a refresh, even if they no longer see the agent.
+      for (const to of affected.routineOwners) events.push({ to, event: { type: 'docs' } })
+      for (const to of affected.taskOwners) events.push({ to, event: { type: 'tasks', for: to } })
+      await this.chat.recordAgentDeletion(c, id, now)
+      return events
+    })
+    if (out) this.announce(out)
   }
 
   // This person's DM with an agent they see, made the first time: one per person and agent, whoever asks twice or

@@ -67,6 +67,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return `${L('ui.people.changed')} ${L('ui.people.agent')}`
     case 'agent.archived':
       return `${L('ui.people.archived')} ${L('ui.people.agent')}`
+    case 'agent.deleted':
+      return `${L('ui.people.deleted')} ${L('ui.people.agent')}`
     case 'agent.restored':
       return `${L('ui.people.restored')} ${L('ui.people.agent')}`
     default:

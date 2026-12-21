@@ -4,6 +4,7 @@
 // server's sign-in found: nothing here trusts what a page says of its person, role or permissions.
 //
 // - openDm: the person's own DM with an agent they see, the same one every time.
+// - deleteAgent: remove an archived agent permanently, for the owner or an administrator.
 // - archiveAgent: set an agent aside or restore it, leaving its history in place.
 // - createAgent, updateAgent: name, @handle, instructions and whether it reads the team wiki (`wiki`: 'none' or
 //   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
@@ -38,7 +39,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -46,6 +47,7 @@ type Answer = (call: { person: Person; params: unknown; now: number }) => Promis
 const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
   'not-allowed': 'server.postgresAgents.notAllowed',
   'not-found': 'server.postgresAgents.notFound',
+  'archive-first': 'server.postgresAgents.archiveFirst',
   invalid: 'server.postgresAgents.invalid',
   'name-taken': 'server.postgresAgents.nameTaken',
   'too-long': 'server.postgresAgents.tooLong',
@@ -87,6 +89,7 @@ export class PostgresAgentPages {
         const p = checked('archiveAgent', params)
         await agents.archive(person.id, p.id, p.archived, now)
       }],
+      ['deleteAgent', async ({ person, params, now }) => agents.delete(person.id, checked('deleteAgent', params).id, now)],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
       ['answerQuestion', async ({ person, params, now }) => {
         const p = checked('answerQuestion', params)

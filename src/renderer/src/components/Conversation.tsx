@@ -317,7 +317,12 @@ export function ConversationView({ id }: { id: string }): ReactNode {
               </button>
             )}
             {/* A channel's name opens its settings; a DM's, like Slack, the agent's card. In a DM the gear on the right opens the agent's page. */}
-            {dmAgent ? (
+            {gone && onPostgres() ? (
+              <span className="topbar__name">
+                <AgentAvatar agent={gone} size={22} />
+                <h1>{title}</h1>
+              </span>
+            ) : dmAgent ? (
               <AgentCardButton agentId={dmAgent.id} settingsOf={id} below className="topbar__name" title={L('ui.conversation.nameSProfile', { name: dmAgent.name })}>
                 <AgentAvatar agent={dmAgent} size={22} />
                 <h1>{title}</h1>
@@ -385,7 +390,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="book" size={14} /> {L('ui.conversation.summary')}
               </button>
             )}
-            {dmAgent && (!agentAccess || managesAgents(false)) && (
+            {dmAgent && !(gone && onPostgres()) && (!agentAccess || managesAgents(false)) && (
               <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openDialog({ kind: 'agent-editor', agentId: dmAgent.id }) : navigate({ kind: 'agent', id: dmAgent.id }))}>
                 <Icon name="gear" size={16} />
               </button>

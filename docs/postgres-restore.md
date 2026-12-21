@@ -1,6 +1,6 @@
 # PostgreSQL proof: restoring an installation
 
-This page describes how to copy one installation of the [PostgreSQL proof](postgres-proof.md) and restore it in a new, empty place. The restored installation has the same people, messages and unread counts as the original at the copy's recovery point. Channel members are those of the copy, minus anyone taken out of a channel after it. Keys and open invites from the copy stop working. People still here sign in again with new keys. The copy and the restoration work only on the proof's disposable installations. Nothing in the app uses them yet.
+This page describes how to copy one installation of the [PostgreSQL proof](postgres-proof.md) and restore it in a new, empty place. Recovery starts with the people, messages and unread counts in the copy. It reapplies later channel removals, conversation deletions and permanent agent deletions. Keys and open invites from the copy stop working. People still here sign in again with new keys. The copy and the restoration work only on the proof's disposable installations. Nothing in the app uses them yet.
 
 ## Scope
 
@@ -18,13 +18,15 @@ The dump includes documents, wiki content and attachments stored in PostgreSQL. 
 
 A copy holds the database as it was at one point. Restoring it alone would bring back the access people lost after that point, and the keys they had. The revocation registry closes that gap. Each installation has one file, `<installation id>.revocations.jsonl`, kept outside its directory and apart from its copies. In the proof it lives in `<root>-revocations/`, or in `POSTGRES_PROOF_REVOCATIONS`.
 
-- **What it records.** Each entry names the conversation, the people who lost access, the remaining readers and the time. A deletion marks the entire channel or agent DM for removal. The first deletion upgrades the registry from format 1 to format 2 in the same file write. Older readers reject the new format. Keep this registry and use a reader that understands deletions even with older backups. Letting someone in adds no entry.
-- **When.** The server writes the change's id to the `channel_revocations` table and then records it in the registry, forced to disk, as the last step before the commit. If the registry can't be written, or isn't the one the database names, the change is refused and rolled back. `PostgresChat` can't be built without a registry.
+- A conversation entry names the conversation, the people who lost access, the remaining readers and the time. A deletion marks the entire channel or agent DM for removal. Letting someone in adds no entry.
+- An agent deletion records the change id, agent id and time. An agent's name and handle can be reused, so recovery always identifies the original author by id. Archiving alone adds no entry.
+- A new registry uses format 1. Deleting a conversation requires at least format 2. Deleting an agent requires format 3. The file upgrades in the same write as the first entry that needs a newer format and never downgrades. Older readers reject an unknown format. Use a reader that supports the current registry even when restoring an older copy.
+- The server writes the change's id to `channel_revocations` or `agent_revocations`, then forces the registry to disk as the last step before commit. If the registry can't be written or differs from the one the database names, the transaction rolls back.
 - **Whose.** The first line names the installation by id, name and server key fingerprint, and gives the registry a random id. `prepare` writes that id to `meta.revocation_registry` once. A copy records it in `backup.json`. A registry of another installation, or one started over for the same installation, is refused.
 - **Whole or refused.** The last line is a closing line with the number of revocations and the SHA-256 of everything before it. Each recording writes the whole file anew, forces it to disk and renames it over the old one. A file that is missing, unreadable, cut, ends in a partial line, lost a revocation, or whose last revocation changed, is refused as a whole.
 - **Never started over.** If the database names a registry and the file is missing, `prepare` fails and doesn't make a new one.
 
-Recovery compares revocation ids with the rows in `channel_revocations`. It reapplies each registry entry missing from the snapshot, even if the change committed while the backup was running. The comparison works when two changes have the same timestamp.
+Recovery checks each stored revocation against the registry by change id and the affected conversation or agent id. It reapplies only entries missing from the snapshot, even if a change committed during the backup or two changes share a timestamp.
 
 A departure can name the next keeper of a closed channel. After each revocation, the restore honours that choice only if the successor still reads the restored channel. When the keeper has gone and the successor joined after the copy, the earliest active reader takes over. The person id breaks ties on join time. An empty channel stays inaccessible. The restore never grants access to appoint a keeper.
 
@@ -55,7 +57,8 @@ Restoring reads only the copy and the revocation registry. It never opens the or
 8. Apply the migrations this code has and the copy doesn't, as `prepare` does. A copy with a migration this code doesn't know is refused.
 9. In one transaction, still with the migration credentials:
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
-   - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a deletion, erase the whole channel or agent DM and preserve any board cards with an unavailable destination. For a membership change in a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
+   - Apply missing revocations in registry order. Record conversation changes in `channel_revocations`. For a conversation deletion, erase the whole channel or agent DM and preserve any board cards with an unavailable destination. For a membership change in a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
+   - Record each agent deletion in `agent_revocations`. Keep the original author's name, messages, receipts and DM history. Clear the handle and instructions and prevent reactivation, even if the agent was active in the snapshot. If the snapshot predates the agent, record the deletion without creating an agent.
    - Disable wiki reading for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
    - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
@@ -73,7 +76,7 @@ The restored installation keeps the original's id, server key and revocation reg
 
 ### Restoring agent access
 
-The registry tracks conversation removals and deletions. It cannot tell which [agent read grants](adr/0006-leitura-pelos-agentes.md) someone revoked after the snapshot. A stale grant could let an agent send newly restricted content to the model provider. The proof therefore clears even grants that were still valid. Review and grant wiki and folder access again as needed.
+The registry cannot tell which [agent read grants](adr/0006-leitura-pelos-agentes.md) someone revoked after the snapshot. A stale grant could let an agent send newly restricted content to the model provider. The proof therefore clears even grants that were still valid. Review and grant wiki and folder access again as needed.
 
 This reset preserves people's folder permissions and published replies. It applies only when restoring a disposable proof installation. An ordinary restart preserves the grants.
 
@@ -94,7 +97,7 @@ After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-ba
 ### Limits
 
 - Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. Review access before granting it again.
-- The registry only covers channel removals. It omits changes to installation membership and roles. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
+- The registry omits changes to installation membership and roles. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that.
 - The checksum detects accidental damage and missing lines. It cannot establish that a complete file is current. An older file containing every id in the snapshot can omit later removals. Keep the registry separate from backups and restrict writes to the installation's server.
 - One process records to a registry at a time. The proof runs one server per installation.
 - Connected pages and their events are kept in memory by `PostgresChat` and `ChatSessions`. A restored server starts with none.
@@ -166,6 +169,7 @@ With `POSTGRES_PROOF=1`, the test also checks the following on real PostgreSQL s
 - The original, started again, has the message sent during the copy and nothing written after the restoration. The other installation's tables are unchanged, and `verify` still passes.
 - A separate copy of `beta` includes active and archived agents with wiki access and folder grants for individual agents and all agents. Restoring it clears both revoked and still valid grants while keeping people's individual and shared folder permissions.
 - The same copy includes a channel routine with a subscriber. Every routine comes back paused with no next run. The schedule and subscription survive, and turning the routine back on skips the earlier time.
+- Another copy holds a previously deleted agent, an active agent and an archived agent. After the snapshot, the test deletes the latter two and creates and deletes another agent. It checks that recovery applies the three later deletions once, keeps the original DM and author, refuses reactivation and allows a new agent to use the released handle.
 - A missing `backup.json`, a missing secrets file and a dump cut short are refused before anything is made. A dump that was cut short before its checksum was taken is refused by `pg_restore`. A table that differs from `backup.json` fails the check. In both cases the restoration removes its container, volume and root, and no installation can be loaded. The error names no secret.
 - A restoration never goes to a directory that exists, including the original's root.
 - Cleaning the restored root removes one container and one volume. The original and the other installation still pass `verify`.
@@ -190,5 +194,5 @@ The **PostgreSQL proof** workflow runs `npx vitest run test/postgres-*.test.ts -
 To run only the restore tests:
 
 ```sh
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-restore.test.ts test/postgres-restore-revocation.test.ts --maxWorkers=2
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-restore.test.ts test/postgres-restore-revocation.test.ts test/postgres-conversation-registry.test.ts --maxWorkers=2
 ```

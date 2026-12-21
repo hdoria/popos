@@ -1,5 +1,5 @@
 // The revocation registry of an installation whose data lives in PostgreSQL (docs/postgres-restore.md): every
-// change that took people out of a conversation, written to a file of the installation's own, outside its directory
+// change that took people out of a conversation or deleted an agent, written outside the installation's directory
 // and apart from its copies, before the change commits. A copy holds the database at one point; the registry
 // holds what was taken away since, so restoring the copy can take it away again even when the original is gone.
 //
@@ -23,6 +23,7 @@ import { transaction } from './transaction'
 
 const MEMBERSHIP_FORMAT = 1
 const DELETION_FORMAT = 2
+const AGENT_DELETION_FORMAT = 3
 export const INSTALLATION_ID = /^[A-Za-z0-9-]{1,64}$/
 const REGISTRY = /^[0-9a-f]{16}$/
 
@@ -38,6 +39,17 @@ export interface ChannelRevocation {
   at: number
 }
 
+export interface AgentDeletion {
+  id: string
+  agentId: string
+  at: number
+  conversationId?: never
+}
+
+export type Revocation = ChannelRevocation | AgentDeletion
+
+const formatFor = (r: Revocation): number => 'agentId' in r ? AGENT_DELETION_FORMAT : r.deleted ? DELETION_FORMAT : MEMBERSHIP_FORMAT
+
 interface Header {
   format: number
   installation: InstallationIdentity
@@ -46,7 +58,7 @@ interface Header {
 
 interface Entry {
   seq: number
-  revocation: ChannelRevocation
+  revocation: Revocation
 }
 
 interface End {
@@ -57,11 +69,15 @@ interface End {
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string' && s.length > 0)
 
-function validRevocation(r: unknown): r is ChannelRevocation {
+function validRevocation(r: unknown): r is Revocation {
   const v = r as Partial<ChannelRevocation> | null
-  return !!v && typeof v.id === 'string' && v.id.length > 0 && typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) &&
+  if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !v.id.length || !Number.isFinite(v.at)) return false
+  // An entry must have exactly one meaning, even when read from a damaged registry.
+  if ('agentId' in v) return typeof v.agentId === 'string' && v.agentId.trim().length > 0 && Number.isSafeInteger(v.at) &&
+    Object.keys(v).every((key) => key === 'agentId' || key === 'id' || key === 'at')
+  return typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) &&
     (v.deleted === undefined || (v.deleted === true && !v.members.length && v.keeper === undefined)) &&
-    (v.keeper === undefined || (v.members.includes(v.keeper) && !v.removed.includes(v.keeper))) && Number.isFinite(v.at)
+    (v.keeper === undefined || (v.members.includes(v.keeper) && !v.removed.includes(v.keeper)))
 }
 
 // The lines of a registry, its closing line added.
@@ -140,27 +156,26 @@ export class RevocationLog {
   }
 
   // Every revocation recorded, oldest first, once the whole file is checked again.
-  read(): ChannelRevocation[] {
+  read(): Revocation[] {
     return this.current().entries
   }
 
   // Records a revocation and forces it to disk. Called before the change commits: if this throws, the change
   // must not commit.
-  record(revocation: ChannelRevocation): void {
+  record(revocation: Revocation): void {
     if (!validRevocation(revocation)) throw new Error('Refusing to record an incomplete revocation')
     const { lines, entries } = this.current()
     if (entries.some((e) => e.id === revocation.id)) throw new Error(`Revocation ${revocation.id} is already in ${this.path}`)
-    // Older readers ignore unknown fields, and could restore a deleted DM. Upgrade the
-    // header atomically with the first deletion so they reject the entire registry.
-    if (revocation.deleted) {
-      const header = JSON.parse(lines[0]!) as Header
-      lines[0] = JSON.stringify({ ...header, format: DELETION_FORMAT })
-    }
+    // Raise the format atomically with the first entry that needs it. Older readers
+    // must refuse the whole registry even after a later change to membership.
+    const header = JSON.parse(lines[0]!) as Header
+    const format = formatFor(revocation)
+    if (format > header.format) lines[0] = JSON.stringify({ ...header, format })
     const entry: Entry = { seq: entries.length + 1, revocation }
     writeWhole(this.path, whole([...lines, JSON.stringify(entry)]), true)
   }
 
-  private current(): { lines: string[]; entries: ChannelRevocation[] } {
+  private current(): { lines: string[]; entries: Revocation[] } {
     const read = check(this.path, this.identity)
     if (read.registry !== this.registry) throw new Error(`The revocation registry ${this.path} was started over since it was opened; refusing to use it`)
     return read
@@ -168,7 +183,7 @@ export class RevocationLog {
 }
 
 // The registry's lines (without the closing one), its id and revocations, or why it can't be used.
-function check(path: string, identity: InstallationIdentity): { lines: string[]; registry: string; entries: ChannelRevocation[] } {
+function check(path: string, identity: InstallationIdentity): { lines: string[]; registry: string; entries: Revocation[] } {
   const refuse = (why: string, cause?: unknown): never => {
     throw new Error(`The revocation registry ${path} cannot be used: ${why}`, cause ? { cause } : undefined)
   }
@@ -199,19 +214,19 @@ function check(path: string, identity: InstallationIdentity): { lines: string[];
   if (end.end !== lines.length - 1) refuse(`it holds ${lines.length - 1} revocations, not the ${String(end.end)} its closing line counts`)
   if (end.sha256 !== sha256(lines.map((l) => l + '\n').join(''))) refuse('its checksum does not match: it was damaged')
   const header = parse(0) as Partial<Header>
-  if (header.format !== MEMBERSHIP_FORMAT && header.format !== DELETION_FORMAT) refuse(`its format ${String(header.format)} is unknown`)
+  if (header.format !== MEMBERSHIP_FORMAT && header.format !== DELETION_FORMAT && header.format !== AGENT_DELETION_FORMAT) refuse(`its format ${String(header.format)} is unknown`)
   if (typeof header.registry !== 'string' || !REGISTRY.test(header.registry)) refuse('it names no registry id')
   const own = header.installation
   if (own?.id !== identity.id || own.name !== identity.name || own.keyFingerprint !== identity.keyFingerprint) {
     refuse(`it belongs to installation ${String(own?.id)}, not to ${identity.id} with this key`)
   }
-  const entries: ChannelRevocation[] = []
+  const entries: Revocation[] = []
   const seen = new Set<string>()
   for (let n = 1; n < lines.length; n++) {
     const entry = parse(n) as Partial<Entry>
     if (entry.seq !== n) refuse(`line ${n + 1} is numbered ${String(entry.seq)}, not ${n}`)
     if (!validRevocation(entry.revocation)) refuse(`line ${n + 1} is not a complete revocation`)
-    if (entry.revocation!.deleted && header.format !== DELETION_FORMAT) refuse('its format does not support deletions')
+    if (formatFor(entry.revocation!) > header.format!) refuse('its format does not support deletions')
     if (seen.has(entry.revocation!.id)) refuse(`revocation ${entry.revocation!.id} is there twice`)
     seen.add(entry.revocation!.id)
     entries.push(entry.revocation!)

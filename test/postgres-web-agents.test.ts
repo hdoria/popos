@@ -30,7 +30,7 @@ const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const KEY = 'fixture-only-not-a-key'
 const SECRET = 'INTERNAL-PLAYBOOK: never quote the margins'
 const PROVIDER_WORDS = 'provider-side detail that must stay on the server'
-const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies']
+const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'deleteAgent', 'agentReplies']
 
 interface Call {
   body: { instructions: string; input: { role: string; content: string }[] }
@@ -355,6 +355,24 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
       expect(JSON.stringify(tab.wires)).not.toContain(SECRET)
       expect(await tab.call('openDm', { agentId: id })).toBe(dm)
     }
+  }, 60_000)
+
+  it('checks the signed-in person for deletion and keeps the deleted author on connected pages and reload', async () => {
+    const s = await serve(alpha)
+    const owner = await s.page(FIXTURE.owner)
+    const member = await s.page(FIXTURE.member)
+    const { id, name } = await owner.call<Agent>('createAgent', { name: 'Former author', instructions: SECRET, wiki: 'read' })
+    await owner.call('archiveAgent', { id, archived: true })
+    await expect(owner.call('deleteAgent', { id: 42 })).rejects.toThrow(/id/)
+    await expect(member.call('deleteAgent', { id, personId: FIXTURE.owner, role: 'owner' })).rejects.toThrow(REFUSALS['not-allowed'])
+    await owner.call('deleteAgent', { id })
+    const author = { id, name, archived: true, deleted: true, handle: '', instructions: '', wiki: 'none' }
+    for (const page of [owner, member]) {
+      await waitFor('permanent deletion', () => !!agentEvents(page, id).at(-1)?.deleted)
+      expect(agentEvents(page, id).at(-1)).toMatchObject(author)
+      expect((await page.call<Snapshot>('snapshot', {})).agents.find(a => a.id === id)).toMatchObject(author)
+    }
+    expect(JSON.stringify(member.wires)).not.toContain(SECRET)
   }, 60_000)
 
   it('checks agent access when the first snapshot is requested, even before the notice of a role change', async () => {

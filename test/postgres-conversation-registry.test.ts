@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -35,6 +36,39 @@ it('upgrades the registry with the first deletion and keeps earlier membership e
     RevocationLog.open(dir, identity).record(last)
     expect(header()).toMatchObject({ format: 2, registry: log.registry })
     expect(log.read()).toEqual([left, deletion, last])
+
+    const retired = { id: 'fourth', agentId: 'agent', at: 3 }
+    expect(() => log.record({ ...retired, agentId: '' })).toThrow(/incomplete/)
+    expect(() => log.record({ ...retired, id: left.id })).toThrow(/already in/)
+    const mixed = { ...deletion, ...retired }
+    expect(() => log.record(mixed)).toThrow(/incomplete/)
+    expect(header().format).toBe(2)
+    log.record(retired)
+    expect(header()).toMatchObject({ format: 3, registry: log.registry })
+    const later = { ...deletion, id: 'fifth', conversationId: 'four' }
+    RevocationLog.open(dir, identity).record(later)
+    expect(header().format).toBe(3)
+    expect(log.read()).toEqual([left, deletion, last, retired, later])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('rejects an agent deletion under an older format even with a valid checksum', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-registry-'))
+  try {
+    const identity = { id: 'proof', name: 'Example', keyFingerprint: 'example' }
+    const log = RevocationLog.create(dir, identity)
+    log.record({ id: 'first', agentId: 'agent', at: 1 })
+    const [header, entry] = readFileSync(log.path, 'utf8').split('\n')
+    const current = JSON.parse(header!)
+    expect(current.format).toBe(3)
+    for (const format of [1, 2]) {
+      const body = JSON.stringify({ ...current, format }) + '\n' + entry + '\n'
+      const sha256 = createHash('sha256').update(body).digest('hex')
+      writeFileSync(log.path, body + JSON.stringify({ end: 1, sha256 }) + '\n')
+      expect(() => RevocationLog.open(dir, identity)).toThrow(/format does not support deletions/)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

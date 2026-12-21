@@ -40,6 +40,7 @@ export const missingFor = (where: 'channel' | 'dm', held: readonly Permission[])
 export type AgentRefusalCode =
   | 'not-allowed' // the person lacks a permission, or is no longer here
   | 'not-found' // no such agent, or not one this person sees
+  | 'archive-first' // an active agent cannot be deleted
   | 'invalid' // a name, handle or instructions that make no sense
   | 'name-taken' // the name or handle is taken
   | 'too-long' // a message, name or instructions over the limit
@@ -59,6 +60,7 @@ export class AgentRefusal extends Error {
 export const REFUSALS: Record<AgentRefusalCode, string> = {
   'not-allowed': 'You may not do that.',
   'not-found': 'That agent is not available.',
+  'archive-first': 'Archive the agent before deleting it.',
   invalid: 'That request is not valid.',
   'name-taken': 'That name or handle is already in use.',
   'too-long': 'That is too long.',
@@ -154,6 +156,7 @@ export interface AgentRecord {
   instructions: string
   wiki: AgentWiki
   archived?: boolean
+  deleted?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -174,22 +177,23 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
   return {
     id: r.id,
     name: r.name,
-    handle: r.handle,
+    handle: r.deleted ? '' : r.handle,
     role: '',
     color: colorOf(r.id),
-    instructions: withInstructions ? r.instructions : '',
+    instructions: withInstructions && !r.deleted ? r.instructions : '',
     modelId: '',
     effort: 'low',
     limit: 0,
     used: 0,
     grants: {},
     memory: 'read',
-    wiki: r.wiki,
+    wiki: r.deleted ? 'none' : r.wiki,
     computer: false,
     web: false,
     browser: false,
     proactive: false,
-    archived: r.archived ?? false
+    archived: !!(r.archived || r.deleted),
+    ...(r.deleted ? { deleted: true } : {})
   }
 }
 
@@ -219,9 +223,10 @@ export function mentionedHandles(text: string): string[] {
 }
 
 // Candidates can arrive in any order. Call each visible agent once in order of mention.
-export function agentsMentioned<T extends { handle: string }>(handles: string[], candidates: T[]): T[] {
+export function agentsMentioned<T extends { handle: string | null }>(handles: string[], candidates: T[]): T[] {
   const byHandle = new Map<string, T>()
   for (const agent of candidates) {
+    if (!agent.handle) continue
     const handle = agent.handle.toLowerCase()
     if (!byHandle.has(handle)) byHandle.set(handle, agent)
   }

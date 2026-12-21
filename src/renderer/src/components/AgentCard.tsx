@@ -54,15 +54,16 @@ export function AgentCardButton({ agentId, settingsOf, below, className, style, 
 // Mounted once, over the app.
 export function AgentCardLayer(): ReactNode {
   const open = useSyncExternalStore(cards.subscribe, cards.get)
-  // Going somewhere else closes it.
+  const deleted = useStore((s) => !!open && onPostgres() && !!agentById(s, open.agentId)?.deleted)
+  // Going somewhere else or deleting this agent closes it.
   const view = useStore((s) => s.view)
-  useEffect(() => closeAgentCard(), [view])
+  useEffect(() => closeAgentCard(), [view, deleted])
   // A face passing under a still pointer while the page scrolls isn't a hover.
   useEffect(() => {
     window.addEventListener('scroll', cards.scrolled, true)
     return () => window.removeEventListener('scroll', cards.scrolled, true)
   }, [])
-  if (!open) return null
+  if (!open || deleted) return null
   return <AgentCard key={`${open.agentId}-${open.settingsOf ?? ''}`} open={open} />
 }
 

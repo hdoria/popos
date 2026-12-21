@@ -3,10 +3,11 @@
 // always a transport of the test's own: nothing here reads the machine's environment or reaches OpenAI.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { toRecord } from '../src/core/postgres/agent-rows'
 import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
 import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { FAILURE_NOTES, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { agentsMentioned, FAILURE_NOTES, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
 
 const KEY = 'test-key-not-real-0000'
 const record = { wiki: 'none' as const, id: 'agent-1', name: 'Helper', handle: 'helper', instructions: 'Internal: answer as the sales desk.', createdAt: 1, updatedAt: 2 }
@@ -46,6 +47,11 @@ describe('who may call an agent', () => {
     expect(handleFrom('  --Bot__ ')).toBe('bot')
     expect(handleFrom('x'.repeat(50))).toHaveLength(32)
   })
+
+  it('routes a reused handle only to its current holder', () => {
+    const replacement = { id: 'new', handle: 'helper' }
+    expect(agentsMentioned(['helper'], [{ id: 'old', handle: null }, { id: 'older', handle: '' }, replacement])).toEqual([replacement])
+  })
 })
 
 describe('an agent as a page reads it', () => {
@@ -57,6 +63,20 @@ describe('an agent as a page reads it', () => {
     expect(JSON.stringify(seen)).not.toContain('Internal')
     expect(seen).toMatchObject({ id: 'agent-1', name: 'Helper', handle: 'helper', modelId: '', computer: false, web: false, browser: false, grants: {}, archived: false })
     expect(toAgent(record, false).color).toBe(seen.color)
+  })
+
+  it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
+    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const author = toRecord(row)
+    expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
+    const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }
+    expect(toAgent(author, false)).toMatchObject(expected)
+    expect(toAgent({ ...record, deleted: true, wiki: 'read' }, true)).toMatchObject(expected)
+    const archived = toRecord({ ...row, handle: record.handle, deleted_at: null })
+    expect(archived).not.toHaveProperty('deleted')
+    expect(toAgent(archived, true)).not.toHaveProperty('deleted')
+    expect(toAgent(archived, true).handle).toBe(record.handle)
+    expect(toAgent(record, true)).not.toHaveProperty('deleted')
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {

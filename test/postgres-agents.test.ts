@@ -10,13 +10,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresTasks } from '../src/core/postgres/tasks'
+import { PostgresSkills } from '../src/core/postgres/skills'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
 import { AGENT_LIMITS, type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
@@ -94,14 +96,15 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     const deliver = (out: ChatDelivery[]): void => {
       for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
     }
-    const wired = agentChat(pool, { revocations: revocationsOf(installation), deliver, ...(more.service ? { service: more.service } : {}), limits: { timeoutMs: 5_000, ...more.limits } })
+    const revocations = revocationsOf(installation)
+    const wired = agentChat(pool, { revocations, deliver, ...(more.service ? { service: more.service } : {}), limits: { timeoutMs: 5_000, ...more.limits } })
     servers.push(wired)
     if (more.start !== false) await wired.replies.start()
     const settle = async (): Promise<void> => {
       await wired.replies.idle()
       await wired.chat.idle()
     }
-    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), heard, settle, ...wired }
+    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), heard, settle, revocations, ...wired }
   }
   type Server = Awaited<ReturnType<typeof server>>
   let n = 0
@@ -234,6 +237,104 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     const audit = (await s.admin.audit(owner.id)).filter((e) => e.target === bot.id)
     expect(audit.map((e) => e.kind).sort()).toEqual(['agent.archived', 'agent.created', 'agent.restored'])
     expect(JSON.stringify(audit)).not.toContain(SECRET_INSTRUCTIONS)
+  }, 60_000)
+
+  it('restricts deletion to archived agents and administrators, rolls back failed records and publishes only once', async () => {
+    const s = await server(alpha)
+    const owner = FIXTURE.owner
+    const manager = await newcomer(s)
+    const role = (await s.admin.createRole(owner, { name: 'Agent archivists', permissions: ['manage_agents'] })).role
+    await s.admin.setPersonRoles(owner, manager, [role.id])
+    const bot = await s.agents.create(owner, { name: 'Audit helper', instructions: SECRET_INSTRUCTIONS, wiki: 'read' })
+    await expect(s.agents.delete(owner, bot.id)).rejects.toMatchObject({ code: 'archive-first' })
+    await s.agents.archive(manager, bot.id, true)
+    await expect(s.agents.delete(manager, bot.id)).rejects.toMatchObject({ code: 'not-allowed' })
+    await s.admin.setBaseRole(owner, manager, 'admin')
+    await s.settle()
+    s.heard.clear()
+    await sql.query("ALTER TABLE activity ADD CONSTRAINT test_delete_failure CHECK (kind <> 'agent.deleted') NOT VALID")
+    try {
+      await expect(s.agents.delete(manager, bot.id)).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await sql.query('ALTER TABLE activity DROP CONSTRAINT test_delete_failure')
+    }
+    // The log is written last, after the SQL changes and before commit.
+    const log = vi.spyOn(s.revocations, 'record').mockImplementationOnce(() => { throw new Error('Registry unavailable') })
+    try {
+      await expect(s.agents.delete(manager, bot.id)).rejects.toThrow('Registry unavailable')
+    } finally {
+      log.mockRestore()
+    }
+    await s.settle()
+    expect(s.heard.size).toBe(0)
+    expect((await s.agents.list(owner)).find(a => a.id === bot.id)).toEqual({ ...bot, archived: true })
+    const records = async () => (await sql.query('SELECT id FROM agent_revocations WHERE agent_id = $1', [bot.id])).rows
+    expect(await records()).toEqual([])
+    await Promise.all([1, 2].map(() => s.agents.delete(manager, bot.id)))
+    await s.settle()
+    const logged = s.revocations.read().filter(r => 'agentId' in r && r.agentId === bot.id)
+    expect(logged).toHaveLength(1)
+    expect(await records()).toEqual([{ id: logged[0]!.id }])
+    const events = (s.heard.get(owner) ?? []).filter(e => e.type === 'agent')
+    expect(events).toMatchObject([{ agent: { id: bot.id, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' } }])
+    expect((await s.admin.audit(owner)).filter(e => e.target === bot.id).map(e => e.kind).sort()).toEqual(['agent.archived', 'agent.created', 'agent.deleted'])
+    await expect(s.agents.archive(owner, bot.id, false)).rejects.toMatchObject({ code: 'not-found' })
+  }, 60_000)
+
+  it('frees the name and handle without transferring an author, DM, receipt, channel pin, folder grant or skill', async () => {
+    const s = await server(alpha, { service: fakeService(() => 'Original answer').service })
+    const owner = FIXTURE.owner
+    const reader = { id: await newcomer(s) }
+    const bot = await s.agents.create(owner, { name: 'Original author', handle: 'scribe-old' })
+    const peer = await s.agents.create(owner, { name: 'Channel companion' })
+    const room = await new PostgresChannels(s.pool, s.chat).createChannel({ id: owner }, { name: 'old-notes', agentIds: [bot.id, peer.id] })
+    const dm = await s.agents.openDm(reader.id, bot.id)
+    const ask = await s.chat.sendMessage(reader, { conversationId: dm.id, text: 'Private question' })
+    await s.settle()
+    const skills = new PostgresSkills(s.pool)
+    const skill = await skills.save(owner, { name: 'Private notes', description: 'For this author', body: 'Record the dates.', agents: [bot.id] })
+    await sql.query("INSERT INTO document_folders (id, name, team, own_access, created_at) VALUES ('notes', 'Notes', true, true, 1)")
+    await sql.query("INSERT INTO document_folder_agent_access (folder_id, agent_id, level, granted_at) VALUES ('notes', $1, 'read', 2), ('notes', $2, 'read', 2)", [bot.id, peer.id])
+    await sql.query(`INSERT INTO routines (id, name, agent_id, conversation_id, owner, prompt, days, time, enabled, next_at, created_at)
+      VALUES ('old-notes', 'Notes', $1, $2, $3, 'Write it', '[1]', '12:00', true, 42, 1)`, [bot.id, dm.id, reader.id])
+    await sql.query(`INSERT INTO tasks (id, owner, title, agent_id, conversation_id, position, created_at)
+      VALUES ('keep-card', $1, 'Keep this card', $2, $3, 0, 1)`, [reader.id, bot.id, room])
+    const limited = await newcomer(s)
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [limited, { mode: 'picked', sectors: [], agents: [peer.id], channels: [room] }])
+    const pins = async () => (await s.chat.snapshot({ id: limited })).conversations.find(c => c.id === room)?.members
+    expect(await pins()).toEqual([peer.id])
+    await s.agents.archive(owner, bot.id, true)
+    await s.settle()
+    const board = new PostgresTasks(s.pool)
+    const before = await board.list(reader.id)
+    expect(before.find(t => t.id === 'keep-card')?.agentId).toBeUndefined()
+    s.heard.clear()
+    await s.agents.delete(owner, bot.id)
+    await s.settle()
+    expect(await pins()).toEqual([peer.id])
+    expect(s.heard.get(limited)).toBeUndefined()
+    expect(s.heard.get(reader.id)).toEqual(expect.arrayContaining([{ type: 'docs' }, { type: 'tasks', for: reader.id }]))
+    expect(s.heard.get(owner)?.map(e => e.type)).toEqual(['agent'])
+    expect(await board.list(reader.id)).toEqual(before)
+    const replacement = await s.agents.create(owner, { name: bot.name, handle: bot.handle })
+    expect(replacement.id).not.toBe(bot.id)
+    expect((await s.agents.openDm(reader.id, replacement.id)).id).not.toBe(dm.id)
+    await expect(s.agents.openDm(reader.id, bot.id)).rejects.toMatchObject({ code: 'not-found' })
+    const opening = await s.chat.snapshot(reader)
+    expect(opening.agents.find(a => a.id === bot.id)).toMatchObject({ name: bot.name, deleted: true, archived: true, handle: '' })
+    expect(opening.conversations.find(c => c.id === dm.id)?.members).toEqual([bot.id])
+    expect(opening.messages.filter(m => m.conversationId === dm.id)).toMatchObject([
+      { id: ask!.id }, { author: { kind: 'agent', id: bot.id }, text: 'Original answer' }
+    ])
+    expect(await repliesOf(ask!.id)).toMatchObject([{ status: 'done', agent_id: bot.id }])
+    expect((await s.chat.snapshot({ id: owner })).conversations.some(c => c.id === dm.id)).toBe(false)
+    expect(opening.conversations.find(c => c.id === room)?.members).toEqual([peer.id])
+    expect((await sql.query("SELECT agent_id FROM document_folder_agent_access WHERE folder_id = 'notes'")).rows).toEqual([{ agent_id: peer.id }])
+    expect((await sql.query('SELECT id FROM routines WHERE agent_id = $1', [bot.id])).rows).toEqual([])
+    expect((await sql.query("SELECT owner, agent_id, conversation_id FROM tasks WHERE id = 'keep-card'")).rows)
+      .toEqual([{ owner: reader.id, agent_id: null, conversation_id: room }])
+    expect((await skills.list(owner)).find(x => x.id === skill.id)?.agents).toEqual([bot.id])
+    expect((await skills.list(reader.id)).some(x => x.id === skill.id)).toBe(false)
   }, 60_000)
 
   it('ends running and queued replies permanently even on immediate restoration, including calls in channels', async () => {
