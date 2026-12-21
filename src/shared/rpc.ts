@@ -71,6 +71,9 @@ export type ModelRefreshGroup = { engine: EngineId; prefix?: string; names: stri
 export type ModelRefreshError = { engine: EngineId; message: string }
 export type ModelRefreshResult = { added: ModelRefreshGroup[]; removed: ModelRefreshGroup[]; errors: ModelRefreshError[] }
 
+// On PostgreSQL, omitting allAgents preserves the grant and null revokes it. A folder read back has no null level.
+export type FolderAccessInput = Omit<FolderAccess, 'allAgents'> & { allAgents?: FolderAccess['allAgents'] | null }
+
 export interface Api {
   markRead(p: { conversationId: string }): void
   snapshot(): Snapshot
@@ -83,7 +86,7 @@ export interface Api {
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, in a DM, send this
   // message's pictures and PDFs to its agent's AI service (src/shared/agent-files.ts); off unless asked, each message
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready
   stopRun(p: { messageId: string }): void
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
@@ -119,8 +122,8 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; instructions?: string }): Agent
-  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string }): Agent
+  createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   agentReplies(p: { conversationId: string }): AgentReplyView[]
   tasks(): Task[] // my to-dos on the board (Quadro), in order
@@ -345,7 +348,7 @@ export interface Api {
   wikiOpenOriginal(p: { id: string }): { name: string; data: string } | null // on a server: the file itself (base64), to download
   // Documentos: files in folders that say who sees them. Access is checked inside the core (core/docs.ts), per person.
   docs(): DocsTree // what I see: folders, documents (the trashed too), and what I may do in each folder
-  docFolderSave(p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccess | null; needsApproval?: boolean }): DocFolder // no id: makes one; access left out keeps it, null follows the parent; needsApproval left out keeps it (access and approval: owner and admins only)
+  docFolderSave(p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccessInput | null; needsApproval?: boolean }): DocFolder // no id: makes one; access left out keeps it, null follows the parent; needsApproval left out keeps it (access and approval: owner and admins only)
   docFolderRemove(p: { id: string }): void // an empty one
   docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string }): Promise<Doc> // keeps a file an agent showed in the chat; one kept already comes back as is

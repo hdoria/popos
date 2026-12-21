@@ -20,10 +20,27 @@ globalThis.fetch = async (input, init = {}) => {
   const body = JSON.parse(init.body)
   // Strict tools. Only DMs may ask a question and summaries have no tools.
   const names = (body.tools ?? []).map((t) => t.name)
+  const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const tools = body.tools === undefined || (body.parallel_tool_calls === false && new Set(names).size === names.length &&
-    body.tools.every((t) => t.strict === true && (t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (reads.includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
+  const call = (name, args, call_id) => {
+    if (!names.includes(name)) throw new Error('Missing requested tool')
+    return Response.json({ status: 'completed', output: [{ type: 'function_call', name, arguments: JSON.stringify(args), call_id }] })
+  }
+  if (asked === 'Consulte o calendário da equipe') {
+    if (names.includes('docs_read')) throw new Error('Unexpected personal access')
+    return call('wiki_read', { page: 'Calendário da equipe' }, 'call_calendar')
+  }
+  if (asked === 'Procure meu documento') return call('docs_search', { query: 'fictício em pasta', folder: null }, 'call_notes')
+  const last = body.input.at(-1)
+  if (last?.type === 'function_call_output') {
+    if (names.some(name => !reads.includes(name))) throw new Error('Only reads are allowed after a lookup')
+    const result = JSON.parse(last.output)
+    const text = last.call_id === 'call_calendar' ? result.text.trim() : result.documents[0].excerpt.trim()
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Encontrei: ' + text }] }] })
+  }
   if (asked === 'Pergunte sobre o projeto') {
     const questions = [
       { question: 'Qual linguagem?', kind: 'text', options: [] },

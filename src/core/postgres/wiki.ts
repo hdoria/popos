@@ -47,7 +47,7 @@ import {
 import { wikiPages, wikiVersions } from './wiki-schema'
 
 // The one wiki's writes take turns under this lock.
-const WIKI_LOCK = 731_804_322
+export const WIKI_LOCK = 731_804_322
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
 type PageRow = typeof wikiPages.$inferSelect
@@ -123,25 +123,7 @@ export class PostgresWiki {
   // aside, those with the words in their title first, then the latest; each with the bit of text around them.
   async search(actorId: string, q: unknown): Promise<WikiHit[]> {
     const words = searchWords(q)
-    return this.read(actorId, async (db) => {
-      if (!words.length) return []
-      const hits = async (all: boolean): Promise<WikiHit[]> => {
-        const each: SQL[] = words.map((w) => like(wikiPages.folded, likeAnywhere(w)))
-        // A title never holds a line break, so the folded text's first line is its title.
-        const inTitle = words.map((w) => sql`(CASE WHEN split_part(${wikiPages.folded}, chr(10), 1) LIKE ${likeAnywhere(w)} THEN 1 ELSE 0 END)`)
-        const rows = await db
-          .select({ key: wikiPages.key, title: wikiPages.title, kind: wikiPages.kind, titled: sql<number>`(${sql.join(inTitle, sql` + `)})` })
-          .from(wikiPages)
-          .where(all ? and(...each) : or(...each))
-          .orderBy(desc(sql`(${sql.join(inTitle, sql` + `)})`), desc(wikiPages.updatedAt), asc(wikiPages.key))
-          .limit(WIKI_LIMITS.hits)
-        if (!rows.length) return []
-        const bodies = new Map((await db.select({ key: wikiPages.key, body: wikiPages.body }).from(wikiPages).where(inArray(wikiPages.key, rows.map((r) => r.key)))).map((r) => [r.key, r.body]))
-        return rows.map((r) => ({ title: r.title, kind: r.kind, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
-      }
-      const all = await hits(true)
-      return all.length || words.length === 1 ? all : hits(false)
-    })
+    return this.read(actorId, db => searchWiki(db, words))
   }
 
   // Creates or changes a page (contract: wikiSave). `expectedHash`: the copy the change was made on; a page that
@@ -364,4 +346,25 @@ function capped(meta: Record<string, string>): Record<string, string> {
 function sameMeta(a: Record<string, string>, b: Record<string, string>): boolean {
   const ka = Object.keys(a)
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k])
+}
+
+// The same search for a signed-in person and a tool under the caller's transaction.
+export async function searchWiki(db: Tx, words: string[], limit: number = WIKI_LIMITS.hits): Promise<WikiHit[]> {
+  if (!words.length) return []
+  const hits = async (all: boolean): Promise<WikiHit[]> => {
+    const each: SQL[] = words.map((w) => like(wikiPages.folded, likeAnywhere(w)))
+    // A title never holds a line break, so the folded text's first line is its title.
+    const inTitle = words.map((w) => sql`(CASE WHEN split_part(${wikiPages.folded}, chr(10), 1) LIKE ${likeAnywhere(w)} THEN 1 ELSE 0 END)`)
+    const rows = await db
+      .select({ key: wikiPages.key, title: wikiPages.title, kind: wikiPages.kind, titled: sql<number>`(${sql.join(inTitle, sql` + `)})` })
+      .from(wikiPages)
+      .where(all ? and(...each) : or(...each))
+      .orderBy(desc(sql`(${sql.join(inTitle, sql` + `)})`), desc(wikiPages.updatedAt), asc(wikiPages.key))
+      .limit(limit)
+    if (!rows.length) return []
+    const bodies = new Map((await db.select({ key: wikiPages.key, body: wikiPages.body }).from(wikiPages).where(inArray(wikiPages.key, rows.map((r) => r.key)))).map((r) => [r.key, r.body]))
+    return rows.map((r) => ({ title: r.title, kind: r.kind, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
+  }
+  const all = await hits(true)
+  return all.length || words.length === 1 ? all : hits(false)
 }

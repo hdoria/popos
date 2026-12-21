@@ -299,12 +299,15 @@ export const agents = pgTable(
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
-    archivedAt: int8('archived_at')
+    archivedAt: int8('archived_at'),
+    // 0027: whether it reads the team wiki; none unless whoever manages agents turns it on.
+    wiki: text('wiki').notNull().default('none')
   },
   (t) => [
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
     check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
+    check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     uniqueIndex('agents_by_handle').on(t.handle)
   ]
 )
@@ -327,6 +330,7 @@ export const agentReplies = pgTable(
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
+    sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
@@ -502,6 +506,6 @@ export const agentQuestions = pgTable(
   ]
 )
 
-export { documentFolders, documentFolderAccess, documents, documentEvents } from './documents-schema'
+export { documentFolders, documentFolderAccess, documentFolderAgentAccess, documents, documentEvents } from './documents-schema'
 export { documentVersions } from './document-versions-schema'
 export { wikiPages, wikiVersions } from './wiki-schema'

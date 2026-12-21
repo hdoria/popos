@@ -9,7 +9,7 @@ import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { FAILURE_NOTES, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
 
 const KEY = 'test-key-not-real-0000'
-const record = { id: 'agent-1', name: 'Helper', handle: 'helper', instructions: 'Internal: answer as the sales desk.', createdAt: 1, updatedAt: 2 }
+const record = { wiki: 'none' as const, id: 'agent-1', name: 'Helper', handle: 'helper', instructions: 'Internal: answer as the sales desk.', createdAt: 1, updatedAt: 2 }
 const request: ReplyRequest = { instructions: 'Be brief.', input: [{ role: 'user', text: 'Ana: hello' }, { role: 'assistant', text: 'Hi Ana' }, { role: 'user', text: 'Ana: and now?' }], maxOutputTokens: 64 }
 
 // A transport that answers what the test says and keeps what it was sent.

@@ -5,15 +5,19 @@
 // A person's world is the team's folders and their own personal ones, never anyone else's: someone else's personal
 // folder is not read at all, so no answer built from a world can name it, count it or tell it exists. A team folder's
 // access is its own `everyone` and its rows in document_folder_access, or else the nearest folder above that says one;
-// only people still here count, and nothing is ever said for an agent or a sector (the server has neither). Whether a
-// team folder asks for approval is its own `needs_approval`, followed by every folder under it (document-approvals.ts).
+// only people still here count. Agents may only read a team folder: its own `all_agents` and its rows in
+// document_folder_agent_access (0028), inherited the same way, for agents not set aside; nothing is ever said for a
+// sector, and no agent writes. The world keeps every grant as stored, so the shared rule (agentMayFor) sees the real
+// ones; what a person is shown names only the agents they see (`shownTo`). Whether a team folder asks for approval is
+// its own `needs_approval`, followed by every folder under it (document-approvals.ts).
 import { createHash } from 'node:crypto'
 import { asc, eq, inArray, or } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
+import { seesAgent } from '../../shared/access'
 import { effectiveAccess, personMay, visibleFolderIds, type Who } from '../../shared/doc-access'
 import { actorOfPerson, OUTSIDE, type DocFolder, type DocLevel, type FolderAccess } from '../../shared/docs'
 import type { Person } from '../../shared/types'
-import { documentFolderAccess, documentFolders } from './documents-schema'
+import { documentFolderAccess, documentFolderAgentAccess, documentFolders } from './documents-schema'
 import { drizzleOn } from './drizzle'
 
 export type FolderRow = typeof documentFolders.$inferSelect
@@ -26,12 +30,32 @@ export interface World {
   rows: Map<string, FolderRow>
   // Everyone still here, by id, with the role that decides what they may do.
   people: Map<string, Who>
+  // Every agent not set aside: only their grants count.
+  agents: Set<string>
 }
 
-// The contract's folder from its row and its access rows (people still here only).
-export function folderOf(row: FolderRow, grants: { personId: string; level: DocLevel }[], present: (id: string) => boolean): DocFolder {
+// An agent's grant as stored: reading only.
+export interface AgentGrant {
+  agentId: string
+  level: 'read'
+}
+
+// The contract's folder from its row and its access rows (people still here and agents not set aside only).
+export function folderOf(
+  row: FolderRow,
+  grants: { personId: string; level: DocLevel }[],
+  present: (id: string) => boolean,
+  agentGrants: AgentGrant[] = [],
+  active: (id: string) => boolean = () => false
+): DocFolder {
   const access: FolderAccess | null = row.ownAccess
-    ? { ...(row.everyone ? { everyone: row.everyone } : {}), people: Object.fromEntries(grants.filter((g) => present(g.personId)).map((g) => [g.personId, g.level])), sectors: {}, agents: {} }
+    ? {
+        ...(row.everyone ? { everyone: row.everyone } : {}),
+        ...(row.allAgents ? { allAgents: row.allAgents } : {}),
+        people: Object.fromEntries(grants.filter((g) => present(g.personId)).map((g) => [g.personId, g.level])),
+        sectors: {},
+        agents: Object.fromEntries(agentGrants.filter((g) => active(g.agentId)).map((g) => [g.agentId, g.level]))
+      }
     : null
   return {
     id: row.id,
@@ -56,12 +80,33 @@ export async function loadWorld(c: PoolClient, actor: Person): Promise<World> {
     .from(documentFolders)
     .where(or(eq(documentFolders.team, true), eq(documentFolders.owner, actor.id)))
     .orderBy(asc(documentFolders.createdAt), asc(documentFolders.id))
+  const agents = new Set((await c.query<{ id: string }>('SELECT id FROM agents WHERE archived_at IS NULL')).rows.map((a) => a.id))
   const shared = rows.filter((r) => r.ownAccess).map((r) => r.id)
   const grants = shared.length ? await db.select().from(documentFolderAccess).where(inArray(documentFolderAccess.folderId, shared)) : []
+  const agentGrants = shared.length ? await db.select().from(documentFolderAgentAccess).where(inArray(documentFolderAgentAccess.folderId, shared)) : []
   const byFolder = new Map<string, { personId: string; level: DocLevel }[]>()
   for (const g of grants) byFolder.set(g.folderId, [...(byFolder.get(g.folderId) ?? []), { personId: g.personId, level: g.level }])
+  const agentsByFolder = new Map<string, AgentGrant[]>()
+  for (const g of agentGrants) agentsByFolder.set(g.folderId, [...(agentsByFolder.get(g.folderId) ?? []), { agentId: g.agentId, level: g.level }])
   const present = (id: string): boolean => people.has(id)
-  return { actor, folders: rows.map((r) => folderOf(r, byFolder.get(r.id) ?? [], present)), rows: new Map(rows.map((r) => [r.id, r])), people }
+  const active = (id: string): boolean => agents.has(id)
+  return {
+    actor,
+    folders: rows.map((r) => folderOf(r, byFolder.get(r.id) ?? [], present, agentsByFolder.get(r.id) ?? [], active)),
+    rows: new Map(rows.map((r) => [r.id, r])),
+    people,
+    agents
+  }
+}
+
+// Whether the actor sees this agent (not set aside, and in what their access shows them).
+export const reachesAgent = (w: World, agentId: string): boolean => w.agents.has(agentId) && seesAgent(w.actor, [], agentId)
+
+// A folder as the actor is shown it: the agents it names, only those they see. The world itself keeps them all.
+export function shownTo(w: World, f: DocFolder): DocFolder {
+  if (!f.access) return f
+  const agents = Object.fromEntries(Object.entries(f.access.agents).filter(([id]) => reachesAgent(w, id)))
+  return { ...f, access: { ...f.access, agents } }
 }
 
 export const isAdmin = (p: Pick<Who, 'role'>): boolean => p.role === 'owner' || p.role === 'admin'
@@ -76,7 +121,10 @@ export function audienceOf(w: World): (folderId: string) => string {
   const members = digest([...w.people.values()].map((p) => [p.id, p.role]).sort())
   return (id) => {
     const { access } = effectiveAccess(w.folders, id)
-    return digest([members, access.everyone, Object.entries(access.people).sort()])
+    const agents = Object.entries(access.agents).sort()
+    // Agents that read it widen the audience too; a folder no agent reads keeps the digest it had before 0028.
+    const read = access.allAgents || agents.length ? [access.allAgents ?? null, agents] : []
+    return digest([members, access.everyone, Object.entries(access.people).sort(), ...read])
   }
 }
 

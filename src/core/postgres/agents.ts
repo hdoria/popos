@@ -11,25 +11,14 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_LIMITS, type AgentRecord, HANDLE, handleFrom, missingFor, refuseAgent, toAgent } from '../../shared/agents'
+import { AGENT_LIMITS, type AgentRecord, type AgentWiki, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
 import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shared/types'
 import { cleanName } from '../people-rules'
-import { permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
+import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
 import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
-import { activeAgents } from './opening'
+import { AGENT_COLUMNS, type AgentRow, activeAgents, toRecord } from './agent-rows'
 import { matchesPerson, NAME_LOCK } from './person-names'
 import { transaction } from './transaction'
-
-interface AgentRow {
-  id: string
-  name: string
-  handle: string
-  instructions: string
-  created_at: string
-  updated_at: string
-}
-
-const toRecord = (r: AgentRow): AgentRecord => ({ id: r.id, name: r.name, handle: r.handle, instructions: r.instructions, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) })
 
 // Someone here now, with what they see; undefined for someone removed or never here.
 export async function presentPerson(c: Pool | PoolClient, id: unknown): Promise<Person | undefined> {
@@ -45,7 +34,7 @@ export async function ownerIdIn(c: Pool | PoolClient): Promise<string> {
 // An agent not set aside, by id.
 export async function activeAgent(c: Pool | PoolClient, id: unknown): Promise<AgentRecord | undefined> {
   if (typeof id !== 'string' || !id) return undefined
-  const r = (await c.query<AgentRow>('SELECT id, name, handle, instructions, created_at, updated_at FROM agents WHERE id = $1 AND archived_at IS NULL', [id])).rows[0]
+  const r = (await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 AND archived_at IS NULL`, [id])).rows[0]
   return r && toRecord(r)
 }
 
@@ -60,6 +49,12 @@ function agentHandle(v: unknown, name: string): string {
   const handle = v === undefined ? handleFrom(name) : typeof v === 'string' ? v.trim().replace(/^@/, '').toLowerCase() : ''
   if (!HANDLE.test(handle)) refuseAgent('invalid')
   return handle
+}
+
+// Unset: what it was (none for a new agent). Anything but 'none' or 'read' is refused, never read as either.
+function agentWiki(v: unknown, was: AgentWiki): AgentWiki {
+  if (v === undefined) return was
+  return isAgentWiki(v) ? v : refuseAgent('invalid')
 }
 
 function agentInstructions(v: unknown): string {
@@ -89,11 +84,13 @@ export class PostgresAgents {
     )
   }
 
-  // A new agent, by whoever may manage agents. `handle`: what @ calls it by; unset, made from its name.
-  async create(actorId: string, p: { name: unknown; handle?: unknown; instructions?: unknown }, now = Date.now()): Promise<Agent> {
+  // A new agent, by whoever may manage agents. `handle`: what @ calls it by; unset, made from its name. `wiki`:
+  // whether it reads the team wiki; unset, it doesn't.
+  async create(actorId: string, p: { name: unknown; handle?: unknown; instructions?: unknown; wiki?: unknown }, now = Date.now()): Promise<Agent> {
     const name = agentName(p.name)
     const handle = agentHandle(p.handle, name)
     const instructions = agentInstructions(p.instructions ?? '')
+    const wiki = agentWiki(p.wiki, 'none')
     const { record, out } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       await this.manager(c, actorId)
@@ -102,36 +99,41 @@ export class PostgresAgents {
       if (Number((await c.query<{ n: string }>('SELECT count(*) AS n FROM agents WHERE archived_at IS NULL')).rows[0]!.n) >= AGENT_LIMITS.agents) refuseAgent('limit')
       const row = (
         await c.query<AgentRow>(
-          `INSERT INTO agents (id, name, handle, instructions, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6)
-           ON CONFLICT (handle) DO NOTHING RETURNING id, name, handle, instructions, created_at, updated_at`,
-          [randomUUID(), name, handle, instructions, actorId, now]
+          `INSERT INTO agents (id, name, handle, instructions, wiki, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+           ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
+          [randomUUID(), name, handle, instructions, wiki, actorId, now]
         )
       ).rows[0]
       if (!row) refuseAgent('name-taken')
       const record = toRecord(row!)
-      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions'])
+      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(wiki !== 'none' ? ['wiki'] : [])])
       return { record, out: await this.agentEvents(c, record) }
     })
     this.chat.announce(out)
     return toAgent(record, true)
   }
 
-  // An agent's new name, handle or instructions, by whoever may manage agents. Everyone who sees it hears of it.
-  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; instructions?: unknown }, now = Date.now()): Promise<Agent> {
+  // An agent's new name, handle, instructions or wiki reading, by whoever may manage agents. Everyone who sees it
+  // hears of it. A call that says `wiki` holds the administration lock alone: a reply being dispatched (which shares
+  // it) ends before, and the next reads the new value. Who may manage agents is read under that same lock.
+  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; instructions?: unknown; wiki?: unknown }, now = Date.now()): Promise<Agent> {
+    agentWiki(p.wiki, 'none') // refused before any lock
     const { record, out } = await transaction(this.pool, async (c) => {
-      await shareAdministration(c)
+      if (p.wiki === undefined) await shareAdministration(c)
+      else await lockAdministration(c)
       await this.manager(c, actorId)
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
-      const old = (await c.query<AgentRow>('SELECT id, name, handle, instructions, created_at, updated_at FROM agents WHERE id = $1 AND archived_at IS NULL FOR UPDATE', [agentId])).rows[0] ?? refuseAgent('not-found')
+      const old = toRecord((await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, [agentId])).rows[0] ?? refuseAgent('not-found'))
       const name = p.name === undefined ? old.name : agentName(p.name)
       const handle = p.handle === undefined ? old.handle : agentHandle(p.handle, name)
       const instructions = p.instructions === undefined ? old.instructions : agentInstructions(p.instructions)
+      const wiki = agentWiki(p.wiki, old.wiki)
       if ((name !== old.name || handle !== old.handle) && (await matchesPerson(c, name, handle))) refuseAgent('name-taken')
       if (handle !== old.handle && (await c.query('SELECT 1 FROM agents WHERE handle = $1', [handle])).rowCount) refuseAgent('name-taken')
       const row = (
-        await c.query<AgentRow>('UPDATE agents SET name = $2, handle = $3, instructions = $4, updated_at = $5 WHERE id = $1 RETURNING id, name, handle, instructions, created_at, updated_at', [agentId, name, handle, instructions, now])
+        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, instructions, wiki, now])
       ).rows[0]!
-      const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', instructions !== old.instructions && 'instructions'].filter((f): f is string => !!f)
+      const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', instructions !== old.instructions && 'instructions', wiki !== old.wiki && 'wiki'].filter((f): f is string => !!f)
       const record = toRecord(row)
       await this.audit(c, actorId, 'agent.updated', record.id, now, fields)
       return { record, out: await this.agentEvents(c, record) }

@@ -1,10 +1,10 @@
-// 0018, 0020 and 0025: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts,
-// document-approvals.ts). The migrations db/migrations/0018_documents.sql, 0020_shared_documents.sql and
-// 0025_document_approvals.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
+// 0018, 0020, 0025 and 0028: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts,
+// document-approvals.ts). The migrations db/migrations/0018_documents.sql, 0020_shared_documents.sql,
+// 0025_document_approvals.sql and 0028_document_agent_access.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
 // them back), so test/postgres-drizzle-schema.test.ts compares it once schema.ts lists these tables.
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
-import { people } from './schema'
+import { agents, people } from './schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
@@ -14,6 +14,8 @@ export const DOCUMENT_KINDS = ['pdf', 'docx', 'xlsx', 'csv', 'markdown', 'text',
 export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted', 'approved', 'changes-asked', 'made-official'] as const
 export const DOCUMENT_STATUSES = ['draft', 'review', 'official'] as const
 export const DOCUMENT_LEVELS = ['view', 'edit'] as const
+// What an agent may do in a team folder on this server: read, and nothing more.
+export const DOCUMENT_AGENT_LEVELS = ['read'] as const
 
 // A person's folder (their personal one, with no parent, or one inside it, always theirs: `owner` set) or the team's
 // (`owner` null, `team` true): one at the top or inside another of the team's.
@@ -30,7 +32,8 @@ export const documentFolders = pgTable(
     ownAccess: boolean('own_access').notNull().default(false),
     everyone: text('everyone', { enum: DOCUMENT_LEVELS }),
     createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' }),
-    needsApproval: boolean('needs_approval').notNull().default(false)
+    needsApproval: boolean('needs_approval').notNull().default(false),
+    allAgents: text('all_agents', { enum: DOCUMENT_AGENT_LEVELS })
   },
   (t) => [
     unique('document_folders_owner_id_key').on(t.owner, t.id),
@@ -39,6 +42,8 @@ export const documentFolders = pgTable(
     foreignKey({ columns: [t.team, t.parentId], foreignColumns: [t.team, t.id] as [AnyPgColumn, AnyPgColumn] }),
     check('document_folders_access', sql.raw('((team OR (NOT own_access)) AND (own_access OR (everyone IS NULL)))')),
     check('document_folders_approval', sql.raw('(team OR (NOT needs_approval))')),
+    check('document_folders_all_agents', sql.raw('(own_access OR (all_agents IS NULL))')),
+    check('document_folders_all_agents_check', sql.raw("(all_agents = 'read'::text)")),
     check('document_folders_check', sql.raw('(parent_id <> id)')),
     check('document_folders_everyone_check', sql.raw(`(everyone = ANY (${textArray(DOCUMENT_LEVELS)}))`)),
     check('document_folders_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
@@ -69,6 +74,28 @@ export const documentFolderAccess = pgTable(
     check('document_folder_access_level_check', sql.raw(`(level = ANY (${textArray(DOCUMENT_LEVELS)}))`)),
     check('document_folder_access_team_check', sql.raw('team')),
     index('document_folder_access_by_person').on(t.personId)
+  ]
+)
+
+// Which agents read what is in a team folder that says its own access (reading only, never a personal folder).
+export const documentFolderAgentAccess = pgTable(
+  'document_folder_agent_access',
+  {
+    folderId: text('folder_id').notNull(),
+    team: boolean('team').notNull().default(true),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    level: text('level', { enum: DOCUMENT_AGENT_LEVELS }).notNull(),
+    grantedBy: text('granted_by').references(() => people.id, { onDelete: 'set null' }),
+    grantedAt: int8('granted_at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.folderId, t.agentId] }),
+    foreignKey({ columns: [t.team, t.folderId], foreignColumns: [documentFolders.team, documentFolders.id] }).onDelete('cascade'),
+    check('document_folder_agent_access_level_check', sql.raw("(level = 'read'::text)")),
+    check('document_folder_agent_access_team_check', sql.raw('team')),
+    index('document_folder_agent_access_by_agent').on(t.agentId)
   ]
 )
 

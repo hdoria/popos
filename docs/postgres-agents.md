@@ -16,7 +16,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. It offers a tool only as described in [Tools and approvals](#tools-and-approvals) and [Questions in a DM](#questions-in-a-dm). A provider request sends the agent instructions and conversation text to OpenAI. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. The agent may [read permitted sources](#reading-the-wiki-and-documents), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A provider request sends the agent instructions and conversation text to OpenAI. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
@@ -35,9 +35,27 @@ Pictures and files attached to a message stay in the chat. A person can send a m
 - The files go inline in the calling turn, as `input_image` and `input_file` parts, with `store: false`. The transport replaces each PDF name with a numbered name. Changing the attachment selection clears consent. Changing consent on a retry creates a new send. File contents and embedded metadata go to the provider when shared.
 - The send's receipt counts the option. Sending the same id again with a different choice is refused as a conflict. Sends without the option keep the digest they had before.
 
+## Reading the wiki and documents
+
+By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading in an agent's editor. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. See the [access decision](adr/0006-leitura-pelos-agentes.md).
+
+In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
+
+The server offers six read operations according to access. The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
+
+| Operation | Result sent to the provider |
+| --- | --- |
+| `wiki_index`, `wiki_search` | Up to 16 titles with summaries or search excerpts |
+| `docs_list`, `docs_search` | Up to 16 files with names, ids, versions and summaries, plus visible folders for a list or excerpts for a search |
+| `wiki_read`, `docs_read` | Up to 8,000 characters of the page or the file's extracted text |
+
+The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and each matching `function_call_output`. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, or withdraws access, the server drops the answer. Adding a different page or file does not invalidate the original results.
+
+Published answers remain in chat history and can become part of later conversation context. Taking access away cannot recall text the provider has received. A [proof restore](postgres-restore.md) clears wiki and folder grants for agents.
+
 ## Tools and approvals
 
-An agent can propose one tool, `create_channel`. Nothing runs until the person whose message called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`, and migration `0009_tool_approvals.sql` stores the proposals.
+An agent can propose one action, `create_channel`. The server creates the channel only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`, and migration `0009_tool_approvals.sql` stores the proposals.
 
 - The request offers the tool only when that person holds `create_channels` at dispatch. It goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
 - The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call to an offered tool and only a `name` argument. The channel name must still be valid after normalization.
@@ -47,8 +65,8 @@ An agent can propose one tool, `create_channel`. Nothing runs until the person w
 
 Current limits:
 
-- `create_channel` is the only tool that runs something. It takes no topic, agents or other people. The other tool, `ask_question`, only asks (see [Questions in a DM](#questions-in-a-dm)).
-- No result goes back to the model. The worker never sends a `function_call_output`, and the conversation shows the outcome only on the requester's card.
+- `create_channel` is the only tool that changes the workspace. It takes no topic, agents or other people. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
+- The outcome of a channel proposal stays on the requester's card. Only knowledge reads return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - Expiry is checked on read and on decision. No job sweeps stale proposals.
 - The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
@@ -95,8 +113,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
-| `createAgent({ name, handle?, instructions? })` | Makes an agent | `manage_agents` |
-| `updateAgent({ id, name?, handle?, instructions? })` | Changes its name, handle or instructions | `manage_agents` |
+| `createAgent({ name, handle?, instructions?, wiki? })` | Makes an agent | `manage_agents` |
+| `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
@@ -110,6 +128,13 @@ Each change to a reply reaches its person's pages as an `agent_replies` event, a
 The server reads `TUCANO_OPENAI_API_KEY` at start and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
 ## Tests
+
+The transport in these tests is local. The integration tests inspect what the provider would receive, including changes to access while a call is in flight.
+
+```sh
+npx vitest run test/agent-knowledge-*.test.ts test/postgres-agent-personal-docs-ui.test.tsx test/postgres-agent-wiki-settings-ui.test.tsx test/postgres-document-agent-access-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
+```
 
 With Node.js 24, Docker and a disposable installation, run the following from the repository root.
 
