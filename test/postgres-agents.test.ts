@@ -17,6 +17,7 @@ import type { ChatDelivery } from '../src/core/postgres/chat'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresTasks } from '../src/core/postgres/tasks'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
@@ -298,8 +299,23 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       VALUES ('old-notes', 'Notes', $1, $2, $3, 'Write it', '[1]', '12:00', true, 42, 1)`, [bot.id, dm.id, reader.id])
     await sql.query(`INSERT INTO tasks (id, owner, title, agent_id, conversation_id, position, created_at)
       VALUES ('keep-card', $1, 'Keep this card', $2, $3, 0, 1)`, [reader.id, bot.id, room])
+    const limited = await newcomer(s)
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [limited, { mode: 'picked', sectors: [], agents: [peer.id], channels: [room] }])
+    const pins = async () => (await s.chat.snapshot({ id: limited })).conversations.find(c => c.id === room)?.members
+    expect(await pins()).toEqual([peer.id])
     await s.agents.archive(owner, bot.id, true)
+    await s.settle()
+    const board = new PostgresTasks(s.pool)
+    const before = await board.list(reader.id)
+    expect(before.find(t => t.id === 'keep-card')?.agentId).toBeUndefined()
+    s.heard.clear()
     await s.agents.delete(owner, bot.id)
+    await s.settle()
+    expect(await pins()).toEqual([peer.id])
+    expect(s.heard.get(limited)).toBeUndefined()
+    expect(s.heard.get(reader.id)).toEqual(expect.arrayContaining([{ type: 'docs' }, { type: 'tasks', for: reader.id }]))
+    expect(s.heard.get(owner)?.map(e => e.type)).toEqual(['agent'])
+    expect(await board.list(reader.id)).toEqual(before)
     const replacement = await s.agents.create(owner, { name: bot.name, handle: bot.handle })
     expect(replacement.id).not.toBe(bot.id)
     expect((await s.agents.openDm(reader.id, replacement.id)).id).not.toBe(dm.id)

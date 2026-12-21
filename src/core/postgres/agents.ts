@@ -234,9 +234,14 @@ export class PostgresAgents {
       const row = (await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 FOR UPDATE`, [id])).rows[0]
       if (!row || row.deleted_at != null) return
       if (row.archived_at == null) refuseAgent('archive-first')
-      await retireAgent(c, id, now)
+      const affected = await retireAgent(c, id, now)
+      if (!affected) return
       await this.audit(c, actorId, 'agent.deleted', id, now, ['deleted'])
       const events = await this.agentEvents(c, toRecord({ ...row, deleted_at: String(now), updated_at: String(now) }))
+      // A personal reminder's suggested date goes with its routine. Only the
+      // affected pages need a refresh, even if they no longer see the agent.
+      for (const to of affected.routineOwners) events.push({ to, event: { type: 'docs' } })
+      for (const to of affected.taskOwners) events.push({ to, event: { type: 'tasks', for: to } })
       await this.chat.recordAgentDeletion(c, id, now)
       return events
     })
