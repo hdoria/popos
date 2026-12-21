@@ -10,6 +10,7 @@
 // after the commit; one that throws wrote nothing.
 //
 // No role opens a conversation: nothing here touches conversations or who is in them.
+import { ensureKeeper } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
@@ -45,7 +46,7 @@ import { ownerError } from '../policy-people'
 import { drizzleOn } from './drizzle'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
-import { people as peopleTable, tasks } from './schema'
+import { conversations, people as peopleTable, personalMemories, tasks } from './schema'
 import { transaction } from './transaction'
 
 // Any fixed number, not the migrations' or the names' (src/core/postgres/migrations.ts, person-names.ts).
@@ -60,6 +61,7 @@ const RESERVED = new Set(['owner', 'admin', 'member', 'dono', 'administrador', '
 // What the server does once a change committed: the notices for personNotice (src/server/people.ts), and the invites
 // that stopped letting anyone in.
 export interface Effects {
+  changedChannels?: string[]
   notices: PersonNotice[]
   invitesRevoked: string[]
 }
@@ -565,12 +567,20 @@ export class PostgresAdministration {
       const actor = await actorOf(c, actorId)
       check(targetRefusal(actor, await holder(c, personId), 'manage_members'))
       await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
+      const { rows } = await c.query<{ id: string }>(
+        `SELECT id FROM conversations WHERE kind = 'channel' AND closed AND NOT pair AND created_by = $1 ORDER BY id FOR NO KEY UPDATE`,
+        [personId]
+      )
+      for (const { id } of rows) await ensureKeeper(c, id, now)
+      await drizzleOn(c).update(conversations).set({ summary: null, summaryAt: null })
+        .where(and(eq(conversations.owner, personId), eq(conversations.kind, 'dm')))
+      await drizzleOn(c).delete(personalMemories).where(eq(personalMemories.owner, personId))
       await drizzleOn(c).delete(tasks).where(eq(tasks.owner, personId))
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
       const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
       // Last: if it fails, so does the removal.
       await audit(c, { actor: actor.id, kind: 'person.removed', target: personId, at: now })
-      return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked }
+      return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}) }
     })
   }
 

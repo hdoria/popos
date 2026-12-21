@@ -14,20 +14,29 @@
 // A #name taken by a closed channel the caller doesn't read gets a number without a word: the suffix can tell that the
 // name was taken, never anything else of that channel.
 //
-// Changes to a channel's name, topic or threads take the same turn as its messages and membership changes.
-// Lock the row before taking the names lock, as a channel proposal approved there does.
+// Changes to a channel's name, topic, threads or fixed agents take the same turn as its messages and membership
+// changes. Lock the row before taking the names lock, as a channel proposal approved there does.
+//
+// Leaving a closed channel, passing it on and bringing one back that was set aside follow the SQLite core's rules
+// (channel-keeping.ts). Leaving takes the caller out through PostgresChat.changeMembership, so it is in the revocation
+// registry before it commits and their pages drop the channel at the commit, as when its keeper takes them out.
+// A new keeper is said in the channel by a line of the Tucano's own (author `system`), counted unread by no one.
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { freeChannelName } from '../../shared/free-names'
 import { L } from '../../shared/lang'
-import { channelName, pairName, type Conversation, type Person, type PersonAccess, type Role } from '../../shared/types'
+import { seesAgent } from '../../shared/access'
+import { channelName, pairName, type Conversation, type Message, type Person, type PersonAccess, type Role } from '../../shared/types'
+import type { NewMessage } from '../message-routing'
 import { channelEditError, mayEditChannel } from '../people'
 import { permissionsIn, shareAdministration } from './administration'
+import { leaving, passing, restoring } from './channel-keeping'
 import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
 import { drizzleOn } from './drizzle'
+import { insertMessage } from './message-store'
 import { conversations } from './schema'
-import { sees } from './opening'
+import { activeAgents, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -41,7 +50,7 @@ interface People {
   ownerId: string
 }
 
-type ChannelChange = { name?: string; topic?: string | null; threads?: boolean }
+type ChannelChange = { name?: string; topic?: string | null; threads?: boolean; agentIds?: string[] }
 
 function topicChange(conv: Conversation, input?: string): { topic: string | null } | undefined {
   if (input === undefined) return
@@ -63,12 +72,13 @@ function changed(...parts: (ChannelChange | undefined)[]): ChannelChange | undef
 export class PostgresChannels {
   constructor(
     private readonly pool: Pool,
-    private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel'>
+    private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel' | 'changeMembership'>
   ) {}
 
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.
-  async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[] }, now = Date.now()): Promise<string> {
+  // `agentIds`: the agents fixed there, of those the maker sees and not set aside; any other is left out.
+  async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now = Date.now()): Promise<string> {
     const out = await transaction(this.pool, (c) => makeChannel(c, who, p, now))
     this.chat.announce(out.events, out.id)
     return out.id
@@ -120,6 +130,76 @@ export class PostgresChannels {
     return this.edit(who.id, p.conversationId, 'reply-location', async (_c, conv) => threadsChange(conv, p.on))
   }
 
+  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees and not set aside.
+  // The ones the caller doesn't see stay as they were (membersFor in src/core/access-policy.ts), so someone shown
+  // only some agents never takes away one they don't know of.
+  setChannelMembers(who: Pick<Person, 'id'>, p: { id: string; agentIds: string[] }): Promise<void> {
+    return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
+      if (conv.pair) return undefined
+      const active = new Set((await activeAgents(c)).map((a) => a.id))
+      const shown = (id: string): boolean => seesAgent(at.person, [], id)
+      const next = [...new Set(p.agentIds)].filter((id) => active.has(id) && shown(id))
+      const all = [...next, ...conv.members.filter((id) => !shown(id))]
+      return sameList(all, conv.members) ? undefined : { agentIds: all }
+    })
+  }
+
+  // Out of a closed channel the caller is in (channel-keeping.ts). Whoever looks after it names who does next (`to`),
+  // said in the channel; its only person sets it aside instead, and keeps reading it. Whoever leaves hears the line
+  // naming the next keeper, then that it is gone; the others hear the channel as it is now.
+  leaveChannel(who: Pick<Person, 'id'>, p: { id: string; to?: string }, now = Date.now()): Promise<void> {
+    return this.chat.changeMembership(p.id, async (c, revoke) => {
+      await shareAdministration(c)
+      const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
+      const at = await present(c, who.id)
+      const plan = leaving(activeMembers(conv, at), at.person.id, p.to, at.ownerId)
+      if (plan.kind === 'nothing') return []
+      const id = conv!.id
+      if (plan.kind === 'set-aside') {
+        await c.query('UPDATE conversations SET archived = true WHERE id = $1', [id])
+        return madeFor(c, at, id)
+      }
+      const said: ChatDelivery[] = []
+      if (plan.keeper) {
+        const line = L('core.index.nameLeftTheGroupPersonnamed', { name: at.person.name, personNamed: nameOf(at, plan.keeper) })
+        const message = await keepChannel(c, id, plan.keeper, line, now)
+        said.push(...[at.person.id, ...plan.stay].map((to): ChatDelivery => ({ to, event: { type: 'message', message } })))
+      }
+      await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2', [id, at.person.id])
+      const gone: ChatDelivery = { to: at.person.id, event: { type: 'conversation_removed', id, for: at.person.id } }
+      const events = [...said, gone, ...(await madeFor(c, at, id))]
+      // Last before the commit: recorded where a copy restored later finds it.
+      await revoke({ conversationId: id, removed: [at.person.id], members: plan.stay, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
+      return events
+    })
+  }
+
+  // A closed channel handed by whoever looks after it to someone else in it, said in the channel.
+  passChannel(who: Pick<Person, 'id'>, p: { id: string; to: string }, now = Date.now()): Promise<void> {
+    return this.chat.changeChannel(p.id, async (c) => {
+      await shareAdministration(c)
+      const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
+      const at = await present(c, who.id)
+      const to = passing(at.person, activeMembers(conv, at), p.to, at.ownerId, !!conv && sees(at.person, conv, at.ownerId))
+      if (!to) return []
+      const message = await keepChannel(c, conv!.id, to, L('core.index.personnamedLooksAfterThis', { personNamed: nameOf(at, to) }), now)
+      const after = await madeFor(c, at, conv!.id)
+      return [...after.map((d): ChatDelivery => ({ to: d.to, event: { type: 'message', message } })), ...after]
+    })
+  }
+
+  // A channel set aside comes back, by one of its people; anything else changes nothing and says nothing.
+  restoreChannel(who: Pick<Person, 'id'>, p: { id: string }): Promise<void> {
+    return this.chat.changeChannel(p.id, async (c) => {
+      await shareAdministration(c)
+      const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
+      const at = await present(c, who.id)
+      if (!restoring(conv, at.person.id)) return []
+      await c.query('UPDATE conversations SET archived = false WHERE id = $1', [conv!.id])
+      return madeFor(c, at, conv!.id)
+    })
+  }
+
   private edit(
     personId: string,
     id: string,
@@ -144,7 +224,7 @@ export class PostgresChannels {
 // createChannel's whole rule, in the caller's transaction (`c`, from `transaction`): what it locks and checks, the
 // channel and its people written, and the events to announce once that transaction committed. An approved proposal
 // (tool-approvals.ts) makes its channel through this, in the decision's own transaction.
-export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
+export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now: number): Promise<{ id: string; events: ChatDelivery[] }> {
   const typed = p.label?.trim()
   const asked = channelName(p.name) || channelName(typed ?? '')
   await shareAdministration(c)
@@ -158,7 +238,12 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   const known = new Set(at.everyone.map((q) => q.id))
   const people = p.people ? [...new Set([at.person.id, ...p.people.filter((id) => known.has(id))])] : undefined
   const id = randomUUID()
-  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
+  let agentIds: string[] = []
+  if (p.agentIds?.length) {
+    const active = new Set((await activeAgents(c)).map((a) => a.id))
+    agentIds = [...new Set(p.agentIds)].filter((a) => active.has(a) && seesAgent(at.person, [], a))
+  }
+  await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
   if (people) await join(c, id, people, now)
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
   // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
@@ -169,6 +254,26 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   )
   return { id, events: await madeFor(c, granted.rowCount ? await reread(c, at) : at, id) }
 }
+
+// A closed channel's new keeper, from `now`, and the line that says so in the channel. No one counts it unread, as on
+// SQLite; whoever reads the channel hears it.
+async function keepChannel(c: PoolClient, id: string, to: string, text: string, now: number): Promise<Message> {
+  await c.query('UPDATE conversations SET created_by = $2, kept_at = $3 WHERE id = $1', [id, to, now])
+  const message: Message = { id: randomUUID(), conversationId: id, author: { kind: 'system' }, text, at: now }
+  await insertMessage(c, message as NewMessage, [])
+  return message
+}
+
+// A person's name as a line in a channel says it: someone no longer here is "someone else".
+function activeMembers(conv: Conversation | undefined, at: People): Conversation | undefined {
+  if (!conv?.people || conv.pair) return conv
+  const active = new Set(at.everyone.map((person) => person.id))
+  return { ...conv, people: conv.people.filter((person) => active.has(person.id)) }
+}
+
+const nameOf = (at: People, id: string): string => at.everyone.find((q) => q.id === id)?.name ?? L('core.index.someoneElse')
+
+const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])
 
 // The caller, while they have access, and everyone who has.
 async function present(c: PoolClient, personId: string): Promise<People> {

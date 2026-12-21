@@ -5,6 +5,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { onPostgres, serves } from '../../served'
 import { amAdmin, navigate, toast, useStore, type View } from '../../store'
 import type { MenuState } from '../Dialogs'
 import { ContextMenu } from '../Dialogs'
@@ -41,7 +42,10 @@ export function DocumentsView(): ReactNode {
 // ---------- the home ----------
 
 function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessWords; upload: Upload; q?: string; lost: boolean }): ReactNode {
-  const admin = useStore(amAdmin)
+  // On PostgreSQL each person keeps only their personal folder and what they make in it (docs/postgres-documents.md):
+  // no folders at the top, and no Chegada where docInboxAdd doesn't answer.
+  const admin = useStore(amAdmin) && !onPostgres()
+  const arriving = serves('docInboxAdd')
   const [query, setQuery] = useState(q ?? '')
   const [menu, setMenu] = useState<MenuState>(null)
   const [naming, setNaming] = useState(false)
@@ -60,15 +64,15 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
     navigate({ kind: 'documents', folder: f.id })
   }
 
-  // Files dropped on the background go to Chegada; a folder card takes its own (see FolderCard).
+  // Files dropped on the background go to Chegada, where it answers; a folder card takes its own (see FolderCard).
   const drop = {
-    onDragEnter: (e: React.DragEvent) => e.dataTransfer.types.includes('Files') && setDropping((n) => n + 1),
+    onDragEnter: (e: React.DragEvent) => arriving && e.dataTransfer.types.includes('Files') && setDropping((n) => n + 1),
     onDragLeave: () => setDropping((n) => Math.max(0, n - 1)),
     onDragOver: (e: React.DragEvent) => e.preventDefault(),
     onDrop: (e: React.DragEvent) => {
       e.preventDefault()
       setDropping(0)
-      if ((e.target as HTMLElement).closest('.dc-folder')) return
+      if (!arriving || (e.target as HTMLElement).closest('.dc-folder')) return
       void arrivals.send([...e.dataTransfer.files])
     }
   }
@@ -105,7 +109,7 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
           </>
         ) : (
           <>
-            <DocArrivals tree={tree} upload={arrivals} dropping={dropping > 0} />
+            {arriving && <DocArrivals tree={tree} upload={arrivals} dropping={dropping > 0} />}
             {empty && (
               <div className="dc-empty">
                 <span className="dc-empty__ico">

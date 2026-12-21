@@ -45,10 +45,13 @@
 // rules of message-routing.ts for the thread, the unread rows and who hears of it, and one insert (message-store.ts).
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
-// (announce). A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
+// (announce). Leaving a closed channel, passing it on and bringing one back that was set aside are there too; a
+// change that takes someone out goes through changeMembership, so it is recorded and dropped from their pages as
+// setChannelPeople's is. Nothing is written in a channel set aside, by a person or an agent, until it comes back.
+// A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
 // its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
 // (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts). Not here yet, and refused or left out rather than
-// guessed: routines, archived channels and the inbox.
+// guessed: routines and the inbox.
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
@@ -60,12 +63,14 @@ import { withoutGoal } from '../jobs'
 import { channelEditError, mayEditChannel } from '../people'
 import { permissionsIn, shareAdministration } from './administration'
 import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
+import { questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, type NewMessage, replyThread, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
-import { historyLimit, openingFor, pairLabel, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import { setAsideError } from './channel-keeping'
+import { historyLimit, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -82,7 +87,9 @@ export interface SentMessage {
   person: Person
   conversation: Conversation
   message: Message
+  question?: QuestionAnswer
   // Where an answer will appear, decided when the user sends the message.
+  team: boolean
   replyThreadId: string | undefined
   ownerId: string
   // The person asked to send this message's pictures and PDFs to the agent it calls.
@@ -135,7 +142,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; task?: { newDm: boolean }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; question?: QuestionAnswer; task?: { newDm: boolean }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -204,64 +211,73 @@ export class PostgresChat {
   // opens it to everyone again, while no one else was ever in it. Only whoever looks after a channel changes
   // a closed one, and only while they still read it. A DM, a pair or a channel that isn't there: nothing.
   setChannelPeople(who: Pick<Person, 'id'>, p: { id: string; people: string[] | null }, now = Date.now()): Promise<void> {
-    return this.inTurn(p.id, async () => {
-      const out = await transaction(this.pool, async (c) => {
-        const at = await place(c, who.id, p.id, 'FOR NO KEY UPDATE')
-        const conv = at.conversation
-        if (conv?.kind !== 'channel' || conv.pair) return []
-        const person = present(at)
-        if (!mayEditChannel(person, conv, at.ownerId)) throw new Refusal(channelEditError())
-        if (!sees(person, conv, at.ownerId)) throw new Refusal(L('core.accessPolicy.thatChannelIsntAvailable'))
-        // Whoever looks after it: its maker while they are here; one whose maker left is taken by whoever closes it now.
-        const known = new Set(at.everyone.map((q) => q.id))
-        const made = conv.createdBy ?? at.ownerId
-        const keeper = known.has(made) ? made : person.id
-        if (p.people === null) {
-          if (!conv.people) return []
-          // What was said there was said to its people: it doesn't become everyone's afterwards.
-          if (conv.people.length > 1 || (await othersWrote(c, conv.id, keeper))) throw new Refusal(L('core.index.closedGroupThatHadOtherPeople'))
-          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
-          await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
-          const opened = (await conversationAt(c, conv.id))!
-          return conversationEvents(c, opened, readers(at, opened))
-        }
-        const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
-        const before = conv.people ? conv.people.map((q) => q.id) : [...known]
-        await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
-        // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
-        const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)
-        await c.query(
-          `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq, kept_access)
-           SELECT $1, member, $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0), member = ANY($4::text[])
-           FROM unnest($2::text[]) AS member
-           ON CONFLICT DO NOTHING`,
-          [conv.id, next, now, continuing]
-        )
-        await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
-        if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
-        const after = (await conversationAt(c, conv.id))!
-        // Whoever read it and is left out drops it, as one that was deleted.
-        const removed = before.filter((id) => !next.includes(id))
-        const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
-        const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
-        // Last before the commit: recorded where a copy restored later finds it.
-        if (removed.length) await revoke(c, this.options.revocations, { id: randomUUID(), conversationId: conv.id, removed, members: next, at: now })
-        return events
-      })
-      // Whoever was taken out no longer has it open, from the commit on, however late its events reach them: let
-      // back in later, what is written there is news to them.
+    return this.changeMembership(p.id, async (c, revoke) => {
+      await shareAdministration(c)
+      const at = await place(c, who.id, p.id, 'FOR NO KEY UPDATE')
+      const conv = at.conversation
+      if (conv?.kind !== 'channel' || conv.pair) return []
+      const person = present(at)
+      if (!mayEditChannel(person, conv, at.ownerId)) throw new Refusal(channelEditError())
+      if (!sees(person, conv, at.ownerId)) throw new Refusal(L('core.accessPolicy.thatChannelIsntAvailable'))
+      // Whoever looks after it: its maker while they are here; one whose maker left is taken by whoever closes it now.
+      const known = new Set(at.everyone.map((q) => q.id))
+      if (conv.archived) throw new Refusal(setAsideError())
+      const made = conv.createdBy ?? at.ownerId
+      const keeper = known.has(made) ? made : person.id
+      if (p.people === null) {
+        if (!conv.people) return []
+        // What was said there was said to its people: it doesn't become everyone's afterwards.
+        if (conv.people.length > 1 || (await othersWrote(c, conv.id, keeper))) throw new Refusal(L('core.index.closedGroupThatHadOtherPeople'))
+        await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
+        await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
+        const opened = (await conversationAt(c, conv.id))!
+        return conversationEvents(c, opened, readers(at, opened))
+      }
+      const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
+      const before = conv.people ? conv.people.map((q) => q.id) : [...known]
+      await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
+      // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
+      const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)
+      await c.query(
+        `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq, kept_access)
+         SELECT $1, member, $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0), member = ANY($4::text[])
+         FROM unnest($2::text[]) AS member
+         ON CONFLICT DO NOTHING`,
+        [conv.id, next, now, continuing]
+      )
+      await c.query('UPDATE conversations SET closed = true WHERE id = $1', [conv.id])
+      if (keeper !== made) await c.query('UPDATE conversations SET created_by = $2 WHERE id = $1', [conv.id, keeper])
+      const after = (await conversationAt(c, conv.id))!
+      // Whoever read it and is left out drops it, as one that was deleted.
+      const removed = before.filter((id) => !next.includes(id))
+      const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
+      const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
+      // Last before the commit: recorded where a copy restored later finds it.
+      if (removed.length) await revoke({ conversationId: conv.id, removed, members: next, at: now })
+      return events
+    })
+  }
+
+  // A change of who reads a conversation, in its turn and one transaction: `change` returns its events, a
+  // `conversation_removed` for each person taken out, and calls `revoke` for that change before returning, so it is
+  // in the revocation registry before it commits (a registry that refuses it rolls the change back). From the
+  // commit on, whoever was taken out no longer has it open, however late its events reach them: let back in
+  // later, what is written there is news to them. Leaving a channel (channels.ts) goes through here too.
+  changeMembership(id: string, change: (c: PoolClient, revoke: (r: Omit<ChannelRevocation, 'id'>) => Promise<void>) => Promise<ChatDelivery[]>): Promise<void> {
+    return this.inTurn(id, async () => {
+      const out = await transaction(this.pool, (c) => change(c, (r) => revoke(c, this.options.revocations, { id: randomUUID(), ...r })))
       for (const d of out) {
         if (d.event.type !== 'conversation_removed') continue
-        if (this.viewing.get(d.to) === p.id) this.viewing.delete(d.to)
+        if (this.viewing.get(d.to) === id) this.viewing.delete(d.to)
         for (const told of this.leaving) {
           try {
-            told(d.to, p.id)
+            told(d.to, id)
           } catch {
             // Committed: the change stands whatever a listener does.
           }
         }
       }
-      this.post(p.id, out)
+      this.post(id, out)
     })
   }
 
@@ -289,12 +305,16 @@ export class PostgresChat {
           return { by: 'sent-before', message: message ? (await withAttachments(c, [message]))[0] : undefined }
         }
       }
+      // Set aside by its last person: nothing is written there until they bring it back.
+      if (conversation.archived) throw new Refusal(setAsideError())
       if (!typed && !attachments.length) return undefined
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
       // Files go to an agent only from a DM: a channel's message calls no agent with them.
       if (p.shareFiles && conversation.kind !== 'dm') throw new Refusal(L('core.postgresAgentFiles.dmOnly'))
-      const threadId = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
+      const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
+      const threadId = target ?? question?.threadId
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -332,8 +352,18 @@ export class PostgresChat {
   agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
-      if (!conversation || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
+      if (!conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(p.threadId ? { threadId: p.threadId } : {}) }
+    })
+  }
+
+  // A keeper left the installation. Read again in the channel's turn so a later removal wins.
+  refreshChannel(id: string): Promise<void> {
+    return this.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, '', id, 'FOR SHARE')
+      const conv = at.conversation
+      return conv ? conversationEvents(c, conv, readers(at, conv)) : []
     })
   }
 
@@ -468,8 +498,9 @@ export class PostgresChat {
           if (kept.length) message.attachments = kept.map(toArtifact)
           // File-only DMs still require permission to talk privately to that agent.
           if (message.text || conv.kind === 'dm') {
-            const replyThreadId = replyThread(conv, message, at.everyone.length > 1)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, replyThreadId, ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
+            const team = at.everyone.length > 1
+            const replyThreadId = replyThread(conv, message, team)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}) }, now)
           }
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
@@ -549,7 +580,7 @@ async function place(c: PoolClient, personId: string, conversationId: string, lo
 }
 
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, topic, threads, pair, owner, created_by, created_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })
@@ -591,8 +622,9 @@ export async function conversationEvents(c: PoolClient, conv: Conversation, all:
       for (const row of rows) names.set(row.id, row.name)
     }
   }
-  return all.map(({ id }) => {
-    const conversation = { ...pairLabel(conv, id, names), unread: counts.get(`${id} ${conv.id}`) ?? 0 }
+  return all.map((viewer) => {
+    const { id } = viewer
+    const conversation = { ...forReader(conv, viewer, names), unread: counts.get(`${id} ${conv.id}`) ?? 0 }
     return { to: id, event: { type: 'conversation', conversation } }
   })
 }

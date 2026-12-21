@@ -488,7 +488,7 @@ export function Sidebar(): ReactNode {
   })
   // Each item only where the server answers what it does (served.ts).
   const channelMenu = (c: (typeof channels)[number]): MenuItem[] => [
-    ...(canEditChannel({ people, you }, c) && serves('setChannelMembers') ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
+    ...(teamAgents.length > 0 && canEditChannel({ people, you }, c) && serves('setChannelMembers') ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
     ...(serves('renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
     ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
@@ -767,8 +767,9 @@ export function Sidebar(): ReactNode {
                 <span className="nav-item__label">{L('ui.invite.inviteSomeone')}</span>
               </button>
             )}
-            {setAside.map((c) => (
-              <button key={c.id} className="nav-item nav-item--quiet" title={L('ui.sidebar.setAsideClickToBringItBack')} onClick={() => void restoreChannel(c.id).then(() => navigate({ kind: 'conversation', id: c.id }))}>
+            {/* Only where the server brings one back (served.ts); a refusal says why rather than nothing. */}
+            {serves('restoreChannel') && setAside.map((c) => (
+              <button key={c.id} className="nav-item nav-item--quiet" title={L('ui.sidebar.setAsideClickToBringItBack')} onClick={() => void restoreChannel(c.id).then(() => navigate({ kind: 'conversation', id: c.id }), (e: unknown) => toast(errorText(e)))}>
                 <Icon name="archive" />
                 <span className="nav-item__label">{c.name}</span>
               </button>

@@ -57,6 +57,10 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   const after = (effects: Effects, invites = false): void => {
     for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id)
     void pages.peopleChanged()
+    for (const id of effects.changedChannels ?? []) {
+      // The removal already committed. A failed refresh is recovered by the next opening.
+      void pages.chat.refreshChannel(id).catch(() => {})
+    }
     if (invites || effects.invitesRevoked.length) pages.tell({ type: 'invites' })
   }
 

@@ -10,6 +10,7 @@ export type DocKind = Extract<ArtifactKind, 'image' | 'markdown' | 'html' | 'pdf
 // No video, audio, zip or anything else.
 export const DOC_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yaml', '.html', '.htm', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const
 export const MAX_DOC_BYTES = 20 * 1024 * 1024
+export const MAX_SERVER_DOC_BYTES = 10 * 1024 * 1024
 
 const KINDS: Record<string, DocKind> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image',

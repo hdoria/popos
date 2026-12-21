@@ -50,12 +50,13 @@ import { peopleFor } from '../core/access-policy'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
+import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { base64Length, MESSAGE_ATTACHMENTS } from '../shared/message-attachments'
 
 // A call's body: a message's text is at most 1 MB of characters (src/shared/rpc-shapes.ts), up to 8 MB as JSON,
 // and its pictures and files at most MESSAGE_ATTACHMENTS.total as base64 (src/shared/message-attachments.ts).
-// Nothing else the methods here take comes near it. Past it, the rest isn't read.
+// A document upload also fits the 10 MiB allowance. Past this limit the rest isn't read.
 export const RPC_MAX_BODY = 8 * 1024 * 1024 + base64Length(MESSAGE_ATTACHMENTS.total) + 64 * 1024
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
@@ -89,6 +90,7 @@ interface Read {
 const OPENING_TRIES = 5
 
 export class PostgresChatPages {
+  private readonly documents: ReturnType<typeof serveDocuments>
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
@@ -124,6 +126,7 @@ export class PostgresChatPages {
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
+    this.documents = serveDocuments(this, pool)
     this.replies = built.replies
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
@@ -166,7 +169,7 @@ export class PostgresChatPages {
   }
 
   handles(path: string): boolean {
-    return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path)
+    return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
   }
 
   // A signed-in person's request to one of the paths `handles` says yes to.
@@ -177,6 +180,7 @@ export class PostgresChatPages {
     if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person)
+    if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, (error) => this.log('document', error))
     if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
   }
@@ -480,7 +484,7 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     ...(opening.since ? { since: opening.since } : {}),
     connectors: [],
     approvals: [],
-    memories: [],
+    memories: opening.memories ?? [],
     artifacts: [],
     miniApps: [],
     computers: [],

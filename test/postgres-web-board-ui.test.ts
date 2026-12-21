@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -84,7 +85,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('starts a to-do in the agent DM once, shows its progress after a reload, and stops its slow reply', async () => {
+  it('starts and stops a private task, saves a file and a note, then resumes a question after reload', async () => {
     cli('owner', 'Ana Ficticia')
     server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
@@ -197,7 +198,72 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await page.locator('[data-col=done] .bd-card', { hasText: 'Revisar devagar' }).waitFor()
     expect(await progress.count()).toBe(0)
 
+    await privateChat(page)
+    const sheet = await admin.query("SELECT body FROM documents WHERE owner = $1 AND name = 'prazos.xlsx'", [ownerId])
+    expect(sheet.rows[0]?.body).toContain('Abril fictício')
+    const doc = (await admin.query<{ id: string }>("SELECT id FROM documents WHERE owner = $1 AND name = 'teste.txt'", [ownerId])).rows[0]!
+    const download = `${url()}/doc/${doc.id}/teste.txt?download=1`
+    const authorized = await ctx.request.get(download)
+    expect(authorized.status()).toBe(200)
+    expect(authorized.headers()['content-disposition']).toContain('attachment')
+    expect(await authorized.text()).toBe('documento fictício em pasta pessoal')
+    expect((await fetch(download, { redirect: 'manual' })).status).toBe(401)
+    expect((await admin.query("SELECT status FROM agent_questions")).rows).toEqual([{ status: 'answered' }])
+    expect((await admin.query("SELECT text FROM messages WHERE author_kind='person' AND text='Abril'")).rows).toEqual([{ text: 'Abril' }])
     expect(errors).toEqual([])
     expect(failed).toEqual([])
   }, 300_000)
 })
+
+// Follow the same DM from the board into Knowledge, answer a persistent question, and request a summary.
+// The local provider checks the prompt boundaries at each step.
+async function privateChat(page: Page): Promise<void> {
+  await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+  const note = page.locator('.read-add input')
+  await note.fill('nota pessoal fictícia')
+  await note.press('Enter')
+  await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
+  await page.reload()
+  await page.locator('.read-line', { hasText: 'nota pessoal fictícia' }).waitFor()
+  await page.locator('[data-tab=documents]').click()
+  await page.locator('.dc-folder').first().click()
+  const data = Buffer.from('documento fictício em pasta pessoal')
+  const picker = page.locator('.dc-dropzone input[type=file]')
+  const uploads: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.postData()?.includes('"docAdd"')) uploads.push(request.url())
+  })
+  await picker.setInputFiles({ name: 'grande.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) })
+  await page.locator('.dc-refused', { hasText: 'grande.pdf: arquivo maior que 10 MB.' }).waitFor()
+  expect(uploads).toHaveLength(0)
+  await picker.setInputFiles({ name: 'teste.txt', mimeType: 'text/plain', buffer: data })
+  const file = page.locator('.dc-row', { hasText: 'teste.txt' }).first()
+  await file.waitFor()
+  expect(uploads).toHaveLength(1)
+  const book = new ExcelJS.Workbook()
+  book.addWorksheet('Prazos').addRows([['Mês'], ['Abril fictício']])
+  await picker.setInputFiles({ name: 'prazos.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await book.xlsx.writeBuffer()) })
+  await page.locator('.dc-row', { hasText: 'prazos.xlsx' }).first().waitFor()
+  await page.reload()
+  await file.waitFor()
+  await page.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
+  const toggle = page.getByRole('button', { name: 'Resumo', exact: true })
+  await toggle.click()
+  const summary = page.locator('.summary textarea')
+  await summary.fill('resumo de exemplo')
+  await page.getByRole('button', { name: 'Salvar resumo' }).click()
+  await page.getByRole('button', { name: 'Salvar resumo' }).waitFor({ state: 'detached' })
+  await toggle.click()
+  await page.locator(FIELD).fill('Pergunte o mês')
+  await page.locator(FIELD).press('Enter')
+  const question = page.locator('[data-question]', { hasText: 'Qual mês?' })
+  await question.waitFor()
+  await page.reload()
+  await question.getByRole('button', { name: 'Abril' }).click()
+  await question.waitFor({ state: 'detached' })
+  await page.getByText('Resposta simulada para: Abril', { exact: true }).waitFor()
+  await toggle.click()
+  await expect.poll(() => summary.inputValue()).toBe('resumo de exemplo')
+  await page.getByRole('button', { name: 'Resumir agora' }).click()
+  await expect.poll(() => summary.inputValue()).toBe('Resumo gerado localmente')
+}

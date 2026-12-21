@@ -1,16 +1,17 @@
 # Channels and conversations between two people on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, a signed-in person can create a channel, change its name and topic, and start a conversation with one colleague. `PostgresChannels` in `src/core/postgres/channels.ts` holds the rules. `serveChannels` in `src/server/postgres-channels.ts` registers `createChannel`, `renameChannel`, `setTopic`, `setThreads` and `openPair` on the chat's pages, so the opening lists them and the app shows the new-channel button, the channel settings and lets people click a name.
+On an installation whose data lives in PostgreSQL, a signed-in person can create a channel, change its name and topic, fix its agents, leave a closed channel or hand it to someone else in it, bring back a channel they set aside, and start a conversation with one colleague. `PostgresChannels` in `src/core/postgres/channels.ts` holds the rules, with the decisions about leaving, handing on and bringing back in `src/core/postgres/channel-keeping.ts`. `serveChannels` in `src/server/postgres-channels.ts` registers `createChannel`, `renameChannel`, `setTopic`, `setThreads`, `setChannelMembers`, `leaveChannel`, `passChannel`, `restoreChannel` and `openPair` on the chat's pages, so the opening lists them and the app shows the new-channel button, the channel settings, who reads a channel and lets people click a name.
 
 ## Making a channel
 
-`createChannel({ name, label?, topic?, threads?, people? })` makes a channel and returns its id.
+`createChannel({ name, label?, topic?, threads?, people?, agentIds? })` makes a channel and returns its id.
 
 - Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
 - The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
 - Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
-- The server stores the channel name and topic. It uses a typed label only to derive the name. Agent rosters remain open work. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
+- The server stores the channel name and topic. It uses a typed label only to derive the name. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
+- `agentIds` fixes agents in the channel (see [Fixed agents](#fixed-agents)). Ids of agents the maker doesn't see, agents set aside and unknown ids are dropped.
 
 In the browser, the new-channel dialog on PostgreSQL asks who reads the channel: the whole team, or only the people picked. A closed channel is closed from its first commit, so its name never reaches anyone outside it.
 
@@ -19,7 +20,7 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 `renameChannel({ id, name, label?, topic?, threads? })` changes the name. The server commits changes to the name, topic and reply preference together and sends one event per reader. If the name is taken, all three fields keep their old values.
 
 - Whoever made the channel renames it, and in an open channel the admins do too. This is the rule of `mayEditChannel` in `src/core/people.ts`, the one SQLite uses. The server reads the caller's role and the channel from the database in the same transaction, so an admin demoted a moment before is refused. Anyone else gets "Only whoever created the channel or an admin changes its name, topic, agents and settings."
-- Only the creator can edit a closed channel. The owner and the admins outside it get "That channel isn't available to you.", the same answer as for an id that doesn't exist, and they hear nothing of the new name.
+- Only the current keeper can edit a closed channel. The owner and the admins outside it get "That channel isn't available to you.", the same answer as for an id that doesn't exist, and they hear nothing of the new name.
 - A conversation between two people and a DM keep their names. One of the two people of a pair is told they can't change it. Anyone else, and anyone asking about a DM, gets the answer for a channel that isn't there.
 - The name follows the rules for making a channel. A name taken by another channel the caller reads is refused. A name taken only by a closed channel they don't read gets a number, with no message. A name made from `label` gets a number when taken. The label itself isn't stored. Saving unchanged fields sends no event.
 - `setTopic({ id, topic })` uses the same access rules. Topics accept up to 500 characters. Whitespace around the text is trimmed. Empty text clears the topic. Open the settings from the channel name or the sidebar.
@@ -36,9 +37,51 @@ In the browser, the new-channel dialog on PostgreSQL asks who reads the channel:
 - No agent answers in a pair. An `@handle` written there is text, in the database and on screen, and an empty pair says so.
 - In the browser, clicking a name waits for the server's answer. Meanwhile the field on screen is read-only and sends or attaches nothing, and its draft stays as it was. The pair opens only if the person is still on the same view and didn't click elsewhere. A refusal shows as a message. SQLite opens pairs as before.
 
+## Leaving a closed channel
+
+`leaveChannel({ id, to? })` takes the caller out of a closed channel they are in. The rules are the SQLite core's (`leaveChannel` in `src/core/index.ts`).
+
+- Only a closed channel the caller is in can be left. An open channel, a conversation between two people, a DM, a closed channel the caller isn't in and an id that doesn't exist all get the same answer: "You can only leave a closed group you're in." The answer never tells whether a closed channel exists.
+- Whoever looks after the channel (its maker, or the owner when no maker is recorded) names who looks after it next in `to`, one of the other people in it. Without it, or with someone outside the channel, the call is refused with "Before leaving, pick who looks after the group." and nothing changes.
+- When the keeper leaves, the channel's keeper becomes `to`, `kept_at` records the time, and the channel gets a line written by the installation (author `system`): "Ana left the group. Bia looks after it now." Nobody counts that line as unread.
+- Anyone else leaves without naming anyone.
+- Leaving is a revocation, as when the keeper takes someone out with `setChannelPeople`. It goes through `PostgresChat.changeMembership`: it takes the conversation's turn, writes the revocation to `channel_revocations` and the registry before the commit, and drops the channel from the person's open pages at the commit (`onLeave`). A registry that refuses the revocation rolls everything back: the person stays, the keeper stays, no line is written and nobody hears anything.
+- The person who left gets the line naming the next keeper (when there is one), then one `conversation_removed`. From the commit on, they read nothing there: the opening leaves the channel out, sends, pages back, threads and search are refused, and nothing written afterwards is counted unread for them. The others get the channel with its people now. The owner and the admins outside the channel hear nothing.
+- Leaving removes only the membership row. A person let back in later gets a new join boundary, as anyone added does.
+
+### Setting a channel aside
+
+When the only person in a closed channel leaves, the channel is set aside instead (`conversations.archived`). They stay in it.
+
+- Its opening keeps it, marked `archived`, so the app lists it apart in the sidebar to bring back. Nobody else learns of it.
+- Nothing is written there while it is set aside: a person's message is refused with "This group is set aside. Bring it back to write here.", and an agent's answer is not written. Opening it to everyone (`setChannelPeople` with `null`) is refused with the same words, because an open channel that is set aside could never come back.
+- Leaving it again changes nothing and sends nothing.
+- Migration `0016_channel_archive.sql` allows `archived` only on a closed channel that isn't between two people.
+
+### Bringing it back
+
+`restoreChannel({ id })` brings back a channel set aside, by one of its people. Its readers get the channel again, no longer `archived`. Anyone else, a channel that isn't set aside and an id that doesn't exist change nothing and get no answer, as on SQLite.
+
+## Handing a closed channel on
+
+`passChannel({ id, to })` makes `to` the keeper of a closed channel. The caller stays in it.
+
+- Only the keeper hands it on, to someone else in the channel. Someone in it who isn't the keeper, admins included, gets "Only whoever created the channel or an admin changes its name, topic, agents and settings." Naming themselves or someone outside the channel gets "Pick someone who's in the group."
+- A closed channel the caller doesn't read and an id that doesn't exist get "That channel isn't available to you." An open channel, a pair or the caller's DM change nothing and send nothing.
+- The channel gets the line "Bia looks after this group now.", and `kept_at` records the time. Its people get the line and the channel with its new keeper. It takes the same turn as the channel's messages and edits (`PostgresChat.changeChannel`).
+
+## Fixed agents
+
+`setChannelMembers({ id, agentIds })` sets the agents fixed in a channel (`conversations.agent_ids`, migration `0016_channel_archive.sql`). The opening and each `conversation` event list only the agents visible to the reader in `members`.
+
+- The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
+- Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
+- Saving the same list sends no event.
+- Storing an agent here doesn't make it answer by itself: whether a fixed agent answers without being called is decided by the agent's routing on PostgreSQL ([postgres-agents.md](postgres-agents.md)).
+
 ## Permissions and locks
 
-These methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them.
+These methods take the shared administration lock first (`shareAdministration`). A change of roles or permissions waits for them. `leaveChannel`, `passChannel` and `restoreChannel` then lock the channel's row, as an edit does.
 
 `createChannel` then locks channel names before reading the caller's access and permissions. If a restricted member requests the same open channel name twice at once, the second request sees the first grant and refuses the duplicate.
 
@@ -60,16 +103,23 @@ The [reply rules](postgres-agents.md#where-the-answer-goes) use the setting at t
 
 The server queues the events after commit. Each current reader gets one `conversation` event. A pair is named after the other person, as in the opening. A transaction that fails sends nothing.
 
-`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. Someone removed from a closed channel receives no further updates to its name or topic.
+`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. `PostgresChat.changeMembership` does the same for a change that takes someone out (`setChannelPeople`, `leaveChannel`). Someone removed from a closed channel receives no further updates to its name or topic.
+
+## Differences from SQLite
+
+- The new keeper isn't sent an inbox notification ("You look after a group now"): the inbox isn't on PostgreSQL. The line in the channel and `keptAt` on the conversation tell them.
+- Routines aren't run on PostgreSQL, so setting a channel aside holds none and bringing it back resumes none.
+- Opening a channel set aside to everyone is refused. On SQLite it opens, and then no one can bring it back.
+- A [restore](postgres-restore.md) can hand a channel to the named successor only if that person still reads it in the copy. If the keeper is gone, the longest-standing active reader takes over. The same fallback applies when a keeper leaves the installation. Nobody gains access.
 
 ## Tests
 
 With Node.js 24, Docker and disposable installations, from the repository root:
 
 ```sh
-npx --no-install vitest run test/postgres-pair-mentions-ui.test.tsx test/postgres-channel-settings-ui.test.tsx test/channel-settings-store.test.ts
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-channels.test.ts test/postgres-channel-rename.test.ts test/postgres-web-channels.test.ts
+npx --no-install vitest run test/postgres-pair-mentions-ui.test.tsx test/postgres-channel-settings-ui.test.tsx test/channel-settings-store.test.ts test/channel-keeping.test.ts test/postgres-channel-leaving-ui.test.tsx
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-channels.test.ts test/postgres-channel-rename.test.ts test/postgres-channel-leaving.test.ts test/postgres-web-channels.test.ts
 npm run build && POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-web-channels-ui.test.ts test/postgres-web-agents-ui.test.ts
 ```
 
-`postgres-channels.test.ts` covers the rules against two installations that share ids. `postgres-channel-rename.test.ts` covers renaming: who may, closed channels, numbered names, pairs and DMs, and renames held at the row with a change of people and a message. `postgres-channel-settings-ui.test.tsx` checks the settings window for editors, readers and private conversations. `postgres-web-channels.test.ts` runs the server and talks to it over `/events` and `/rpc`. `postgres-web-channels-ui.test.ts` drives the built app in Chromium at 1280 and 390 pixels wide.
+`postgres-channels.test.ts` covers the rules against two installations that share ids. `postgres-channel-rename.test.ts` covers renaming: who may, closed channels, numbered names, pairs and DMs, and renames held at the row with a change of people and a message. `postgres-channel-settings-ui.test.tsx` checks the settings window for editors, readers and private conversations. `channel-keeping.test.ts` checks the rules for leaving, handing on and bringing back without a database. `postgres-channel-leaving.test.ts` covers them on PostgreSQL: the revocation and its events, the keeper's line, setting aside and bringing back, a registry that refuses, leaving while sending or while being taken out, fixed agents and the methods served to pages. `postgres-channel-leaving-ui.test.tsx` checks that the browser offers leaving and handing on only where the server serves them. `postgres-web-channels.test.ts` runs the server and talks to it over `/events` and `/rpc`. `postgres-web-channels-ui.test.ts` drives the built app in Chromium at 1280 and 390 pixels wide.

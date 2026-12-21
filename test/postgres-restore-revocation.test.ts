@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { agentChat } from '../src/core/postgres/agent-chat'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { RevocationLog } from '../src/core/postgres/revocations'
@@ -151,6 +153,26 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     await source.call(ids.tito, 'sendMessage', { conversationId: GENERAL, text: 'kickoff in general' })
     const generalRoot = (await texts(GENERAL)).get('kickoff in general')!
     await source.call(ids.ana, 'sendMessage', { conversationId: GENERAL, text: 'kickoff reply in thread', threadId: generalRoot })
+    const channels = new PostgresChannels(source.pool, source.chat)
+    const handover = await channels.createChannel(owner, { name: 'handover', people: [ids.ana] })
+    const later = await channels.createChannel(owner, { name: 'after-copy', people: [ids.ana] })
+    const worker = agentChat(source.pool, {
+      revocations: revocationsOf(alpha, registries), deliver: () => {},
+      service: { model: 'fake', reply: async () => ({
+        ok: true, cut: false, text: '',
+        calls: [{ name: 'ask_question', arguments: JSON.stringify({ question: 'When?', choices: ['Today', 'Tomorrow'] }) }]
+      }) }
+    })
+    await worker.replies.start()
+    try {
+      const helper = await worker.agents.create(owner.id, { name: 'Iris', handle: 'iris' })
+      const dm = await worker.agents.openDm(owner.id, helper.id)
+      await worker.chat.sendMessage(owner, { conversationId: dm.id, text: 'Ask a question' })
+      await worker.replies.idle()
+      expect((await worker.replies.replies(owner.id, dm.id))[0]?.question?.status).toBe('open')
+    } finally {
+      await worker.replies.stop()
+    }
     const alphaAdmin = admin(alpha)
     await alphaAdmin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [ids.duda, Date.now()])
     // Invites open at the copy: one is spent after it, one taken back after it, one still open.
@@ -181,9 +203,12 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     await source.people.revokeInvite(owner, taken.find((i) => i.hash !== taken.at(-1)!.hash)!.hash)
     expect(await outcome(() => source.call(ids.caio, 'markRead', { conversationId: ROOM }))).toBe(notYours())
     expect(await outcome(() => source.call(ids.tito, 'markRead', { conversationId: GENERAL }))).toBe(notYours())
-    // Three revocations recorded: Bia's, Caio's and the open channel's closing. Letting Tito in is not one.
+    // One successor was a reader in the copy. The other joined only after the recovery point.
+    await channels.leaveChannel(owner, { id: handover, to: ids.ana })
+    await source.call(ids.owner, 'setChannelPeople', { id: later, people: [ids.ana, ids.tito] })
+    await channels.leaveChannel(owner, { id: later, to: ids.tito })
     const recorded = revocationsOf(alpha, registries).read()
-    expect(recorded.map((r) => [r.conversationId, r.removed.includes(ids.caio)])).toEqual([[ROOM, false], [ROOM, true], [GENERAL, true]])
+    expect(recorded.map((r) => [r.conversationId, r.removed.includes(ids.caio)])).toEqual([[ROOM, false], [ROOM, true], [GENERAL, true], [handover, false], [later, false]])
 
     // The original goes away before the restore: stopped, and its directory unreadable.
     await ends(source.pool)
@@ -197,7 +222,7 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
       chmodSync(root, mode)
     }
     // What the copy didn't hold is taken away again: Caio's leaving and the open channel's closing.
-    expect(restored.reapplied).toEqual([recorded[1]!.id, recorded[2]!.id])
+    expect(restored.reapplied).toEqual(recorded.slice(1).map((r) => r.id))
     expect(restored.keysRevoked).toBe(5) // the five who joined before the copy, Duda's among them
     expect(restored.invitesRevoked).toBe(3)
     const back = loadProof(restored.root, ['alpha'])[0]!
@@ -206,6 +231,11 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     // Letting Tito in after the copy is not given back: the channels are as narrow as the copy or narrower.
     expect(await members(ROOM)).toEqual([ids.owner, ids.ana].sort())
     expect(await members(GENERAL)).toEqual([ids.owner, ids.ana].sort())
+    expect(await members(handover)).toEqual([ids.ana])
+    expect(await members(later)).toEqual([ids.ana])
+    expect((await backAdmin.query('SELECT created_by FROM conversations WHERE id = $1', [handover])).rows).toEqual([{ created_by: ids.ana }])
+    expect((await backAdmin.query('SELECT created_by FROM conversations WHERE id = $1', [later])).rows[0].created_by).toBe(ids.ana)
+    expect((await backAdmin.query('SELECT status, closed_at IS NOT NULL AS ended FROM agent_questions')).rows).toEqual([{ status: 'expired', ended: true }])
 
     let recovered = {} as Record<Who, string>
     const check = async (label: string): Promise<void> => {
@@ -292,7 +322,7 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     expect(copy).not.toBe('')
     const own = RevocationLog.fileIn(registries, alpha.identity.id)
     const lines = readFileSync(own, 'utf8').split('\n').slice(0, -1)
-    expect(lines.length).toBe(5) // the installation, three revocations, the closing line
+    expect(lines.length).toBe(7) // the installation, five revocations, the closing line
     // A registry directory holding `text` as alpha's registry.
     const variant = (text: string | undefined): string => {
       const dir = scratch('pg-revoked-registry-')
@@ -310,9 +340,9 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     // Caught before anything is made.
     await refused(variant(undefined), /cannot be used: it is missing/)
     await refused(variant(asFile(lines.slice(0, -1))), /its last line is not its closing line/) // the closing line cut off
-    await refused(variant(asFile([...lines.slice(0, -2), lines.at(-1)!])), /holds 2 revocations, not the 3/) // the last revocation lost
+    await refused(variant(asFile([...lines.slice(0, -2), lines.at(-1)!])), /holds 4 revocations, not the 5/) // the last revocation lost
     await refused(variant(asFile(lines).slice(0, -5)), /ends in a partial line/)
-    const damaged = lines.map((l, n) => (n === 3 ? l.replace(ids.ana, ids.bia) : l)) // the last revocation, still valid JSON
+    const damaged = lines.map((l, n) => (n === 3 ? l.replace(ids.ana, ids.bia) : l)) // the third revocation, still valid JSON
     expect(damaged[3]).not.toBe(lines[3])
     await refused(variant(asFile(damaged)), /checksum does not match/)
     // Another installation's registry under alpha's name, and one started over for alpha.
@@ -377,6 +407,6 @@ describe.skipIf(!PROOF)('restoring a copy after people were taken out of a chann
     expect(existsSync(own)).toBe(false)
     renameSync(aside, own)
     await prepareProof(root)
-    expect(revocationsOf(alpha, registries).read()).toHaveLength(3)
+    expect(revocationsOf(alpha, registries).read()).toHaveLength(5)
   }, 300_000)
 })

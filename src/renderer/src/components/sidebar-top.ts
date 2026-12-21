@@ -51,7 +51,7 @@ export function useAvailable(): TopItem[] {
   const operations = useHubTabs('operations').length
   const admin = useStore(amAdmin)
   const hasStore = useStore(() => STORE.length > 0)
-  return TOP_ITEMS.filter((i) => serves(TOP_METHOD[i]) && (i === 'board' ? (onPostgres() ? serves('saveTask', 'removeTask') : agents > 0 && parts.shows('board')) : i === 'knowledge' ? knowledge > 0 : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
+  return TOP_ITEMS.filter((i) => (i === 'knowledge' ? knowledge > 0 : serves(TOP_METHOD[i])) && (i === 'board' ? (onPostgres() ? serves('saveTask', 'removeTask') : agents > 0 && parts.shows('board')) : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
 }
 
 // Takes an item out of the sidebar, or brings it back. Taking it out from the item says where it comes

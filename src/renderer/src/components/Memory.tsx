@@ -20,6 +20,7 @@ import {
   isTeam,
   personScope
 } from '../store'
+import { onPostgres } from '../served'
 import { Sheet } from './Pages'
 import { ago, AgentAvatar, Icon } from './ui'
 
@@ -101,7 +102,7 @@ export function MemoryPage(): ReactNode {
   )
 
   return (
-    <Sheet title={L('ui.memory.memory')} lede={L('ui.memory.whatTheAgentsKnowAboutYou')}>
+    <Sheet title={L('ui.memory.memory')} lede={onPostgres() ? L('ui.memory.privateDMs') : L('ui.memory.whatTheAgentsKnowAboutYou')}>
       <nav className="tabs-line">
         <div className="tabs-line__strip" ref={strip} onScroll={measure}>
           {tabBtn('all', L('ui.memory.all'))}
@@ -209,7 +210,7 @@ export function MemoryPage(): ReactNode {
                     L('ui.memory.you')
                   )
                 }
-                lead={g.agent ? L('ui.memory.onlyNameSeesThese', { name: g.agent.name }) : undefined}
+                lead={g.agent ? L('ui.memory.onlyNameSeesThese', { name: g.agent.name }) : onPostgres() ? L('ui.memory.privateDMs') : undefined}
               >
                 {g.scope === mine && !q.trim() && <Add me={me} />}
                 {list.map((m) => (
@@ -254,7 +255,7 @@ function Meta({ memory, searchable }: { memory: Memory; searchable?: boolean }):
       )}
       {' · '}
       <span title={new Date(memory.createdAt).toLocaleString(locale())}>{ago(memory.createdAt)}</span>
-      {searchable && <span title={L('ui.memory.notIncludedInPromptsAgents')}>{L('ui.memory.searchable')}</span>}
+      {searchable && !onPostgres() && <span title={L('ui.memory.notIncludedInPromptsAgents')}>{L('ui.memory.searchable')}</span>}
     </span>
   )
 }
@@ -283,6 +284,13 @@ function Line({ memory, searchable, shown, children }: { memory: Memory; searcha
 function EditableLine({ memory }: { memory: Memory }): ReactNode {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(memory.text)
+  const [saving, setSaving] = useState(false)
+  const save = async (): Promise<void> => {
+    if (!text.trim() || saving) return
+    setSaving(true)
+    if (await editMemory(memory.id, text)) setEditing(false)
+    setSaving(false)
+  }
   const searchable = useStore((s) => splitForPrompt(s.memories.filter((m) => m.scope === memory.scope && m.state === 'active')).searchable.some((m) => m.id === memory.id))
   if (editing)
     return (
@@ -290,18 +298,19 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
         className="read-line is-editing"
         onSubmit={(e) => {
           e.preventDefault()
-          editMemory(memory.id, text)
-          setEditing(false)
+          void save()
         }}
       >
         <textarea
           rows={2}
+          disabled={saving}
+          maxLength={5000}
           autoFocus
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape') setEditing(false), setText(memory.text)
-            if (e.key === 'Enter' && !e.shiftKey && text.trim()) e.preventDefault(), editMemory(memory.id, text), setEditing(false)
+            if (e.key === 'Enter' && !e.shiftKey && text.trim()) e.preventDefault(), void save()
           }}
         />
         <div className="read-line__meta is-on">
@@ -318,7 +327,7 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
     )
   return (
     <Line memory={memory} searchable={searchable}>
-      <button className="text-btn" onClick={() => setEditing(true)}>
+      <button className="text-btn" onClick={() => { setText(memory.text); setEditing(true) }}>
         {L('ui.memory.edit')}
       </button>
       <button className="text-btn" onClick={() => forgetMemory(memory.id)}>
@@ -329,19 +338,23 @@ function EditableLine({ memory }: { memory: Memory }): ReactNode {
 }
 
 function Add({ me }: { me: string }): ReactNode {
+  const [saving, setSaving] = useState(false)
   const [text, setText] = useState('')
   return (
     <form
       className="read-add"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!text.trim()) return
-        addMemory('me', text)
-        setText('')
+        if (!text.trim() || saving) return
+        setSaving(true)
+        void addMemory('me', text).then((ok) => {
+          if (ok) setText('')
+          setSaving(false)
+        })
       }}
     >
       <Icon name="plus" size={15} />
-      <input value={text} placeholder={L('ui.memory.teachItSomethingAboutYou', { me })} onChange={(e) => setText(e.target.value)} />
+      <input readOnly={saving} maxLength={5000} value={text} placeholder={L('ui.memory.teachItSomethingAboutYou', { me })} onChange={(e) => setText(e.target.value)} />
       {text.trim() && <span className="read-add__hint">{L('ui.memory.enterToSave')}</span>}
     </form>
   )

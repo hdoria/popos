@@ -125,6 +125,11 @@ export const conversations = pgTable(
     closed: boolean('closed').notNull().default(false),
     pair: boolean('pair').notNull().default(false),
     topic: text('topic'),
+    archived: boolean('archived').notNull().default(false),
+    keptAt: int8('kept_at'),
+    agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
+    summary: text('summary'),
+    summaryAt: int8('summary_at'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
     owner: text('owner').references(() => people.id),
@@ -132,6 +137,9 @@ export const conversations = pgTable(
     createdAt: int8('created_at').notNull()
   },
   (t) => [
+    check('conversations_archived_check', sql.raw(`((NOT archived) OR ((kind = 'channel'::text) AND closed AND (NOT pair)))`)),
+    check('conversations_agent_ids_check', sql.raw(`((cardinality(agent_ids) = 0) OR ((kind = 'channel'::text) AND (NOT pair)))`)),
+    check('conversations_dm_summary', sql.raw(`(((summary IS NULL) AND (summary_at IS NULL)) OR ((kind = 'dm'::text) AND (summary IS NOT NULL) AND (summary_at IS NOT NULL) AND (length(summary) <= 20000)))`)),
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
     check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
     check('conversations_threads_check', sql.raw(`((NOT threads) OR (NOT pair))`)),
@@ -428,3 +436,56 @@ export const tasks = pgTable(
     index('tasks_by_owner').on(t.owner, sql`${sql.identifier(t.position.name)}`, t.createdAt, t.id)
   ]
 )
+
+// Private notes entered on the Memory page. The owner is the signed-in person.
+export const personalMemories = pgTable(
+  'personal_memories',
+  {
+    id: text('id').primaryKey(),
+    owner: text('owner').notNull().references(() => people.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    forgotten: boolean('forgotten').notNull().default(false),
+    reason: text('reason'),
+    createdAt: int8('created_at').notNull(),
+    confirmedAt: int8('confirmed_at').notNull()
+  },
+  (t) => [
+    check('personal_memories_body_check', sql.raw('((length(body) >= 1) AND (length(body) <= 5000))')),
+    check('personal_memories_reason_check', sql.raw('(length(reason) <= 500)')),
+    index('personal_memories_by_owner').on(t.owner, t.confirmedAt, t.id)
+  ]
+)
+
+const QUESTION_STATES = ['open', 'answered', 'declined', 'expired', 'replaced'] as const
+export const agentQuestions = pgTable(
+  'agent_questions',
+  {
+    id: text('id').primaryKey(),
+    replyId: text('reply_id').notNull().references(() => agentReplies.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    requestedBy: text('requested_by').notNull().references(() => people.id),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    question: text('question').notNull(),
+    choices: jsonb('choices').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    status: text('status', { enum: QUESTION_STATES }).notNull().default('open'),
+    answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
+    createdAt: int8('created_at').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    closedAt: int8('closed_at')
+  },
+  (t) => [
+    unique('agent_questions_reply_id_key').on(t.replyId),
+    check('agent_questions_question_check', sql.raw('((length(question) >= 1) AND (length(question) <= 300))')),
+    check('agent_questions_choices_check', sql.raw(`((jsonb_typeof(choices) = 'array'::text) AND (jsonb_array_length(choices) <= 4))`)),
+    check('agent_questions_status_check', sql.raw(`(status = ANY (${textArray(QUESTION_STATES)}))`)),
+    check('agent_questions_check', sql.raw(`((status = 'open'::text) = (closed_at IS NULL))`)),
+    check('agent_questions_check1', sql.raw(`((status = ANY (ARRAY['answered'::text, 'declined'::text])) OR (answer_id IS NULL))`)),
+    check('agent_questions_check2', sql.raw('(expires_at > created_at)')),
+    uniqueIndex('agent_questions_open').on(t.conversationId, t.requestedBy).where(sql.raw("(status = 'open'::text)")),
+    index('agent_questions_by_person').on(t.requestedBy, t.conversationId),
+    index('agent_questions_by_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)'))
+  ]
+)
+
+export { documentFolders, documents, documentEvents } from './documents-schema'

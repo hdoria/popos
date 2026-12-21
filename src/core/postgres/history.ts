@@ -182,7 +182,7 @@ function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] 
   return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
 }
 
-const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at,
+const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids,
          coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
            FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
     FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id`

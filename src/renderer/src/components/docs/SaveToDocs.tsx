@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { acceptsDoc } from '../../../../shared/docs'
 import { L } from '../../../../shared/lang'
 import { call } from '../../rpc'
+import { serves } from '../../served'
 import { navigate, toast, useStore, type Artifact } from '../../store'
 import { Icon } from '../ui'
 import { FolderPicker, suggestFolder } from './doc-ui'
@@ -15,6 +16,7 @@ export function SaveToDocs({ artifact }: { artifact: Artifact }): ReactNode {
   const agents = useStore((s) => s.agents)
   const you = useStore((s) => s.you)
   const [picking, setPicking] = useState(false)
+  if (!serves('docSaveArtifact')) return null // on PostgreSQL nothing is kept from the chat yet
   if (!acceptsDoc(artifact.name)) return null // a video or a file Documentos doesn't take stays in the chat
 
   if (saved)

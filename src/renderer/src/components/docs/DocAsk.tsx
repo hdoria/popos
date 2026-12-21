@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc, DocAnswer, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { serves } from '../../served'
 import { navigate } from '../../store'
 import { message } from '../Invite'
 import { Icon } from '../ui'
@@ -56,7 +57,8 @@ export function useAsk(scope: { folderId?: string; docId?: string } = {}): Askin
 // ---------- the box ----------
 
 export function SearchBox({ value, onChange, onAsk, busy, placeholder, label, always }: { value: string; onChange: (v: string) => void; onAsk: () => void; busy: boolean; placeholder: string; label: string; always?: boolean }): ReactNode {
-  const canAsk = !!value.trim() && (always || askable(value))
+  // Where questions aren't answered (on PostgreSQL), the box only finds files.
+  const canAsk = serves('docAsk') && !!value.trim() && (always || askable(value))
   const field = useRef<HTMLInputElement>(null)
   return (
     <label className="dc-search">
@@ -180,6 +182,10 @@ export function AskAnswer({ asking, tree, withFiles = true }: { asking: Asking; 
 // ---------- at the bottom of an open file ----------
 
 export function DocAskPanel({ doc }: { doc: Doc }): ReactNode {
+  return serves('docAsk') ? <AskPanel doc={doc} /> : null
+}
+
+function AskPanel({ doc }: { doc: Doc }): ReactNode {
   const [q, setQ] = useState('')
   const asking = useAsk({ docId: doc.id })
   return (

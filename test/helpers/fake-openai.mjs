@@ -18,10 +18,21 @@ globalThis.fetch = async (input, init = {}) => {
     throw new Error('This test server reaches no one outside this machine')
   }
   const body = JSON.parse(init.body)
-  // The one tool the server may offer (src/shared/tool-approvals.ts): create_channel, strict, at most one call.
-  const tools = body.tools === undefined || (body.parallel_tool_calls === false && body.tools.length === 1 && body.tools[0].name === 'create_channel' && body.tools[0].strict === true)
+  // Strict tools. Only DMs may ask a question and summaries have no tools.
+  const names = (body.tools ?? []).map((t) => t.name)
+  const tools = body.tools === undefined || (body.parallel_tool_calls === false && new Set(names).size === names.length &&
+    body.tools.every((t) => t.strict === true && (t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
+  if (asked === 'Pergunte o mês') {
+    if (!names.includes('ask_question') || !body.input[0].content.includes('nota pessoal fictícia') || !body.input[0].content.includes('resumo de exemplo')) throw new Error('Missing question or background')
+    return Response.json({ status: 'completed', output: [{ type: 'function_call', name: 'ask_question',
+      arguments: JSON.stringify({ question: 'Qual mês?', choices: ['Março', 'Abril'] }) }] })
+  }
+  if (body.instructions.startsWith('Summarize the recent exchange')) {
+    if (body.tools || JSON.stringify(body.input).includes('nota pessoal fictícia')) throw new Error('A summary has no tools or notes')
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Resumo gerado localmente' }] }] })
+  }
   if (/devagar/i.test(asked)) {
     while (!existsSync(join(process.env.TUCANO_DATA, 'allow-reply'))) await pause(50, undefined, { signal: init.signal })
   }

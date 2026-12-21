@@ -7,6 +7,7 @@
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
 import { MENTION } from './mention-text'
+import type { AgentQuestionView } from './agent-questions'
 import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS } from './types'
 
@@ -126,6 +127,7 @@ export interface AgentReplyView {
   answerId?: string // the agent's message, once written
   finishedAt?: number
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
+  question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   createdAt: number
 }
 

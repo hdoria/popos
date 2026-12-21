@@ -28,7 +28,7 @@ export default defineConfig({
     plugins: [catalogPart(['core', 'main', 'server', 'shared'])],
     build: {
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', server: 'src/server/index.ts' }
+        input: { index: 'src/main/index.ts', server: 'src/server/index.ts', 'read-document': 'src/server/read-document.ts' }
       }
     }
   },
