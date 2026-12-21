@@ -2,7 +2,7 @@
 // service cards inside messages, and the side panel that opens them.
 import { L, locale } from '../../../shared/lang'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { agentById, amAdmin, amOwner, canSaveArtifact, getState, isLeve, navigate, openLightbox, artifactUrl, saveArtifact, saveLabel, browserAction, browserInput, browserOf, browserProfile, browserWhose, conversationOnScreen, reachable, windowless, computerOf, openExternal, openPanel, closePanel, widenPanel, revealArtifact, stopService, toast, useFrame, useStore, workingAgents, type Artifact } from '../store'
+import { agentById, amAdmin, canSaveArtifact, getState, isLeve, navigate, openLightbox, artifactUrl, saveArtifact, saveLabel, browserAction, browserInput, browserOf, browserProfile, browserWhose, conversationOnScreen, reachable, windowless, computerOf, openExternal, openPanel, closePanel, widenPanel, stopService, toast, useFrame, useStore, workingAgents, type Artifact } from '../store'
 import { galleryLayout } from '../gallery'
 import { openImageMenu } from '../image-menu'
 import { call } from '../rpc'
@@ -37,7 +37,7 @@ function showImages(a: Artifact): void {
 export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolean }): ReactNode {
   const a = useStore((s) => s.artifacts.find((x) => x.id === id))
   const open = useStore((s) => s.panel?.kind === 'artifact' && s.panel.id === id)
-  const canSave = useStore(canSaveArtifact)
+  const canSave = canSaveArtifact()
   const kept = useSavedArtifacts()[id]
   const { tree } = useDocs()
   const textRef = useRef<HTMLSpanElement>(null)
@@ -64,7 +64,7 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
     </button>
   )
   // Images and download-only files never open the panel with its Keep action.
-  const onlySave = windowless() && a.kind === 'file'
+  const onlySave = canSave && a.kind === 'file'
   const keepHere = onPostgres() && (onlySave || a.kind === 'image') && <SaveToDocs artifact={a} />
   if (a.kind === 'image')
     return (
@@ -621,7 +621,7 @@ export function SidePanel(): ReactNode {
     s.panel?.kind === 'service' ? computerOf(s, s.panel.agentId)?.services.find((x) => x.name === (s.panel as { name: string }).name) : undefined
   )
   const browserName = useStore((s) => (s.panel?.kind === 'browser' ? agentById(s, s.panel.agentId)?.name : undefined))
-  const canSave = useStore(canSaveArtifact)
+  const canSave = canSaveArtifact()
   const [reload, setReload] = useState(0)
   const [rawMd, setRawMd] = useState(false)
   const wide = useStore((s) => s.panelWide)
@@ -701,33 +701,12 @@ function ArtifactView({ artifact, rawMd }: { artifact: Artifact; rawMd: boolean 
       raw={rawMd}
       loadText={() => call('artifactText', { id: artifact.id })}
       fallback={
-        // On a server the file isn't on this computer: it comes down instead of showing in a folder.
-        windowless() ? (
+        canSaveArtifact() && (
           <button className="btn btn--sm btn--primary side-panel__reveal" onClick={() => saveArtifact(artifact)}>
             <Icon name="down" size={14} /> {L('ui.panel.download')}
           </button>
-        ) : (
-          <RevealArtifact artifactId={artifact.id} />
         )
       }
     />
-  )
-}
-
-// Only the owner at the computer's own window: a member or a web page would open a Finder on a screen it can't see.
-function RevealArtifact({ artifactId }: { artifactId: string }): ReactNode {
-  const platform = useStore((s) => s.platform)
-  const local = useStore((s) => amOwner(s) && !windowless())
-  if (!local) return null
-  const label =
-    platform === 'mac'
-      ? L('ui.panel.showInFinder')
-      : platform === 'windows'
-        ? L('ui.panel.showInExplorer')
-        : L('ui.panel.showInFolder')
-  return (
-    <button className="btn btn--sm side-panel__reveal" onClick={() => revealArtifact(artifactId)}>
-      <Icon name="folder" size={14} /> {label}
-    </button>
   )
 }
