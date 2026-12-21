@@ -1,59 +1,56 @@
 # Chat opening on PostgreSQL
 
-When a page opens the chat, `openingFor` in `src/core/postgres/opening.ts` returns what the person may read: who they are, the people, their conversations with unread counts, and each conversation's first page of messages. It sends the same 8 statements whatever the number of conversations. This page describes what the opening reads, how it was compared with the SQLite core on the same data, and what was measured.
-
-The web server still runs on SQLite. Nothing here changes it.
+`openingFor` in `src/core/postgres/opening.ts` returns the viewer's profile, the people and conversations they can see, unread counts and the first page of each conversation. The proof compares these fields with a recorded reference and checks that adding conversations leaves the query count unchanged for each viewer. Both the proof and the benchmark use PostgreSQL alone.
 
 ## Run it
 
 Use Node.js 24 from the repository root, after `npm ci`, with a running Docker engine. The test starts its own disposable PostgreSQL servers, as [the PostgreSQL proof](postgres-proof.md) does, and removes them at the end.
 
 ```sh
-# Compare every person's opening with SQLite at 100 and 1,000 conversations, and check the query count
+# Check the contract at 100 and 1,000 conversations
+export NODE_OPTIONS=--no-experimental-sqlite
 POSTGRES_PROOF=1 npx vitest run test/postgres-opening.test.ts
 
-# Measure both stores: 20 samples after 5 warm-up openings per person and store
+# Take 20 samples after 5 warm-up openings per person
 node scripts/postgres-opening.mjs
+
+# Optional HTTP and event stream measurement, with warm and empty pools
+npm run build
+POSTGRES_PROOF=1 POSTGRES_WEB_OPENING=1 npx vitest run test/postgres-web-opening.test.ts --reporter=verbose
 ```
 
-The script takes optional arguments: `node scripts/postgres-opening.mjs [samples] [warm-up] [conversations...]`. It prints the environment, the preparation times, a results table and the statements of a PostgreSQL opening. In the PostgreSQL proof workflow, the test runs with 1 warm-up opening and 3 samples. It asserts the query count and never asserts a time limit.
+Use `node scripts/postgres-opening.mjs [samples] [warm-up] [conversations...]` to choose the sample counts and increasing sizes of at least seven conversations. The script prints the environment, preparation times, results and SQL for each measured person at the first size. The workflow uses one warm-up opening and three samples. It checks query counts without a latency threshold.
+
+The [HTTP measurement](plans/postgres-decision.md#tempo-de-abertura-pelo-http) uses a separate installation with two people. It measures the owner's and member's openings one at a time and together, from the request for a compressed event stream through parsing the snapshot.
 
 ## What an opening reads
 
-All statements run in one read-only `REPEATABLE READ` transaction on one connection, so the opening sees the database as it was at its first query.
+`openingFor` uses one read-only `REPEATABLE READ` transaction on one connection. It reads profiles, roles, access and the history limit (the time of the earliest invite). It selects the conversations visible to the viewer, then reads page boundaries, messages, attachment details and unread counts for those conversations in batches. The same transaction reads permissions, agents, pending replies in visible DMs, board progress and personal memories. A viewer without DMs skips the pending DM query.
 
-1. `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`.
-2. The people, including removed ones. The person's role and access come from here, never from the caller. A conversation between 2 people is named after the other person, as on SQLite.
-3. The history limit, once: the creation time of the installation's first invite.
-4. The conversations with their people. The opening keeps the ones the person may read, with the SQLite rules (`sees`). Messages are read only for these conversations.
-5. For each kept conversation, in one statement: when something was last said there, where its first page ends and whether older messages exist.
-6. The messages of the first pages, in one statement.
-7. The unread counts, in one statement.
-8. `COMMIT`.
-
-The first page follows `Db.openingMessages` in `src/core/db.ts`, with the page size of `snapshot` in `src/core/index.ts` (100):
+The first page uses `OPENING_PAGE` (100) and includes the following messages.
 
 - The newest 100 messages outside threads, plus every message in the same millisecond as the oldest of them. The next page starts strictly before that millisecond, so a tie never splits across pages.
 - The threads of the conversation's newest 100 replies, each with all its replies, wherever the thread started. An old message with a recent reply comes back with its thread.
 - Every routine request, with the first reply from the routine's agent after it, each with its replies.
-- `since`, per conversation with older messages outside threads: the time of the page's oldest message.
 
-Messages written in the same millisecond keep the order they were written in (`seq`, as SQLite keeps `rowid`).
+For each conversation with older visible messages outside threads, `since` gives the time of the page's oldest timeline message.
 
-Access is applied inside the statements:
+Messages written in the same millisecond keep the order they were written in (`seq`).
+
+The database enforces the following visibility limits during the read.
 
 - A message reaches the opening only as a root picked in its own conversation, or as a reply in the same conversation as its root. A reply in an open channel whose thread id names a message in a closed channel brings only the reply.
-- Before the history limit, a channel's messages are the owner's. For anyone else the statement returns such a message as its conversation only, with no id, author, text, time or thread. The opening puts one line in its place, as SQLite does.
+- Before the history limit, a channel's messages are the owner's. For anyone else the statement returns such a message as its conversation only, with no id, author, text, time or thread. The opening puts one line in its place.
 
-The migration `0003_opening_pages.sql` adds partial indexes for the timeline outside threads, the newest replies, the replies of a thread and routine requests. The planner uses them when they are selective. At 1,000 conversations most messages belong to an opening, so it reads the table directly for the final statement.
+The migration `0003_opening_pages.sql` adds partial indexes for the timeline outside threads, the newest replies, the replies of a thread and routine requests.
 
 ## How it was compared with SQLite
 
-`test/postgres-opening.test.ts` uses the data of the [chat opening baseline on SQLite](chat-baseline.md). The real SQLite core builds the install with 4 people (owner, admin, member and peer). It has 2 agents, closed channels, a conversation between the member and the peer, DMs with an agent, a routine and the history around the first invite. `fillConversations` in `test/helpers/chat-baseline.ts` grows the install to 100 conversations and then to 1,000. The baseline measurement uses the same function.
+The former proof ran the [chat baseline](chat-baseline.md) against both stores. We recorded the four fictional viewers' openings from the original core at `74f631e6` after writing the history and before marking any messages read. [The reference](../test/fixtures/postgres-opening/reference.json) uses stable names for generated ids, a fixed first invite and fixed creation and join times. Conversations and their people are ordered by time, then id. Messages retain their original order, including ties.
 
-At each size, `copyInstall` in `test/helpers/postgres-opening.ts` copies the SQLite tables an opening reads into PostgreSQL with the migration credentials. It keeps every id and time, and inserts messages in `rowid` order. SQLite notes its history limit when the first invite is made, so the copy gives the first invite that time. The test checks that both limits are equal. The opening then runs with the application credentials.
+`referenceOpening` in [the fixture helper](../test/helpers/postgres-opening-fixture.ts) expands the common run of `general 010` through `general 110` between the message ids listed in `before` and `after`. Four extra channel patterns repeat beyond the seven original conversations. Each viewer's `extraUnread` records the unread count for each pattern, with `null` for a hidden channel. The expanded views were checked against all four original snapshots at 11, 100 and 1,000 conversations.
 
-For each of the 4 people, the test compares the SQLite core's `snapshot` with `openingFor` on these fields:
+At each size, `seedOpening` writes the input rows directly into a disposable PostgreSQL database in a single transaction with the migration credentials. The seven conversations contain 135 messages. Each additional channel adds three messages and one reply, for 507 messages at 100 conversations and 4,107 at 1,000. The proof checks the counts and the earliest invite time, then reads the openings with the application credentials. It compares the following fields for the owner, admin, member and peer.
 
 | Part | Fields |
 | --- | --- |
@@ -63,35 +60,33 @@ For each of the 4 people, the test compares the SQLite core's `snapshot` with `o
 | Messages | id, conversation, author, text, time, thread, in order, including the line in place of earlier history |
 | Pages | `since` for each conversation |
 
-Two orders are normalized because neither store guarantees them: conversations made in the same millisecond and people added to a closed channel in the same millisecond. Both are sorted by time, then id.
-
-The comparison covers:
+The proof also checks the two agent ids and covers these cases.
 
 - **Pages.** The newest 100 messages of `#general` outside threads, the message tied with the oldest of them, and `since` at that millisecond.
 - **Old messages with recent replies.** The thread from before the first invite and the old thread with the newest reply both come back.
 - **Routines.** The request and the agent's reply.
 - **Agents.** The owner's DM with an agent from before the invite, and each member's DM with an agent, only for the person it belongs to.
-- **Access.** Only the member and the peer see their conversation, not the owner or the admin. The owner doesn't see `#project-x`. Nobody but the owner sees text from before the limit in a channel.
+- **Access.** Only the member and the peer see their conversation. The owner doesn't see `#project-x`. Nobody but the owner sees text from before the limit in a channel.
 - **Leaks.** A reply stored in `#general` with a thread id from `#project-x` brings no message from `#project-x` to the owner or the peer. The member, who reads both, gets each message in its own conversation.
 
 ### The one difference from SQLite
 
-The baseline lists a known gap. When a member's opening has the line in place of earlier history, SQLite also drops `since` for that conversation. In `#general`, the admin, the member and the peer can't scroll back to `general 001` through `general 009`, though they may read them.
-
-PostgreSQL keeps `since` in that case while older messages from the limit on exist. It uses the owner's value, a time after the limit. The test expects that difference and checks that SQLite still has the gap. Everything else must be equal.
+The recorded views for the admin, member and peer lack `since` in `#general` because the old snapshot replaced earlier history with a notice. Those people could still read `general 001` through `general 009`. PostgreSQL keeps the cursor at the same time as the owner's, 21 seconds after the first invite. The test checks that the reference lacks those three cursors and applies exactly that correction before comparing the complete views.
 
 ### Query count
 
-The test counts the statements each opening sends through a wrapper around the connection pool. It requires:
+The test counts statements through a wrapper around the connection pool. It checks the following for the owner, admin and member.
 
-- the same count on every opening of a person, on both stores;
-- the same PostgreSQL count at 100 and at 1,000 conversations, for the owner, the admin and the member;
-- no statement sent twice in one opening;
-- the conversations query before the messages query, and the messages query run with exactly the ids of the conversations in the opening.
+- Each sample for that person and size sends the same SQL statements.
+- The statement count stays constant as the number of conversations grows.
+- Each statement appears only once in an opening.
+- The conversations query runs before the message query. The message query receives exactly the ids of the visible conversations.
 
-A control test runs the opening followed by one unread count per conversation. The check catches it.
+A control test adds one unread query per conversation and checks that the wrapper detects the repetition.
 
 ## Results
+
+**Historical measurements.** The table below comes from the original two-store benchmark documented at commit `491a7ba3`. Its eight PostgreSQL statements covered an earlier version of `openingFor`. The current script measures the additional reads described above, and shorter fixture ids change the byte counts. Run the script to collect current results.
 
 We ran `node scripts/postgres-opening.mjs` four times. Each run used 5 warm-up openings and 20 measured openings per person and store. Each round alternated who opened first and which store went first.
 
@@ -101,7 +96,7 @@ The timing covers the work up to a complete opening in the test's process. On SQ
 
 "Opening bytes" is the size of the compared fields as JSON. The 23 extra bytes for the admin and the member on PostgreSQL are the `since` entry that SQLite drops.
 
-Version 0.7.1 with this change, Node.js 24.22.3, SQLite 3.54.1, PostgreSQL 18.7 (`postgres:18.7-trixie`, pinned by digest), macOS (Darwin 25.6.0) on arm64 with 18 cores and 64 GiB. Docker ran in a Linux virtual machine (Colima).
+Original benchmark environment, version 0.7.1, Node.js 24.22.3, SQLite 3.54.1, PostgreSQL 18.7 (`postgres:18.7-trixie`, pinned by digest), macOS (Darwin 25.6.0) on arm64 with 18 cores and 64 GiB. Docker ran in a Linux virtual machine (Colima).
 
 | Conversations | Messages | Person | Store | Conversations seen | Messages in the opening | Opening bytes | Queries | Median ms | P95 ms |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -126,7 +121,7 @@ Compare latency only between runs on the same machine under the same load.
 
 ## Limits
 
-- This benchmark covers people, conversations, unread counts and message pages. The server also loads visible agents, conversation settings, attachments, personal memories and board progress. It adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
+- The historical table covers people, conversations, unread counts and message pages. The server adds the [inbox](postgres-agents.md#inbox) to the web snapshot.
 - An open request can fall outside the first page. Its author still receives the request and any answer needed for a board card, subject to current history limits. This does not pull in the entire thread.
 - Paging back (`olderMessages`), threads (`threadMessages`) and search are outside this page.
 - Restricted access (`PersonAccess`) follows the rules in `sees` and `seesAgent`. This benchmark uses unrestricted, active people.

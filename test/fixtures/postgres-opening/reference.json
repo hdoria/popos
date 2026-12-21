@@ -1,0 +1,91 @@
+{
+  "people": [
+    {"id":"owner","name":"Owen","role":"owner","about":""},
+    {"id":"admin","name":"Ada","role":"admin","about":""},
+    {"id":"member","name":"Mia","role":"member","about":""},
+    {"id":"peer","name":"Pat","role":"member","about":""}
+  ],
+  "views": {
+    "owner": {
+      "you": "owner",
+      "conversations": [
+        {"id":"dm-owner","kind":"dm","name":"scribe","owner":"owner","createdAt":1767614400000,"lastAt":1767614691000,"unread":1},
+        {"id":"general","kind":"channel","name":"general","createdBy":"owner","createdAt":1767614400000,"lastAt":1767614960000,"unread":89},
+        {"id":"ops","kind":"channel","name":"ops","createdBy":"owner","people":[{"id":"member","since":1767614460004},{"id":"owner","since":1767614460004}],"createdAt":1767614460004,"lastAt":1767614662000,"unread":1}
+      ],
+      "before": ["pre-root","pre-dm","pre-dm-reply","pre-root-reply","old-root","old-reply-1","routine-ask","routine-reply"],
+      "after": ["ops-1","ops-2","dm-owner-1","old-reply-2"],
+      "since": {"general":1767614481000},
+      "extraUnread": [3,4,2,null]
+    },
+    "admin": {
+      "you": "admin",
+      "conversations": [
+        {"id":"general","kind":"channel","name":"general","createdBy":"owner","createdAt":1767614400000,"lastAt":1767614960000,"unread":85},
+        {"id":"project-x","kind":"channel","name":"project-x","createdBy":"member","people":[{"id":"admin","since":1767614460005},{"id":"member","since":1767614460005}],"createdAt":1767614460005,"lastAt":1767614674000,"unread":1}
+      ],
+      "before": ["heritage:general","pre-root-reply","old-root","old-reply-1","routine-ask","routine-reply"],
+      "after": ["px-1","px-2","px-3","old-reply-2"],
+      "since": {},
+      "extraUnread": [2,3,null,2]
+    },
+    "member": {
+      "you": "member",
+      "conversations": [
+        {"id":"general","kind":"channel","name":"general","createdBy":"owner","createdAt":1767614400000,"lastAt":1767614960000,"unread":86},
+        {"id":"ops","kind":"channel","name":"ops","createdBy":"owner","people":[{"id":"member","since":1767614460004},{"id":"owner","since":1767614460004}],"createdAt":1767614460004,"lastAt":1767614662000,"unread":1},
+        {"id":"project-x","kind":"channel","name":"project-x","createdBy":"member","people":[{"id":"admin","since":1767614460005},{"id":"member","since":1767614460005}],"createdAt":1767614460005,"lastAt":1767614674000,"unread":2},
+        {"id":"member-and-peer","kind":"channel","name":"Pat","label":"Pat","createdBy":"member","people":[{"id":"member","since":1767614460006},{"id":"peer","since":1767614460006}],"pair":true,"createdAt":1767614460006,"lastAt":1767614683000,"unread":3},
+        {"id":"dm-member","kind":"dm","name":"scribe","owner":"member","createdAt":1767614460007,"lastAt":1767614702000,"unread":1}
+      ],
+      "before": ["heritage:general","pre-root-reply","old-root","old-reply-1","routine-ask","routine-reply"],
+      "after": ["ops-1","ops-2","px-1","px-2","px-3","pair-1","pair-2","pair-3","pair-4","dm-member-1","dm-member-2","old-reply-2"],
+      "since": {},
+      "extraUnread": [3,2,2,null]
+    },
+    "peer": {
+      "you": "peer",
+      "conversations": [
+        {"id":"general","kind":"channel","name":"general","createdBy":"owner","createdAt":1767614400000,"lastAt":1767614960000,"unread":87},
+        {"id":"member-and-peer","kind":"channel","name":"Mia","label":"Mia","createdBy":"member","people":[{"id":"member","since":1767614460006},{"id":"peer","since":1767614460006}],"pair":true,"createdAt":1767614460006,"lastAt":1767614683000,"unread":1},
+        {"id":"dm-peer","kind":"dm","name":"scribe","owner":"peer","createdAt":1767614460008,"lastAt":1767614712000,"unread":1}
+      ],
+      "before": ["heritage:general","pre-root-reply","old-root","old-reply-1","routine-ask","routine-reply"],
+      "after": ["pair-1","pair-2","pair-3","pair-4","dm-peer-1","dm-peer-2","old-reply-2"],
+      "since": {},
+      "extraUnread": [4,3,null,2]
+    }
+  },
+  "messages": [
+    {"id":"pre-root","conversationId":"general","author":{"kind":"person","id":"owner"},"text":"before invite: launch plan","at":1767614404000},
+    {"id":"pre-dm","conversationId":"dm-owner","author":{"kind":"person","id":"owner"},"text":"owner dm: salary review","at":1767614405000},
+    {"id":"pre-dm-reply","conversationId":"dm-owner","author":{"kind":"agent","id":"scribe"},"text":"owner dm: salary notes","at":1767614406000},
+    {"id":"heritage:general","conversationId":"general","author":{"kind":"system"},"text":"Earlier history visible to the owner only","at":1767614460000},
+    {"id":"pre-root-reply","conversationId":"general","author":{"kind":"person","id":"admin"},"text":"reply after invite to a thread from before it","at":1767614461000,"threadId":"pre-root"},
+    {"id":"old-root","conversationId":"general","author":{"kind":"person","id":"admin"},"text":"old thread: release checklist","at":1767614462000},
+    {"id":"old-reply-1","conversationId":"general","author":{"kind":"person","id":"peer"},"text":"old thread: first reply","at":1767614463000,"threadId":"old-root"},
+    {"id":"routine-ask","conversationId":"general","author":{"kind":"routine","id":"daily"},"text":"Summarize the day","at":1767614464000},
+    {"id":"routine-reply","conversationId":"general","author":{"kind":"agent","id":"scribe"},"text":"routine reply: nothing urgent today","at":1767614465000},
+    {"id":"ops-1","conversationId":"ops","author":{"kind":"person","id":"owner"},"text":"ops: vendor shortlist","at":1767614661000},
+    {"id":"ops-2","conversationId":"ops","author":{"kind":"person","id":"member"},"text":"ops: shortlist checked","at":1767614662000},
+    {"id":"px-1","conversationId":"project-x","author":{"kind":"person","id":"member"},"text":"project-x: confidential scope","at":1767614671000},
+    {"id":"px-2","conversationId":"project-x","author":{"kind":"agent","id":"planner"},"text":"project-x: planner estimate","at":1767614672000},
+    {"id":"px-3","conversationId":"project-x","author":{"kind":"person","id":"admin"},"text":"project-x: admin approves","at":1767614674000},
+    {"id":"pair-1","conversationId":"member-and-peer","author":{"kind":"person","id":"member"},"text":"pair: private between member and peer","at":1767614681000},
+    {"id":"pair-2","conversationId":"member-and-peer","author":{"kind":"person","id":"peer"},"text":"pair: peer answers privately","at":1767614682000},
+    {"id":"pair-3","conversationId":"member-and-peer","author":{"kind":"person","id":"peer"},"text":"pair: same millisecond A","at":1767614683000},
+    {"id":"pair-4","conversationId":"member-and-peer","author":{"kind":"person","id":"peer"},"text":"pair: same millisecond B","at":1767614683000},
+    {"id":"dm-owner-1","conversationId":"dm-owner","author":{"kind":"person","id":"owner"},"text":"owner dm: after invite","at":1767614691000},
+    {"id":"dm-member-1","conversationId":"dm-member","author":{"kind":"person","id":"member"},"text":"member dm: draft my review","at":1767614701000},
+    {"id":"dm-member-2","conversationId":"dm-member","author":{"kind":"agent","id":"scribe"},"text":"member dm: review drafted","at":1767614702000},
+    {"id":"dm-peer-1","conversationId":"dm-peer","author":{"kind":"person","id":"peer"},"text":"peer dm: plan my week","at":1767614711000},
+    {"id":"dm-peer-2","conversationId":"dm-peer","author":{"kind":"agent","id":"scribe"},"text":"peer dm: week planned","at":1767614712000},
+    {"id":"old-reply-2","conversationId":"general","author":{"kind":"person","id":"member"},"text":"old thread: newest reply","at":1767614960000,"threadId":"old-root"}
+  ],
+  "extraChannels": [
+    {"createdBy":"owner","authors":["owner","admin","member","admin"]},
+    {"createdBy":"owner","authors":["admin","member","peer","member"]},
+    {"createdBy":"owner","people":["member","owner"],"authors":["owner","member","owner","member"]},
+    {"createdBy":"admin","people":["admin","peer"],"authors":["admin","peer","admin","peer"]}
+  ]
+}
