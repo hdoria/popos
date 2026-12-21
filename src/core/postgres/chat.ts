@@ -425,6 +425,7 @@ export class PostgresChat {
   markRead(who: Pick<Person, 'id'>, p: { conversationId: string }, now = Date.now()): Promise<void> {
     return this.inTurn(p.conversationId, async () => {
       const out = await transaction(this.pool, async (c) => {
+        await shareAdministration(c)
         const at = await place(c, who.id, p.conversationId, 'FOR SHARE')
         const [person, conv] = reach(at)
         return markRead(c, person.id, conv, readers(at, conv), now)
@@ -463,6 +464,7 @@ export class PostgresChat {
       try {
         if (!live()) return false
         const out = await transaction(this.pool, async (c) => {
+          await shareAdministration(c)
           const at = await place(c, who.id, conversationId, 'FOR SHARE')
           const conv = at.conversation
           // Gone while it waited for the conversation: it reads nothing there.

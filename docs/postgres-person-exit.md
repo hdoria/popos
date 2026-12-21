@@ -1,0 +1,35 @@
+# Leaving an installation and purging personal data
+
+The server gets the caller's identity from the session. [PostgresAdministration](../src/core/postgres/administration.ts) checks that person's current role under the administration lock.
+
+| Action | Who can act | Result |
+| --- | --- | --- |
+| `removePerson({ id })` | Someone who may [remove the target](postgres-administration.md#who-may-change-what) | Ends access and records `person.removed`. Personal notes, tasks, profile picture and private summaries go immediately. The private conversations and documents remain until a purge. |
+| `leave()` | An active member or administrator | Ends the caller's access and purges their private data in one transaction. Records `person.left`. |
+| `purgePerson({ id })` | The owner | Purges an already removed account once and records `person.purged`. |
+
+Removal and voluntary departure both drop custom roles and revoke unused invites from the departing person. A closed channel they looked after passes to its longest-standing active reader, if any. Nobody gains access. The server receives the changes to channels, sign-ins and invites only after commit. A failure to record the activity rolls back the whole operation.
+
+## What a purge deletes
+
+- The person's conversations with agents, including messages, attachments, question drafts, replies, approvals and routines in those conversations.
+- Personal document folders and files, including trash. Moving a file to a team folder can leave [private versions and events](postgres-documents.md) on the shared file. A purge deletes those rows and the person's individual folder grants.
+- Personal routines, including those that target a channel. A shared channel routine stays.
+- Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
+- Profile description, picture, preferences, access settings and device records. Only revoked key hashes and their revocation records remain so an old cookie still gets a signed-out response.
+
+## What stays
+
+Channel history and conversations between two people keep their messages, authors and attachments. Team documents, their shared revisions, published wiki copies, agents and audit entries remain. A published answer may contain words from a private instruction.
+
+The account keeps its ID and name for attribution, along with its base role, creation time and original `removed_at`. [Migration 0036](../db/migrations/0036_person_purge.sql) adds `purged_at`. A purged account must remain removed. A second purge cannot change either timestamp.
+
+Administrators see departures from the last 30 days. The owner also sees older accounts awaiting a purge. There is no scheduled purge. Deletion applies to the live database. Earlier backups can still contain private data. When [restoring a backup](postgres-restore.md), reapply subsequent removals and purges before reopening the installation. The channel revocation registry does not replay account purges.
+
+## Verification
+
+With Node.js 24 and Docker, run the [PostgreSQL proof](postgres-proof.md) against disposable installations.
+
+```sh
+POSTGRES_PROOF=1 npm test -- test/postgres-person-exit.test.ts test/postgres-drizzle-schema.test.ts
+```

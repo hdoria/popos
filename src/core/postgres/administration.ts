@@ -9,7 +9,7 @@
 // server must do once it committed (end a removed person's streams, read a changed person again), and returns only
 // after the commit; one that throws wrote nothing.
 //
-// No role opens a conversation: nothing here touches conversations or who is in them.
+// No role opens a conversation. A new keeper must already be a reader.
 import { ensureKeeper } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -46,7 +46,8 @@ import { ownerError } from '../policy-people'
 import { drizzleOn } from './drizzle'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
-import { conversations, people as peopleTable, personalMemories, tasks } from './schema'
+import { clearPrivateContext, purgeRemoved } from './person-purge'
+import { people as peopleTable } from './schema'
 import { transaction } from './transaction'
 
 // Any fixed number, not the migrations' or the names' (src/core/postgres/migrations.ts, person-names.ts).
@@ -567,24 +568,47 @@ export class PostgresAdministration {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       check(targetRefusal(actor, await holder(c, personId), 'manage_members'))
-      await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
-      const { rows } = await c.query<{ id: string }>(
-        `SELECT id FROM conversations WHERE kind = 'channel' AND closed AND NOT pair AND created_by = $1 ORDER BY id FOR NO KEY UPDATE`,
-        [personId]
-      )
-      for (const { id } of rows) await ensureKeeper(c, id, now)
-      await drizzleOn(c).update(conversations).set({ summary: null, summaryAt: null })
-        .where(and(eq(conversations.owner, personId), eq(conversations.kind, 'dm')))
-      await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
-        FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [personId])
-      await drizzleOn(c).delete(personalMemories).where(eq(personalMemories.owner, personId))
-      await drizzleOn(c).delete(tasks).where(eq(tasks.owner, personId))
-      await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
-      const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
-      // Last: if it fails, so does the removal.
+      const effects = await this.endAccess(c, actor.id, personId, now)
+      await clearPrivateContext(c, personId)
       await audit(c, { actor: actor.id, kind: 'person.removed', target: personId, at: now })
-      return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}) }
+      return effects
     })
+  }
+
+  // Leaving ends access and erases private data in the same transaction.
+  leave(actorId: string, now = Date.now()): Promise<Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      if (actor.role === 'owner') refuse('owner-target', L('core.people.ownerCantLeaveTheirOwnTucano'))
+      const effects = await this.endAccess(c, actor.id, actor.id, now)
+      await purgeRemoved(c, actor.id, now)
+      await audit(c, { actor: actor.id, kind: 'person.left', target: actor.id, at: now })
+      return effects
+    })
+  }
+
+  // The person's access already ended. Only the owner may erase what remains private.
+  purgePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      if (actor.role !== 'owner') refuse('owner-only')
+      await purgeRemoved(c, personId, now)
+      await audit(c, { actor: actor.id, kind: 'person.purged', target: personId, at: now })
+      return NONE
+    })
+  }
+
+  private async endAccess(c: PoolClient, actorId: string, personId: string, now: number): Promise<Effects> {
+    const removed = await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
+    if (!removed.rowCount) refuse('not-found')
+    const { rows } = await c.query<{ id: string }>(
+      `SELECT id FROM conversations WHERE kind = 'channel' AND closed AND NOT pair AND created_by = $1 ORDER BY id FOR NO KEY UPDATE`,
+      [personId]
+    )
+    for (const { id } of rows) await ensureKeeper(c, id, now)
+    await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
+    const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
+    return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}) }
   }
 
   // ---------- invites ----------

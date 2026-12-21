@@ -58,10 +58,12 @@ export const people = pgTable(
     prefs: jsonb('prefs').$type<Record<string, unknown>>().notNull().default({}),
     access: jsonb('access'),
     createdAt: int8('created_at').notNull(),
-    removedAt: int8('removed_at')
+    removedAt: int8('removed_at'),
+    purgedAt: int8('purged_at')
   },
   (t) => [
     check('people_picture_check', sql.raw('((length(picture) >= 1) AND (length(picture) <= 40000))')),
+    check('people_purge_requires_removal', sql.raw('((purged_at IS NULL) OR (removed_at IS NOT NULL))')),
     check('people_role_check', sql.raw(`(role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))`)),
     uniqueIndex('people_one_owner').on(t.role).where(sql.raw(`(role = 'owner'::text)`))
   ]
