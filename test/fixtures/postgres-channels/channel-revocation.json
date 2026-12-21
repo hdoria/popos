@@ -1,0 +1,330 @@
+{
+  "steps": {
+    "owner adds ana and tito": "ok",
+    "owner writes": "ok",
+    "ana replies in the thread": "ok",
+    "tito writes": "ok",
+    "owner writes in general": "ok",
+    "ana opens the channel on her first page": "ok",
+    "in: ana pages back": {
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date"
+      ],
+      "whole": true
+    },
+    "in: ana pages back to the thread": {
+      "messages": [
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date"
+      ],
+      "whole": false
+    },
+    "in: ana reads the thread": [
+      "owner: the launch plan",
+      "ana (reply): ana likes the launch"
+    ],
+    "in: ana searches": [
+      "general #alpha-general the owner: launch party for everyone",
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "in: ana searches the channel": [
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "in: ana marks it read": "ok",
+    "in: tito pages back": {
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date"
+      ],
+      "whole": true
+    },
+    "in: tito pages back to the thread": {
+      "messages": [
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date"
+      ],
+      "whole": false
+    },
+    "in: tito reads the thread": [
+      "owner: the launch plan",
+      "ana (reply): ana likes the launch"
+    ],
+    "in: tito searches": [
+      "general #alpha-general the owner: launch party for everyone",
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "in: tito searches the channel": [
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "in: tito marks it read": "ok",
+    "owner takes ana out": "ok",
+    "owner writes after": "ok",
+    "tito replies after": "ok",
+    "out: ana pages back": "refused: That conversation belongs to someone else.",
+    "out: ana pages back to the thread": "refused: That conversation belongs to someone else.",
+    "out: ana reads the thread": "refused: That conversation belongs to someone else.",
+    "out: ana searches": [
+      "general #alpha-general the owner: launch party for everyone"
+    ],
+    "out: ana searches the channel": [],
+    "out: ana writes": "refused: That conversation belongs to someone else.",
+    "out: ana replies in the thread": "refused: That conversation belongs to someone else.",
+    "out: ana marks it read": "refused: That conversation belongs to someone else.",
+    "out: ana adds herself back": "refused: Only whoever created the channel or an admin changes its name, topic, agents and settings.",
+    "out: ana pages back in general": {
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ],
+      "whole": true
+    },
+    "ana opens the channel on her second page": "ok",
+    "still in: tito pages back": {
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date",
+        "owner: launch moved, ana is out",
+        "tito (reply): tito confirms the launch"
+      ],
+      "whole": true
+    },
+    "still in: tito pages back to the thread": {
+      "messages": [
+        "owner: the launch plan",
+        "ana (reply): ana likes the launch",
+        "tito: tito sets the launch date",
+        "owner: launch moved, ana is out",
+        "tito (reply): tito confirms the launch"
+      ],
+      "whole": false
+    },
+    "still in: tito reads the thread": [
+      "owner: the launch plan",
+      "ana (reply): ana likes the launch",
+      "tito (reply): tito confirms the launch"
+    ],
+    "still in: tito searches": [
+      "room #alpha-board Tito Torres (reply): tito confirms the launch",
+      "room #alpha-board the owner: launch moved, ana is out",
+      "general #alpha-general the owner: launch party for everyone",
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "still in: tito searches the channel": [
+      "room #alpha-board Tito Torres (reply): tito confirms the launch",
+      "room #alpha-board the owner: launch moved, ana is out",
+      "room #alpha-board Tito Torres: tito sets the launch date",
+      "room #alpha-board Ana Alves (reply): ana likes the launch",
+      "room #alpha-board the owner: the launch plan"
+    ],
+    "still in: tito marks it read": "ok",
+    "reconnected: ana pages back": "refused: That conversation belongs to someone else.",
+    "reconnected: ana pages back to the thread": "refused: That conversation belongs to someone else.",
+    "reconnected: ana reads the thread": "refused: That conversation belongs to someone else.",
+    "reconnected: ana searches": [
+      "general #alpha-general the owner: launch party for everyone"
+    ],
+    "reconnected: ana searches the channel": [],
+    "reconnected: ana writes": "refused: That conversation belongs to someone else.",
+    "reconnected: ana replies in the thread": "refused: That conversation belongs to someone else.",
+    "reconnected: ana marks it read": "refused: That conversation belongs to someone else.",
+    "reconnected: ana adds herself back": "refused: Only whoever created the channel or an admin changes its name, topic, agents and settings.",
+    "reconnected: ana pages back in general": {
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ],
+      "whole": true
+    }
+  },
+  "heard": {
+    "owner": [
+      "conversation unread=0 people=ana,owner,tito",
+      "message owner: the launch plan",
+      "conversation unread=0 people=ana,owner,tito",
+      "message ana (reply): ana likes the launch",
+      "conversation unread=1 people=ana,owner,tito",
+      "message tito: tito sets the launch date",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=owner,tito",
+      "message owner: launch moved, ana is out",
+      "conversation unread=2 people=owner,tito",
+      "message tito (reply): tito confirms the launch",
+      "conversation unread=3 people=owner,tito",
+      "conversation unread=3 people=owner,tito"
+    ],
+    "ana 1": [
+      "conversation unread=0 people=ana,owner,tito",
+      "message owner: the launch plan",
+      "conversation unread=1 people=ana,owner,tito",
+      "message ana (reply): ana likes the launch",
+      "conversation unread=1 people=ana,owner,tito",
+      "message tito: tito sets the launch date",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "removed"
+    ],
+    "ana 2": [
+      "conversation unread=0 people=ana,owner,tito",
+      "message owner: the launch plan",
+      "conversation unread=1 people=ana,owner,tito",
+      "message ana (reply): ana likes the launch",
+      "conversation unread=1 people=ana,owner,tito",
+      "message tito: tito sets the launch date",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "removed"
+    ],
+    "tito": [
+      "conversation unread=0 people=ana,owner,tito",
+      "message owner: the launch plan",
+      "conversation unread=1 people=ana,owner,tito",
+      "message ana (reply): ana likes the launch",
+      "conversation unread=2 people=ana,owner,tito",
+      "message tito: tito sets the launch date",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=2 people=ana,owner,tito",
+      "conversation unread=0 people=ana,owner,tito",
+      "conversation unread=0 people=owner,tito",
+      "message owner: launch moved, ana is out",
+      "conversation unread=1 people=owner,tito",
+      "message tito (reply): tito confirms the launch",
+      "conversation unread=1 people=owner,tito",
+      "conversation unread=0 people=owner,tito"
+    ]
+  },
+  "openings": {
+    "owner": {
+      "room": {
+        "people": [
+          "owner",
+          "tito"
+        ],
+        "unread": 3,
+        "messages": [
+          "owner: Alpha board notes",
+          "owner: the launch plan",
+          "ana (reply): ana likes the launch",
+          "tito: tito sets the launch date",
+          "owner: launch moved, ana is out",
+          "tito (reply): tito confirms the launch"
+        ]
+      },
+      "general": [
+        "owner: Welcome to Alpha",
+        "owner: launch party for everyone"
+      ]
+    },
+    "ana": {
+      "room": {
+        "shown": false,
+        "mentioned": false
+      },
+      "general": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ]
+    },
+    "tito": {
+      "room": {
+        "people": [
+          "owner",
+          "tito"
+        ],
+        "unread": 0,
+        "messages": [
+          "system: Earlier history visible to the owner only",
+          "owner: the launch plan",
+          "ana (reply): ana likes the launch",
+          "tito: tito sets the launch date",
+          "owner: launch moved, ana is out",
+          "tito (reply): tito confirms the launch"
+        ]
+      },
+      "general": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ]
+    }
+  },
+  "reopened": {
+    "owner": {
+      "room": {
+        "people": [
+          "owner",
+          "tito"
+        ],
+        "unread": 3,
+        "messages": [
+          "owner: Alpha board notes",
+          "owner: the launch plan",
+          "ana (reply): ana likes the launch",
+          "tito: tito sets the launch date",
+          "owner: launch moved, ana is out",
+          "tito (reply): tito confirms the launch"
+        ]
+      },
+      "general": [
+        "owner: Welcome to Alpha",
+        "owner: launch party for everyone"
+      ]
+    },
+    "ana": {
+      "room": {
+        "shown": false,
+        "mentioned": false
+      },
+      "general": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ]
+    },
+    "tito": {
+      "room": {
+        "people": [
+          "owner",
+          "tito"
+        ],
+        "unread": 0,
+        "messages": [
+          "system: Earlier history visible to the owner only",
+          "owner: the launch plan",
+          "ana (reply): ana likes the launch",
+          "tito: tito sets the launch date",
+          "owner: launch moved, ana is out",
+          "tito (reply): tito confirms the launch"
+        ]
+      },
+      "general": [
+        "system: Earlier history visible to the owner only",
+        "owner: launch party for everyone"
+      ]
+    }
+  }
+}

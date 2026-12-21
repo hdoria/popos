@@ -2,7 +2,7 @@
 // on, they get nothing more from it on any of their pages, already open or opened again, while the others go on.
 // Pages, threads, the search and writing there are refused; the rest of the chat stays theirs. People sign in
 // with their keys through the server's own Signins and the installation's answer to `auth`, and every change
-// goes through the chat's calls as a page makes them. The same scenario runs on the SQLite core for reference.
+// goes through the chat's calls as a page makes them. Compare the result against the recorded contract.
 // These tests start real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,8 +10,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Db } from '../src/core/db'
-import { hashSecret, newKey } from '../src/core/people'
+import { hashSecret, newKey } from '../src/core/people-rules'
 import { PostgresChat } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -21,12 +20,11 @@ import { setLang } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Message, MessageHit, Person } from '../src/shared/types'
 import { signinOf, Signins } from '../src/server/people'
-import { write } from './helpers/chat-baseline'
-import { bootCore, type Client, type TestCore } from './helpers/core'
+// Normalized output of this file's scenario on the local core at 74f631e6 (fictional Alpha installation, English).
+import contract from './fixtures/postgres-channels/channel-revocation.json'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
-const AT = 1_700_000_000_000
 const ROOM = FIXTURE.closed // alpha-board: closed, its keeper is the owner, with a note from before the first invite
 const ROOM_NAME = 'alpha-board'
 const LATER = 9_000_000_000_000 // `before` for a page that reaches the newest message
@@ -61,11 +59,10 @@ const names = (side: Side): ((id: string | undefined) => string) => {
 }
 const line = (m: Message, name: (id: string | undefined) => string): string => `${m.author.kind === 'person' ? name(m.author.id) : m.author.kind}${m.threadId ? ' (reply)' : ''}: ${m.text}`
 const where = (id: string): string => (id === ROOM ? 'room' : id === FIXTURE.general ? 'general' : 'elsewhere')
-// The owner's name differs between the stores (SQLite takes the computer's): it reads as theirs.
+// The owner's display name depends on the installation.
 const hit = (h: MessageHit): string => `${where(h.conversationId)} ${h.where} ${['Ana Alves', 'Tito Torres', ''].includes(h.author) ? h.author : 'the owner'}${h.threadId ? ' (reply)' : ''}: ${h.snippet}`
 
-// A channel's people by name. Sorted: people let in at the same instant come in id order on PostgreSQL and in
-// the order they were added on SQLite.
+// Sort names because people added together come in id order on PostgreSQL.
 const peopleOf = (people: { id: string }[] | undefined, name: (id: string | undefined) => string): string[] => (people ?? []).map((p) => name(p.id)).sort()
 
 // What reaches a page about the closed channel, in order, ids left out.
@@ -94,7 +91,6 @@ async function openingOf(side: Side, who: Who): Promise<unknown> {
   }
 }
 
-// The scenario, the same on both stores.
 async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Record<string, unknown>> {
   const name = names(side)
   const lines = (v: unknown): string[] => (v as Message[]).map((m) => line(m, name))
@@ -107,7 +103,7 @@ async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Rec
   const steps: Record<string, unknown> = {}
   const step = async (label: string, p: Promise<unknown>, show?: (value: unknown) => unknown): Promise<void> => void (steps[label] = await outcome(p, show))
 
-  // Search orders hits by time. Give these sends distinct milliseconds on both stores so the order
+  // Search orders hits by time. Give these sends distinct milliseconds so the order
   // across channels doesn't depend on how fast the machine is. The paging test covers ties separately.
   let lastSent = 0
   const send = async (who: Who, params: { conversationId: string; text: string; threadId?: string }): Promise<unknown> => {
@@ -167,8 +163,7 @@ async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Rec
   const heard = Object.fromEntries(PAGES.map((p) => [p, heardOf(side, p)]))
   const openings = { owner: await openingOf(side, 'owner'), ana: await openingOf(side, 'ana'), tito: await openingOf(side, 'tito') }
 
-  // Back on new connections (and, on PostgreSQL, a restarted server): the same refusals, and an opening with
-  // nothing of the channel.
+  // After the restart, new connections see the same refusals and an opening without the channel.
   const again = await reconnect()
   await refused('reconnected', again)
   const reopened = { owner: await openingOf(again, 'owner'), ana: await openingOf(again, 'ana'), tito: await openingOf(again, 'tito') }
@@ -271,69 +266,9 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  describe('compared with the SQLite core', () => {
-    let core: TestCore
-    const prepare = (dir: string): void => {
-      const db = new Db(join(dir, 'tucano.db'))
-      try {
-        db.setSettings({ language: 'en' })
-        db.createConversation({ id: FIXTURE.general, kind: 'channel', name: 'alpha-general', members: [] })
-        db.createConversation({ id: ROOM, kind: 'channel', name: ROOM_NAME, members: [], people: [] })
-        const owner = { kind: 'person' as const, id: db.ownerId() }
-        write(db, { id: FIXTURE.welcome, conversationId: FIXTURE.general, text: 'Welcome to Alpha', at: AT + 1, author: owner })
-        write(db, { id: FIXTURE.secret, conversationId: ROOM, text: 'Alpha board notes', at: AT + 2, author: owner })
-      } finally {
-        db.close()
-      }
-    }
-
-    beforeAll(async () => {
-      core = await bootCore({ server: true, prepare })
-    }, 30_000)
-
-    // The SQLite core through its ports, as the server's pages call it: Ana's two pages are two ports of hers.
-    // sendMessage answers before its message is sent: it is waited for until its writer's page gets it. The
-    // search holds back a search right after another ('busy'): it is tried again a moment later.
-    const sqliteSide = (ids: Record<Who, string>): Side => {
-      const ports = Object.fromEntries(PAGES.map((p) => [p, core.connect(p === 'owner' ? undefined : ids[personOf(p)])])) as Record<Page, Client>
-      const first: Record<Who, Page> = { owner: 'owner', ana: 'ana 1', tito: 'tito' }
-      const sent = async (who: Who, text: string): Promise<void> => {
-        const got = (): boolean => ports[first[who]].events.some((e) => e.type === 'message' && e.message.text === text)
-        for (const end = performance.now() + 5_000; !got(); await new Promise((r) => setTimeout(r, 5))) if (performance.now() > end) throw new Error(`the message "${text}" was never sent`)
-      }
-      return {
-        ids,
-        call: async (who, method, params) => {
-          for (let tries = 0; ; tries++) {
-            try {
-              const out = await ports[first[who]].call(method, params)
-              if (method === 'sendMessage') await sent(who, (params as { text: string }).text.trim())
-              return out
-            } catch (error) {
-              if ((error as Error).message !== 'busy' || tries > 40) throw error
-              await new Promise((r) => setTimeout(r, 100))
-            }
-          }
-        },
-        // The core keeps one open conversation per person, as the main process tells it.
-        view: async (p, conversationId) => core.tell({ type: 'viewing', person: ids[personOf(p)], conversationId }),
-        events: (p) => ports[p].events,
-        opening: (who) => ports[first[who]].call<Opening>('snapshot')
-      }
-    }
-
-    it('stops the channel for the person taken out on every page, before and after reconnecting, as SQLite does, while the others go on', async () => {
-      const sqliteOwner = core.connect()
-      const ownerId = (await sqliteOwner.call<{ you: string }>('snapshot')).you
-      const joinSqlite = async (name: string): Promise<string> => {
-        const { code } = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'member' })
-        return (await core.ask<{ data: { person: Person } }>({ type: 'join', code, name, lang: 'en' }, 'join-result')).data.person.id
-      }
-      const sqliteIds: Record<Who, string> = { owner: ownerId, ana: await joinSqlite('Ana Alves'), tito: await joinSqlite('Tito Torres') }
-      const sqlite = await scenario(sqliteSide(sqliteIds), async () => sqliteSide(sqliteIds))
-
-      // PostgreSQL: Ana and Tito join with invites and sign in with their keys; then PostgreSQL restarts and
-      // everyone signs in again on new connections, through a new server.
+  describe('the recorded channel contract', () => {
+    it('stops the channel on every page of the person taken out, before and after reconnecting, while the others go on', async () => {
+      // Ana and Tito join with invites and sign in with their keys, then sign in again after the restart.
       const first = await server(alpha)
       const ana = await joinAs(first.people, 'Ana Alves')
       const tito = await joinAs(first.people, 'Tito Torres')
@@ -362,8 +297,8 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         return postgresSide(await server(alpha))
       })
 
-      // What the scenario must show, on both.
-      const steps = sqlite['steps'] as Record<string, unknown>
+      // Check the access rules directly as well as the full sequence of replies, events and openings.
+      const steps = postgres['steps'] as Record<string, unknown>
       for (const label of ['in: ana', 'in: tito', 'still in: tito']) {
         expect((steps[`${label} pages back`] as { messages: string[] }).messages).toEqual(expect.arrayContaining(['owner: the launch plan', 'ana (reply): ana likes the launch', 'tito: tito sets the launch date']))
         expect(steps[`${label} reads the thread`]).toEqual(expect.arrayContaining(['owner: the launch plan', 'ana (reply): ana likes the launch']))
@@ -379,22 +314,21 @@ describe.skipIf(!PROOF)('taking someone out of a closed channel on PostgreSQL', 
         expect(steps[`${label}: ana searches the channel`]).toEqual([])
         expect((steps[`${label}: ana pages back in general`] as { messages: string[] }).messages).toContain('owner: launch party for everyone')
       }
-      const heard = sqlite['heard'] as Record<Page, string[]>
+      const heard = postgres['heard'] as Record<Page, string[]>
       for (const p of ['ana 1', 'ana 2'] as const) {
         expect(heard[p].at(-1)).toBe('removed')
         expect(heard[p].join('\n')).not.toMatch(/ana is out|tito confirms/)
       }
       expect(heard.tito).toEqual(expect.arrayContaining(['message owner: launch moved, ana is out', 'message tito (reply): tito confirms the launch']))
-      for (const openings of [sqlite['openings'], sqlite['reopened']] as Record<Who, { room: unknown; general: string[] }>[]) {
+      for (const openings of [postgres['openings'], postgres['reopened']] as Record<Who, { room: unknown; general: string[] }>[]) {
         expect(openings.ana.room).toEqual({ shown: false, mentioned: false })
         expect(openings.ana.general).toContain('owner: launch party for everyone')
         expect(openings.tito.room).toMatchObject({ people: ['owner', 'tito'] })
       }
 
-      expect(postgres).toEqual(sqlite)
+      expect(postgres).toStrictEqual(contract)
     }, 240_000)
   })
-
 
   describe('on PostgreSQL alone', () => {
     const NOT_HERS = /That conversation belongs to someone else/

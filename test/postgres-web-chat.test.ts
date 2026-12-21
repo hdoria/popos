@@ -1,7 +1,7 @@
 // The chat through the web server on PostgreSQL (#21): a page's event stream (/events), its calls (/rpc) and the
 // conversation it has open (/viewing), as the browser's bridge uses them, against real PostgreSQL servers. A new
 // installation opens on its owner and a general channel; two people talk in a closed channel, with two pages for
-// one of them that close and come back, and the unread counts follow the same steps on the SQLite core. The
+// one of them that close and come back, and the unread counts track the last page still open. The
 // installation's revocation registry is claimed at start and refused when it is missing, damaged or another's.
 // These tests start real PostgreSQL servers in Docker and the server with tsx, so they run only with POSTGRES_PROOF=1.
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -11,19 +11,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Db } from '../src/core/db'
 import parity from './fixtures/tucano-rpc.json'
-import { hashSecret } from '../src/core/people'
+import { hashSecret } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { RevocationLog } from '../src/core/postgres/revocations'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { REFUSALS } from '../src/shared/agents'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
-import type { Person } from '../src/shared/types'
-import { Viewers } from '../src/server/people'
-import { write } from './helpers/chat-baseline'
-import { bootCore, type Client, type TestCore } from './helpers/core'
 import {
   cleanProof,
   connection,
@@ -193,29 +188,19 @@ async function openPage(server: Started, key: string, hear: (e: CoreEvent) => vo
 
 const SNAPSHOT_KEYS = ['settings', 'agents', 'conversations', 'messages', 'connectors', 'approvals', 'memories', 'artifacts', 'computers', 'browsers', 'routines', 'skills', 'platform', 'packaged', 'isolatedComputers', 'people', 'you', 'inbox'] as const
 
-// The steps both stores take, with whose unread count of the room each one reads: the room is closed to the owner
-// and the member, the member has two pages (one on the room, the other on the general channel), they close one by
-// one, and a third comes back.
-interface Side {
-  owner: string
-  member: string
-  general: string
-  ownerPage: { call: <T = unknown>(method: string, params?: unknown) => Promise<T> }
-  memberPage: () => Promise<{ call: <T = unknown>(method: string, params?: unknown) => Promise<T>; view: (c: string | null) => Promise<void>; close: () => Promise<void>; events: () => CoreEvent[] }>
-  send: (text: string) => Promise<void>
-}
-
-async function roteiro(side: Side): Promise<Record<string, number>> {
-  const unread = async (page: { call: <T>(m: string, p?: unknown) => Promise<T> }): Promise<number> => (await page.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === ROOM)?.unread ?? -1
+// Two pages for one member, one on the closed channel and one on general. They close one by one,
+// then a third comes back. A count of -1 means the member cannot see the channel at all.
+async function roteiro(ownerPage: Page, memberPage: () => Promise<Page>, send: (text: string) => Promise<void>): Promise<Record<string, number>> {
+  const unread = async (page: Page): Promise<number> => (await page.call<Snapshot>('snapshot', {})).conversations.find((c) => c.id === ROOM)?.unread ?? -1
   const out: Record<string, number> = {}
-  const first = await side.memberPage()
-  const second = await side.memberPage()
+  const first = await memberPage()
+  const second = await memberPage()
   out['before'] = await unread(first)
-  await side.ownerPage.call('setChannelPeople', { id: ROOM, people: [side.member] })
+  await ownerPage.call('setChannelPeople', { id: ROOM, people: [FIXTURE.member] })
   out['let in'] = await unread(first)
   await first.view(ROOM)
-  await second.view(side.general)
-  await side.send('first note')
+  await second.view(FIXTURE.general)
+  await send('first note')
   out['second page on general'] = await unread(first)
   await second.close()
   // The room is open on the page left: what it had is read once that takes effect.
@@ -226,11 +211,11 @@ async function roteiro(side: Side): Promise<Record<string, number>> {
     }
   }
   await settle('second page closed', 0)
-  await side.send('second note')
+  await send('second note')
   out['room open'] = await unread(first)
   await first.close()
-  await side.send('third note')
-  const third = await side.memberPage()
+  await send('third note')
+  const third = await memberPage()
   out['all closed, back'] = await unread(third)
   await third.view(ROOM)
   out['back on the room'] = await unread(third)
@@ -414,61 +399,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
   }, 120_000)
 
   describe('two people in a closed channel', () => {
-    let core: TestCore
-
-    beforeAll(async () => {
-      // The SQLite core with the same channels, ids and first notes, for the same steps.
-      core = await bootCore({
-        server: true,
-        prepare: (dir) => {
-          const db = new Db(join(dir, 'tucano.db'))
-          try {
-            db.setSettings({ language: 'en' })
-            db.createConversation({ id: FIXTURE.general, kind: 'channel', name: 'alpha-general', members: [] })
-            db.createConversation({ id: ROOM, kind: 'channel', name: 'alpha-board', members: [], people: [] })
-            write(db, { id: FIXTURE.secret, conversationId: ROOM, text: 'Alpha board notes', at: AT + 2, author: { kind: 'person', id: db.ownerId() } })
-          } finally {
-            db.close()
-          }
-        }
-      })
-    }, 60_000)
-
-    it('carries messages, counts and open conversations over the event stream, as on SQLite, and says no more than it should', async () => {
-      // SQLite: the core's ports, and the server's own Viewers deciding what a closed page leaves open.
-      const sqliteOwner = core.connect()
-      const ownerId = (await sqliteOwner.call<{ you: string }>('snapshot')).you
-      const { code } = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'member' })
-      const memberId = (await core.ask<{ data: { person: Person } }>({ type: 'join', code, name: 'Member of Alpha', lang: 'en' }, 'join-result')).data.person.id
-      const viewers = new Viewers()
-      const tell = (person: string, conversationId: string | null): void => core.tell({ type: 'viewing', person, conversationId })
-      const sqliteSent = (text: string): Promise<void> => waitFor(`"${text}" on SQLite`, () => (ownerClient as Client).events.some((e) => e.type === 'message' && e.message.text === text))
-      const ownerClient: Client = sqliteOwner
-      const sqlite = await roteiro({
-        owner: ownerId,
-        member: memberId,
-        general: FIXTURE.general,
-        ownerPage: sqliteOwner,
-        memberPage: async () => {
-          const stream = randomUUID()
-          const client = core.connect(memberId)
-          return {
-            call: client.call,
-            events: () => client.events,
-            view: async (c) => tell(memberId, viewers.set(stream, memberId, c)),
-            close: async () => {
-              const left = viewers.drop(stream)
-              if (left) tell(left.person, left.conversation)
-            }
-          }
-        },
-        send: async (text) => {
-          await sqliteOwner.call('sendMessage', { conversationId: ROOM, text })
-          await sqliteSent(text)
-        }
-      })
-
-      // PostgreSQL, through the server.
+    it('carries messages and unread counts over the event stream and protects closed conversations', async () => {
       const db = admin(alpha)
       const dir = dataDir(alpha.secrets.serverKey)
       const server = await listening(dir, settingsOf(alpha, { TUCANO_REVOCATIONS: registries }))
@@ -478,27 +409,21 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       const memberPages: Page[] = []
       // Each event about a message arrives once the message is in the database.
       const committed: boolean[] = []
-      const postgres = await roteiro({
-        owner: FIXTURE.owner,
-        member: FIXTURE.member,
-        general: FIXTURE.general,
-        ownerPage,
-        memberPage: async () => {
-          const p = await openPage(server, memberKey)
-          memberPages.push(p)
-          return { call: p.call, view: p.view, close: p.close, events: p.events }
-        },
-        send: async (text) => {
-          // Checked the moment the event is heard: it never comes before the commit.
-          const heard = new Promise<boolean>((resolve) => (onMessage = (e) => void (e.message.text === text && resolve(db.query('SELECT 1 FROM messages WHERE id = $1', [e.message.id]).then((r) => r.rowCount === 1)))))
-          await ownerPage.call('sendMessage', { conversationId: ROOM, text })
-          committed.push(await heard)
-        }
+      const memberPage = async (): Promise<Page> => {
+        const page = await openPage(server, memberKey)
+        memberPages.push(page)
+        return page
+      }
+      const counts = await roteiro(ownerPage, memberPage, async (text) => {
+        // Checked the moment the event is heard: it never comes before the commit.
+        const heard = new Promise<boolean>((resolve) => (onMessage = (e) => void (e.message.text === text && resolve(db.query('SELECT 1 FROM messages WHERE id = $1', [e.message.id]).then((r) => r.rowCount === 1)))))
+        await ownerPage.call('sendMessage', { conversationId: ROOM, text })
+        committed.push(await heard)
       })
 
-      expect(postgres).toEqual(sqlite)
-      expect(postgres).toMatchObject({ before: -1, 'second page on general': 1, 'second page closed': 0, 'room open': 0, 'all closed, back': 1, 'back on the room': 0 })
-      expect(committed.length).toBeGreaterThan(0)
+      // All seven observations from this file's SQLite roteiro at 74f631e6, including admission.
+      expect(counts).toStrictEqual({ before: -1, 'let in': 0, 'second page on general': 1, 'second page closed': 0, 'room open': 0, 'all closed, back': 1, 'back on the room': 0 })
+      expect(committed).toHaveLength(3)
       expect(committed.every(Boolean)).toBe(true)
 
       // Both of the member's first pages heard the first note live; the third, opened later, only what came after.

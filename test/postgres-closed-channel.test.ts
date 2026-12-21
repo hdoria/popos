@@ -1,29 +1,26 @@
 // Talking in a closed channel on PostgreSQL (docs/postgres-proof.md), through the chat's own operations as a
 // page calls them: setChannelPeople, snapshot, sendMessage and markRead, and the conversation a page has open.
-// The same scenario runs on the SQLite core for the reference: who may read and write there, the events each
-// person gets, the unread counts and the history after reconnecting must be the same on both. These tests
-// start real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1, as the PostgreSQL proof
-// workflow does.
+// Compare access, events, unread counts and history after reconnecting against the recorded contract.
+// These tests start real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Db } from '../src/core/db'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
+import { setLang } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Message, Person } from '../src/shared/types'
-import { write } from './helpers/chat-baseline'
-import { bootCore, type Client, type TestCore } from './helpers/core'
+// Normalized output of this file's scenario on the local core at 74f631e6 (fictional Alpha installation, English).
+import contract from './fixtures/postgres-channels/closed-channel.json'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
-const AT = 1_700_000_000_000
 const ROOM = FIXTURE.closed // alpha-board: closed, its keeper is the owner, with a note from before the first invite
 const ROOM_NAME = 'alpha-board'
 
@@ -89,8 +86,7 @@ async function roomIn(side: Side, who: Who): Promise<unknown> {
   }
 }
 
-// The scenario, the same on both stores. Returns what each step answered, what each person saw and what their
-// openings show; the caller compares the two.
+// Keep each step's answer, what each person saw and what their openings show.
 async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Record<string, unknown>> {
   const steps: Record<string, string> = {}
   const step = async (label: string, p: Promise<unknown>): Promise<void> => void (steps[label] = await outcome(p))
@@ -137,7 +133,7 @@ async function scenario(side: Side, reconnect: () => Promise<Side>): Promise<Rec
 
   const events = Object.fromEntries(EVERYONE.map((w) => [w, eventsAbout(side, w)]))
   const titoHeard = side.events('tito').filter((e) => JSON.stringify(e).includes(ROOM) || JSON.stringify(e).includes(ROOM_NAME))
-  // Reconnected: new connections (and, on PostgreSQL, the server restarted) open the same history and counts.
+  // After the restart, new connections open the same history and counts.
   const again = await reconnect()
   const after = { owner: await roomIn(again, 'owner'), ana: await roomIn(again, 'ana'), tito: await roomIn(again, 'tito') }
   return { steps, before, talked, readOnce, readTwice, watched, events, titoHeard, after }
@@ -181,6 +177,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
 
   beforeAll(async () => {
     process.env['TUCANO_LOCALE'] = 'en'
+    setLang('en')
     root = join(mkdtempSync(join(tmpdir(), 'pg-closed-channel-')), 'proof')
     mkdirSync(root)
     await prepareProof(root)
@@ -197,73 +194,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  describe('compared with the SQLite core', () => {
-    let core: TestCore
-    const prepare = (dir: string): void => {
-      const db = new Db(join(dir, 'tucano.db'))
-      try {
-        db.setSettings({ language: 'en' })
-        db.createConversation({ id: FIXTURE.general, kind: 'channel', name: 'alpha-general', members: [] })
-        db.createConversation({ id: ROOM, kind: 'channel', name: ROOM_NAME, members: [], people: [] })
-        const owner = { kind: 'person' as const, id: db.ownerId() }
-        write(db, { id: FIXTURE.welcome, conversationId: FIXTURE.general, text: 'Welcome to Alpha', at: AT + 1, author: owner })
-        write(db, { id: FIXTURE.secret, conversationId: ROOM, text: 'Alpha board notes', at: AT + 2, author: owner })
-      } finally {
-        db.close()
-      }
-    }
-
-    beforeAll(async () => {
-      core = await bootCore({ server: true, prepare })
-    }, 30_000)
-
-    // The SQLite core through its ports, as the server's pages call it. sendMessage answers before its message
-    // is sent, in the background: a message the call took is waited for until its writer's page gets it.
-    const sqliteSide = (ids: Record<Who, string>): Side => {
-      const clients = Object.fromEntries(EVERYONE.map((w) => [w, core.connect(w === 'owner' ? undefined : ids[w])])) as Record<Who, Client>
-      const sent = async (who: Who, text: string): Promise<void> => {
-        const got = (): boolean => clients[who].events.some((e) => e.type === 'message' && e.message.conversationId === ROOM && e.message.text === text)
-        // performance.now: Date.now may be held still while messages are sent at one instant.
-        for (const end = performance.now() + 5_000; !got(); await new Promise((r) => setTimeout(r, 5))) if (performance.now() > end) throw new Error(`the message "${text}" was never sent`)
-      }
-      return {
-        ids,
-        call: async (who, method, params) => {
-          const out = await clients[who].call(method, params)
-          const text = method === 'sendMessage' ? (params as { text: string }).text.trim() : ''
-          if (text) await sent(who, text)
-          return out
-        },
-        // The core takes the page's conversation as the main process tells it, before tell returns.
-        view: async (who, conversationId) => core.tell({ type: 'viewing', person: ids[who], conversationId }),
-        events: (who) => clients[who].events,
-        opening: (who) => clients[who].call<Opening>('snapshot'),
-        sendAt: async (who, texts, at) => {
-          const now = vi.spyOn(Date, 'now').mockReturnValue(at)
-          try {
-            for (const text of texts) {
-              await clients[who].call('sendMessage', { conversationId: ROOM, text })
-              await sent(who, text)
-            }
-          } finally {
-            now.mockRestore()
-          }
-        }
-      }
-    }
-
-    it('lets only its people read and write there, with the same events, unread counts and history after reconnecting as SQLite', async () => {
-      // SQLite: the owner invites Ana and Tito through the API, and they join through the server's request.
-      const sqliteOwner = core.connect()
-      const ownerId = (await sqliteOwner.call<{ you: string }>('snapshot')).you
-      const joinSqlite = async (name: string): Promise<string> => {
-        const { code } = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'member' })
-        return (await core.ask<{ data: { person: Person } }>({ type: 'join', code, name, lang: 'en' }, 'join-result')).data.person.id
-      }
-      const sqliteIds: Record<Who, string> = { owner: ownerId, ana: await joinSqlite('Ana Alves'), tito: await joinSqlite('Tito Torres') }
-      const sqlite = await scenario(sqliteSide(sqliteIds), async () => sqliteSide(sqliteIds))
-
-      // PostgreSQL: the same, then PostgreSQL restarts and everyone comes back on new connections.
+  describe('the recorded channel contract', () => {
+    it('lets only its people read and write there and preserves history and unread counts after reconnecting', async () => {
       const first = await server()
       const pgIds: Record<Who, string> = { owner: FIXTURE.owner, ana: (await joinAs(first.people, 'Ana Alves')).id, tito: (await joinAs(first.people, 'Tito Torres')).id }
       const postgresSide = (s: Awaited<ReturnType<typeof server>>): Side => ({
@@ -294,8 +226,8 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
         return postgresSide(await server())
       })
 
-      // What the scenario must show, on both.
-      expect(sqlite['steps']).toMatchObject({
+      // Check the access rules directly as well as the full sequence of replies, events and openings.
+      expect(postgres['steps']).toMatchObject({
         'ana writes before being added': expect.stringMatching(/^refused: /),
         'ana marks it read before being added': expect.stringMatching(/^refused: /),
         'ana adds herself': expect.stringMatching(/^refused: /),
@@ -307,13 +239,13 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
         'tito adds himself': expect.stringMatching(/^refused: /),
         'ana adds tito': expect.stringMatching(/^refused: /)
       })
-      expect(sqlite['before']).toMatchObject({ ana: { shown: false, mentioned: false }, tito: { shown: false, mentioned: false } })
-      expect(sqlite['talked']).toMatchObject({ owner: { unread: 1 }, ana: { unread: 2 } })
-      expect(sqlite['readOnce']).toMatchObject({ owner: { unread: 1 }, ana: { unread: 0 } })
-      expect(sqlite['readTwice']).toEqual(sqlite['readOnce'])
-      expect(sqlite['watched']).toMatchObject({ owner: { unread: 0 }, ana: { unread: 0 } })
-      expect(sqlite['titoHeard']).toEqual([])
-      const after = sqlite['after'] as Record<Who, { unread: number; messages: string[] }>
+      expect(postgres['before']).toMatchObject({ ana: { shown: false, mentioned: false }, tito: { shown: false, mentioned: false } })
+      expect(postgres['talked']).toMatchObject({ owner: { unread: 1 }, ana: { unread: 2 } })
+      expect(postgres['readOnce']).toMatchObject({ owner: { unread: 1 }, ana: { unread: 0 } })
+      expect(postgres['readTwice']).toEqual(postgres['readOnce'])
+      expect(postgres['watched']).toMatchObject({ owner: { unread: 0 }, ana: { unread: 0 } })
+      expect(postgres['titoHeard']).toEqual([])
+      const after = postgres['after'] as Record<Who, { unread: number; messages: string[] }>
       expect(after.tito).toEqual({ shown: false, mentioned: false })
       expect(after.owner.unread).toBe(1)
       expect(after.ana.unread).toBe(5)
@@ -322,7 +254,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       expect(after.ana.messages.join('\n')).not.toContain('Alpha board notes')
       expect(after.owner.messages).toContain('owner: Alpha board notes')
 
-      expect(postgres).toEqual(sqlite)
+      expect(postgres).toStrictEqual(contract)
       await admin.query('SELECT 1') // the admin connection still works after the restart
     }, 180_000)
   })

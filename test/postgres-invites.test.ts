@@ -1,23 +1,21 @@
 // Accepting an invite on PostgreSQL (docs/postgres-proof.md), through the messages the web server sends its
 // core: the join form's fields as joinFields reads them, the join request joinPage makes of them, and a key's
-// sign-in after PostgreSQL restarts. The SQLite core answers the same requests for the reference. These tests start
-// real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1, as the PostgreSQL proof
-// workflow does.
+// sign-in after PostgreSQL restarts. These tests start real PostgreSQL servers in Docker, so they run only
+// with POSTGRES_PROOF=1, as the PostgreSQL proof workflow does.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Db } from '../src/core/db'
-import { hashSecret } from '../src/core/people'
+import { hashSecret } from '../src/core/people-rules'
+import type { Opening } from '../src/core/postgres/opening'
 import { NAME_LOCK, PostgresPeople, type PersonJoined } from '../src/core/postgres/people'
 import { answerServer, type CoreReply } from '../src/core/postgres/server-messages'
 import { joinFields, joinRequest, signinOf, Signins } from '../src/server/people'
-import { L } from '../src/shared/lang'
-import type { Agent, Conversation, Message, Person } from '../src/shared/types'
-import { write } from './helpers/chat-baseline'
-import { bootCore, type TestCore } from './helpers/core'
+import { L, setLang } from '../src/shared/lang'
+import type { Message, Person } from '../src/shared/types'
+import openings from './fixtures/postgres-invites/openings.json'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation, startServer, stopServer } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -349,31 +347,10 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
     }
   }, 60_000)
 
-  describe('compared with the SQLite core', () => {
-    let core: TestCore
-    // The same installation on SQLite: alpha's seeded people, channels and messages, plus the owner's DM.
-    const prepare = (dir: string): void => {
-      const db = new Db(join(dir, 'tucano.db'))
-      try {
-        db.setSettings({ language: 'en' })
-        const scribe: Agent = { id: 'scribe', name: 'Scribe', handle: 'scribe', role: 'Fictional helper', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false }
-        db.saveAgent(scribe)
-        db.createConversation({ id: FIXTURE.general, kind: 'channel', name: 'alpha-general', members: [] })
-        db.createConversation({ id: FIXTURE.closed, kind: 'channel', name: 'alpha-board', members: [], people: [] })
-        db.createConversation({ id: 'dm-owner', kind: 'dm', name: 'scribe', members: ['scribe'] })
-        const owner = { kind: 'person' as const, id: db.ownerId() }
-        for (const m of BEFORE) write(db, { ...m, author: owner })
-      } finally {
-        db.close()
-      }
-    }
-    // What alpha holds from before its first invite (the proof's seed), and the DM added here.
+  // Guest views and Leve preferences recorded from the SQLite scenarios in this file at 74f631e6.
+  describe('what a new member sees', () => {
+    // The proof seeds the welcome and the board notes. Add an older DM that only the owner can read.
     const AT = 1_700_000_000_000
-    const BEFORE: Omit<Message, 'author'>[] = [
-      { id: FIXTURE.welcome, conversationId: FIXTURE.general, text: 'Welcome to Alpha', at: AT + 1 },
-      { id: FIXTURE.secret, conversationId: FIXTURE.closed, text: 'Alpha board notes', at: AT + 2 },
-      { id: 'dm-before', conversationId: 'dm-owner', text: 'owner dm: before the invite', at: AT + 3 }
-    ]
     // After the history limit, at offsets from it, by whom.
     const AFTER: (Omit<Message, 'author' | 'at'> & { s: number; by: 'owner' | 'guest' })[] = [
       { id: 'after-general', conversationId: FIXTURE.general, text: 'glad you are here', s: 1, by: 'owner' },
@@ -383,7 +360,6 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       { id: 'after-guest', conversationId: FIXTURE.general, text: 'hello from the new member', s: 5, by: 'guest' }
     ]
 
-    type Opening = { you: string; people: Person[]; conversations: Conversation[]; messages: Message[] }
     // What a person's opening shows, with ids and times left out: their role, the conversations and who said what.
     const view = (snap: Opening, ownerId: string): unknown => {
       const name = new Map(snap.conversations.map((c) => [c.id, c.name]))
@@ -397,34 +373,14 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       }
     }
 
-    beforeAll(async () => {
-      process.env['TUCANO_LOCALE'] = 'en'
-      core = await bootCore({ server: true, prepare })
-    }, 30_000)
-
-    it('shows the new person the role and history the SQLite core shows, without the closed channel until they are added to it', async () => {
-      // SQLite: the owner invites through the API and the person joins through the server's request.
-      const sqliteOwner = core.connect()
-      const ownerId = (await sqliteOwner.call<{ you: string }>('snapshot')).you
-      const invite = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'member' })
-      const sqliteJoin = await core.ask<{ data: Joined }>({ ...fromApp(invite.code, 'Gil Gomes'), id: 'sqlite-join' }, 'join-result')
-      const sqliteGuest = sqliteJoin.data.person!
-      const db = new Db(join(core.dataDir, 'tucano.db'))
-      try {
-        const limit = Number(db.meta('heritageAt'))
-        for (const m of AFTER) write(db, { id: m.id, conversationId: m.conversationId, text: m.text, at: limit + m.s * 1000, ...(m.threadId ? { threadId: m.threadId } : {}), author: { kind: 'person', id: m.by === 'owner' ? ownerId : sqliteGuest.id } })
-      } finally {
-        db.close()
-      }
-      const sqliteView = async (): Promise<unknown> => view(await core.connect(sqliteGuest.id).call<Opening>('snapshot'), ownerId)
-
-      // PostgreSQL: the same, then PostgreSQL restarts and the person comes back on new connections and a new Signins.
+    it('shows only the permitted history after sign-in and adds the closed channel once access is granted', async () => {
+      setLang('en') // The history notice in both recorded openings is in English.
       const first = await server(alpha)
       const { code } = await first.people.createInvite(await owner(first.people), { role: 'member' })
       const { key, person } = joined(await ask(first.people, fromApp(code, 'Gil Gomes')))
       const limit = await first.people.historyLimit()
       await admin.query(`INSERT INTO conversations (id, kind, name, owner, created_at) VALUES ('dm-owner', 'dm', 'scribe', $1, $2)`, [FIXTURE.owner, AT])
-      await admin.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, 'dm-owner', 'person', $2, $3, $4)`, [BEFORE[2]!.id, FIXTURE.owner, BEFORE[2]!.text, BEFORE[2]!.at])
+      await admin.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, 'dm-owner', 'person', $2, $3, $4)`, ['dm-before', FIXTURE.owner, 'owner dm: before the invite', AT + 3])
       for (const m of AFTER) {
         await admin.query('INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES ($1, $2, $3, $4, $5, $6, $7)', [m.id, m.conversationId, 'person', m.by === 'owner' ? FIXTURE.owner : person!.id, m.text, limit + m.s * 1000, m.threadId ?? null])
       }
@@ -435,18 +391,18 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       const back = (await signinsOf(again.people).person(key!))!
       const postgresView = async (): Promise<unknown> => view(await again.people.snapshot(back), FIXTURE.owner)
 
-      const joinedView = await sqliteView()
+      expect(back.id).toBe(person!.id)
+      const joinedView = await postgresView()
       expect(joinedView).toMatchObject({ role: 'member', conversations: ['channel alpha-general'] })
       expect(JSON.stringify(joinedView)).not.toMatch(/board|owner dm|Welcome to Alpha/)
-      expect(await postgresView()).toEqual(joinedView)
+      expect(joinedView).toStrictEqual(openings.joinedView)
 
       // Added to the closed channel by its keeper: now it opens, with what was said there since the limit.
-      await sqliteOwner.call('setChannelPeople', { id: FIXTURE.closed, people: [ownerId, sqliteGuest.id] })
       await admin.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, $3)', [FIXTURE.closed, back.id, Date.now()])
-      const addedView = await sqliteView()
+      const addedView = await postgresView()
       expect(addedView).toMatchObject({ conversations: ['channel alpha-board (closed)', 'channel alpha-general'] })
       expect(JSON.stringify(addedView)).not.toMatch(/Alpha board notes|owner dm/)
-      expect(await postgresView()).toEqual(addedView)
+      expect(addedView).toStrictEqual(openings.addedView)
       await close(again.pool)
     }, 120_000)
 
@@ -457,32 +413,7 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       prefs: { viewMode: prefs.viewMode, ...(prefs.onboarding?.guest?.by ? { by: names[prefs.onboarding.guest.by] ?? 'someone' } : {}), byId: !!prefs.onboarding?.guest?.byId }
     })
 
-    it('gives the new person the Leve view of whoever invited them, naming only an inviter still here, as SQLite does', async () => {
-      // SQLite: the owner in Leve invites someone; then an admin in Leve invites someone and is removed first.
-      const sqliteOwner = core.connect()
-      const sqliteOwnerName = (await sqliteOwner.call<Opening>('snapshot')).people.find((p) => p.role === 'owner')!.name
-      const sqliteSide = async (by: { call: (m: string, p?: unknown) => Promise<unknown> }, name: string, before?: () => Promise<unknown>): Promise<Inviter> => {
-        const { code } = (await by.call('createInvite', { role: 'member' })) as { code: string }
-        await before?.()
-        const info = (await core.ask<{ data: { role?: string; by?: string; leve?: boolean } }>({ type: 'invite-info', code }, 'invite-info-result')).data
-        const person = (await core.ask<{ data: Joined }>({ ...fromApp(code, name), id: 'x' }, 'join-result')).data.person!
-        const db = new Db(join(core.dataDir, 'tucano.db'))
-        try {
-          return inviterView(info, db.prefs(person.id), { [sqliteOwnerName]: 'owner', 'Ana Admin': 'admin' })
-        } finally {
-          db.close()
-        }
-      }
-      await sqliteOwner.call('updateSettings', { patch: { viewMode: 'leve' } })
-      const sqliteByOwner = await sqliteSide(sqliteOwner, 'Leo Leve')
-      await sqliteOwner.call('updateSettings', { patch: { viewMode: 'completo' } })
-      const adminInvite = await sqliteOwner.call<{ code: string }>('createInvite', { role: 'admin' })
-      const sqliteAdmin = (await core.ask<{ data: Joined }>({ ...fromApp(adminInvite.code, 'Ana Admin'), id: 'y' }, 'join-result')).data.person!
-      const sqliteAdminClient = core.connect(sqliteAdmin.id)
-      await sqliteAdminClient.call('updateSettings', { patch: { viewMode: 'leve' } })
-      const sqliteByRemoved = await sqliteSide(sqliteAdminClient, 'Rui Removido', () => sqliteOwner.call('removePerson', { id: sqliteAdmin.id }))
-
-      // PostgreSQL: the owner's mode is kept in the owner's preferences in this proof; the admin's in theirs.
+    it('inherits Leve but names the inviter only while they still belong to the installation', async () => {
       const { pool, people } = await server(alpha)
       const pgOwner = await owner(people)
       const postgresSide = async (by: Person, name: string, before?: () => Promise<unknown>): Promise<Inviter> => {
@@ -507,9 +438,8 @@ describe.skipIf(!PROOF)('accepting an invite on PostgreSQL', () => {
       const postgresByRemoved = await postgresSide(pgAdmin, 'Rui Removido', () => admin.query('UPDATE people SET removed_at = $2 WHERE id = $1', [pgAdmin.id, Date.now()]))
       await close(pool)
 
-      expect(sqliteByOwner).toEqual({ info: { role: 'member', by: 'owner', leve: true }, prefs: { viewMode: 'leve', by: 'owner', byId: true } })
-      expect(sqliteByRemoved).toEqual({ info: { role: 'member', leve: true }, prefs: { viewMode: 'leve', byId: false } })
-      expect([postgresByOwner, postgresByRemoved]).toEqual([sqliteByOwner, sqliteByRemoved])
+      expect(postgresByOwner).toStrictEqual({ info: { role: 'member', by: 'owner', leve: true }, prefs: { viewMode: 'leve', by: 'owner', byId: true } })
+      expect(postgresByRemoved).toStrictEqual({ info: { role: 'member', leve: true }, prefs: { viewMode: 'leve', byId: false } })
     }, 120_000)
   })
 })
