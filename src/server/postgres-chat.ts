@@ -147,7 +147,7 @@ export class PostgresChatPages {
     this.chat = built.chat
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
-    this.documents = serveDocuments(this, pool, { extract: this.extractDocument })
+    this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
     this.replies = built.replies
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)

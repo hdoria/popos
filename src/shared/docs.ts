@@ -77,6 +77,8 @@ export interface DocFiling {
   by: string // person id who dropped it
   at: number
   note?: string
+  suggestedFolderId?: string
+  suggestedName?: string
 }
 
 export interface Doc {

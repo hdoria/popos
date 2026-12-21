@@ -169,7 +169,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
 
     // Proposed, nothing made: a fixed note in the DM, the reply done with a pending proposal.
     const proposal = (await proposalOf(s, ana, dm.id))!
-    const inbox = (id: string) => inboxFor(s.pool, { waitingFor: async () => [] }, id)
+    const inbox = (id: string) => inboxFor(s.pool, { waitingFor: async () => [], datesFor: async () => [] }, id)
     expect((await inbox(ana)).toolProposals).toEqual([{ agentId: agent.id, conversationId: dm.id, proposal }])
     expect((await inbox(FIXTURE.owner)).toolProposals).toBeUndefined()
     expect(proposal).toMatchObject({ tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending' })

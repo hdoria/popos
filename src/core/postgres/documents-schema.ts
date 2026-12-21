@@ -5,7 +5,7 @@
 // them back), so test/postgres-drizzle-schema.test.ts compares it once schema.ts lists these tables.
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
-import { agents, messageAttachments, people } from './schema'
+import { agents, messageAttachments, people, routines } from './schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
@@ -185,3 +185,26 @@ export const documentEvents = pgTable(
     index('document_events_by_document').on(t.documentId, t.id)
   ]
 )
+
+// 0039. Arrival details and dates remain private to the person who uploaded the file.
+export const documentArrivals = pgTable('document_arrivals', {
+  documentId: text('document_id').primaryKey().references(() => documents.id, { onDelete: 'cascade' }),
+  personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  arrivedAt: int8('arrived_at').notNull(),
+  note: text('note').notNull(),
+  suggestedFolderId: text('suggested_folder_id').references(() => documentFolders.id, { onDelete: 'set null' }),
+  suggestedName: text('suggested_name')
+}, (t) => [
+  check('document_arrivals_version_check', sql.raw('(version > 0)')),
+  index('document_arrivals_person').on(t.personId)
+])
+
+export const documentDates = pgTable('document_dates', {
+  id: text('id').primaryKey(),
+  documentId: text('document_id').notNull().references(() => documentArrivals.documentId, { onDelete: 'cascade' }),
+  day: text('day').notNull(),
+  description: text('description').notNull(),
+  dismissed: boolean('dismissed').notNull().default(false),
+  routineId: text('routine_id').references(() => routines.id, { onDelete: 'cascade' })
+}, (t) => [index('document_dates_document').on(t.documentId)])

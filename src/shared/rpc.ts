@@ -355,7 +355,7 @@ export interface Api {
   docFolderRemove(p: { id: string }): void // an empty one
   docAdd(p: { folderId: string; name: string; data: string; summary?: string }): Promise<Doc> // data: base64
   docSaveArtifact(p: { artifactId: string; folderId: string; consent?: boolean; audience?: string }): Promise<Doc> // keeps a file from chat, or returns a visible copy
-  docMove(p: { id: string; folderId: string; name?: string }): Doc
+  docMove(p: { id: string; folderId: string; name?: string; version?: number; audience?: string }): Doc
   docRename(p: { id: string; name: string }): Doc
   docTrash(p: { id: string }): Doc
   docRestore(p: { id: string }): Doc
@@ -370,10 +370,10 @@ export interface Api {
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is
-  docInboxAdd(p: { name: string; data: string }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
-  docUnfile(p: { id: string }): Doc // takes back what was put away: back to my personal folder
+  docInboxAdd(p: { name: string; data: string; consent?: boolean }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
+  docUnfile(p: { id: string; version?: number }): Doc // takes back what was put away: back to my personal folder
   docDateDismiss(p: { id: string }): void // a date found in a document that I don't want to hear about
-  docRemind(p: { id: string }): Promise<{ routineId: string }> // a reminder routine for a date found in a document
+  docRemind(p: { id: string; conversationId?: string; consent?: boolean }): Promise<{ routineId: string }> // a reminder routine for a date found in a document
   docAsk(p: { q: string; folderId?: string; docId?: string; consent?: boolean }): Promise<DocAnswer> // an answer from the documents I see, with its sources
   wikiIngestAgain(p: { id: string }): void
   wikiReview(): WikiReview // the last review and what it found that's still open

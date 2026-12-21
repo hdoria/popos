@@ -11,7 +11,7 @@ import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
-import { drizzleOn } from './drizzle'
+import { drizzleOn, type Tx } from './drizzle'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { cleanRoutine, scheduleNext } from './routine-rules'
@@ -111,6 +111,22 @@ async function lockRoutine(c: PoolClient, personId: string, id: string, moveTo?:
   return { row, conversation: places.get(place.id)!, destination: places.get(moveTo ?? place.id)! }
 }
 
+// Both the editor and a confirmed document reminder check the destination in
+// the caller's transaction before inserting a schedule.
+function scheduleFields(owner: string, input: RoutineInput, now: number) {
+  const { agentId, conversationId, prompt, name, schedule, enabled } = input
+  return {
+    owner, scope: input.scope ?? 'me', agentId, conversationId, name, prompt, schedule,
+    days: JSON.stringify(schedule.days), time: schedule.time, enabled,
+    nextAt: enabled ? scheduleNext(schedule, now) ?? null : null
+  }
+}
+
+export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, now: number): Promise<Routine> {
+  const [row] = await db.insert(routines).values({ ...scheduleFields(owner, input, now), id: randomUUID(), createdAt: now }).returning()
+  return routineFromRow(row!)
+}
+
 export class PostgresRoutines {
   constructor(private readonly pool: Pool) {}
 
@@ -143,14 +159,9 @@ export class PostgresRoutines {
         schedule.times = previous.times
       }
       const db = drizzleOn(c)
-      const fields = {
-        ...target, name, prompt, schedule, days: JSON.stringify(schedule.days), time: schedule.time, enabled,
-        nextAt: enabled ? scheduleNext(schedule, now) ?? null : null
-      }
-      if (!prev) {
-        const [created] = await db.insert(routines).values({ ...fields, id: randomUUID(), createdAt: now }).returning()
-        return routineFromRow(created!)
-      }
+      const cleaned = { ...target, name, prompt, schedule, enabled }
+      if (!prev) return insertRoutine(db, personId, cleaned, now)
+      const fields = scheduleFields(personId, cleaned, now)
       const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
       const routine = routineFromRow(updated!)
       if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))

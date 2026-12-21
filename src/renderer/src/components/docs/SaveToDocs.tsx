@@ -14,7 +14,7 @@ import { FolderPicker, suggestFolder } from './doc-ui'
 import { folderOf, mayEdit, pathText, useDocs, useSavedArtifacts } from './useDocs'
 
 // A parent or some agent grants can be hidden. Name the visible readers without claiming the list is complete.
-function copyAudience(tree: DocsTree, folder: DocFolder, { people, agents }: Pick<State, 'people' | 'agents'>): string {
+export function copyAudience(tree: DocsTree, folder: DocFolder, { people, agents }: Pick<State, 'people' | 'agents'>): string {
   const { access, privateTo } = effectiveAccess(tree.folders, folder.id)
   if (privateTo) return L('ui.docs.docAccess.onlyYouCanSeeThisFolder')
   const list = new Intl.ListFormat(locale())
