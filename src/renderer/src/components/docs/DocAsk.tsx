@@ -80,7 +80,7 @@ export function useAsk(scope?: AskScope): Asking {
     seq.current++
     setPending('')
     setState(s => {
-      if (s.status === 'busy') return { status: 'error', text: L('core.documentQuestions.changed') }
+      if (s.status === 'busy') return { status: 'error', text: L('ui.docs.docAsk.changed') }
       return s.status === 'done' ? IDLE : s
     })
   }, [pg, rev, folder?.name, doc?.name, doc?.version])

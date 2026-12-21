@@ -32,13 +32,13 @@ Choose a destination and confirm the copy in the chat. The caller needs access t
 
 The copy has its own bytes. Folder readers can open it even if they cannot read the conversation. Removing access to the conversation or deleting the message leaves the copy in place. Its public history contains no chat reference. The link in `document_attachments` (migration 0037) disappears when either side is deleted.
 
-The chat shows a link only while the caller can see both sides. A repeat request returns the most recent visible copy outside the trash, even if someone moved it to a different folder. People can keep independent copies in folders they do not share.
+The chat shows a link only while the caller can see both sides. The link opens the newest visible copy outside the trash. A repeat save reuses a copy in the confirmed destination only. Choosing a different folder creates a separate copy there. People can keep independent copies in folders they do not share.
 
 ## Asking about files
 
 Each question requires confirmation, including a retry. Choose a file, a folder and its visible descendants, or all visible files. The server checks the caller's `talk_to_agents` permission and current access to each file. A person can ask directly without giving an agent access. Ordinary searches stay local to the installation.
 
-The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no matching term can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
+The service receives the question, file names and up to six excerpts of 1,500 characters each. A question about one file with no match in its text can send the first 6,000 characters of that file. The server skips the trash, drafts and files awaiting approval, even when they have an earlier approved version. It sends no file bytes or conversation history. The answer cites numbered excerpts. The server supplies the links and preview text.
 
 The server allows one question per person at a time. It checks every file it sent again before returning an answer. Losing access, replacing, moving or renaming a file invalidates the result. The page clears displayed answers when its documents change and warns if this interrupts an outstanding question. The service can still charge for a request it received.
 

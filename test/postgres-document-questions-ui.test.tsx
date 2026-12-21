@@ -222,5 +222,5 @@ it('ignores an unchanged service and explains when a revision invalidates a pend
   await act(async () => emit({ type: 'docs' }))
   await act(async () => finish(answer))
   expect(document.querySelector('.dc-answer')).toBeNull()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(L('core.documentQuestions.changed'))
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(L('ui.docs.docAsk.changed'))
 })

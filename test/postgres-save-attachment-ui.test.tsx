@@ -44,6 +44,7 @@ const choose = async (shared: boolean) => {
 }
 const confirmation = '.modal__card:not(.dc-picker)'
 const confirm = () => click(confirmation + ' .btn--primary')
+const another = `button[aria-label="${L('ui.saveAttachment.another')}"]`
 
 beforeEach(() => {
   setServed({ postgres: { methods: ['docs', 'docSaveArtifact', 'docByArtifact'] } })
@@ -66,6 +67,7 @@ it('names the attachment and destination and warns that the copy remains readabl
   const dialog = host.querySelector(confirmation)!
   expect(dialog.textContent).toContain(L('ui.saveAttachment.confirm', { name: file.name, folder: team.name }))
   expect(dialog.textContent).toContain(L('ui.saveAttachment.copy'))
+  expect(dialog.textContent).toContain(L('ui.saveAttachment.team'))
   expect(document.querySelector('.dc-picker')?.closest('[hidden]')).toBeTruthy()
   expect(save).not.toHaveBeenCalled()
   await click(confirmation + ' .btn--ghost')
@@ -85,11 +87,73 @@ it('also asks before a personal copy and reports a refusal without claiming succ
   await render()
   await choose(false)
   expect(host.querySelector(confirmation)?.textContent).toContain(mine.name)
+  expect(host.querySelector(confirmation)?.textContent).toContain(L('ui.docs.docAccess.onlyYouCanSeeThisFolder'))
+  expect(host.querySelector(confirmation)?.textContent).not.toContain(L('ui.saveAttachment.team'))
   expect(save).not.toHaveBeenCalled()
   await confirm()
   expect(save).toHaveBeenCalledWith({ artifactId: file.id, folderId: mine.id, consent: true, audience: undefined })
   expect(document.querySelector('.dc-picker')?.textContent).toContain('Unavailable')
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('keeps Open available and allows a separate, confirmed copy only in another folder', async () => {
+  links.mockResolvedValue(kept)
+  save.mockResolvedValue({ id: 'other', folderId: team.id })
+  await render()
+  expect(host.textContent).toContain(L('ui.docs.saveToDocs.openInDocuments'))
+  await click(another)
+  await click('.dc-pick:last-child') // personal, where this copy already is
+  expect(document.querySelector('.dc-pick.is-on')?.textContent).toContain(L('ui.docs.docUi.isHere'))
+  expect(document.querySelector<HTMLButtonElement>('.dc-picker .btn--primary')?.disabled).toBe(true)
+  await click('.dc-pick:first-child')
+  await click('.dc-picker .btn--primary')
+  expect(host.querySelector(confirmation)?.textContent).toContain(team.name)
+  expect(save).not.toHaveBeenCalled()
+  await confirm()
+  expect(save.mock.calls).toEqual([[{ artifactId: file.id, folderId: team.id, consent: true, audience: team.audience }]])
+  expect(toast).toHaveBeenCalledWith(L('ui.docs.saveToDocs.keptInWhere', { where: team.name }), expect.anything())
+})
+
+it('names visible people and agents from the inherited grant, without describing them as the only readers', async () => {
+  state.people = [{ id: 'one', name: 'Sam', role: 'owner', about: '' }, { id: 'two', name: 'Alex', role: 'member', about: '' }]
+  state.agents = [{ id: 'bot', name: 'Orion' } as State['agents'][number]]
+  const parent = { ...team, access: { ...noAccess(), people: { two: 'view' }, agents: { bot: 'read', unseen: 'read' } } }
+  const child = { ...team, id: 'child', name: 'Notes', parentId: team.id, access: null }
+  docs.mockResolvedValue({ ...tree, folders: [parent, child, mine], can: { ...tree.can, child: 'edit' } })
+  await render()
+  await click('button.btn--primary')
+  await click('.dc-pick:nth-child(2)') // the child under Project
+  await click('.dc-picker .btn--primary')
+  const text = host.querySelector(confirmation)?.textContent
+  expect(text).toContain('Project › Notes')
+  expect(text).toContain(L('ui.saveAttachment.readers', { names: 'Alex' }))
+  expect(text).toContain(L('ui.saveAttachment.agents', { names: 'Orion' }))
+  expect(text).not.toContain('unseen')
+  expect(text).toContain(L('ui.docs.docFolder.comesFromTheFolderAbove'))
+  expect(text).toContain(L('ui.saveAttachment.team'))
+  await click(confirmation + ' .btn--ghost')
+})
+
+it('describes team and agent grants when the whole team and all agents have access', async () => {
+  docs.mockResolvedValue({ ...tree, folders: [{ ...team, access: { ...noAccess(), everyone: 'edit', allAgents: 'read' } }, mine] })
+  await render()
+  await choose(true)
+  const text = host.querySelector(confirmation)?.textContent
+  expect(text).toContain(L('shared.docAccess.wholeTeamSeesAndEdits'))
+  expect(text).toContain(L('shared.docAccess.everyAgentReads'))
+  await click(confirmation + ' .btn--ghost')
+})
+
+it('does not infer restricted access when a parent grant is hidden', async () => {
+  docs.mockResolvedValue({ ...tree, folders: [{ ...team, access: null }, mine] })
+  await render()
+  await choose(true)
+  const text = host.querySelector(confirmation)?.textContent
+  expect(text).toContain(L('ui.saveAttachment.copy'))
+  expect(text).toContain(L('ui.saveAttachment.team'))
+  expect(text).not.toContain(L('shared.docAccess.onlyTheAdminsSeeThis'))
+  expect(text).not.toContain(L('ui.docs.docAccess.onlyYouCanSeeThisFolder'))
+  await click(confirmation + ' .btn--ghost')
 })
 
 it('never silently substitutes a new audience while the confirmation is open', async () => {
@@ -149,6 +213,11 @@ it('preserves the SQLite action and payload for an agent file', async () => {
   await choose(true)
   expect(host.querySelector(confirmation)).toBeNull()
   expect(save.mock.calls).toEqual([[{ artifactId: file.id, folderId: team.id }]])
+  links.mockResolvedValue(kept)
+  state.docsRev = ++revision
+  await render({ ...file, agentId: 'bot' })
+  expect(host.querySelector('.dc-saved')).toBeTruthy()
+  expect(host.querySelector(another)).toBeNull()
 })
 
 it('ignores an old link that arrives after the server has revoked access', async () => {

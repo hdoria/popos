@@ -40,9 +40,9 @@ export async function attachmentSource(c: PoolClient, db: Tx, actorId: string, i
   return (await readableAttachments(c, actorId, rows))[0] ?? attachmentGone()
 }
 
-// Several copies can become visible after a move, a restore or a grant. Show the same
-// one on a retry and in the chat. The caller also checks visibility of the message.
-export function linkedDocuments(db: Tx, w: World, id?: string) {
+// Chat links point to the newest visible copy. For a save, only reuse a copy in the
+// confirmed destination, even if a newer one exists elsewhere.
+export function linkedDocuments(db: Tx, w: World, id?: string, folderId?: string) {
   const link = documentAttachments
   return db.selectDistinctOn([link.attachmentId], {
     attachmentId: link.attachmentId, docId: link.documentId, folderId: documents.folderId,
@@ -52,6 +52,7 @@ export function linkedDocuments(db: Tx, w: World, id?: string) {
     .innerJoin(messageAttachments, eq(messageAttachments.id, link.attachmentId))
     .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
     .where(and(eq(messages.authorKind, 'person'), inArray(documents.folderId, [...seen(w)]),
-      isNull(documents.trashedAt), id === undefined ? undefined : eq(link.attachmentId, id)))
+      isNull(documents.trashedAt), folderId === undefined ? undefined : eq(documents.folderId, folderId),
+      id === undefined ? undefined : eq(link.attachmentId, id)))
     .orderBy(asc(link.attachmentId), desc(documents.createdAt), asc(documents.id))
 }

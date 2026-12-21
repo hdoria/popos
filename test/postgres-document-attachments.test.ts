@@ -81,7 +81,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeping chat attachments
     const sub = (await docs.saveFolder(member, { parentId: folderId, name: 'Archive', rule: '' })).value
     await docs.move(member, doc.id, sub.id)
     expect(await link(member, file.id)).toEqual({ docId: doc.id, folderId: sub.id })
-    expect(await docs.saveFromArtifact(member, params)).toMatchObject({ id: doc.id, folderId: sub.id })
+    expect(await docs.saveFromArtifact(member, { ...params, folderId: sub.id })).toMatchObject({ id: doc.id, folderId: sub.id })
+    // A different confirmed folder is an independent destination, even with an existing visible copy.
+    const second = await docs.saveFromArtifact(member, params)
+    expect(second.folderId).toBe(folderId)
+    expect(second.id).not.toBe(doc.id)
+    expect(await docs.saveFromArtifact(member, params)).toEqual(second)
+    expect(await docs.saveFromArtifact(member, { ...params, folderId: sub.id })).toMatchObject({ id: doc.id })
+    await docs.trash(member, second.id)
     await docs.trash(member, doc.id)
     expect(await link(member, file.id)).toBeUndefined()
     await docs.restore(member, doc.id)

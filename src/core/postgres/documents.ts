@@ -400,7 +400,7 @@ export class PostgresDocuments {
     const result = await this.read(actorId, async ({ c, db, w, me }) => {
       checkUpload(w, folderId, { audience })
       const source = await attachmentSource(c, db, me, artifactId)
-      const kept = await this.keptDocument(db, w, artifactId)
+      const kept = await this.keptDocument(db, w, artifactId, folderId)
       if (kept) return { kept }
       const name = cleanFileName(source.name) || notAKind()
       const data = (await attachmentData(c, artifactId)) ?? attachmentGone()
@@ -409,8 +409,8 @@ export class PostgresDocuments {
     return result.kept ?? this.addFile(actorId, folderId, result.upload, now)
   }
 
-  private async keptDocument(db: Tx, w: World, attachmentId: string): Promise<Doc | undefined> {
-    const [link] = await linkedDocuments(db, w, attachmentId)
+  private async keptDocument(db: Tx, w: World, attachmentId: string, folderId: string): Promise<Doc | undefined> {
+    const [link] = await linkedDocuments(db, w, attachmentId, folderId)
     return link && docFromRow(await this.doc(db, w, link.docId, 'view'))
   }
 
@@ -425,7 +425,7 @@ export class PostgresDocuments {
       checkUpload(w, folderId, source)
       if (source) {
         await attachmentSource(c, db, me, source.id, { ...source, hash })
-        const kept = await this.keptDocument(db, w, source.id)
+        const kept = await this.keptDocument(db, w, source.id, folderId)
         if (kept) return same(kept)
       }
       const team = isTeam(w, folderId)

@@ -146,7 +146,7 @@ export function attachmentFile(pool: Pool, who: Pick<Person, 'id'>, id: string):
 }
 
 // Downloads, copies and the chat's links to documents use the same message visibility rule.
-// Check all referenced conversations together in the caller's transaction.
+// Downloads, copies and links in Documents check all referenced conversations in the caller's transaction.
 export async function readableAttachments<T extends { conversationId: string; at: number }>(c: PoolClient, personId: string, files: T[]): Promise<T[]> {
   if (!files.length) return []
   const r = await reader(c, personId).catch((error: unknown) => {
