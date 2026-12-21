@@ -95,6 +95,7 @@ export interface AgentRepliesOptions {
   // Told once a change to a reply committed (queued, with the service, ended): whose it is and where. Must not
   // throw or wait; the server reads the person's replies again (src/server/postgres-agents.ts).
   changed?: (personId: string, conversationId: string) => void
+  receiptFailed?: (error: unknown) => void
 }
 
 interface Reading {
@@ -575,20 +576,35 @@ export class AgentReplies implements ChatAgents {
         return this.fail(row, dispatched === 'offline' ? 'not-configured' : 'timeout')
       }
       const { outcome, receipt } = await dispatched.response
-      if (receipt) await recordReplyReceipt(this.pool, { replyId: row.id, round: state.exchanges.length + 1, ...receipt })
+      // Measure whether the proposed call passed validation. Executing an
+      // approved action later is a separate event, outside the service round.
+      const calls = outcome.ok ? outcome.calls : undefined
+      const proposal = calls ? proposalOf(calls, dispatched.offered) : undefined
+      const question = dispatched.asks && calls ? questionOf(calls, this.questionLimits) : undefined
+      const lookup = calls ? readCall(calls, dispatched.reads) : undefined
+      const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
+      const next = lookup && continuation && !state.exchanges.some(e => e.callId === continuation.callId)
+        ? { call: lookup, continuation } : undefined
+      if (receipt) {
+        const invalid = receipt.tool && !next && !proposal && !question
+        try {
+          await recordReplyReceipt(this.pool, {
+            replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
+          })
+        } catch (error) {
+          // A missing measurement must not discard or retry an answer.
+          this.options.receiptFailed?.(error)
+        }
+      }
       if (this.stopped || this.cancelled.has(row.id)) return
       if (!outcome.ok) return this.fail(row, outcome.reason)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(READ_TOOLS, t.name))) {
-        const next = readCall(outcome.calls, dispatched.reads)
-        const continuation = outcome.continuation
-        if (!next || !continuation || outcome.cut || state.exchanges.some(e => e.callId === continuation.callId)) return this.fail(row, 'incomplete')
-        state.next = { call: next, continuation }
+        if (!next) return this.fail(row, 'incomplete')
+        state.next = next
         continue
       }
-      const proposal = outcome.calls ? proposalOf(outcome.calls, dispatched.offered) : undefined
       if (proposal) return this.answer(row, proposalNote(proposal, dispatched.dm), 'done', undefined, Date.now(), { proposal })
-      const question = dispatched.asks && outcome.calls ? questionOf(outcome.calls, this.questionLimits) : undefined
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
       if (!outcome.text) return this.fail(row, 'empty')
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text

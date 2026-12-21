@@ -2,12 +2,12 @@
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Pool } from 'pg'
+import pg, { type Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { recordReplyReceipt } from '../src/core/postgres/reply-receipts'
-import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const actor = { id: FIXTURE.member }
 const model = 'fixture-mini'
@@ -75,6 +75,29 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     await recordReplyReceipt(pool, duplicate)
     expect(await receipts(id)).toEqual([])
   }, 60_000)
+
+  it('counts a request with rejected tool arguments as a failed step', async () => {
+    const { send, replies } = await setup('receipt-wrong-args', async () =>
+      result([{ ...call('wiki_read'), arguments: '{"page":false}' }], 17))
+    const id = await send()
+    await server.replies.idle()
+    expect(await replies()).toMatchObject([{ status: 'failed', reason: 'incomplete' }])
+    expect(await receipts(id)).toMatchObject([{ round: 1, tool: 'wiki_read', status: 'failed', tokens: 17 }])
+  })
+
+  it('publishes an answer even if the usage insert fails', async () => {
+    const { send, replies } = await setup('receipt-write', async () => result([answer], 31))
+    const reviewer = new pg.Pool(connection(alpha, 'admin'))
+    try {
+      await reviewer.query("ALTER TABLE reply_receipts ADD CONSTRAINT refuse_receipt CHECK (false) NOT VALID")
+      const id = await send()
+      await server.replies.idle()
+      expect(await receipts(id)).toEqual([])
+      expect(await replies()).toMatchObject([{ id, status: 'done' }])
+    } finally {
+      await reviewer.query("ALTER TABLE reply_receipts DROP CONSTRAINT IF EXISTS refuse_receipt").finally(() => reviewer.end())
+    }
+  })
 
   it('keeps failed usage, starts retries at one and rejects unrecognized and unoffered tool names', async () => {
     const responses = [

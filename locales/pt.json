@@ -8517,6 +8517,7 @@
   "ui.report.byTask": "Por tarefa",
   "ui.report.cutOffALoopOrItStalled": "Foi cortada (loop ou travou)",
   "ui.report.doingTheMath": "Fazendo as contas…",
+  "ui.report.invalidCalls": "Inválidas",
   "ui.report.errors": "Erros",
   "ui.report.failed": "Falhou",
   "ui.report.failedOfUses": "{failed} de {uses}",

@@ -143,6 +143,7 @@ export class PostgresChatPages {
       },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
+      receiptFailed: (e) => this.log('reply-receipt', e),
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
@@ -584,6 +585,6 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     inbox: { approvals: [], questions: [] },
     delegations: [],
     leaves: [],
-    postgres: { methods: o.methods, ...(o.methods.includes('listRoutines') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
+    postgres: { methods: o.methods, ...(o.methods.some(m => m === 'listRoutines' || m === 'report' || m === 'usage' || m === 'executions') ? { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}), ...(opening.summaryFloor ? { summaryFloor: opening.summaryFloor } : {}), ...(o.agents ? { agents: o.agents, pendingDms: opening.pendingDms, boardReplies: opening.boardReplies } : {}) }
   }
 }

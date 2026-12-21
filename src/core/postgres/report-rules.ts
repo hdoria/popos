@@ -87,7 +87,7 @@ export type UsageRow = {
   day: number
   agent_id: string | null
   model: string | null
-  tokens: string
+  tokens: string | null
   replies: number
   ms: string
 }
@@ -105,7 +105,7 @@ export function monthlyUsage({ starts, daysInMonth }: ReturnType<typeof usageWin
     if (row.agent_id === null) {
       if (row.day && row.model) models.set(row.model, (models.get(row.model) ?? 0) + tokens)
     } else if (!row.day) {
-      lastMonth = (lastMonth ?? 0) + tokens
+      if (row.tokens !== null) lastMonth = (lastMonth ?? 0) + tokens
     } else {
       days[row.day - 1]![row.agent_id] = tokens
       const current = agents.get(row.agent_id) ?? { tokens: 0, replies: 0, ms: 0 }

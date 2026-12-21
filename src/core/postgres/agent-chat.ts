@@ -14,8 +14,8 @@ import { PostgresChat, type PostgresChatOptions } from './chat'
 import { ToolApprovals } from './tool-approvals'
 
 export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & AgentRepliesOptions): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
-  const { service, limits, tools: toolLimits, questions, changed, ...chatOptions } = options
-  const replies = new AgentReplies(pool, { ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
+  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, ...chatOptions } = options
+  const replies = new AgentReplies(pool, { receiptFailed, ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.

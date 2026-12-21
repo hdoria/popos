@@ -29,15 +29,15 @@ Each completed attempt counts separately, including retries and continuations. T
 
 Declining a proposal adds a refused approval to the requester’s report. The answer that proposed the action can still have succeeded. The server has no skill or work attribution or budget pauses for these replies. The corresponding lists stay empty and `paused` is zero.
 
-Tool statistics count rounds with a recognized tool name and show the 95th percentile duration and failure rate of those service rounds. The recorded time includes the provider call. It does not measure time spent making a decision or carrying out an approved action.
+Tool statistics count rounds with one recognized, offered tool. They show the 95th percentile duration of those service calls and the fraction of tool requests that failed validation. A failure on a later round belongs to that later round. The recorded time includes the provider call. It does not measure time spent making a decision or carrying out an approved action.
 
 ## Monthly usage
 
-`usage()` groups the month’s [reply receipts](../db/migrations/0040_reply_receipts.sql) by day, agent and configured model. Multiple rounds count as one attempt and their service times add up. Attempts without receipts still appear in executions and the weekly attempt counts. Historical attempts can predate receipt collection.
+`usage()` groups the month’s [reply receipts](../db/migrations/0040_reply_receipts.sql) by day, agent and configured model. Multiple rounds count as one attempt and their service times add up. Attempts without receipts still appear in executions and the weekly attempt counts. Historical attempts can predate receipt collection. If saving a receipt fails, the server logs the error class and code and continues the reply. Usage may undercount these attempts.
 
 Usage sums reported tokens. An unknown count contributes no tokens and its receipt still counts for time and attempts. A single execution displays a token total only when all its rounds have counts. Weekly averages include measured attempts for each metric and default to zero without measurements. Models use the `endpoint` engine. The receipts contain no billing amounts, so `apiUsd` remains zero.
 
-The comparison covers the prior month up to the equivalent day and minute, capped at that month’s end. Without a receipt in the prior month, `lastMonth` is absent.
+The comparison covers the prior month up to the equivalent day and minute, capped at that month’s end. Without any known token count in the comparable prior period, `lastMonth` is absent.
 
 ## Executions
 

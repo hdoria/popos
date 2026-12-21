@@ -293,7 +293,7 @@ export function ToolsSection({ tools }: { tools: ToolStat[] }): ReactNode {
             <span />
             <span className="num">p95</span>
             <span className="num">{L('ui.report.uses')}</span>
-            <span className="num">{L('ui.report.errors')}</span>
+            <span className="num">{onPostgres() ? L('ui.report.invalidCalls') : L('ui.report.errors')}</span>
           </div>
           {tools.map((t) => {
             const failed = Math.round(t.errorRate * t.uses)

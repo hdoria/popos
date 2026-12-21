@@ -136,7 +136,7 @@ export class PostgresReports {
                  CASE WHEN v.at < ${lastUntil} OR v.at >= ${starts[0]} THEN x.tokens END AS tokens
           FROM readable v JOIN ${replyReceipts} x USING (reply_id)
         )
-        SELECT day, agent_id, model, coalesce(sum(tokens), 0) AS tokens, sum(ms) AS ms, count(DISTINCT reply_id)::int AS replies
+        SELECT day, agent_id, model, sum(tokens) AS tokens, sum(ms) AS ms, count(DISTINCT reply_id)::int AS replies
           FROM rounds GROUP BY GROUPING SETS ((day, agent_id), (day, model))
          ORDER BY day, agent_id, model`)
       return monthlyUsage(period, result.rows)

@@ -25,6 +25,7 @@ describe('report rules', () => {
     const period = usageWindow(new Date(2028, 2, 31, 9).getTime())
     expect(period.lastUntil).toBe(new Date(2028, 2, 1).getTime())
     expect(monthlyUsage(period, []).lastMonth).toBeUndefined()
+    expect(monthlyUsage(period, [{ day: 0, agent_id: 'a', model: null, tokens: null, replies: 1, ms: '10' }]).lastMonth).toBeUndefined()
     const usage = monthlyUsage(period, [
       { day: 0, agent_id: 'a', model: null, tokens: '0', replies: 1, ms: '10' },
       { day: 2, agent_id: 'a', model: null, tokens: '50', replies: 1, ms: '100' },

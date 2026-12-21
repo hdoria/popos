@@ -8517,6 +8517,7 @@
   "ui.report.byTask": "By task",
   "ui.report.cutOffALoopOrItStalled": "Cut off (a loop, or it stalled)",
   "ui.report.doingTheMath": "Doing the math…",
+  "ui.report.invalidCalls": "Invalid",
   "ui.report.errors": "Errors",
   "ui.report.failed": "Failed",
   "ui.report.failedOfUses": "{failed} of {uses}",
