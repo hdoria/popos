@@ -24,7 +24,7 @@ import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
 import { asSaid, saidAt, type Run } from '../../../shared/types'
-import { CUT, WORKLESS_LABELS, canContinue } from '../../../shared/run-progress'
+import { CUT, isWorkless, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
 import { localLinkFor } from './LocalLink'
 import remarkGfm from 'remark-gfm'
@@ -106,6 +106,7 @@ import {
   isTeam,
   isMac,
   amAdmin,
+  stepOutput,
   isLeve,
   answerQuestion,
   canDecide,
@@ -128,7 +129,7 @@ import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
-import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
+import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
 import { ConnectAccountCard, isConnectRequest } from './ConnectorStore'
@@ -140,6 +141,7 @@ import { useDictation, VoiceButton } from './Dictation'
 import { ArtifactCard, ArtifactGallery, BrowserCard, ServiceCard, SidePanel, WidenButton } from './Panel'
 import { onComposerImages } from '../composer-attach'
 import { describeRoutine, when } from './Routines'
+import { Popover } from './Pages'
 import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -890,7 +892,7 @@ const NO_ATTACHED: Artifact[] = []
 // A step that came back and finished, beyond the row that closes a cut reply: evidence that the words
 // after it are an answer, not narration from a reply stopped while it was still thinking.
 const answered = (run: Run): boolean =>
-  (run.steps ?? []).some((s) => s.status === 'done' && s.kind !== 'steer' && !WORKLESS_LABELS.includes(s.label))
+  (run.steps ?? []).some((s) => s.status === 'done' && s.kind !== 'steer' && !isWorkless(s))
 
 // The glyph is for a finished reply, and for a stopped one whose words came after work came back.
 export const canCopyMarkdown = (message: Message): boolean =>
@@ -1064,7 +1066,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {own && (
             <div className="lvm__bubble">
               <div className="md lvm__text">
-                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toUpperCase() + own.slice(1))}</MessageMarkdown>
+                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
               </div>
             </div>
           )}
@@ -1265,8 +1267,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {approval && (approval.state === 'pending' ? <ApprovalCard approval={approval} /> : decidedInSteps ? null : <DecidedApproval approval={approval} />)}
         {(message.run?.agentDraft || proposalsOf(message.run).length > 0) && <Proposals message={message} />}
         {message.run?.feedbackDraft && <FeedbackDraftCard message={message} />}
-        {message.run?.memoryIds?.map((mid) => <MemoryChip key={mid} id={mid} />)}
-        {message.run?.routineIds?.map((rid) => <RoutineChip key={rid} id={rid} />)}
+        {message.run?.memoryIds?.length ? <MemoryNotes ids={message.run.memoryIds} /> : null}
+        {message.run?.routineIds?.length ? <RoutineNotes ids={message.run.routineIds} /> : null}
         {stillOut.map((d) => <DelegationChip key={d.id} at={d} from={agent?.id} asked />)}
         {message.run?.delegation && message.conversationId !== message.run.delegation.conversationId && <DelegationChip at={message.run.delegation} from={agent?.id} />}
         {message.run?.delegation && message.id === message.run.delegation.rootId && <RequestNote at={message.run.delegation} from={agent?.name} />}
@@ -2107,6 +2109,9 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
 
 // A thread on the side: the message that started it, set apart, then its replies and a
 // field that answers there.
+// Something open over a thread that Esc closes first: a menu, a window, a popover (a reply's pill).
+export const escTakenAbove = (): boolean => document.querySelector('.modal, .menu, .mention-menu, .lightbox, .popover__panel') != null
+
 function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
   const root = useStore((s) => messageById(s, rootId, conv.id))
   const offersSummary = useStore((s) => !!root && (!onPostgres() || (serves('editThreadSummary') && canReadThreadSummary(s, conv, root))))
@@ -2130,7 +2135,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   // Esc closes it, unless something on top (a menu, a window) takes the key first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.modal, .menu, .mention-menu, .lightbox')) return
+      if (e.key !== 'Escape' || e.defaultPrevented || escTakenAbove()) return
       // Over the whole page, the first Esc brings the conversation back; the next one closes it.
       if (getState().panelWide) widenPanel(false)
       else openPanel(null)
@@ -2600,36 +2605,61 @@ function SummaryBox(p: {
   )
 }
 
-// A memory saved or proposed in this reply, with what I can do about it.
-function MemoryChip({ id }: { id: string }): ReactNode {
-  const memory = useStore((s) => s.memories.find((m) => m.id === id))
-  if (!memory) return null // discarded or deleted
-  const label = { active: L('ui.conversation.kept'), pending: L('ui.conversation.wantsToKeep'), archived: L('ui.conversation.keptLaterUpdated'), forgotten: L('ui.conversation.forgotten') }[memory.state]
+// What an agent kept or scheduled in a reply: one small pill, with what's in it (and its undo) a click away.
+function NotePill({ icon, label, children }: { icon: IconName; label: string; children: ReactNode }): ReactNode {
   return (
-    <div className={`memory-chip memory-chip--${memory.state}`}>
-      <Icon name="book" size={13} />
-      <span className="memory-chip__label">{label}:</span>
-      <span className="memory-chip__text">{memory.text}</span>
-      {memory.state === 'active' && (
-        <button className="link" onClick={() => forgetMemory(id)}>
-          {L('ui.conversation.undo')}
-        </button>
-      )}
-      {memory.state === 'pending' && (
-        <>
-          <button className="btn btn--xs btn--primary" onClick={() => decideMemory(id, true)}>
-            {L('ui.conversation.keep')}
-          </button>
-          <button className="btn btn--xs btn--ghost" onClick={() => decideMemory(id, false)}>
-            {L('ui.conversation.discard')}
-          </button>
-        </>
-      )}
+    <div className="note-pill-row">
+      <Popover label={<><Icon name={icon} size={12} />{label}</>} className="note-pill" panelClass="note-pop">
+        {() => children}
+      </Popover>
     </div>
   )
 }
 
-// A routine the agent scheduled in this reply.
+// The memories saved in this reply, under one pill. One waiting for my yes stays a card of its own:
+// it needs me.
+export function MemoryNotes({ ids }: { ids: string[] }): ReactNode {
+  const all = useStore((s) => s.memories)
+  const memories = ids.flatMap((id) => all.filter((m) => m.id === id)) // gone ones (discarded, deleted) drop out
+  const kept = memories.filter((m) => m.state !== 'pending')
+  return (
+    <>
+      {kept.length > 0 && (
+        <NotePill icon="book" label={kept.every((m) => m.state === 'forgotten') ? L('ui.conversation.forgotNMemories', { n: kept.length }) : L('ui.conversation.keptNMemories', { n: kept.length })}>
+          {kept.map((m) => (
+            <div key={m.id} className={`note-pop__item note-pop__item--${m.state}`}>
+              <p className="note-pop__text">{m.text}</p>
+              {m.state === 'active' && serves('forgetMemory') && (
+                <button className="link" onClick={() => forgetMemory(m.id)}>
+                  {L('ui.conversation.undo')}
+                </button>
+              )}
+              {m.state !== 'active' && (
+                <span className="muted small">{m.state === 'archived' ? L('ui.conversation.laterUpdated') : L('ui.conversation.forgotten')}</span>
+              )}
+            </div>
+          ))}
+        </NotePill>
+      )}
+      {memories
+        .filter((m) => m.state === 'pending' && serves('decideMemory'))
+        .map((m) => (
+          <div key={m.id} className="memory-chip memory-chip--pending">
+            <Icon name="book" size={13} />
+            <span className="memory-chip__label">{L('ui.conversation.wantsToKeep')}:</span>
+            <span className="memory-chip__text">{m.text}</span>
+            <button className="btn btn--xs btn--primary" onClick={() => decideMemory(m.id, true)}>
+              {L('ui.conversation.keep')}
+            </button>
+            <button className="btn btn--xs btn--ghost" onClick={() => decideMemory(m.id, false)}>
+              {L('ui.conversation.discard')}
+            </button>
+          </div>
+        ))}
+    </>
+  )
+}
+
 // Work handed to an agent below (src/shared/org.ts): where it went, and a way there. `asked`: on the
 // Under a request, where it was delivered: how it stands, and where its answer goes. One quiet line.
 function RequestNote({ at, from }: { at: DelegationRef; from?: string }): ReactNode {
@@ -2824,25 +2854,35 @@ function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; f
   )
 }
 
-function RoutineChip({ id }: { id: string }): ReactNode {
-  const r = useStore((s) => s.routines.find((x) => x.id === id))
-  if (!r) return null // deleted
-  const state = r.enabled && r.nextAt ? L('ui.conversation.nextWhen', { when: when(r.nextAt) }) : r.schedule.once && r.lastAt ? L('ui.conversation.alreadyRan') : L('ui.conversation.off')
+// The routines scheduled in this reply, under one pill.
+export function RoutineNotes({ ids }: { ids: string[] }): ReactNode {
+  const all = useStore((s) => s.routines)
+  const me = useStore(youPerson)
+  const routines = ids.flatMap((id) => all.filter((r) => r.id === id)) // deleted ones drop out
+  if (!routines.length) return null
   return (
-    <div className="memory-chip routine-chip">
-      <Icon name="clock" size={13} />
-      <span className="memory-chip__label">{L('ui.conversation.scheduled')}</span>
-      <span className="memory-chip__text">{r.name}</span>
-      <span className="muted small">
-        {describeSchedule(r.schedule)} · {state}
-      </span>
-      <button className="link" onClick={() => navigate({ kind: 'routines' })}>
-        {L('ui.conversation.see')}
-      </button>
-      <button className="link" onClick={() => removeRoutine(id)}>
-        {L('ui.conversation.undo')}
-      </button>
-    </div>
+    <NotePill icon="clock" label={L('ui.conversation.scheduledNRoutines', { n: routines.length })}>
+      {routines.map((r) => (
+        <div key={r.id} className="note-pop__item">
+          <p className="note-pop__text">{r.name}</p>
+          <span className="muted small">
+            {describeSchedule(r.schedule)} · {r.enabled && r.nextAt ? L('ui.conversation.nextWhen', { when: when(r.nextAt) }) : r.schedule.once && r.lastAt ? L('ui.conversation.alreadyRan') : L('ui.conversation.off')}
+          </span>
+          <span className="note-pop__actions">
+            {serves('listRoutines') && (
+              <button className="link" onClick={() => navigate({ kind: 'routines' })}>
+                {L('ui.conversation.see')}
+              </button>
+            )}
+            {serves('removeRoutine') && (!onPostgres() || (me && (r.scope === 'channel' ? me.role !== 'member' : r.owner === me.id))) && (
+              <button className="link" onClick={() => removeRoutine(r.id)}>
+                {L('ui.conversation.undo')}
+              </button>
+            )}
+          </span>
+        </div>
+      ))}
+    </NotePill>
   )
 }
 
@@ -3227,7 +3267,7 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
 }
 
 // "Rodou os testes" → "rodou os testes", after a " · "; a name that starts with capitals ("GitHub", "PR") stays.
-const lowerFirst = (t: string): string => (/^\p{Lu}\p{Ll}/u.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t)
+const lowerFirst = (t: string): string => (/^\p{Lu}\p{Ll}/u.test(t) ? t.charAt(0).toLocaleLowerCase(locale()) + t.slice(1) : t)
 
 // How long a finished reply took, to the minute once it's over one: "2 min", "40s".
 const roughly = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : duration(ms))
@@ -3343,6 +3383,21 @@ function StepRow({ view, message }: { view: StepRowView; message: Message }): Re
   const decidedBy = useStore((s) => (approval?.decidedBy && approval.decidedBy !== s.you ? personName(s, approval.decidedBy).split(' ')[0] : undefined))
   const [whole, setWhole] = useState(false)
   const [allInput, setAllInput] = useState(false)
+  const [allOutput, setAllOutput] = useState(false)
+  // The whole output is kept apart from the message and asked for on the click: it goes to whoever
+  // the reply was for and to admins, so the button shows only for them.
+  const [outputText, setOutputText] = useState<{ text?: string; error?: string }>({})
+  const mayExpand = useStore((s) =>
+    !!step.outputMore && serves('stepOutput') && (!onPostgres() || !!youPerson(s)) && (amAdmin(s) || message.run?.by === s.you)
+  )
+  const expandOutput = (): void => {
+    setAllOutput(!allOutput)
+    if (allOutput || outputText.text !== undefined) return
+    void stepOutput(message.id, step.id).then(
+      (r) => setOutputText({ text: r.text }),
+      (e: unknown) => setOutputText({ error: e instanceof Error ? e.message : String(e) })
+    )
+  }
   const [more, setMore] = useState(false)
   const [card, setCard] = useState(false)
   // A steer is not a prompt and not a tool: it is the person's direction for this reply, handed over
@@ -3366,7 +3421,7 @@ function StepRow({ view, message }: { view: StepRowView; message: Message }): Re
   // What it asked and what came back wait behind a click on the row: a count of rows or items is the
   // only result that reads at a glance, so it alone shows beside the name.
   const counted = countedOutput(step.output)
-  const hidden = !!step.input || (!!step.output && !counted)
+  const hidden = !!step.input || (!!step.output && !counted) || mayExpand
   const decision = view.decision
   const mark = decision
     ? decision.state === 'pending'
@@ -3434,7 +3489,22 @@ function StepRow({ view, message }: { view: StepRowView; message: Message }): Re
           <span className="step__clamp">{step.input}</span>
         </code>
       )}
-      {more && step.output && !counted && <span className="step__output">→ {step.output}</span>}
+      {more && step.output && (!counted || mayExpand) && (
+        <span className="step__output">
+          → {step.output}
+          {mayExpand && (
+            <button type="button" className="step__expand" aria-expanded={allOutput} onClick={expandOutput}>
+              {allOutput ? L('ui.conversation.hide') : L('ui.conversation.expand')}
+            </button>
+          )}
+        </span>
+      )}
+      {more && allOutput && mayExpand && outputText.text !== undefined && (
+        <pre className="step__output-full">{outputText.text}</pre>
+      )}
+      {more && allOutput && mayExpand && outputText.error && (
+        <span className="step__error is-whole" role="alert">{outputText.error}</span>
+      )}
       {step.error && (
         // Why it failed, in the tool's words: a few lines, the whole of it on a click.
         <span className={`step__error${whole ? ' is-whole' : ''}`} title={whole ? undefined : L('ui.conversation.seeAll')} onClick={() => setWhole(!whole)}>
@@ -3487,7 +3557,7 @@ function ReceiptLine({ receipt }: { receipt: NonNullable<NonNullable<Message['ru
   )
 }
 
-const capital = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
+const capital = (t: string): string => t.charAt(0).toLocaleUpperCase(locale()) + t.slice(1)
 
 // What the card leads with (issue #252, direction A): the action, and the one thing it lands on.
 // Where the app can't name a target reliably it says only the action — the exact arguments are
@@ -3730,7 +3800,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
     : whatsapp
     ? L('ui.conversation.fromNowOnTheAgentSendsOn', { name: agent?.name, hasName: agent?.name != null })
     : command
-    ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLowerCase()).join(', ') })
+    ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLocaleLowerCase(locale())).join(', ') })
     : L('ui.conversation.allowTheAgentToUseToolwords', { name: agent?.name, hasName: agent?.name != null, toolWords: toolWords(approval.tool), connectorName: approval.connectorName })
   const face = approvalFace(approval)
   const status = approvalStatus(approval, mayDecide)
@@ -3970,7 +4040,7 @@ export function peopleHandles(people: Person[]): { person: Person; handle: strin
 // On a person's own account (`account`: their name), it goes to no one else: "A conta é sua: só você decide".
 // A click in their own profile of the agent's browser says the same of the profile.
 function ApprovalRoute({ approval, agent, requester, decider, you, account }: { approval: Approval; agent?: Agent; requester?: Person; decider?: Person; you: string; account?: string }): ReactNode {
-  const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
+  const cap = (t: string): string => t.charAt(0).toLocaleUpperCase(locale()) + t.slice(1)
   const asked = approval.behalf ? cap(approval.behalf) : requester ? (requester.id === you ? L('ui.conversation.yourRequest2') : L('ui.conversation.askedByName', { name: requester.name })) : undefined
   const goes = approval.account
     ? approval.connectorId === 'navegador'
