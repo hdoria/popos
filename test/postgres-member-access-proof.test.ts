@@ -249,6 +249,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     const next = picked([], [room])
     await admin.setPersonAccess(owner, target.id, next, Date.now(), picked())
     expect((await people.person(target.id))?.access).toEqual(picked([bot], [room, channel]))
+    const edits = (await admin.audit(owner)).filter(e => e.kind === 'person.access' && e.target === target.id)
+    expect(edits.map(e => e.detail)).toContainEqual({ mode: 'picked', agents: 0, channels: 1 })
     const mine = await channels.createChannel(target, { name: 'my-notes' })
     await expect(admin.setPersonAccess(owner, target.id, picked(), Date.now(), next)).rejects.toMatchObject({ code: 'changed' })
     await chat.setChannelPeople({ id: owner }, { id: channel, people: null })

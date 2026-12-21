@@ -29,7 +29,7 @@ A página do convite indica o modo de acesso e omite os identificadores dos recu
 
 As colunas JSONB `people.access` e `invites.access` guardam a seleção. O valor SQL `NULL` representa `all`. Um objeto inválido ou o valor JSON `null` no convite impede a entrada.
 
-A edição, a criação, a renovação e a aceitação usam a trava exclusiva de administração. Uma mudança que impede o autor de continuar emitindo um convite revoga o código pendente na mesma transação. O registro `person.access` guarda autor, membro, horário, modo e quantidades de agentes e canais. Os ids dos recursos ficam fora do registro. Depois do commit, `reopenFor` indica ao servidor qual pessoa precisa recarregar o chat com a sessão atual.
+A edição, a criação, a renovação e a aceitação usam a trava exclusiva de administração. Uma mudança que impede o autor de continuar emitindo um convite revoga o código pendente na mesma transação. O registro `person.access` guarda autor, membro, horário, modo e quantidades de agentes e canais da seleção visível. As contagens excluem concessões ocultas. Os ids dos recursos ficam fora do registro. Depois do commit, `reopenFor` indica ao servidor qual pessoa precisa recarregar o chat com a sessão atual.
 
 Uma reinicialização preserva a seleção. Na [restauração de uma cópia](postgres-restore.md), a seleção e o papel base voltam aos valores da data da cópia. O registro externo cobre saídas de canais. Antes de emitir novas chaves na instalação restaurada, confira também as mudanças de acesso individual e de papel posteriores à cópia.
 

@@ -229,7 +229,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await editAccess.click()
     expect(await editor.locator('select').inputValue()).toBe('all')
     await editor.locator('select').selectOption('picked')
-    await editor.getByRole('checkbox').first().check()
+    await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).check()
     const saveSelection = async (): Promise<void> => {
       const refreshed = member.waitForEvent('domcontentloaded')
       await editor.getByRole('button', { name: 'Salvar' }).click()
@@ -240,7 +240,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await saveSelection()
     await editAccess.click()
     expect(await editor.locator('select').inputValue()).toBe('picked')
-    expect(await editor.getByRole('checkbox').first().isChecked()).toBe(true)
+    expect(await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).isChecked()).toBe(true)
     await editor.locator('select').selectOption('all')
     await saveSelection()
 

@@ -538,7 +538,8 @@ export class PostgresAdministration {
       const invitesRevoked = next.mode === 'picked' ? await sweepInvites(c, actor.id, await holders(c), now) : []
       await audit(c, {
         actor: actor.id, kind: 'person.access', target: personId, at: now,
-        detail: { mode: next.mode, agents: next.agents.length, channels: next.channels.length }
+        // Counts describe the reviewed selection, never retained hidden grants.
+        detail: { mode: access.mode, agents: access.agents.length, channels: access.channels.length }
       })
       return { notices: [{ type: 'person-changed', id: personId }], invitesRevoked, reopenFor: personId }
     })
