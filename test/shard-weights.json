@@ -242,7 +242,6 @@
     "test/node-server.test.ts": 3,
     "test/onboarding-ui.test.tsx": 6,
     "test/org-chart-ui.test.tsx": 1,
-    "test/pair-link.test.ts": 1,
     "test/parallel-thinking.test.ts": 1,
     "test/people-roles.test.ts": 5,
     "test/people.test.ts": 4,

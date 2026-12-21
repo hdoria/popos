@@ -54,6 +54,11 @@ The person's other devices and other people's devices are not affected.
 
 ## Tests
 
+- `test/pair.test.ts` covers the one-time code file, expiry, device labels and link formats. It runs without a database.
+- `test/postgres-pair-link.test.ts` connects the pairing handlers to PostgreSQL on a loopback HTTP server.
+  It covers previews, the browser form, phone and desktop requests, and two devices with three event streams.
+  Removing one device closes both of its streams and leaves the other device signed in.
+  The prefetch header check also runs without Docker.
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
-- `test/postgres-devices.test.ts`: the store against a real PostgreSQL (`POSTGRES_PROOF=1`).
+- `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
 - `test/postgres-devices-ui.test.tsx`: the card on the people page.
