@@ -1,6 +1,8 @@
 # Documentos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, Documentos holds two kinds of folders. Each signed-in person keeps a personal folder, the folders they make inside it and the files in those. The team keeps its own folders: one at the top made by an owner or an admin, the folders inside it and their files, seen by the people its access names. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with who sees what in `src/core/postgres/document-access.ts` and the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The contract is the SQLite one: `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts`, and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), with the team's scope, `document_folder_access` and the authors added by `0020_shared_documents.sql` and approval added by `0025_document_approvals.sql`, all described for Drizzle in `src/core/postgres/documents-schema.ts`. The access rule is the one the page shows: `personMay`, `effectiveAccess` and `visibleFolderIds` in `src/shared/doc-access.ts`.
+On an installation whose data lives in PostgreSQL, Documentos holds two kinds of folders. Each signed-in person keeps a personal folder, the folders they make inside it and the files in those. The team keeps its own folders: one at the top made by an owner or an admin, the folders inside it and their files, seen by the people its access names. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with who sees what in `src/core/postgres/document-access.ts` and the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The shared contract uses `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts` and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), with the team's scope, `document_folder_access` and the authors added by `0020_shared_documents.sql` and approval added by `0025_document_approvals.sql`, all described for Drizzle in `src/core/postgres/documents-schema.ts`. The access rule is the one the page shows: `personMay`, `effectiveAccess` and `visibleFolderIds` in `src/shared/doc-access.ts`.
+
+The server handles all 24 document methods. The local test core refuses these calls and no longer opens `docs.db`, scans the documents directory or starts the local cataloguer. It leaves existing files and indexes untouched. This change does not import them into PostgreSQL. The SQLite comparisons below refer to the historical implementation that some tests still exercise directly.
 
 ## What it covers
 
@@ -148,11 +150,11 @@ The page asks for a file at `./doc/<id>/<name>` (`docUrl` in `src/shared/docs.ts
 
 ## The page
 
-A file dropped on the page background is ignored while Chegada is unavailable. A folder card still accepts uploads.
+Dropping a file on the page background sends it to Chegada when the server offers `docInboxAdd`. Dropping a file on a folder card uploads it to that folder.
 
 ## Differences from SQLite
 
-- Team folders support read grants for named agents and for all agents. Sectors, agent writes and Chegada remain unavailable.
+- Team folders support read grants for named agents and for all agents. The server does not support sectors or agent writes.
 - In a folder that asks for approval, only the owner and the admins decide, and an editor's save waits for them. On SQLite anyone who may change the folder decides, and what waits comes from agents and the scan.
 - Files are in the database, not on disk, and nothing outside the app adds or changes them.
 - The kind must agree with the bytes. SQLite trusts the extension.

@@ -18,7 +18,7 @@ import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type Step, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
+import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type Step, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, personHandles, routineDetail, stripInvisible, type Purged } from './people'
 import { restricted, seesAgent } from '../shared/access'
 import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
@@ -71,9 +71,6 @@ import { settingsPatchError } from './settings-patch'
 import { WikiCurator } from './wiki-curator'
 import { WikiReviewer } from './wiki-review'
 import { extractFile, extractLink } from './wiki-extract'
-import { Docs } from './docs'
-import { DocsBrain } from './docs-brain'
-import { mayApprove } from '../shared/doc-access'
 import { backupIfDue, exportTeam, importTeam } from './team'
 import { addFromStore, giveAwaited, reviewFromStore, toBring, turnRoutinesOn, type StoreGuard } from './store'
 import { Account as TucanoAccount } from './account'
@@ -987,13 +984,6 @@ process.parentPort.on('message', (e) => {
     const ok = !!who && (a ? people.canSeeFrom(who, a.conversationId) : svc ? people.canSeeFrom(who, svc.conversationId) : app ? people.miniAppVisible(who, app) : false)
     return process.parentPort.postMessage({ type: 'access-result', id: r.id, ok })
   }
-  // A file of Documentos for a server's page or the desktop's window: where it is, when this person may see it
-  // (the desktop sends no person: the owner). Null for anything else, so a refusal and a missing file look the same.
-  if (r?.type === 'doc-file') {
-    const who = typeof r.person === 'string' ? db.person(r.person) : db.owner()
-    const file = who && typeof r.doc === 'string' ? docs.fileOf(who, r.doc, typeof r.v === 'number' ? r.v : undefined) : null
-    return process.parentPort.postMessage({ type: 'doc-file-result', id: r.id, data: file })
-  }
   // A server's invite page: what it shows before anyone comes in (people.inviteInfo), for a code that still lets
   // someone in; nothing for any other (a made-up one learns nothing).
   if (r?.type === 'invite-info') {
@@ -1385,30 +1375,6 @@ const wiki = new Wiki({ dir: wikiDir(), indexPath: wikiIndex(wikiDir()), onChang
 // The folder is read behind the window: a big Obsidian vault takes a while.
 wiki.init(true, true)
 toMain({ type: 'wiki_dir', path: wiki.dir })
-// Documentos: files in folders that say who sees them (core/docs.ts). The folder is the truth, docs.db its index.
-const docs = new Docs({
-  dir: join(dataDir, 'documents'),
-  indexPath: join(dataDir, 'docs.db'),
-  artifactsDir: join(dataDir, 'artifacts'),
-  agents: () => db.agents(),
-  people: () => db.people(),
-  artifact: (id) => db.artifact(id),
-  canSeeArtifact: (person, a) => people.canSeeConversation(person, db.conversation(a.conversationId)) && people.artifactVisible(person, a),
-  // What waits for approval, and the dates found, are in each person's inbox: it is told whenever documents change.
-  emit: () => {
-    emit({ type: 'docs' })
-    emit({ type: 'inbox' })
-  },
-  // A document began waiting for approval: the people who may approve it get the knock (to: only them).
-  onReview: (doc, folder) => {
-    const folders = docs.index.folders()
-    const to = db.people().filter((p) => mayApprove(p, folders, doc.folderId)).map((p) => p.id)
-    if (!to.length) return
-    notifyAll(L('core.index.documentIsWaitingForApproval'), L('core.index.nameInName2IsWaitingForYour', { name: doc.name, name2: folder.name }), undefined, undefined, { kind: 'approval', to })
-  }
-})
-docs.init() // the folder is read behind: `docs.loaded`
-people.docsInbox = (person) => ({ documents: docs.waitingFor(person), docDates: docs.datesFor(person) })
 // What never goes to the wiki's repository: the pages held for someone, the sources that came from a
 // DM (or may have: a conversation gone), and Tucano's own index and log, which name every page.
 const gitPrivate = (): Set<string> => {
@@ -1499,14 +1465,14 @@ function mergeWiki(from: { root: string; dir: string; held: { key: string; perso
   wiki.scan()
   return { copied, copies }
 }
-// The cheap background model, for the wiki's curator and Documentos' cataloguer (`tag`: which one, for the receipts).
+// Background calls share a model and keep separate usage receipts.
 const backgroundModel = (): ReturnType<typeof modelInfo> => usable(modelInfo(settings().memoryModel)) ?? modelInfo('haiku')
 const backgroundReady = (): boolean => {
   const model = backgroundModel()
   const st = model && settings().engines[model.engine]
   return !!st && st.installed && st.loggedIn
 }
-const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty', timeoutMs = 180_000): Promise<string> => {
+const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'specialty', timeoutMs = 180_000): Promise<string> => {
   await enginesReady
   const model = backgroundModel()!
   const st = settings().engines[model.engine]
@@ -1526,41 +1492,6 @@ const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs
   return text
 }
 const wikiLlm = (system: string, prompt: string): Promise<string> => backgroundLlm(system, prompt, 'wiki')
-// Documentos' cataloguer: summaries, dates, and putting away what people drop in their inbox (core/docs-brain.ts).
-const docsBrain = new DocsBrain({
-  docs,
-  llm: (system, prompt, timeoutMs) => backgroundLlm(system, prompt, 'docs', timeoutMs),
-  ready: backgroundReady,
-  tucaId: () => db.agents().find((a) => a.kind === 'tuca')?.id,
-  notify: (personId, title, text) => notifyAll(title, text, undefined, undefined, { to: [personId] }),
-  routines,
-  // The same limit `schedule_routine` keeps (Routines.schedule): the agent's own, counting the routines it has on.
-  routineRoom: (agentId) => {
-    const agent = db.agent(agentId)
-    return !!agent && routines.forAgent(agentId).length < routineCap(agent.maxRoutines)
-  },
-  dmWith: (personId, agentId) => {
-    const person = db.people().find((p) => p.id === personId)
-    if (!person) return undefined
-    try {
-      assertAgentVisible(db, person, agentId)
-    } catch {
-      return undefined
-    }
-    const existing = db.conversations().find((c) => c.kind === 'dm' && c.name === agentId && dmOwner(c, db.ownerId()) === personId)
-    if (existing) return existing.id
-    const id = randomUUID()
-    db.createConversation({ id, kind: 'dm', name: agentId, members: [agentId], owner: personId })
-    emitConversations([id])
-    return id
-  },
-  agents: () => db.agents()
-})
-// Files found on disk by the scan are not queued here: they are catalogued a few at a time at the next start (brain.start).
-docs.deps.onSaved = (doc, why) => {
-  if (why !== 'outside') docsBrain.enqueue(doc.id)
-}
-bg(docs.loaded.then(() => docsBrain.start()), 'docsBrain')
 // A curation from someone's DM may read the pages held for them; any other, none that's held.
 const curator = new WikiCurator({ wiki, db, settings, emitMessage: (message) => emit({ type: 'message', message }), llm: wikiLlm, hidden: (id) => wiki.heldTitles(id ? (dmOf(id) ?? undefined) : undefined), beforeWrite: () => gitSync.pull() })
 // The review: by hand, or once a week when asked (checked every hour).
@@ -1688,7 +1619,6 @@ const runner = new Runner({
   routines,
   skills,
   wiki,
-  docs,
   wikiCurator: curator,
   models: () => availableModels(settings(), allListed()),
   applyNow: (messageId, personId) => applyNow(messageId, personId),
@@ -2850,7 +2780,6 @@ function purged(all: Purged[]): void {
     for (const r of p.routines) emit({ type: 'routine_removed', id: r.id, for: p.person })
     for (const a of p.artifacts) rmSync(join(dataDir, 'artifacts', a.id), { recursive: true, force: true })
     for (const v of p.appPages) rmSync(miniAppDir(dataDir, v), { recursive: true, force: true })
-    docs.purgePerson(p.person) // their personal folder goes for good, and their name leaves every folder's access
     for (const src of wiki.sources(100_000)) if (src.origin?.conversationId && p.dms.includes(src.origin.conversationId)) wiki.removeSource(src.id)
   }
   if (all.some((p) => p.dms.length)) {
@@ -2915,10 +2844,6 @@ const titleUnavailable = (title: string): string => L('core.index.titleTitleCant
 // How the wiki's history names someone: the owner by the workspace's name, as before.
 const nameOf = (ctx: Ctx): string => (ctx.person.role === 'owner' ? settings().workspaceName : ctx.person.name) || L('core.index.you')
 const emitPeople = (): void => emit({ type: 'people', people: db.people(), former: db.formerPeople() })
-
-// Documentos errors reach the person as a plain sentence, never a disk path (Docs.cleanError).
-const viaDocs = <T>(run: () => T): T => { try { return run() } catch (e) { throw new Error(docs.cleanError(e)) } }
-const viaDocsAsync = async <T>(run: () => Promise<T>): Promise<T> => { try { return await run() } catch (e) { throw new Error(docs.cleanError(e)) } }
 
 // The same list the pickers read, from the last check: a plan's catalog, a harness's own list,
 // or the gateway's. The gateway's promise is cleared by every check (see the engineCheck above).
@@ -4399,78 +4324,34 @@ const api: Handlers = {
     bg(curator.ingest(src.id), 'wikiIngest')
     return src
   },
-  // Documentos: each call goes on with the person asking; who may do what is the folder's own access (core/docs.ts).
-  docs: (_p, ctx) => viaDocs(() => docs.tree(ctx.person)),
-  docFolderSave: (p, ctx) => {
-    // Who sees a folder decides who sees everything in it: a change of that goes to the team's log.
-    const before = p.id ? docs.folderAccess(p.id) : undefined
-    const saved = viaDocs(() => docs.saveFolder(ctx.person, p))
-    if (p.id && !saved.privateTo && JSON.stringify(before ?? null) !== JSON.stringify(saved.access ?? null)) record(ctx, 'document.folder_access', saved.id, { name: docs.folderName(saved.id) })
-    return saved
-  },
-  docFolderRemove: ({ id }, ctx) => viaDocs(() => docs.removeFolder(ctx.person, id)),
-  docAdd: ({ folderId, name, data, summary }, ctx) => viaDocsAsync(() => docs.add(ctx.person, { folderId, name, data: Buffer.from(data, 'base64'), ...(summary ? { summary } : {}) })),
-  docSaveArtifact: ({ artifactId, folderId }, ctx) => viaDocsAsync(() => docs.saveFromArtifact(ctx.person, artifactId, folderId)),
-  docMove: ({ id, folderId, name }, ctx) => {
-    // Out of the team's folders into a personal one: from there on only its person reads its history,
-    // so the team's log keeps that it went, and from where.
-    const before = docs.peek(id)
-    const moved = viaDocs(() => docs.move(ctx.person, id, folderId, name))
-    const taken = before ? docs.takenToPersonal(before, moved) : null
-    if (taken) record(ctx, 'document.to_personal', id, taken)
-    return moved
-  },
-  docRename: ({ id, name }, ctx) => viaDocs(() => docs.rename(ctx.person, id, name)),
-  docTrash: ({ id }, ctx) => viaDocs(() => docs.trash(ctx.person, id)),
-  docRestore: ({ id }, ctx) => viaDocs(() => docs.restore(ctx.person, id)),
-  docPurge: ({ id }, ctx) => {
-    // Nothing is left of it to tell what happened: the team's log keeps who deleted what, and from where.
-    const gone = viaDocs(() => docs.purge(ctx.person, id))
-    if (gone) record(ctx, 'document.deleted', id, gone)
-  },
-  docText: ({ id, version }, ctx) => viaDocsAsync(() => docs.text(ctx.person, id, version)),
-  docHistory: ({ id }, ctx) => viaDocs(() => docs.history(ctx.person, id)),
+  // The server handles files, approvals and document questions in PostgreSQL.
+  docs: postgresOnly,
+  docFolderSave: postgresOnly,
+  docFolderRemove: postgresOnly,
+  docAdd: postgresOnly,
+  docSaveArtifact: postgresOnly,
+  docMove: postgresOnly,
+  docRename: postgresOnly,
+  docTrash: postgresOnly,
+  docRestore: postgresOnly,
+  docPurge: postgresOnly,
+  docText: postgresOnly,
+  docHistory: postgresOnly,
   docAddVersion: postgresOnly,
-  docRestoreVersion: ({ id, n }, ctx) => viaDocsAsync(() => docs.restoreVersion(ctx.person, id, n)),
-  // The same road as a file dropped on the wiki (wikiAddFile), from where the file already is: no second upload.
-  docToWiki: async ({ id }, ctx) => {
-    const { name, data } = viaDocs(() => docs.forWiki(ctx.person, id))
-    const text = await extractFile(name, data)
-    const src = wiki.addSource({ title: cleanTitle(name) || name, text, kind: 'file', file: { name, data }, by: ctx.person.id, status: 'reading' })
-    bg(curator.ingest(src.id), 'wikiIngest')
-    docs.sentToWiki(ctx.person, id)
-    return src
-  },
-  docSearch: ({ q, folderId }, ctx) => viaDocs(() => docs.search(ctx.person, q, folderId)),
+  docRestoreVersion: postgresOnly,
+  docToWiki: postgresOnly,
+  docSearch: postgresOnly,
+  docByArtifact: postgresOnly,
+  docDecide: postgresOnly,
+  docMakeOfficial: postgresOnly,
+  docInboxAdd: postgresOnly,
+  docUnfile: postgresOnly,
+  docDateDismiss: postgresOnly,
+  docRemind: postgresOnly,
+  docAsk: postgresOnly,
   // One search every SEARCH_GAP_MS per person and one at a time for everyone (SearchGate): the screen waits for
   // typing to stop, and a loop on /rpc doesn't keep the core busy for everyone. Held back, it throws 'busy'.
   searchMessages: ({ q, conversationId }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q, undefined, conversationId)),
-  docByArtifact: (_p, ctx) => viaDocs(() => docs.docByArtifact(ctx.person)),
-  docDecide: async ({ id, ok, note, version }, ctx) => {
-    const r = viaDocs(() => docs.decide(ctx.person, id, ok, note, version))
-    // The agent that made it hears what to change, in its conversation; only when this person can reach that conversation. Never fails the decision.
-    if (r.tell) {
-      try {
-        reach(ctx, r.tell.conversationId)
-        bg(runner.send(r.tell.conversationId, r.tell.text, [], r.tell.threadId, ctx.person.id), 'docDecide')
-      } catch (e) {
-        console.warn('[docs] could not tell the agent', e)
-      }
-    }
-    return r.doc
-  },
-  docMakeOfficial: ({ id }, ctx) => viaDocs(() => docs.makeOfficial(ctx.person, id)),
-  docInboxAdd: ({ name, data }, ctx) => viaDocsAsync(() => docs.addInbox(ctx.person, { name, data: Buffer.from(data, 'base64') })),
-  docUnfile: ({ id }, ctx) => viaDocs(() => docs.unfile(ctx.person, id)),
-  docDateDismiss: ({ id }, ctx) => viaDocs(() => docs.dismissDate(ctx.person, id)),
-  docRemind: ({ id }, ctx) =>
-    viaDocsAsync(async () => {
-      const made = docsBrain.remind(ctx.person, id)
-      const routine = db.routine(made.routineId)
-      if (routine) record(ctx, 'routine.created', routine.id, routineDetail(db, routine))
-      return made
-    }),
-  docAsk: ({ q, folderId, docId }, ctx) => viaDocsAsync(() => docsBrain.ask(ctx.person, q, { ...(folderId ? { folderId } : {}), ...(docId ? { docId } : {}) })),
   wikiAddNote: ({ text, title }, ctx) => {
     if (title && /\u0000/.test(title)) throw new Error(L('core.index.thatTitleHasCharactersThat'))
     const first = cleanTitle(text.trim().split('\n')[0]!.replace(/^#+\s*/, '')).slice(0, 60)

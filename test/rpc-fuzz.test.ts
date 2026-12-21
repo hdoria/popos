@@ -1,9 +1,10 @@
 // Every method of the core's API, called with junk (nothing, null, the wrong types): each one
 // answers (a result or an error) and the core goes on. Nothing reaches the process as an
 // unhandled rejection or exception: on a server, one of those would take everyone's Tucano down.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { L } from '../src/shared/lang'
 import { SHAPES } from '../src/shared/rpc-shapes'
 import type { Method } from '../src/shared/rpc'
 import { bootCore, type Client } from './helpers/core'
@@ -17,11 +18,14 @@ const OUTSIDE = new Set(['installEngine', 'setupEngine', 'loginEngine', 'loginAc
 const crashes: unknown[] = []
 const onCrash = (e: unknown): void => void crashes.push(e)
 let owner: Client
+let dataDir: string
 
 beforeAll(async () => {
   process.on('unhandledRejection', onCrash)
   process.on('uncaughtException', onCrash)
-  owner = (await bootCore({ server: true })).connect()
+  const core = await bootCore({ server: true })
+  dataDir = core.dataDir
+  owner = core.connect()
   await owner.call('snapshot')
   // Booting a core with a server, under three other shards on the same Windows runner: 30 s was
   // enough until this shard was starved, and the hook timed out there on an unchanged commit.
@@ -39,6 +43,11 @@ const typed = (spec: string): unknown => {
 
 const settle = (p: Promise<unknown>, ms = 5000): Promise<'ok' | 'error' | 'hang'> =>
   Promise.race([p.then(() => 'ok' as const, () => 'error' as const), new Promise<'hang'>((r) => setTimeout(() => r('hang'), ms))])
+
+it('leaves document storage to PostgreSQL even when the local core receives a valid call', async () => {
+  await expect(owner.call('docs', {})).rejects.toThrow(L('core.index.onlyOnPostgres'))
+  for (const name of ['docs.db', 'documents']) expect(existsSync(join(dataDir, name))).toBe(false)
+})
 
 describe('every RPC with junk params', () => {
   it('reads the methods from the contract, each with its shape', () => {

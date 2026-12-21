@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { AccessView, PendingInvite, RoleView } from '../src/shared/administration'
+import { noAccess, type Doc, type DocFolder, type DocsTree } from '../src/shared/docs'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import type { Snapshot } from '../src/shared/rpc'
 import { openPage as openLine, type Page, waitFor } from './helpers/postgres-page'
@@ -618,4 +619,42 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await waitFor('the removed inviter’s session to end', back.ended)
     await expect(dismiss(back, a.notice.personId)).rejects.toThrow('/rpc answered 401')
   }, 90_000)
+
+  it('shows a document awaiting approval only to its reviewer in both inbox and snapshot', async () => {
+    const author = await enroll('Helena Ficticia', 'member')
+    const outside = await open((await enroll('Dario Ficticio', 'member')).key)
+    const editor = await open(author.key)
+    const owner = await open(ownerKey)
+    const folder = await owner.call<DocFolder>('docFolderSave', {
+      parentId: null, name: 'Contratos em revisão', rule: '', needsApproval: true,
+      access: { ...noAccess(), people: { [author.id]: 'edit' } }
+    })
+    const doc = await editor.call<Doc>('docAdd', {
+      folderId: folder.id, name: 'minuta.txt', data: Buffer.from('Minuta fictícia').toString('base64')
+    })
+    expect(doc).toMatchObject({ folderId: folder.id, status: 'review', version: 1, statusBy: `person:${author.id}` })
+    const hidden = await outside.call<DocsTree>('docs')
+    expect(hidden.folders.map(f => f.id)).not.toContain(folder.id)
+    expect(hidden.docs.map(d => d.id)).not.toContain(doc.id)
+
+    const check = async (page: Page, waiting: boolean) => {
+      const inbox = await page.call<Snapshot['inbox']>('inbox')
+      const snapshot = await page.call<Snapshot>('snapshot', {})
+      for (const view of [inbox, snapshot.inbox]) {
+        const entries = (view.documents ?? []).filter(item => item.doc.id === doc.id)
+        expect(entries).toEqual(waiting ? [{ doc, folderPath: [folder.name] }] : [])
+      }
+    }
+    const approve = { id: doc.id, version: doc.version, ok: true }
+    for (const page of [editor, outside]) {
+      await check(page, false)
+      await expect(page.call('docDecide', approve)).rejects.toThrow()
+    }
+    await check(owner, true)
+    expect(await owner.call<Doc>('docDecide', approve)).toMatchObject({
+      id: doc.id, status: 'official', officialVersion: doc.version, statusBy: `person:${ownerId}`
+    })
+    await check(owner, false)
+    expect((await editor.call<DocsTree>('docs')).docs.find(d => d.id === doc.id)).toMatchObject({ status: 'official', officialVersion: doc.version })
+  }, 60_000)
 })
