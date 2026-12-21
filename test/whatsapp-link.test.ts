@@ -222,6 +222,14 @@ describe('WhatsAppLink', () => {
     await until(() => starts(dir).length === 3)
   })
 
+  it('gives the replacement its startup timeout after a longer restart delay', async () => {
+    const { link, dir } = setup({ readyTimeoutMs: 1000, restartFirstMs: 1200, restartMaxMs: 1200 })
+    await link.start()
+    await expect(link.checkPhone('crash')).rejects.toMatchObject({ code: 'exited' })
+    await expect(Promise.all([link.start(), link.start()])).resolves.toHaveLength(2)
+    expect(starts(dir)).toHaveLength(2)
+  })
+
   it('waits for the next ready before resuming, without replaying a send lost at exit', async () => {
     const { link, dir, events } = setup()
     await link.start()
@@ -230,7 +238,9 @@ describe('WhatsAppLink', () => {
     writeFileSync(join(dir, 'linked'), '5511900000000')
     await expect(link.sendText({ chat: 'x', text: 'crash' })).rejects.toMatchObject({ code: 'exited' })
     const ready = link.start()
+    await expect(link.disconnect()).rejects.toMatchObject({ code: 'not_running' })
     await until(() => starts(dir).length === 2)
+    await expect(link.logout()).rejects.toMatchObject({ code: 'not_running' })
     await expect(link.sendText({ chat: 'x', text: 'another' })).rejects.toMatchObject({ code: 'not_running' })
     expect(requests(dir).map((r) => r.cmd)).toEqual(['connect', 'send_text'])
     rmSync(join(dir, 'hold'))

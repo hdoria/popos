@@ -253,7 +253,7 @@ export class WhatsAppLink {
   private startedAt = 0
   private resume?: { phone?: string }
   private ready?: Ready
-  private readyWaiters: { resolve(e: Ready): void; reject(e: LinkError): void }[] = []
+  private readyWaiters: { arm(): void; resolve(e: Ready): void; reject(e: LinkError): void }[] = []
   private exited?: Promise<void>
 
   constructor(
@@ -277,7 +277,17 @@ export class WhatsAppLink {
 
   private waitReady(): Promise<Ready> {
     return new Promise((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined
       const waiter = {
+        // Backoff doesn't count against a replacement's startup time.
+        arm: () => {
+          if (timer) return
+          timer = setTimeout(() => {
+            this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter)
+            reject(new LinkError('no_answer', 'the WhatsApp program did not start in time'))
+          }, this.opts.readyTimeoutMs ?? 15_000)
+          timer.unref()
+        },
         resolve: (e: Ready) => {
           clearTimeout(timer)
           resolve(e)
@@ -287,11 +297,7 @@ export class WhatsAppLink {
           reject(e)
         }
       }
-      const timer = setTimeout(() => {
-        this.readyWaiters = this.readyWaiters.filter((w) => w !== waiter)
-        reject(new LinkError('no_answer', 'the WhatsApp program did not start in time'))
-      }, this.opts.readyTimeoutMs ?? 15_000)
-      timer.unref()
+      if (!this.restartTimer) waiter.arm()
       this.readyWaiters.push(waiter)
     })
   }
@@ -328,6 +334,7 @@ export class WhatsAppLink {
       return this.cannotStart('the WhatsApp program could not start')
     }
     this.child = child
+    for (const waiter of this.readyWaiters) waiter.arm()
     this.startedAt = Date.now()
     let spawned = false
     let gone = false
@@ -456,8 +463,8 @@ export class WhatsAppLink {
   // Sends one request and waits for its one answer.
   request<C extends LinkCommand>(cmd: C, params: LinkCommands[C][0], timeoutMs?: number): Promise<LinkCommands[C][1]> {
     const child = this.child
-    if (cmd === 'logout' || cmd === 'disconnect') this.resume = undefined
     if (!child || !this.ready || this.stopping) return Promise.reject(new LinkError(this.stopping ? 'stopped' : 'not_running', 'the WhatsApp program is not running'))
+    if (cmd === 'logout' || cmd === 'disconnect') this.resume = undefined
     if (cmd === 'connect') this.resume ??= { phone: this.ready.phone || (params as LinkCommands['connect'][0]).phone }
     const id = this.nextId++
     const ms = timeoutMs ?? this.opts.timeoutMs?.[cmd] ?? TIMEOUTS[cmd] ?? DEFAULT_TIMEOUT_MS
