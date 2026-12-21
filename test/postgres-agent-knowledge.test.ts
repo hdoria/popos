@@ -250,6 +250,19 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[1]!).folders).toContainEqual({ id: f.id, name: f.name, fileCount: 0 })
   })
 
+  it('discards an answer if another person approves the first file in a listed folder', async () => {
+    const { ask, folder, actor } = await setup('countapproved')
+    const f = await folder(true)
+    const draft = await docs.add(actor, { folderId: f.id, name: 'draft.txt', data: data('waiting') })
+    expect(draft.status).toBe('review')
+    steps.push(() => read('docs_list', { folder: null }), async () => {
+      await docs.decide(owner, { id: draft.id, version: draft.version, ok: true })
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+    expect(result(bodies[1]!).folders).toContainEqual({ id: f.id, name: f.name, fileCount: 0 })
+  })
+
   it('rechecks the reported file count before publishing even for a file outside the list of documents', async () => {
     const { ask, folder } = await setup('countchange')
     const f = await folder()
