@@ -8,6 +8,15 @@ import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { historyLimit, sees } from './opening'
 
+// Archived agents stay pinned for restoration. Only active pins participate in
+// implicit routing, including agents outside the caller's visibility.
+export async function soleActivePin(c: PoolClient, members: string[]): Promise<string | undefined> {
+  if (members.length < 2) return members[0] // callers check the selected agent is active
+  const { rows } = await c.query<{ id: string }>(
+    'SELECT id FROM agents WHERE id = ANY($1::text[]) AND archived_at IS NULL LIMIT 2', [members])
+  return rows.length === 1 ? rows[0].id : undefined
+}
+
 // Whoever called, where, and the agent, as they are now: while the call may still be answered.
 export interface Asked {
   person: Person
@@ -63,7 +72,7 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !mentionedHandles(rows[0].text).length) {
-    if (conversation.pair || conversation.members.length !== 1 || conversation.members[0] !== agent.id) return undefined
+    if (conversation.pair || await soleActivePin(c, conversation.members) !== agent.id) return undefined
     if ((await c.query('SELECT 1 FROM people WHERE removed_at IS NULL AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
   }
   return { person, conversation, agent, ...(routine ? { routine } : {}), seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }

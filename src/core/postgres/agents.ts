@@ -70,10 +70,13 @@ function agentInstructions(v: unknown): string {
 
 // Under NAME_LOCK. Archiving frees one place but keeps the identity of the author in history.
 async function checkIdentity(c: PoolClient, name: string, handle: string, action: 'create' | 'restore' | 'edit', id?: string): Promise<void> {
-  if (await matchesPerson(c, name, handle)) refuseAgent('name-taken')
+  // The handle remains reserved while archived. A new person may share its first
+  // name, just as while the agent is active. Restoration does not claim a new identity.
+  if (action !== 'restore' && await matchesPerson(c, name, handle)) refuseAgent('name-taken')
   const rows = await drizzleOn(c).select({ id: agents.id, name: agents.name, handle: agents.handle, archived: agents.archivedAt }).from(agents)
   const key = nameKey(name) || name
-  if (rows.some((r) => r.id !== id && (r.handle === handle || (nameKey(r.name) || r.name) === key))) refuseAgent('name-taken')
+  const renaming = action === 'create' || (action === 'edit' && rows.find(r => r.id === id)?.name !== name)
+  if (rows.some((r) => r.id !== id && (r.handle === handle || (renaming && (nameKey(r.name) || r.name) === key)))) refuseAgent('name-taken')
   if (action !== 'edit' && rows.filter((r) => r.archived === null).length >= AGENT_LIMITS.agents) refuseAgent('limit')
 }
 

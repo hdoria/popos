@@ -293,6 +293,17 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(await messagesIn(dm.id)).toHaveLength(4)
   }, 60_000)
 
+  it('keeps a reserved handle usable after a new person joins and a legacy display name can be shared', async () => {
+    const s = await server(alpha)
+    const bot = await s.agents.create(FIXTURE.owner, { name: 'Directory', handle: 'dirbot' })
+    await s.agents.archive(FIXTURE.owner, bot.id, true)
+    await newcomer(s, 'Dirbot Sample')
+    await s.agents.archive(FIXTURE.owner, bot.id, false)
+    const other = await s.agents.create(FIXTURE.owner, { name: 'Other directory', handle: 'other-dir' })
+    await sql.query('UPDATE agents SET name = $1 WHERE id = $2', [bot.name, other.id])
+    await expect(s.agents.update(FIXTURE.owner, bot.id, { handle: 'directory-bot' })).resolves.toMatchObject({ handle: 'directory-bot' })
+  }, 60_000)
+
   it('counts only active agents and serializes a restore against the last free place', async () => {
     const { pool, drop } = await scratchDatabase(alpha, sql)
     try {
@@ -848,8 +859,9 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       if ('error' in result) throw new Error(result.error)
       const owner = result.person
       await s.replies.start()
-      await s.agents.create(owner.id, { name: 'Lua', handle: 'lua' })
-      const id = await new PostgresChannels(pool, s.chat).createChannel(owner, { name: 'ideias' })
+      const lua = await s.agents.create(owner.id, { name: 'Lua', handle: 'lua' })
+      const lua2 = await s.agents.create(owner.id, { name: 'Luz', handle: 'luz' })
+      const id = await new PostgresChannels(pool, s.chat).createChannel(owner, { name: 'ideias', agentIds: [lua2.id, lua.id] })
       const ask = async (text: string, threaded: boolean) => {
         const sent = await s.chat.sendMessage(owner, { conversationId: id, text })
         await s.replies.idle()
@@ -858,6 +870,13 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
         expect(answers.at(-1)).toMatchObject({ text: 'reply' })
         expect(answers.at(-1)?.threadId).toBe(threaded ? sent!.id : undefined)
       }
+      await s.agents.archive(owner.id, lua2.id, true)
+      await ask('Only Lua is active', false)
+      expect(fake.calls).toHaveLength(1)
+      await s.agents.archive(owner.id, lua2.id, false)
+      await s.chat.sendMessage(owner, { conversationId: id, text: 'Both active again' })
+      await s.replies.idle()
+      expect(fake.calls).toHaveLength(1)
       await ask('@lua first', false)
       await new PostgresChannels(pool, s.chat).setThreads(owner, { conversationId: id, on: true })
       await s.replies.stop()
@@ -868,7 +887,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const invitation = await people.createInvite(owner, { role: 'member' })
       expect(await people.join(invitation.code, 'Nina')).toHaveProperty('person')
       await ask('@lua team', true)
-      expect(fake.calls).toHaveLength(3)
+      expect(fake.calls).toHaveLength(4)
     } finally {
       await s.replies.stop()
       await drop()

@@ -67,7 +67,7 @@ import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
-import { type Asked, canInvoke, stillAsked } from './agent-access'
+import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
@@ -312,8 +312,8 @@ export class AgentReplies implements ChatAgents {
     const handles = mentionedHandles(s.message.text)
     if (!handles.length) {
       // In a team, ordinary messages stay between people. Never guess between multiple agents.
-      if (s.team || conv.members.length !== 1 || !s.message.text || conv.archived) return []
-      const agent = await activeAgent(c, conv.members[0])
+      if (s.team || !conv.members.length || !s.message.text || conv.archived) return []
+      const agent = await activeAgent(c, await soleActivePin(c, conv.members))
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
     const candidates = await database(
