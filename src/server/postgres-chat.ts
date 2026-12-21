@@ -48,6 +48,7 @@ import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
+import { isPersonalFold } from '../shared/people-view'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { peopleFor } from '../core/people-rules'
@@ -567,6 +568,8 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language and theme when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
+  const saved = o.prefs['folded']
+  const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
   const theme = o.prefs['theme'] === 'light' || o.prefs['theme'] === 'dark' ? o.prefs['theme'] : 'system'
   return {
@@ -581,6 +584,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     approvalTtlHours: 24,
     theme,
     language,
+    ...(folded.length ? { folded } : {}),
     viewMode: 'completo',
     onboarding: { done: true }
   }

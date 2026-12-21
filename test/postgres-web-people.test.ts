@@ -1,8 +1,8 @@
-// People, roles, invites and each person's theme through the web server on PostgreSQL (#34), as a page's bridge
+// People, roles, invites and personal preferences through the web server on PostgreSQL (#34), as a page's bridge
 // calls them (/events, /rpc), against a real PostgreSQL server and the built server (out/). The server decides each
 // change from the database with the signed-in person's id, and the pages it touches hear of it after the commit:
 // a member loses an action while their page is open, a removed person's pages all close at once (one still waiting
-// for its opening too), and their key opens nothing more. A theme is each person's own, kept across a restart
+// for its opening too), and their key opens nothing more. Each person's theme, language and folds survive a restart
 // without touching their other preferences or anyone else's.
 // Needs `npm run build` and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
@@ -118,7 +118,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const member = await open(bruno.key)
     const methods = (await owner.call<Snapshot>('snapshot', {})).postgres!.methods
     expect(methods).toEqual(expect.arrayContaining(['myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']))
-    // Settings stay off: only the theme is this person's to change, not the whole settings screen.
+    expect(methods).toEqual(expect.arrayContaining(['setMyLanguage', 'setMyFold']))
+    // The separate personal preferences do not give access to the general settings editor.
     expect(methods).toEqual(expect.arrayContaining(['activity', 'removedPeople', 'purgePerson', 'leave']))
     expect(methods).not.toContain('updateSettings')
 
@@ -412,20 +413,48 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect(await back.call('tasks')).toEqual([])
   })
 
-  it('keeps each person’s theme their own, with their other preferences, across a restart', async () => {
+  it('keeps theme, language and sidebar folds on the same person’s pages across a restart', async () => {
     const julia = await enroll('Julia Ficticia', 'member', 'en')
     const one = await open(julia.key)
     const two = await open(julia.key)
     const owner = await open(ownerKey)
-    const ownerTheme = (await owner.call<Snapshot>('snapshot', {})).settings.theme
+    const settings = async (page: Page) => (await page.call<Snapshot>('snapshot', {})).settings
+    const latest = (page: Page) => page.events().flatMap(e => e.type === 'settings' ? [e.settings] : []).at(-1)
+    const ownerSettings = await settings(owner)
+    const tabs = [one, two]
+    const keys = ['section:channels', 'section:people-talks', 'section:agents', '+sector:archived']
+    expect(await settings(one)).not.toHaveProperty('folded')
     const heard = two.events().length
     await one.call('setMyTheme', { theme: 'dark' })
     // Their other page follows at once.
     await waitFor('the other page to hear', () => two.events().slice(heard).some((e) => e.type === 'settings' && e.settings.theme === 'dark'))
     expect(owner.events().some((e) => e.type === 'settings')).toBe(false)
     await expect(one.call('setMyTheme', { theme: 'sepia' })).rejects.toThrow()
+    await expect(one.call('setMyLanguage', { language: 'qps' })).rejects.toThrow()
+    await expect(one.call('setMyFold', { key: 'section:arbitrary', marked: true })).rejects.toThrow()
+    await expect(one.call('setMyFold', { key: 'section:agents', marked: 'false' })).rejects.toThrow()
+    await expect(one.call('updateSettings', { paused: true })).rejects.toThrow()
+    const unchanged = await settings(two)
+    expect(unchanged).not.toHaveProperty('folded')
+    expect(unchanged).toMatchObject({ theme: 'dark', language: 'en' })
+
+    // Extra fields cannot choose the target person or edit an unrelated preference.
+    await two.call('setMyLanguage', { language: 'pt', id: ownerId, paused: true, theme: 'light' })
+    await waitFor('both pages to hear the new language', () => tabs.every(page => latest(page)?.language === 'pt'))
+    for (const key of keys) await one.call('setMyFold', { key, marked: true })
+    await two.call('setMyFold', { key: 'section:channels', marked: true, id: ownerId, language: 'en' })
+    for (const page of tabs) {
+      const current = await settings(page)
+      expect(current).toMatchObject({ theme: 'dark', language: 'pt' })
+      expect(current.folded?.slice().sort()).toEqual([...keys].sort())
+      expect(latest(page)).toEqual(current)
+    }
+    expect(await settings(owner)).toEqual(ownerSettings)
+    expect(latest(owner)).toBeUndefined()
     const prefs = (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [julia.id])).rows[0]!.prefs
-    expect(prefs).toMatchObject({ theme: 'dark', language: 'en', onboarding: { done: true } })
+    expect(prefs).toMatchObject({ theme: 'dark', language: 'pt', onboarding: { done: true } })
+    expect(prefs['folded']).toHaveLength(keys.length)
+    expect(prefs).not.toHaveProperty('paused')
 
     for (const page of pages.splice(0)) page.close()
     await stop()
@@ -433,13 +462,21 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const back = await open(julia.key)
     const snap = await back.call<Snapshot>('snapshot', {})
     expect(snap.settings.theme).toBe('dark')
-    expect(snap.settings.language).toBe('en')
-    expect((await (await open(ownerKey)).call<Snapshot>('snapshot', {})).settings.theme).toBe(ownerTheme)
+    expect(snap.settings.language).toBe('pt')
+    expect(snap.settings.folded?.slice().sort()).toEqual([...keys].sort())
+    expect(await settings(await open(ownerKey))).toEqual(ownerSettings)
+    await back.call('setMyLanguage', { language: 'en' })
+    await back.call('setMyFold', { key: 'section:channels', marked: false })
+    expect((await settings(back)).folded?.slice().sort()).toEqual(keys.slice(1).sort())
+    for (const key of keys.slice(1)) await back.call('setMyFold', { key, marked: false })
+    expect(latest(back)).not.toHaveProperty('folded')
     await back.call('setMyTheme', { theme: 'system' })
-    expect((await (await open(julia.key)).call<Snapshot>('snapshot', {})).settings.theme).toBe('system')
+    const reloaded = await settings(await open(julia.key))
+    expect(reloaded).toMatchObject({ theme: 'system', language: 'en' })
+    expect(reloaded).not.toHaveProperty('folded')
     // Nothing reached the OpenAI and no error was logged with a value in it.
     expect(out).not.toMatch(/api\.openai\.com|postgres:\/\//)
-  })
+  }, 90_000)
 
   it('shows joins only to the inviter and dismisses one notice on their tabs across a restart', async () => {
     const issuer = await enroll('Nara Ficticia', 'admin')
