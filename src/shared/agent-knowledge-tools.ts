@@ -1,3 +1,5 @@
+import { BIDI_CONTROLS, MAX_DOC_NAME, MAX_FOLDER_DEPTH } from './docs'
+
 // These tools read a bounded portion of the installation's knowledge. Identity,
 // permissions, audience and the version to read come from the server.
 const ARGUMENTS = {
@@ -43,14 +45,23 @@ export type ReadCall =
 
 const value = (s: unknown, limit: number): s is string =>
   typeof s === 'string' && s.length <= limit && !!s.trim() && !/[\u0000-\u001f\u007f\u2028-\u202e\u2066-\u2069\p{Surrogate}]/u.test(s)
-// Nine names of up to 120 characters, plus path separators and spaces.
-const folder = (v: unknown): v is string | null => v === null || value(v, 1200)
+// The longest visible path: a name at every level a folder can be, each of its characters outside the BMP (two UTF-16
+// units), with a spaced separator between them.
+const FOLDER = (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 3)
+// A call's JSON may escape every unit of that path as \uXXXX.
+const ARGUMENTS_LIMIT = FOLDER * 6 + 1024
+// A folder as docs_list shows it: a name copied with bidi controls finds the same folder without them.
+const folder = (v: unknown): string | null | undefined => {
+  if (v === null) return null
+  const shown = typeof v === 'string' ? v.replace(BIDI_CONTROLS, '').trim() : undefined
+  return value(shown, FOLDER) ? shown : undefined
+}
 
 export function readCall(calls: readonly { name: string; arguments: string }[], offered: readonly ReadTool[]): ReadCall | undefined {
   if (calls.length !== 1) return
   const call = calls[0]!
   const name = offered.find(n => n === call.name)
-  if (!name || call.arguments.length > 4096) return
+  if (!name || call.arguments.length > ARGUMENTS_LIMIT) return
   let raw: unknown
   try { raw = JSON.parse(call.arguments) } catch { return }
   if (!raw || Array.isArray(raw) || typeof raw !== 'object') return
@@ -66,8 +77,14 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
     case 'wiki_search': return value(args.query, 200) ? { name, query: args.query.trim() } : undefined
     case 'read_thread': return typeof args.thread === 'string' && ARGUMENTS.thread.enum.includes(args.thread) ? { name, thread: args.thread } : undefined
     case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined
-    case 'docs_list': return folder(args.folder) ? { name, folder: args.folder?.trim() ?? null } : undefined
-    case 'docs_search': return folder(args.folder) && value(args.query, 200) ? { name, folder: args.folder?.trim() ?? null, query: args.query.trim() } : undefined
+    case 'docs_list': {
+      const f = folder(args.folder)
+      return f !== undefined ? { name, folder: f } : undefined
+    }
+    case 'docs_search': {
+      const f = folder(args.folder)
+      return f !== undefined && value(args.query, 200) ? { name, folder: f, query: args.query.trim() } : undefined
+    }
     case 'docs_read': return value(args.document, 128) ? { name, document: args.document.trim() } : undefined
   }
 }

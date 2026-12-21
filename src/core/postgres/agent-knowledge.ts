@@ -4,7 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
-import { resolveDocFolder, type DocFolder } from '../../shared/docs'
+import { resolveDocFolder, shownFolderName, type DocFolder } from '../../shared/docs'
 import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
 import { rankMemories } from '../memory-search'
 import type { Asked } from './agent-access'
@@ -168,7 +168,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents }) }
   // A child may have its own access. Never expose an invisible parent's id or title.
   const children = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
-    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS).map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS).map(({ id, name }) => ({ id, name: shownFolderName(name) }))
   return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
 }
 
@@ -194,7 +194,7 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
     }
     for (const child of children ?? []) {
       const current = visible.get(child.id)
-      if (!current || current.name !== child.name || visibleParent(current, allowed) !== selectedFolder) return false
+      if (!current || shownFolderName(current.name) !== child.name || visibleParent(current, allowed) !== selectedFolder) return false
     }
   }
   const used = reads.flatMap(r => r.documents ?? [])

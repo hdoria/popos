@@ -3,7 +3,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentFolderIds, agentMay, agentMayFor, approvalNeeded, cleanFolderAccess, effectiveAccess, mayApprove, personMay, visibleFolderIds, type Who } from '../src/shared/doc-access'
-import { acceptsDoc, DOC_EXTENSIONS, docKind, folderPath, folderPathWithin, noAccess, parseActor, resolveDocFolder, type DocFolder, type FolderAccess } from '../src/shared/docs'
+import { acceptsDoc, DOC_EXTENSIONS, docKind, folderPath, folderPathWithin, noAccess, parseActor, resolveDocFolder, shownFolderName, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import { cleanFileName, cleanName, isInside, looseName, plain, safeJoin, uniqueName } from '../src/core/docs-fs'
 
 type Lite = Pick<DocFolder, 'id' | 'parentId' | 'access' | 'privateTo'>
@@ -327,6 +327,33 @@ describe('resolveDocFolder', () => {
     expect(resolveDocFolder('Assinados', new Set(['signed', 'other']), [...tree, other])).toBeUndefined()
     const root = folder('root', null, 'Assinados')
     expect(resolveDocFolder('Assinados', new Set([...both, 'root']), [...tree, other, root])).toBe(root)
+  })
+
+  it('finds a folder whose name holds a path separator, and never a different one in its place', () => {
+    const quarter = folder('quarter', 'ops', 'Q1 › Vendas')
+    const q1 = folder('q1', 'ops', 'Q1')
+    const sales = folder('sales', 'q1', 'Vendas')
+    const alone = new Set([...all, 'quarter'])
+    expect(resolveDocFolder('Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
+    expect(resolveDocFolder('Operações › Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
+    expect(resolveDocFolder('Operações/Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
+    // "Q1 › Vendas" now names two folders: neither is chosen, and each still answers to its id.
+    const crowd = [...tree, quarter, q1, sales]
+    const everyone = new Set(crowd.map(f => f.id))
+    expect(resolveDocFolder('Q1 › Vendas', everyone, crowd)).toBeUndefined()
+    expect(resolveDocFolder('Operações › Q1 › Vendas', everyone, crowd)).toBeUndefined()
+    expect(resolveDocFolder('quarter', everyone, crowd)).toBe(quarter)
+    expect(resolveDocFolder('sales', everyone, crowd)).toBe(sales)
+  })
+
+  it('ignores bidi controls in stored names and in what was typed', () => {
+    const tricky = folder('tricky', 'ops', 'Contratos \u202eftp.exe\u202c')
+    const crowd = [...tree, tricky]
+    const everyone = new Set(crowd.map(f => f.id))
+    expect(shownFolderName(tricky.name)).toBe('Contratos ftp.exe')
+    expect(resolveDocFolder('Contratos ftp.exe', everyone, crowd)).toBe(tricky)
+    expect(resolveDocFolder(tricky.name, everyone, crowd)).toBe(tricky)
+    expect(resolveDocFolder('Opera\u2066ções\u2069/Contratos ftp.exe', everyone, crowd)).toBe(tricky)
   })
 })
 

@@ -282,6 +282,30 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false })
   })
 
+  it('takes back every folder name docs_list shows, even one with a separator or bidi controls', async () => {
+    const { ask, folder } = await setup('copied-names')
+    const top = await folder()
+    const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
+    const quarter = await child(top.id, 'Q1 › Vendas')
+    const tricky = await child(top.id, 'Contratos \u202eftp.exe\u202c')
+    expect(tricky.name).toContain('\u202e')
+    const inQuarter = await docs.add(owner, { folderId: quarter.id, name: 'q1.txt', data: data('cobalt q1') })
+    const inTricky = await docs.add(owner, { folderId: tricky.id, name: 'contract.txt', data: data('cobalt contract') })
+    steps.push(() => read('docs_list', { folder: top.id }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const shown = result(bodies.at(-1)!).folders as { id: string; name: string }[]
+    expect(shown).toEqual(expect.arrayContaining([{ id: quarter.id, name: 'Q1 › Vendas' }, { id: tricky.id, name: 'Contratos ftp.exe' }]))
+    expect(JSON.stringify(bodies)).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
+
+    // The name as shown, the name as stored and the full path all find the same folder.
+    const refs = [['Q1 › Vendas', inQuarter], [top.name + ' › Q1 › Vendas', inQuarter], ['Contratos ftp.exe', inTricky], [tricky.name, inTricky]] as const
+    for (const pair of [refs.slice(0, 2), refs.slice(2)]) {
+      for (const [ref] of pair) steps.push(() => read('docs_search', { folder: ref, query: 'cobalt' }))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      bodies.slice(-pair.length).forEach((body, i) => expect(result(body).documents).toEqual([expect.objectContaining({ id: pair[i]![1].id })]))
+    }
+  })
+
   it.each(['docs_list', 'docs_search'])('drops an answer when a requested ancestor is renamed after %s', async tool => {
     const { ask, folder } = await setup(tool === 'docs_list' ? 'path-list' : 'path-search')
     const top = await folder()

@@ -217,8 +217,23 @@ export function folderPathWithin(folders: Pick<DocFolder, 'id' | 'parentId' | 'n
   return out
 }
 
+// How many characters a file's or folder's name may have, and how many folders may sit inside one another under a
+// top one (DOC_LIMITS, src/core/postgres/documents-rules.ts).
+export const MAX_DOC_NAME = 120
+export const MAX_FOLDER_DEPTH = 8
+
+// Bidi controls reorder how a name looks without being seen. An agent never reads them in a folder's name and they
+// never tell two names apart, so a name an agent copies back finds the same folder.
+export const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+export const shownFolderName = (name: string): string => name.replace(BIDI_CONTROLS, '')
+
 // A name with the accents and case gone, for finding a folder by what someone typed.
-export const looseName = (a: string): string => a.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+export const looseName = (a: string): string => a.replace(BIDI_CONTROLS, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+// A path as one key: its loose names between single slashes. A stored name never holds / or > (cleanName) but may
+// hold ›, so a name is split on the same separators as the path typed: a folder named "A › B" and "B" inside "A"
+// share a key, and a path naming either is ambiguous rather than the wrong one (the folder's id always works).
+const pathKey = (path: string): string => path.split(/[/›>]/).map(looseName).filter(Boolean).join('/')
 
 // Only allowed folders can match. A path may include readable ancestors outside that set.
 // Prefer an id, then an exact path, then a unique suffix of a visible path.
@@ -226,11 +241,11 @@ export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: 
   const text = ref.trim()
   const byId = folders.find((f) => f.id === text && allowedIds.has(f.id))
   if (byId) return byId
-  const want = text.split(/[/›>]/).map(looseName).filter(Boolean)
-  if (!want.length) return undefined
-  const mine = folders.filter((f) => allowedIds.has(f.id)).map((f) => ({ f, path: folderPathWithin(folders, f.id, pathIds).map(looseName) }))
-  const exact = mine.filter((x) => x.path.length === want.length && x.path.every((s, i) => s === want[i]))
+  const want = pathKey(text)
+  if (!want) return undefined
+  const mine = folders.filter((f) => allowedIds.has(f.id)).map((f) => ({ f, key: pathKey(folderPathWithin(folders, f.id, pathIds).join('/')) }))
+  const exact = mine.filter((x) => x.key === want)
   if (exact.length) return exact.length === 1 ? exact[0]!.f : undefined
-  const tail = mine.filter((x) => x.path.length >= want.length && want.every((s, i) => s === x.path[x.path.length - want.length + i]))
+  const tail = mine.filter((x) => x.key.endsWith(`/${want}`))
   return tail.length === 1 ? tail[0]!.f : undefined
 }

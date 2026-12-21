@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { READ_TOOLS, readCall } from '../src/shared/agent-knowledge-tools'
+import { MAX_DOC_NAME, MAX_FOLDER_DEPTH } from '../src/shared/docs'
 
 const offered = Object.keys(READ_TOOLS) as (keyof typeof READ_TOOLS)[]
 const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) })
@@ -57,8 +58,23 @@ describe('knowledge tools', () => {
     for (const name of ['docs_list', 'docs_search']) {
       const args = name === 'docs_list' ? {} : { query: 'review' }
       expect(readCall([call(name, { ...args, folder: ' ' + folder + ' ' })], offered)).toEqual({ name, ...args, folder })
-      expect(readCall([call(name, { ...args, folder: 'x'.repeat(1201) })], offered)).toBeUndefined()
+      expect(readCall([call(name, { ...args, folder: 'x'.repeat(2188) })], offered)).toBeUndefined()
     }
+  })
+
+  it('accepts the longest legal path: every level a name of characters outside the BMP, escaped or not', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join(' › ')
+    const escaped = JSON.stringify({ query: 'review', folder }).replace(/[\ud800-\udfff]/g, c => '\\u' + c.charCodeAt(0).toString(16))
+    expect(readCall([call('docs_list', { folder: ' ' + folder + ' ' })], offered)).toEqual({ name: 'docs_list', folder })
+    expect(readCall([{ name: 'docs_search', arguments: escaped }], offered)).toEqual({ name: 'docs_search', query: 'review', folder })
+  })
+
+  it('takes back a folder name with the bidi controls a stored name may hold, without them', () => {
+    const name = 'Contratos \u202eftp.exe\u202c \u2066Q1\u2069\u200f'
+    expect(readCall([call('docs_list', { folder: name })], offered)).toEqual({ name: 'docs_list', folder: 'Contratos ftp.exe Q1' })
+    expect(readCall([call('docs_search', { folder: name, query: 'x' })], offered)).toEqual({ name: 'docs_search', folder: 'Contratos ftp.exe Q1', query: 'x' })
+    expect(readCall([call('docs_list', { folder: '\u202e\u202c' })], offered)).toBeUndefined()
+    expect(readCall([call('docs_list', { folder: 'a\nb' })], offered)).toBeUndefined()
   })
 
   it('trims folder ids consistently when listing and searching', () => {
