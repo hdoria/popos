@@ -6,12 +6,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { ChannelSummaries } from '../src/core/postgres/channel-summaries'
 import { PostgresChannels } from '../src/core/postgres/channels'
-import { PostgresChat } from '../src/core/postgres/chat'
+import { type ChatDelivery, PostgresChat } from '../src/core/postgres/chat'
 import type { AgentService, ReplyRequest } from '../src/core/postgres/openai-responses'
 import { Refusal } from '../src/core/postgres/refusal'
 import { EVERYTHING } from '../src/shared/access'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { AGENT_LIMITS } from '../src/shared/agents'
+import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const { owner, member, general, closed } = FIXTURE
@@ -29,6 +30,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
   let root = ''
   let pool: Pool
   let chat: PostgresChat
+  const notifications: ChatDelivery[] = []
   let channels: PostgresChannels
   let admin: PostgresAdministration
   let beforeInvite: number
@@ -40,7 +42,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     await prepareProof(root)
     const [alpha] = loadProof(root)
     pool = await startInstallation(alpha!)
-    chat = new PostgresChat(pool, { revocations: revocationsOf(alpha!), deliver: () => {} })
+    chat = new PostgresChat(pool, { revocations: revocationsOf(alpha!), deliver: out => {
+      notifications.push(...out.filter(d => d.event.type === 'channel_summary_changed'))
+    } })
     channels = new PostgresChannels(pool, chat)
     admin = new PostgresAdministration(pool)
     const saved = await new ChannelSummaries(pool, fake().service).generate(owner, general, null)
@@ -93,6 +97,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     expect(calls).toEqual([])
   })
 
+  it('notifies only current readers and sends just the channel id', async () => {
+    const id = await create('notify', [])
+    await chat.refreshChannelSummary(id)
+    await chat.idle()
+    expect(notifications).toEqual([{ to: owner, event: { type: 'channel_summary_changed', conversationId: id } }])
+  })
+
   it('sends only eligible top-level text, preserves coverage on edits and notifies with just the id after commit', async () => {
     const id = await create('source')
     await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
@@ -131,11 +142,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     const edited = await store.edit(owner, id, '  Revision ', saved.updatedAt)
     expect(edited).toMatchObject({ text: 'Revision', until: at + 1, coveredIds: ['success'] })
     expect(edited.updatedAt).toBeGreaterThan(saved.updatedAt!)
+    expect(await store.generate(owner, id, edited.updatedAt)).toEqual(edited)
+    expect(calls).toHaveLength(1)
     await expect(store.edit(owner, id, 'stale', saved.updatedAt)).rejects.toBeInstanceOf(Refusal)
     const cleared = await store.edit(owner, id, '', edited.updatedAt)
     expect(cleared.updatedAt).toBeGreaterThan(edited.updatedAt!)
     expect(observed).toEqual([saved, edited, cleared].map(view => [[id], view]))
     expect(await store.read(member, id)).toEqual({ ...cleared, text: '', canEdit: false })
+    expect((await store.generate(owner, id, cleared.updatedAt)).text).toBe('Agreed')
+    expect(calls).toHaveLength(2)
   })
 
   it('skips blanks before limiting the input and applies both character limits newest first', async () => {
@@ -205,7 +220,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     })
     const store = new ChannelSummaries(pool, service)
     try {
-      await expect(store.generate(member, id, null)).rejects.toBeInstanceOf(Refusal)
+      await expect(store.generate(member, id, null)).rejects.toThrow(new Refusal(L('core.postgresTasks.notAllowed')))
       await expect(store.generate(member, id, null)).rejects.toBeInstanceOf(Refusal)
       expect(calls).toHaveLength(1)
       const manual = await store.edit(member, id, 'Allowed', null)
@@ -272,7 +287,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     const store = new ChannelSummaries(pool, service)
     const saved = await store.generate(owner, id, null)
     expect(saved.coveredIds).toEqual([start.id])
-    await expect(store.generate(owner, id, saved.updatedAt)).rejects.toBeInstanceOf(Refusal)
+    await expect(store.generate(owner, id, saved.updatedAt)).rejects.toThrow(new Refusal(L('core.dmSummary.changed')))
     expect(calls.map(r => r.input.map(m => m.text))).toEqual([['First'], ['First', 'Second']])
     expect(await store.read(owner, id)).toEqual(saved)
   })

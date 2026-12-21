@@ -35,6 +35,7 @@ import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
 import {
   canEditChannel,
+  channelSummaryRevision,
   canReadThreadSummary,
   agentById,
   approvalsIn,
@@ -2347,12 +2348,12 @@ function DraftCard({ text }: { text: string }): ReactNode {
 }
 
 // A channel's summary is read for this viewer only. Hide it as soon as the server signals
-// a change, even before the next effect, and keep a draft only across successful checks.
+// a change, even before the next effect. Keep a draft off screen until access is confirmed.
 function ChannelSummaryPanel({ conversationId, messages, onClose }: { conversationId: string; messages: Message[]; onClose: () => void }): ReactNode {
   const access = useAgentAccess()
-  const { rev, floor } = useStore((s) => ({ rev: s.channelSummaryRev, floor: s.summaryFloor ?? 0 }))
+  const { rev, floor } = useStore((s) => ({ rev: channelSummaryRevision(s, conversationId), floor: s.summaryFloor ?? 0 }))
   const [attempt, setAttempt] = useState(0)
-  const [read, setRead] = useState<{ rev: number; attempt: number; draftKey: number; view: ChannelSummaryView | null }>()
+  const [read, setRead] = useState<{ rev: string; attempt: number; draftKey: number; sourceAt: number | null; view: ChannelSummaryView | null }>()
   const view = read?.rev === rev && read.attempt === attempt ? read.view : undefined
   const sequence = useRef(0)
   const retry = () => setAttempt((n) => n + 1)
@@ -2361,29 +2362,23 @@ function ChannelSummaryPanel({ conversationId, messages, onClose }: { conversati
     const accept = (view: ChannelSummaryView | null) => {
       if (request !== sequence.current) return
       setRead((previous) => {
-        // A new keeper may still get the same version to start over, but no longer see its source.
-        const prior = previous?.view
-        const lost = !view?.canEdit || (prior?.text && !view.text && prior.updatedAt === view.updatedAt)
-        return { rev, attempt, view, draftKey: (previous?.draftKey ?? 0) + (lost ? 1 : 0) }
+        // A failed read cannot confirm access. Retain only the prior version for checking
+        // whether a later blank response hides the source or represents a newer edit.
+        const prior = previous?.sourceAt ?? null
+        const sourceAt = view === null ? prior : view.text ? view.updatedAt : null
+        const lost = view && (!view.canEdit || (!view.text && prior !== null && (view.updatedAt === null || prior === view.updatedAt)))
+        return { rev, attempt, view, sourceAt, draftKey: (previous?.draftKey ?? 0) + (lost ? 1 : 0) }
       })
     }
     void call('channelSummary', { conversationId }).then(accept, () => accept(null))
     return () => { sequence.current++ }
   }, [conversationId, rev, attempt])
 
-  if (view === null) {
-    return (
-      <div className="summary" role="alert">
-        {L('ui.conversation.channelSummaryUnavailable')}
-        <button className="text-btn" onClick={retry}>{L('ui.workspaces.retry')}</button>
-      </div>
-    )
-  }
   // A rejected edit may mean another session already changed the text. Fetch that
   // version too, so the editor can keep the draft without overwriting the newer one.
   const write = async (request: Promise<void>, failed: string): Promise<void> => {
     const started = sequence.current
-    const current = () => started === sequence.current && getState().channelSummaryRev === rev
+    const current = () => started === sequence.current && channelSummaryRevision(getState(), conversationId) === rev
     try {
       await request
     } catch (e) {
@@ -2400,7 +2395,8 @@ function ChannelSummaryPanel({ conversationId, messages, onClose }: { conversati
     <SummaryBox
       key={`${floor}/${read?.draftKey ?? 0}`}
       versioned
-      loading={!view}
+      loading={view === undefined}
+      onRetry={view === null ? retry : undefined}
       title={L('ui.conversation.conversationSummary')}
       summary={view?.text}
       at={view?.updatedAt ?? undefined}
@@ -2510,6 +2506,7 @@ function SummaryBox(p: {
   hint: string
   versioned?: boolean
   loading?: boolean
+  onRetry?: () => void
   onSummarize?: () => void | Promise<void>
   onSave?: (text: string, expectedAt: number) => void | Promise<void> // none: read only (a channel someone else manages)
   onClose: () => void
@@ -2527,6 +2524,14 @@ function SummaryBox(p: {
     return () => clearTimeout(t)
   }, [asked])
   if (p.loading) return <div className="summary" role="status">{L('ui.account.loading')}</div>
+  if (p.onRetry) {
+    return (
+      <div className="summary" role="alert">
+        {L('ui.conversation.channelSummaryUnavailable')}
+        <button className="text-btn" onClick={p.onRetry}>{L('ui.workspaces.retry')}</button>
+      </div>
+    )
+  }
   const busy = asked !== null && (onPostgres() || (p.at ?? 0) < asked)
   const text = draft?.text ?? p.summary ?? ''
   const changed = text.trim() !== (p.summary ?? '').trim()

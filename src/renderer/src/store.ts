@@ -165,7 +165,8 @@ export interface State {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
-  channelSummaryRev: number
+  channelSummaryRev: number // access changes invalidate every open summary
+  channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
@@ -226,6 +227,7 @@ let state: State = {
   ready: false,
   threadSeen: loadSeen(),
   channelSummaryRev: 0,
+  channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
   whatsappRev: 0,
@@ -336,6 +338,10 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 export const getState = (): State => state
+
+export function channelSummaryRevision(s: State, id: string): string {
+  return `${s.channelSummaryRev}/${s.channelSummaryChanges[id] ?? 0}`
+}
 
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
@@ -879,8 +885,10 @@ function apply(e: CoreEvent): void {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
-      case 'channel_summary_changed':
-        return { ...s, channelSummaryRev: s.channelSummaryRev + 1 }
+      case 'channel_summary_changed': {
+        const id = e.conversationId
+        return { ...s, channelSummaryChanges: { ...s.channelSummaryChanges, [id]: (s.channelSummaryChanges[id] ?? 0) + 1 } }
+      }
       case 'thread_summary': {
         const id = e.conversationId
         const conv = s.conversations.find((c) => c.id === id)
@@ -970,6 +978,7 @@ function apply(e: CoreEvent): void {
           ...(onPostgres() ? {
             artifacts: s.artifacts.filter(a => a.conversationId !== e.id),
             channelSummaryRev: s.channelSummaryRev + 1,
+            channelSummaryChanges: {},
             reportsRev: s.reportsRev + 1,
             docsRev: s.docsRev + 1
           } : {}),
@@ -1057,6 +1066,7 @@ function recheckReports(s: State): State {
   const allowed = (v: View) => reportAllowed(v, s)
   return {
     ...s, reportsRev: s.reportsRev + 1, channelSummaryRev: s.channelSummaryRev + 1,
+    channelSummaryChanges: {},
     view: !s.view || allowed(s.view) ? s.view : completoStart(s),
     navBack: s.navBack.filter(allowed),
     navForward: s.navForward.filter(allowed)

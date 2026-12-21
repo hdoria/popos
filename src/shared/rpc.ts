@@ -507,7 +507,7 @@ export type CoreEvent =
   | { type: 'mini_app_data'; appId: string; change: MiniAppDataChange } // one of an app's records set or taken out: open pages get it
   | { type: 'routine'; routine: Routine }
   | { type: 'routines_changed' }
-  | { type: 'channel_summary_changed' }
+  | { type: 'channel_summary_changed'; conversationId: string }
   | { type: 'skills_changed' }
   | { type: 'routine_removed'; id: string; for?: string } // for: a DM's person, the only one who saw it
   | { type: 'conversation_removed'; id: string; for?: string }

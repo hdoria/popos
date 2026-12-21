@@ -147,11 +147,16 @@ export class ChannelSummaries {
     if (!service) throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
-      const { draft, response } = await transaction(this.pool, async c => {
+      const job = await transaction(this.pool, async c => {
         const channel = await reach(c, actorId, id, { expectedAt, generate: true })
         if (this.busy.has(id)) throw new Refusal(L('core.dmSummary.busy'))
         const draft = await context(c, channel)
         if (!draft.lines.length) throw new Refusal(L('core.dmSummary.empty'))
+        // The page can mistake a failed agent reply for new text. Preserve manual edits
+        // and avoid another request when the eligible messages have the same coverage.
+        const { until, coveredIds } = origin(channel, draft)
+        const { view } = channel
+        if (view.text && view.until === until && isDeepStrictEqual(view.coveredIds, coveredIds)) return { view }
         const input: ReplyTurn[] = draft.lines.map(m => ({ role: m.kind === 'person' ? 'user' : 'assistant', text: m.text }))
         this.busy.add(id)
         started = true
@@ -160,9 +165,10 @@ export class ChannelSummaries {
           .catch(() => undefined)
         return { draft, response }
       })
-      const result = await response
+      if (!job.response) return job.view
+      const result = await job.response
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
-      return await this.save(actorId, id, result.text, expectedAt, draft)
+      return await this.save(actorId, id, result.text, expectedAt, job.draft)
     } finally {
       if (started) this.busy.delete(id)
     }
@@ -174,7 +180,9 @@ export class ChannelSummaries {
     const view = await transaction(this.pool, async c => {
       const channel = await reach(c, actorId, id, { expectedAt, generate: !!draft })
       // Later messages, even in the same millisecond, stay outside this generation.
-      if (draft && !isDeepStrictEqual(draft, await context(c, channel, draft.lines.at(-1)!.seq))) return denied()
+      if (draft && !isDeepStrictEqual(draft, await context(c, channel, draft.lines.at(-1)!.seq))) {
+        throw new Refusal(L('core.dmSummary.changed'))
+      }
       const values = { ...origin(channel, draft), body: text.trim(), updatedAt: Math.max(Date.now(), (expectedAt ?? 0) + 1) }
       await database(drizzleOn(c).insert(summaries).values({ channelId: id, ...values })
         .onConflictDoUpdate({ target: summaries.channelId, set: values }))

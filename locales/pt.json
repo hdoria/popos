@@ -4289,7 +4289,7 @@
   "ui.conversation.threadOpen": "Thread aberta",
   "ui.conversation.threadSummaryHint": "Você pode editar o resumo. Ao pedir um resumo à IA, você envia o texto recente desta thread ao serviço. O resumo fica disponível aqui para quem pode ler a thread.",
   "ui.conversation.threadSummaryReadOnly": "Só quem pode editar o canal pode atualizar este resumo.",
-  "ui.conversation.channelSummaryHint": "Ao pedir um resumo, você envia ao serviço de IA o texto de até 12 mensagens recentes do canal, sem respostas em fios nem anexos. A IA não usa ferramentas. O novo resumo substitui o atual. Quem lê o canal pode ver o resumo. Ele fica fora das próximas conversas com os agentes.",
+  "ui.conversation.channelSummaryHint": "Ao pedir um resumo, você envia ao serviço de IA o texto de até 12 mensagens recentes do canal, sem respostas em threads nem anexos. A IA não usa ferramentas. O novo resumo substitui o atual. Quem pode ler as mensagens usadas vê o resumo. Ele fica fora das próximas conversas com os agentes.",
   "ui.conversation.channelSummaryReadOnly": "Só quem pode editar o canal pode alterar o resumo. Ele fica fora das próximas conversas com os agentes.",
   "ui.conversation.channelSummaryUnavailable": "Não foi possível carregar o resumo do canal.",
   "ui.conversation.threadSummaryConflict": "Alguém mudou o resumo. Copie o que escreveu antes de descartar o rascunho para ver a versão mais recente.",

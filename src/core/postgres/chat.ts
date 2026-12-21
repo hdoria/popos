@@ -397,7 +397,7 @@ export class PostgresChat {
       const at = await place(c, '', id, 'FOR SHARE')
       if (!at.conversation) return []
       return readers(at, at.conversation).map((p): ChatDelivery => ({
-        to: p.id, event: { type: 'channel_summary_changed' }
+        to: p.id, event: { type: 'channel_summary_changed', conversationId: id }
       }))
     })
   }

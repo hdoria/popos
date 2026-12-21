@@ -77,7 +77,7 @@ const type = (text: string) => act(async () => {
   field().dispatchEvent(new window.Event('input', { bubbles: true }))
 })
 
-const changed = () => emit({ type: 'channel_summary_changed' })
+const changed = () => emit({ type: 'channel_summary_changed', conversationId: channel.id })
 function holdRead() {
   let finish!: (view: ChannelSummaryView) => void
   read.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
@@ -154,6 +154,36 @@ it('keeps a refused draft against its original version and prevents overwriting 
   expect(document.querySelector('.summary')?.textContent).toContain(L('ui.conversation.threadSummaryConflict'))
   await click(document.querySelector('.summary .row button'))
   expect(field().value).toBe('Concurrent')
+})
+
+it('leaves the editor mounted and the draft untouched when another channel changes', async () => {
+  emit({ type: 'conversation', conversation: { ...channel, id: 'next' } })
+  await show()
+  await click(toggle())
+  await type('In progress')
+  const editor = field()
+  await act(async () => emit({ type: 'channel_summary_changed', conversationId: 'next' }))
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(field()).toBe(editor)
+  expect(field().value).toBe('In progress')
+})
+
+it('hides a draft across failed reads and restores it only after revalidation', async () => {
+  read.mockResolvedValue({ ...initial, text: 'Saved', updatedAt: 4 })
+  await show()
+  await click(toggle())
+  await type('In progress')
+  read.mockRejectedValueOnce(new Error('Disconnected'))
+  await act(async () => changed())
+  expect(field()).toBeNull()
+  expect(document.querySelector('.summary')?.textContent).not.toContain('In progress')
+  const finish = holdRead()
+  await click(document.querySelector('.summary .text-btn'))
+  expect(field()).toBeNull()
+  await act(async () => finish({ ...initial, text: 'Saved', updatedAt: 4 }))
+  expect(field().defaultValue).toBe('In progress')
+  await click(save())
+  expect(write).toHaveBeenCalledExactlyOnceWith('editSummary', { conversationId: 'room', text: 'In progress', expectedAt: 4 })
 })
 
 it('withdraws a draft until revalidated, discards late reads and never upgrades the draft version', async () => {
@@ -237,11 +267,16 @@ it('keeps the existing PostgreSQL DM path', async () => {
   expect(read).not.toHaveBeenCalled()
 })
 
-it('forgets the previous text and draft if the keeper can start over but loses access to the source history', async () => {
+it.each([false, true])('forgets the previous text and draft if the keeper loses access to the source history (failed read first: %s)', async (failed) => {
   read.mockResolvedValue({ ...initial, text: 'Old source', updatedAt: 6, until: first.at })
   await show()
   await click(toggle())
   await type('Old source plus an edit')
+  if (failed) {
+    read.mockRejectedValueOnce(new Error('Disconnected'))
+    await act(async () => changed())
+    expect(field()).toBeNull()
+  }
   read.mockResolvedValue({ ...initial, updatedAt: 6 })
   await act(async () => changed())
   expect(field().defaultValue).toBe('')
