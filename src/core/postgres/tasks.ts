@@ -76,13 +76,18 @@ const gone = (): never => refuse('core.index.thatTaskNoLongerExists')
 // One answer for a channel that isn't there, one the caller doesn't read and one they no longer read: nothing told.
 const unavailable = (): never => refuse('core.accessPolicy.thatChannelIsntAvailable')
 
-// Whether a to-do may go to `conv` for this person and agent now: a channel (not a pair) they read, not set aside, with
-// the agent fixed in it. Called with the row locked at start, unlocked when saving (the start decides).
-function checkDestination(conv: Conversation | undefined, actor: Person, ownerId: string, agentId: string | null): Conversation {
-  if (!conv || !sees(actor, conv, ownerId)) return unavailable()
-  if (conv.kind !== 'channel' || conv.pair) return refuse('core.index.pickAChannelOrLeaveItInThe')
-  if (conv.archived) throw new Refusal(setAsideError())
-  if (agentId && !conv.members.includes(agentId)) refuse('core.index.thatAgentIsntInThatChannel')
+// An existing destination may already be blocked when the person reassigns the to-do.
+function destinationError(conv: Conversation, actor: Person, ownerId: string, agentId: string | null): string | undefined {
+  if (!sees(actor, conv, ownerId)) return L('core.accessPolicy.thatChannelIsntAvailable')
+  if (conv.kind !== 'channel' || conv.pair) return L('core.index.pickAChannelOrLeaveItInThe')
+  if (conv.archived) return setAsideError()
+  if (agentId && !conv.members.includes(agentId)) return L('core.index.thatAgentIsntInThatChannel')
+}
+
+// Called with the row locked at start, unlocked when saving (the start decides).
+function checkDestination(conv: Conversation, actor: Person, ownerId: string, agentId: string | null): Conversation {
+  const why = destinationError(conv, actor, ownerId, agentId)
+  if (why) throw new Refusal(why)
   return conv
 }
 
@@ -209,13 +214,18 @@ export class PostgresTasks {
       const agentChanged = agentId !== (prev?.agentId ?? null)
       // A stale board may clear the channel automatically on reassignment.
       // A retry can carry the same agent. Require a separate DM choice.
+      const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
       const keepDeleted = prev?.deletedConversationId != null && (
-        a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || (a.agentId !== KEEP && a.conversationId === CLEAR)
+        a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || clearWithAgent
       )
-      const conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
-      // Checked when it or the agent changes: an edit of the words keeps a destination lost since, and the start refuses it.
-      if (conversationId && (conversationId !== prev?.conversationId || agentChanged)) {
-        checkDestination(await conversationAt(c, conversationId), actor, await ownerIdIn(c), agentId)
+      let conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
+      const checkId = clearWithAgent ? prev?.conversationId : conversationId
+      if (checkId && (checkId !== prev?.conversationId || agentChanged || clearWithAgent)) {
+        const channel = (await conversationAt(c, checkId)) ?? unavailable()
+        const ownerId = await ownerIdIn(c)
+        // Only a destination blocked before the reassignment can be kept without validating the new agent here.
+        if (checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId)) conversationId = checkId
+        else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
       }
       const fields = {
         title: a.title,
