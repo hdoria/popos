@@ -1,6 +1,6 @@
 // Tucano Team v1, what three stress batteries found: privacy between people (DMs, notes made in a
 // DM, the wiki, the team's log, export, purge), who changes a channel, unread for one person exactly
-// as before, routed replies in a busy channel, and the small things a person reads.
+// as before and routed replies in a busy channel. Standalone rules are in team-rules.test.ts.
 import { PRODUCT } from '../src/shared/product'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,13 +9,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import { personScope, type Agent, type EngineId, type Message, type Person, type Settings } from '../src/shared/types'
-import { transcriptBlocks } from '../src/core/context'
 import { Db } from '../src/core/db'
 import { callTool, fakeEngine } from '../src/core/engines/fake'
 import type { Engine, Turn } from '../src/core/engines/types'
 import { Gateway } from '../src/core/gateway'
 import { Memories } from '../src/core/memory'
-import { hashSecret, Hub, mayEditChannel, mentionedPeople, People, routineDetail, type PortLike } from '../src/core/people'
+import { hashSecret, Hub, mayEditChannel, People, routineDetail, type PortLike } from '../src/core/people'
 import { can, must } from '../src/core/policy-people'
 import { chimeSystem, handoffSystem, routerSystem } from '../src/core/router'
 import { Routines } from '../src/core/routines'
@@ -238,13 +237,6 @@ describe('the wiki and DMs (3)', () => {
     expect(wiki.source(leaked.id)).toBeUndefined()
     expect(files.some(existsSync)).toBe(false)
   })
-
-  it('the core filters wikiSources/wikiSource by who can see; deleting is the admins\' (or the DM\'s person\'s), checked in the core', async () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'index.ts'), 'utf8')
-    expect(src).toMatch(/wikiSources: \(_, ctx\) => wikiSourcesFor\(ctx\)/)
-    expect(src).toMatch(/if \(people\.canSeeFrom\(ctx\.person, src\.origin\.conversationId\)\) return src/)
-    expect(src).toMatch(/if \(!isAdmin\(ctx\.person\) && !theirs\) throw/) // see team-round2-core.test.ts
-  })
 })
 
 describe("the team's log and DMs (5)", () => {
@@ -255,13 +247,6 @@ describe("the team's log and DMs (5)", () => {
     expect(routineDetail(db, { name: 'Lembrar do exame da minha mãe', conversationId: 'ana-dm', scope: 'me' })).toEqual({ name: 'uma rotina pessoal', scope: 'me' })
     expect(routineDetail(db, { name: 'Resumo do time', conversationId: 'ch', scope: 'channel' })).toEqual({ name: 'Resumo do time', scope: 'channel' })
     expect(routineDetail(db, undefined)).toEqual({ name: 'uma rotina pessoal', scope: 'me' })
-  })
-
-  it('every routine record in the core goes through it', () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'index.ts'), 'utf8')
-    const calls = [...src.matchAll(/record\(ctx, [^\n]*'routine\.[^\n]*/g)].map((m) => m[0])
-    expect(calls.length).toBeGreaterThanOrEqual(3)
-    for (const c of calls) expect(c).toContain('routineDetail(db,')
   })
 })
 
@@ -475,20 +460,6 @@ const NEEDS_DELETE = (): string => {
 
 // ---------- behavior ----------
 
-describe('a routine thread, for one person (16)', () => {
-  it('reads "por uma rotina de Edu", word for word as before', () => {
-    const lia = agent('a1', 'lia')
-    const root: Message = { id: 'r', conversationId: 'd1', author: { kind: 'routine', id: 'rt' }, text: 'Resumo do dia', at: 1, routine: { name: 'Resumo', scheduledAt: 1, late: false } }
-    const reply: Message = { id: 'x', conversationId: 'd1', author: { kind: 'person', id: 'owner' }, text: 'e amanhã?', at: 2, threadId: 'r' }
-    const { blocks } = transcriptBlocks({ agent: lia, conversation: { id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] }, messages: [root, reply], agents: [lia], me: 'Edu', routineOwner: () => 'Edu', thread: root })
-    expect(blocks[0]).toContain('por uma rotina de Edu')
-    expect(blocks.join('\n')).not.toContain('=>')
-    // A channel's routine has no person: the channel's.
-    const ch = transcriptBlocks({ agent: lia, conversation: { id: 'c1', kind: 'channel', name: 'geral', members: ['a1'] }, messages: [root], agents: [lia], me: 'Edu', routineOwner: () => undefined, thread: root })
-    expect(ch.blocks[0]).toContain('por uma rotina do canal')
-  })
-})
-
 // Main's unread rule, as it was, for the oracle: a notification row per (message, phase), unread
 // when nobody looks and it's a new reply, or a completion with nothing unread there.
 class MainUnread {
@@ -681,46 +652,5 @@ describe('a question two people answer (21)', () => {
     await expect(runner.answer(asked.id, 'segunda', dani)).rejects.toThrow('Essa pergunta já foi respondida por Bia.')
     expect(db.messages()).toHaveLength(before)
     expect(db.messages().some((m) => m.text === 'segunda')).toBe(false)
-  })
-
-  it('the page keeps what was typed when the answer fails', () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'components', 'Conversation.tsx'), 'utf8')
-    expect(src).toMatch(/answerQuestion\(id, text\.trim\(\)\)\.then\(\n\s+\(\) => setText\(''\),\n\s+\(e: unknown\) => \(setError/)
-    expect(src).toContain("{text.trim() && (")
-  })
-})
-
-describe('calling a person by the whole name (22)', () => {
-  it('"@Ana Teste" is Ana Teste and "@Ana" is Ana, when both are here', () => {
-    const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
-    const anaT: Person = { id: 'anat', name: 'Ana Teste', role: 'member', about: '' }
-    const all = [ana, anaT]
-    expect(mentionedPeople('@Ana Teste, pode ver?', all, []).map((p) => p.id)).toEqual(['anat'])
-    expect(mentionedPeople('oi @ana teste', all, []).map((p) => p.id)).toEqual(['anat'])
-    expect(mentionedPeople('@Ana, pode ver?', all, []).map((p) => p.id)).toEqual(['ana'])
-    expect(mentionedPeople('@Ana Testes', all, []).map((p) => p.id)).toEqual(['ana'])
-    expect(mentionedPeople('@anateste e @Ana', all, []).map((p) => p.id)).toEqual(['anat', 'ana'])
-    expect(mentionedPeople('@ana Téste', all, []).map((p) => p.id)).toEqual(['anat'])
-  })
-})
-
-describe('what the owner alone sees (23, 24)', () => {
-  it("the phone tab and the missions are the owner's", async () => {
-    const pages = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'components', 'Pages.tsx'), 'utf8')
-    expect(pages).toContain('const tabs = SETTINGS_TABS(team, admin, owner)')
-    expect(pages).toContain("{on('conexoes') && owner && (")
-    const structure = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'settings-structure.ts'), 'utf8')
-    expect(structure).toMatch(/id: 'connections-phone', page: 'conexoes', .*visible: owner \}/)
-    const sidebar = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'components', 'Sidebar.tsx'), 'utf8')
-    expect(sidebar).toMatch(/const owner = amOwner\(/)
-    expect(sidebar).toContain("{owner && settings.onboarding?.done && !settings.onboarding.checklistHidden && serves('updateSettings', 'saveAgent') && <MissionsCard />}")
-  })
-
-  it('a locked channel routine says "Me avise" is all a member changes there', () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'src', 'components', 'Routines.tsx'), 'utf8')
-    const pt = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'locales', 'pt.json'), 'utf8')) as Record<string, string>
-    const id = Object.keys(pt).find((k) => k.startsWith('ui.routines.') && pt[k]!.includes('O que você muda aqui é só o “Me avise”, que vale só pra você.'))
-    expect(id).toBeDefined()
-    expect(src).toContain(`'${id}'`)
   })
 })

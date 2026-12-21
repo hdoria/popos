@@ -1,8 +1,6 @@
-// Tucano Team v1, what the second round of stress batteries found: memories learned in a DM, the
-// wiki's history, who manages a channel, a restored person's routines, names, crash-proof RPCs,
-// the server's guess limiter, a moved engine, routing in a busy channel, questions answered by
-// someone else, unread after the upgrade, and the words a person reads.
-import { mkdtempSync, readFileSync } from 'node:fs'
+// Tucano Team v1, second round of stress tests covering local storage and routed replies.
+// The standalone sign-in, engine relocation and routing rules are in team-rules.test.ts.
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -163,43 +161,6 @@ describe('1. a memory learned in a DM', () => {
 // ---------- 8. the server's guess limiter ----------
 
 describe('8. signing in on a server', () => {
-  const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
-  const KEY = `p_${'a'.repeat(43)}`
-  const DEAD = `p_${'d'.repeat(43)}`
-  const lookup = async (key: string): Promise<{ person?: Person; removed?: boolean } | undefined> => (key === KEY ? { person: bia } : key === DEAD ? { removed: true } : undefined)
-
-  it("a removed person's dead key is signed out, never a guess: it can't lock anyone out", async () => {
-    const { Doors } = await import('../src/server/guard')
-    const { signIn } = await import('../src/server/guard')
-    const doors = new Doors()
-    for (let i = 0; i < 50; i++) expect((await signIn({ cookie: DEAD, ip: '1.1.1.1', doors, lookup })).status).toBe('removed')
-    expect(doors.blocked('signin', '1.1.1.1')).toBe(false)
-    expect((await signIn({ cookie: KEY, ip: '1.1.1.1', doors, lookup })).status).toBe('person')
-  })
-
-  it('after many wrong guesses the address waits, but a valid key still opens', async () => {
-    const { Doors, signIn } = await import('../src/server/guard')
-    const doors = new Doors()
-    for (let i = 0; i < 25; i++) await signIn({ cookie: `p_${String(i).padStart(43, 'x')}`, ip: '2.2.2.2', doors, lookup })
-    expect(doors.blocked('signin', '2.2.2.2')).toBe(true)
-    const at = (o: Partial<Parameters<typeof signIn>[0]>) => signIn({ ip: '2.2.2.2', doors, lookup, ...o })
-    expect((await at({ cookie: KEY })).status).toBe('person')
-    // Every wrong one, of any kind, gets the same "wait": nothing says which were close. A ?token= link signs no
-    // one in: the server has no token.
-    for (const o of [{ cookie: `p_${'z'.repeat(43)}` }, { cookie: 'garbage' }, { offered: 'nope' }, { offered: 'the-owner-token-of-32-characters' }, {}]) expect((await at(o)).status).toBe('blocked')
-  })
-
-  it('without a block, a wrong key or an offered token is a guess and answers as any other unknown one', async () => {
-    const { Doors, signIn } = await import('../src/server/guard')
-    const doors = new Doors()
-    expect((await signIn({ cookie: 'garbage', ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
-    expect((await signIn({ cookie: `p_${'z'.repeat(43)}`, ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
-    expect((await signIn({ ip: '3.3.3.3', doors, lookup })).status).toBe('unauthorized')
-    expect((await signIn({ offered: 'the-owner-token-of-32-characters', ip: '4.4.4.4', doors, lookup })).status).toBe('unauthorized')
-    // An offered token beside a valid key: counted as a guess, and the key still opens.
-    expect((await signIn({ offered: 'anything', cookie: KEY, ip: '5.5.5.5', doors, lookup })).status).toBe('person')
-  })
-
   it("the core tells a removed person's key from an unknown one", () => {
     const { db, people, ana, bruno } = team()
     const { code } = people.createInvite(ana, { role: 'member' })
@@ -211,73 +172,6 @@ describe('8. signing in on a server', () => {
     expect(people.removedKey(`p_${'q'.repeat(43)}`)).toBe(false)
     void db
     void bruno
-  })
-})
-
-// ---------- 9. an engine that moved ----------
-
-describe('9. a harness whose binary moved (ENOENT)', () => {
-  const turn = (): Turn => ({ model: 'sonnet', effort: 'low', system: 's', prompt: 'p', cwd: dir(), signal: new AbortController().signal })
-  // A CLI run like cli.ts's: the binary missing is the spawn's ENOENT, as an error event.
-  const cli = (bin: () => string | undefined): Engine => ({
-    id: 'claude',
-    async *run() {
-      const path = bin()
-      const { existsSync } = await import('node:fs')
-      if (!path || !existsSync(path)) {
-        yield { type: 'error', message: `spawn ${path} ENOENT` }
-        return
-      }
-      yield { type: 'text', delta: `ran ${path}` }
-    }
-  })
-  const collect = async (e: Engine): Promise<string[]> => {
-    const out: string[] = []
-    for await (const ev of e.run(turn())) out.push(ev.type === 'text' ? ev.delta : ev.type === 'error' ? `error: ${ev.message}` : ev.type)
-    return out
-  }
-
-  it('looks for it again once and runs from where it is now', async () => {
-    const { writeFileSync } = await import('node:fs')
-    const { relocating } = await import('../src/core/engines/relocate')
-    const moved = join(dir(), 'claude')
-    writeFileSync(moved, '')
-    let path: string | undefined = '/opt/homebrew/bin/claude-gone'
-    let detects = 0
-    const e = relocating(cli(() => path), { path: () => path, label: 'Claude Code', redetect: async () => void (detects++, (path = moved)) })
-    expect(await collect(e)).toEqual([`ran ${moved}`])
-    expect(detects).toBe(1)
-    expect(await collect(e)).toEqual([`ran ${moved}`])
-    expect(detects).toBe(1) // found: no more looking
-  })
-
-  it('an ENOENT in the middle of a run (moved after the check) retries once, after looking again', async () => {
-    const { writeFileSync } = await import('node:fs')
-    const { relocating } = await import('../src/core/engines/relocate')
-    const moved = join(dir(), 'claude')
-    writeFileSync(moved, '')
-    let path = moved
-    let calls = 0
-    const flaky: Engine = { id: 'claude', async *run() { calls++; if (calls === 1) yield { type: 'error', message: `spawn ${path} ENOENT` }; else yield { type: 'text', delta: 'ok' } } }
-    let detects = 0
-    const e = relocating(flaky, { path: () => path, label: 'Claude Code', redetect: async () => void (detects++, (path = moved)) })
-    expect(await collect(e)).toEqual(['ok'])
-    expect(detects).toBe(1)
-  })
-
-  it('gone for good: says so plainly, once', async () => {
-    const { relocating } = await import('../src/core/engines/relocate')
-    let detects = 0
-    const e = relocating(cli(() => '/nowhere/claude'), { path: () => '/nowhere/claude', label: 'Claude Code', redetect: async () => void detects++ })
-    const out = await collect(e)
-    expect(out).toHaveLength(1)
-    expect(out[0]).toMatch(/^error: Não encontrei o Claude Code em \/nowhere\/claude/)
-    expect(detects).toBe(1)
-  })
-
-  it('the core wraps every harness with it (desktop and server alike)', () => {
-    const src = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'index.ts'), 'utf8')
-    for (const id of ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'cursor', 'grok']) expect(src).toMatch(new RegExp(`${id}: relocating\\(${id}Engine\\(`))
   })
 })
 
@@ -420,17 +314,6 @@ describe('10. routed replies in a busy channel', () => {
       const root = db.message(m.threadId!)
       expect(root?.author.kind, m.text).toBe('person')
     }
-  })
-
-  it('the router, with more than one person, knows a greeting or note between people needs no agent; alone it reads as always', async () => {
-    const { routerPrompt } = await import('../src/core/router')
-    const db = new Db(':memory:')
-    db.saveAgent(agent('a1', 'leo'))
-    const m: Message = { id: 'x', conversationId: 'ch', author: { kind: 'person', id: db.ownerId() }, text: 'bom dia, pessoal', at: 1 }
-    const solo = routerPrompt({ messages: [m], agents: [agent('a1', 'leo')], me: 'Ana' })
-    expect(solo).not.toMatch(/entre as pessoas/)
-    const teamPrompt = routerPrompt({ messages: [m], agents: [agent('a1', 'leo')], me: 'Ana', team: true })
-    expect(teamPrompt).toMatch(/Um cumprimento ou recado entre as pessoas/)
   })
 })
 
