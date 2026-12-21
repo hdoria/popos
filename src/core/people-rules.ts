@@ -14,15 +14,15 @@ export const newKey = (): string => `p_${randomBytes(32).toString('base64url')}`
 export const newInviteCode = (): string => randomBytes(24).toString('base64url')
 export const hashSecret = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
 
-// What a person is told of another: their access only goes to admins and to themself.
+// Only admins and the person see their access and sign-in email details.
 export function accessVisibleTo(viewer: Pick<Person, 'id' | 'role'>, who: Pick<Person, 'id'>): boolean {
   return isAdmin(viewer) || viewer.id === who.id
 }
 
 export function peopleFor(viewer: Pick<Person, 'id' | 'role'>, people: Person[]): Person[] {
   return people.map((p) => {
-    if (!p.access || accessVisibleTo(viewer, p)) return p
-    const { access: _a, ...rest } = p
+    if (accessVisibleTo(viewer, p)) return p
+    const { access: _a, email: _email, emailBy: _by, emailAt: _at, ...rest } = p
     return rest
   })
 }
