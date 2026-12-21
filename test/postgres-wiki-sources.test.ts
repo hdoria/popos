@@ -142,6 +142,30 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     expect(await wiki.list(owner)).toEqual(before)
   })
 
+  it('keeps a second link reader available to another person and releases it after failure', async () => {
+    let signal!: () => void
+    const started = new Promise<void>(resolve => { signal = resolve })
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    const link = { url: 'https://example.com/article' }
+    const store = new PostgresWikiSources(pool, { readLink: async () => {
+      if (++calls === 1) { signal(); await wait }
+      return undefined
+    } })
+    const reading = store.addLink(owner, link)
+    await started
+    try {
+      await expect(store.addLink(owner, link)).rejects.toThrow(L('core.postgresWiki.linksBusy'))
+      await expect(store.addLink(member, link)).rejects.toThrow(L('core.postgresWiki.pageUnreadable'))
+    } finally {
+      release()
+      await expect(reading).rejects.toThrow(L('core.postgresWiki.pageUnreadable'))
+    }
+    await expect(store.addLink(owner, link)).rejects.toThrow(L('core.postgresWiki.pageUnreadable'))
+    expect(calls).toBe(3)
+  })
+
   it('hides page reader failures and rejects missing or blank text without saving a source', async () => {
     const before = await wiki.list(owner)
     const link = { url: 'https://example.com/' }

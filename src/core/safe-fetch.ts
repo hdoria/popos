@@ -21,13 +21,15 @@ const insideError = (): Error =>
   new InsideNetworkError(L('core.safeFetch.thatLinkPointsIntoTheServers'))
 
 // A fetch (the parts the wiki uses) that refuses the inside. `resolve` and `blocked` are for tests.
-export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
+export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean; standardPortsOnly?: boolean } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
   const resolve: Resolve = opts.resolve ?? ((host) => lookup(host, { all: true, verbatim: true }))
   const blocked = opts.blocked ?? blockedAddress
   return async (url, init = {}) => {
     let at = new URL(url)
     for (let hop = 0; ; hop++) {
       if (at.protocol !== 'http:' && at.protocol !== 'https:') throw new Error(L('core.safeFetch.linkMustStartWithHttpOrHttps'))
+      // URL normalizes an explicit default port to ''. Check again after each redirect.
+      if (opts.standardPortsOnly && (at.port || at.username || at.password)) throw insideError()
       const host = at.hostname.replace(/^\[|\]$/g, '')
       const addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await resolve(host)
       if (!addrs.length || addrs.some((a) => blocked(a.address))) throw insideError()

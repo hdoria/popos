@@ -40,6 +40,15 @@ describe('a guarded fetch', () => {
   const names: Record<string, string> = { 'site.test': '127.0.0.1', 'intranet.test': '10.0.0.5' }
   const resolve = async (host: string): Promise<{ address: string; family: number }[]> => [{ address: names[host] ?? host, family: names[host]?.includes(':') ? 6 : 4 }]
 
+  it('refuses nonstandard ports before resolving a server wiki address', async () => {
+    const seen: string[] = []
+    const read = safeFetch({ standardPortsOnly: true, resolve: async host => { seen.push(host); return [] } })
+    await expect(read('https://example.com:8443/')).rejects.toThrow()
+    expect(seen).toEqual([])
+    await expect(read('https://example.com:443/')).rejects.toThrow()
+    expect(seen).toEqual(['example.com'])
+  })
+
   it('refuses a loopback, private or metadata address outright, before any connection', async () => {
     const before = hits.length
     for (const url of [`http://127.0.0.1:${port}/`, `http://localhost:${port}/`, 'http://10.0.0.1/', 'http://192.168.1.1/', 'http://172.16.0.1/', 'http://100.64.0.1/', 'http://169.254.169.254/latest/meta-data/', 'http://0.0.0.0/', `http://[::1]:${port}/`, 'http://[fd00::1]/', 'http://[fe80::1]/', 'http://[::ffff:127.0.0.1]/', 'http://2130706433/']) {

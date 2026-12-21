@@ -529,11 +529,11 @@ async function checkTeamWiki(page: Page): Promise<void> {
 async function checkProposedEdit(page: Page): Promise<void> {
   await page.locator('.wk-foot button', { hasText: /fontes/i }).first().click()
   const add = page.locator('.wk-add')
-  // Exercise the packaged link reader against a loopback name. The worker checks the
-  // resolved address before contacting the site. A refusal must leave the form usable.
+  // A failed import shows a generic error and leaves the form usable.
+  // safe-fetch.test.ts checks which requests actually reach a site.
   const link = add.getByRole('textbox', { name: 'Um link' })
   await add.getByText(/Use um link público/).waitFor()
-  const local = `http://localhost:${new URL(page.url()).port}/`
+  const local = 'http://localhost/'
   await link.fill(local)
   await link.press('Enter')
   await add.getByText(/Não consegui ler essa página/).waitFor()

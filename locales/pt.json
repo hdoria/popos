@@ -10720,6 +10720,7 @@
   "ui.workspaces.unread": "Não lidas",
   "ui.workspaces.vault": "Cofre",
   "core.postgresWiki.instructions": "Descreva para que serve a wiki da equipe e como organizar as páginas.",
+  "core.postgresWiki.linksBusy": "A leitura de links está ocupada. Tente de novo em instantes.",
   "core.postgresWiki.pageUnreadable": "Não consegui ler essa página. Confira se o link é público e tente de novo.",
   "core.postgresWiki.noSpace": "A wiki está sem espaço para esta fonte.",
   "core.postgresWiki.tooManySources": "A wiki guarda até {max} fontes.",

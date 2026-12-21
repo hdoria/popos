@@ -151,6 +151,8 @@ export async function wikiInstructionsFor(db: Tx): Promise<string> {
 }
 
 export class PostgresWikiSources extends PostgresWiki {
+  private readonly readingLinks = new Set<string>()
+
   constructor(pool: Pool, private readonly options: WikiSourcesOptions = {}) {
     super(pool)
   }
@@ -195,12 +197,16 @@ export class PostgresWikiSources extends PostgresWiki {
     // Release the connection before starting the worker. write() checks membership again.
     await this.read(actorId, async () => undefined)
     const unreadable = (): never => refuse(L('core.postgresWiki.pageUnreadable'))
+    if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
+    this.readingLinks.add(actorId)
     let page
     try {
       page = await this.options.readLink?.(url.href)
     } catch (error) {
       if (error instanceof Refusal) throw error
       return unreadable()
+    } finally {
+      this.readingLinks.delete(actorId)
     }
     if (!page?.text.trim()) return unreadable()
     const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
