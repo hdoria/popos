@@ -18,6 +18,7 @@ import { answerRpc } from '../src/core/postgres/server-messages'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
+import { AGENT_LIMITS } from '../src/shared/agents'
 import { noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
@@ -482,6 +483,50 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       })
       expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
       expect(bodies).toHaveLength(1)
+    })
+
+    // A calling message at the input limit leaves room for only the newer of the two prompt notes.
+    const long = 'Please look this up. '.padEnd(AGENT_LIMITS.input, '.')
+    it.each([
+      ['edits', (id: string) => ({ op: 'edit', id, text: 'Changed reference' }) as const],
+      ['forgets', (id: string) => ({ op: 'forget', id }) as const]
+    ])('keeps an answer when the caller %s a prompt note that did not fit before the follow-up', async (_, change) => {
+      const { actor, notes, add, fill, ask } = await withNotes('unsent' + (++serial))
+      await add(coupon)
+      const [, unsent] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, change(unsent!), Date.now())
+        return search()
+      })
+      expect(await ask({ text: long })).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).toContain('Current reference 1')
+      expect(JSON.stringify(bodies[0])).not.toContain('Current reference 2')
+      expect(result(bodies[1]!)).toEqual({ notes: [coupon] })
+    })
+
+    it('still discards an answer when a sent note is edited under a short budget', async () => {
+      const { actor, notes, add, fill, ask } = await withNotes('sentshort')
+      await add(coupon)
+      const [sent] = await fill()
+      steps.push(async () => {
+        await notes.save(actor, { op: 'edit', id: sent!, text: 'Changed reference' }, Date.now())
+        return search()
+      })
+      expect(await ask({ text: long })).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(1)
+    })
+
+    it('offers a prompt note that did not fit to the search', async () => {
+      const { add, ask } = await withNotes('unsentfound')
+      // Both fit the prompt budget, so nothing else is searchable; only the calling message leaves one out.
+      await add('Nota recente'.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.'), 1)
+      const unsent = coupon.padEnd(MEMORY_PROMPT_BUDGET / 2 - 1, '.')
+      await add(unsent, 2)
+      steps.push(search)
+      expect(await ask({ text: long })).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[0])).not.toContain('ZEBRA')
+      expect(names(bodies[0]!)).toContain('search_memories')
+      expect(result(bodies[1]!)).toEqual({ notes: [unsent] })
     })
 
     it.each(['edit', 'forget'] as const)('discards an answer when the caller chooses to %s a returned note', async op => {

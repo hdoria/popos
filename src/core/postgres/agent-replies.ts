@@ -72,7 +72,7 @@ import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
 import { drizzleOn } from './drizzle'
-import { notesForReply, privateContext, type ReplyNotes } from './memories'
+import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
@@ -541,13 +541,15 @@ export class AgentReplies implements ChatAgents {
       if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
         notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
         if (!notes) return undefined
-        state.notes = notes
       }
-      const request = await this.request(c, row, a, notes?.prompt)
+      const built = await this.request(c, row, a, notes?.prompt)
+      if (!built) return undefined
+      const { sent, ...request } = built
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
-      if (!request || (state.initial && !isDeepStrictEqual(state.initial, request))) return undefined
+      if (state.initial && !isDeepStrictEqual(state.initial, request)) return undefined
       state.initial = request
+      if (notes) state.notes = notes = keepSent(notes, sent)
       // An explicit new attempt uses only this conversation. It cannot repeat a tool, pose a new
       // question or query external sources under the original request's permissions.
       const knowledge = a.routine || row.parent_reply_id
@@ -719,7 +721,7 @@ export class AgentReplies implements ChatAgents {
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
   // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; sent: Memory[] } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -779,10 +781,8 @@ export class AgentReplies implements ChatAgents {
       if (!files || calling?.role !== 'user') return undefined
       calling.files = files
     }
-    if (notes) {
-      const background = privateContext(notes, conv.summary, this.limits.context - used)
-      if (background) input.unshift({ role: 'user', text: background })
-    }
+    const background = notes ? privateContext(notes, conv.summary, this.limits.context - used) : undefined
+    if (background) input.unshift({ role: 'user', text: background.text })
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
@@ -798,7 +798,7 @@ export class AgentReplies implements ChatAgents {
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
     const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.instructions].filter(Boolean).join('\n\n')
-    return { instructions, input }
+    return { instructions, input, sent: background?.sent ?? [] }
   }
 
   // The pictures and PDFs of the message that called this reply, read again now: only in the asker's DM, only that
