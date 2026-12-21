@@ -10,7 +10,7 @@
 // after the commit; one that throws wrote nothing.
 //
 // No role opens a conversation. A new keeper must already be a reader.
-import { ensureKeeper } from './channel-keeper'
+import { ensureKeeper, keeperLine } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
@@ -66,6 +66,7 @@ const RESERVED = new Set(['owner', 'admin', 'member', 'dono', 'administrador', '
 export interface Effects {
   summaryFloor?: number
   changedChannels?: string[]
+  keeperMessages?: Record<string, string>
   reopenFor?: string
   notices: PersonNotice[]
   invitesRevoked: string[]
@@ -667,14 +668,31 @@ export class PostgresAdministration {
     if (!removed.rowCount) refuse('not-found')
     // Shared routines stay in the channel. An administrator must take over before they run again.
     await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1', [personId])
-    const { rows } = await c.query<{ id: string }>(
-      `SELECT id FROM conversations WHERE kind = 'channel' AND closed AND NOT pair AND created_by = $1 ORDER BY id FOR NO KEY UPDATE`,
+    // Keep the membership rows for the historical limits. The remaining readers need a new
+    // list even when the departing person did not look after the channel.
+    const { rows } = await c.query<{ id: string; keeper: boolean }>(
+      `SELECT ch.id, ch.created_by = $1 AS keeper FROM conversations ch
+        WHERE ch.kind = 'channel' AND ch.closed AND NOT ch.pair AND
+          (ch.created_by = $1 OR EXISTS (SELECT 1 FROM conversation_people cp WHERE cp.conversation_id = ch.id AND cp.person_id = $1))
+        ORDER BY ch.id FOR NO KEY UPDATE`,
       [personId]
     )
-    for (const { id } of rows) await ensureKeeper(c, id, now)
+    const keeperMessages: Record<string, string> = Object.create(null)
+    for (const { id, keeper } of rows) {
+      if (!keeper) continue
+      const next = await ensureKeeper(c, id, now)
+      if (next) {
+        const text = L('core.index.personnamedLooksAfterThis', { personNamed: next.name })
+        keeperMessages[id] = (await keeperLine(c, id, text, now)).id
+      }
+    }
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
-    return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}) }
+    return {
+      notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
+      ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),
+      ...(Object.keys(keeperMessages).length ? { keeperMessages } : {})
+    }
   }
 
   // ---------- invites ----------

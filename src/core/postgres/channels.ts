@@ -28,7 +28,6 @@ import { freeChannelName } from '../../shared/free-names'
 import { L } from '../../shared/lang'
 import { seesAgent } from '../../shared/access'
 import { channelName, pairName, type Conversation, type Message, type Person, type PersonAccess, type Role } from '../../shared/types'
-import type { NewMessage } from '../message-routing'
 import { channelEditError, mayEditChannel } from '../people-rules'
 import { adminError, isAdmin } from '../policy-people'
 import { lockAdministration, permissionsIn, shareAdministration } from './administration'
@@ -36,9 +35,9 @@ import { leaving, passing, restoring } from './channel-keeping'
 import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
-import { insertMessage } from './message-store'
+import { keeperLine } from './channel-keeper'
 import { activity, conversations } from './schema'
-import { activeAgents, sees } from './opening'
+import { activeAgents, activeMembers, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -190,7 +189,7 @@ export class PostgresChannels {
       await shareAdministration(c)
       const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
       const at = await present(c, who.id)
-      const plan = leaving(activeMembers(conv, at), at.person.id, p.to, at.ownerId)
+      const plan = leaving(currentGroup(conv, at), at.person.id, p.to, at.ownerId)
       if (plan.kind === 'nothing') return []
       const id = conv!.id
       if (plan.kind === 'set-aside') {
@@ -218,7 +217,7 @@ export class PostgresChannels {
       await shareAdministration(c)
       const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
       const at = await present(c, who.id)
-      const to = passing(at.person, activeMembers(conv, at), p.to, at.ownerId, !!conv && sees(at.person, conv, at.ownerId))
+      const to = passing(at.person, currentGroup(conv, at), p.to, at.ownerId, !!conv && sees(at.person, conv, at.ownerId))
       if (!to) return []
       const message = await keepChannel(c, conv!.id, to, L('core.index.personnamedLooksAfterThis', { personNamed: nameOf(at, to) }), now)
       const after = await madeFor(c, at, conv!.id)
@@ -298,18 +297,14 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
 // SQLite; whoever reads the channel hears it.
 async function keepChannel(c: PoolClient, id: string, to: string, text: string, now: number): Promise<Message> {
   await c.query('UPDATE conversations SET created_by = $2, kept_at = $3 WHERE id = $1', [id, to, now])
-  const message: Message = { id: randomUUID(), conversationId: id, author: { kind: 'system' }, text, at: now }
-  await insertMessage(c, message as NewMessage, [])
-  return message
+  return keeperLine(c, id, text, now)
+}
+
+function currentGroup(conv: Conversation | undefined, at: People): Conversation | undefined {
+  return conv && activeMembers(conv, new Set(at.everyone.map(p => p.id)))
 }
 
 // A person's name as a line in a channel says it: someone no longer here is "someone else".
-function activeMembers(conv: Conversation | undefined, at: People): Conversation | undefined {
-  if (!conv?.people || conv.pair) return conv
-  const active = new Set(at.everyone.map((person) => person.id))
-  return { ...conv, people: conv.people.filter((person) => active.has(person.id)) }
-}
-
 const nameOf = (at: People, id: string): string => at.everyone.find((q) => q.id === id)?.name ?? L('core.index.someoneElse')
 
 const sameList = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i])

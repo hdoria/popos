@@ -66,11 +66,11 @@ import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
-import { addressees, type NewMessage, replyThread, threadOf } from '../message-routing'
+import { addressees, visibleAt, type NewMessage, replyThread, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
-import { historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -426,13 +426,34 @@ export class PostgresChat {
     })
   }
 
-  // A keeper left the installation. Read again in the channel turn so a later removal wins.
-  refreshChannel(id: string): Promise<void> {
+  // A member left the installation. Check the current audience in the channel's turn.
+  refreshChannel(id: string, keeperMessageId?: string): Promise<void> {
     return this.changeChannel(id, async (c) => {
       await shareAdministration(c)
       const at = await place(c, '', id, 'FOR SHARE')
       const conv = at.conversation
-      return conv ? conversationEvents(c, conv, readers(at, conv)) : []
+      if (!conv?.people || conv.pair) return []
+      const audience = readers(at, conv)
+      const events = await conversationEvents(c, conv, audience)
+      if (!keeperMessageId || !audience.length) return events
+      // A person may have joined (or rejoined) between the departure and this refresh,
+      // even in the same millisecond. Only send the line to readers present at the time.
+      const { rows } = await c.query<{ text: string; at: string; recipients: string[] }>(
+        `SELECT m.text, m.at, ARRAY(
+           SELECT cp.person_id FROM conversation_people cp WHERE cp.conversation_id = m.conversation_id
+             AND CASE WHEN cp.joined_after_seq IS NULL THEN m.at > cp.joined_at ELSE m.seq > cp.joined_after_seq END
+         ) AS recipients FROM messages m
+         WHERE m.conversation_id = $1 AND m.id = $2 AND m.author_kind = 'system'`, [id, keeperMessageId]
+      )
+      const line = rows[0]
+      if (!line) return events
+      const message: Message = { id: keeperMessageId, conversationId: id, author: { kind: 'system' }, text: line.text, at: Number(line.at) }
+      const limit = await historyLimit(c)
+      const present = new Set(line.recipients)
+      for (const person of audience) {
+        if (present.has(person.id) && visibleAt(person, conv, message.at, limit)) events.push({ to: person.id, event: { type: 'message', message } })
+      }
+      return events
     })
   }
 
@@ -597,7 +618,7 @@ export class PostgresChat {
           if (w.task.newDm) events.unshift(...(await conversationEvents(c, conv, [w.person])))
           events.push({ to: w.person.id, event: { type: 'tasks', for: w.person.id } })
         }
-        if (to.unread.length) events.push(...(await conversationEvents(c, conv, to.shown)))
+        if (to.unread.length) events.push(...(await conversationEvents(c, conv, to.shown, at.everyone)))
         return { message, events, by: w.by }
       })
       if (!out) return undefined
@@ -702,7 +723,8 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
 }
 
 // Each reader gets the same name as in their opening, and their own unread count.
-export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[]): Promise<ChatDelivery[]> {
+export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], active = all): Promise<ChatDelivery[]> {
+  if (conv.people && !conv.pair) conv = activeMembers(conv, new Set(active.map(p => p.id)))
   const counts = await unreadCounts(c, [conv.id], all.map((q) => q.id))
   const names = new Map<string, string>()
   if (conv.pair) {

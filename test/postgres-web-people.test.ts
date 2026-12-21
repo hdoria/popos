@@ -332,6 +332,38 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await waitFor('the owner to hear', () => owner.events().some((e) => e.type === 'people' && !e.people.some((p) => p.id === ines.id)))
   })
 
+  it('hands a removed keeper’s closed channel to its longest-standing reader and tells only its readers', async () => {
+    const keeper = await enroll('Otavio Ficticio', 'member')
+    const reader = await enroll('Bento Ficticio', 'member')
+    const name = 'Vera Ficticia'
+    const successor = await enroll(name, 'member')
+    const outside = await open((await enroll('Dalva Ficticia', 'admin')).key)
+    const maker = await open(keeper.key)
+    const id = await maker.call<string>('createChannel', { name: 'conselho-reservado', people: [successor.id] })
+    // Bento joined the installation first, but Vera joined the channel first.
+    await maker.call('setChannelPeople', { id, people: [reader.id, successor.id] })
+    const readers = await Promise.all([open(successor.key), open(reader.key)])
+    const active = [successor.id, reader.id].sort()
+    await outside.call('removePerson', { id: keeper.id })
+    await waitFor('the removed keeper’s session to close', maker.ended)
+
+    for (const page of readers) {
+      const changes = () => page.events().flatMap(e => e.type === 'conversation' && e.conversation.id === id ? [e.conversation] : [])
+      const lines = () => page.events().flatMap(e => e.type === 'message' && e.message.conversationId === id ? [e.message] : [])
+      await waitFor('the new keeper and the announcement', () => changes().some(c => c.createdBy === successor.id) && lines().length > 0)
+      const saved = await page.call<Snapshot>('snapshot', {})
+      for (const channel of [changes().at(-1), saved.conversations.find(c => c.id === id)]) {
+        expect(channel?.createdBy).toBe(successor.id)
+        expect(channel?.people?.map(p => p.id).sort()).toEqual(active)
+      }
+      expect(lines()).toMatchObject([{ author: { kind: 'system' }, text: expect.stringContaining(name) }])
+      expect(saved.messages.filter(m => m.conversationId === id)).toEqual(lines())
+    }
+    await expect(outside.call('olderMessages', { conversationId: id, before: Date.now() + 1 })).rejects.toThrow()
+    expect(JSON.stringify(await outside.call<Snapshot>('snapshot', {}))).not.toContain(id)
+    expect(JSON.stringify(outside.events())).not.toContain(id)
+  }, 60_000)
+
   it('acknowledges a voluntary departure, closes every open page and remembers the purge', async () => {
     const alex = await enroll('Alex Ficticio', 'member')
     const owner = await open(ownerKey)

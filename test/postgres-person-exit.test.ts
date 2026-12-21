@@ -84,7 +84,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
     await chat.markRead({ id }, { conversationId: group })
     expect((await pool.query('SELECT 1 FROM read_state WHERE person_id = $1', [id])).rowCount).toBeGreaterThan(0)
     const at = Date.now()
-    expect(await admin.leave(id, at)).toEqual({
+    const effects = await admin.leave(id, at)
+    expect(effects).toEqual({
+      keeperMessages: { [group]: expect.any(String) },
       notices: [{ type: 'person-removed', id }], invitesRevoked: [pending.id], changedChannels: [group]
     })
     for (const token of [key, second!.key]) {
@@ -103,7 +105,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
     expect((await pool.query('SELECT 1 FROM message_attachments WHERE id = $1', [attachments[0]!.id])).rowCount).toBe(0)
     expect((await pool.query('SELECT created_by FROM conversations WHERE id = $1', [group])).rows).toEqual([{ created_by: member }])
     const history = async (conversationId: string) => (await chat.olderMessages({ id: member }, { conversationId, before: at + 1 })).messages
-    for (const room of [group, pair]) expect(await history(room)).toMatchObject([{ text: 'Shared note', author: { kind: 'person', id } }])
+    const note = { text: 'Shared note', author: { kind: 'person', id } }
+    expect(await history(pair)).toMatchObject([note])
+    expect(await history(group)).toMatchObject([note, { id: effects.keeperMessages![group], author: { kind: 'system' }, at }])
+    const rooms = (await chat.snapshot({ id: member })).conversations
+    expect(rooms.find(c => c.id === group)?.people?.map(p => p.id)).toEqual([member])
+    expect(rooms.find(c => c.id === pair)?.name).toBe('Leaving member')
     expect(await history(other.id)).toMatchObject([{ text: 'Another reader' }])
     expect(await chat.attachmentText({ id: member }, shared[0]!.id)).toBe('Handover')
     expect((await pool.query('SELECT 1 FROM message_receipts WHERE person_id = $1', [id])).rowCount).toBe(0)
@@ -154,6 +161,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
 
   it('rolls back both revocation and deletion when recording the departure fails', async () => {
     const { id, key } = await newcomer('Leaving admin', 'admin')
+    const group = await new PostgresChannels(pool, chat).createChannel({ id }, { name: 'reversivel', people: [member] })
     const invite = await admin.createInvite(id, { role: 'member' })
     const file = await docs.add(id, { folderId: await personal(id), name: 'notes.txt', data: data('Original') })
     const sql = new pg.Client(connection(loadProof(root)[0]!, 'admin'))
@@ -166,6 +174,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
       await sql.end()
     }
     expect(await people.authenticate(key)).toMatchObject({ id, role: 'admin' })
+    const snapshot = await chat.snapshot({ id: member })
+    expect(snapshot.conversations.find(c => c.id === group)?.createdBy).toBe(id)
+    expect(snapshot.messages.filter(m => m.conversationId === group)).toEqual([])
     expect(await people.inviteOpen(invite.code)).toBe(true)
     expect(await docs.text(id, file.id)).toEqual({ text: 'Original' })
     expect(await exits(id)).toEqual([])
