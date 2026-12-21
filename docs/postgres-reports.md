@@ -1,0 +1,52 @@
+# Reports on PostgreSQL
+
+Owners and administrators can review the weekly report, usage and executions. The server checks the active base role from the session’s person ID on every call, including later pages and step lookups. A custom role cannot grant access. Each call reads one read-only `REPEATABLE READ` snapshot.
+
+## What counts
+
+All four views use the same [visibility checks](../src/core/postgres/operations-reports.ts) before counting attempts, computing percentiles or reading previews.
+
+- In a channel, the reader must be able to read both the request and any answer. Only the owner can see history before the first invitation.
+- A closed channel requires current membership, even for the owner. New members see attempts after their entry. For messages in the same millisecond, the saved sequence decides. If the sequence is missing, the server excludes ties. A reader who kept access when the channel closed keeps that history.
+- Only the participant sees a DM with its agent. Private conversations between two people never contribute.
+- Only the requester sees attempts without an answer and decisions on their own proposals. A published answer in a shared channel can count for another reader. That reader cannot see the requester’s decision.
+- After a removal or demotion commits, the next call uses the new access. A page already returned may still reflect the earlier snapshot.
+
+Each completed attempt counts separately, including retries and continuations. The time is `agent_replies.finished_at`, in milliseconds. Pending and running attempts stay out. Calendar boundaries use the server’s local time zone.
+
+## Weekly report
+
+`report({ week })` selects the calendar week containing the timestamp, starting Monday at midnight. Omitting `week` selects this week. Each active agent gets six weeks of history, oldest first, including weeks with no activity. The selected week includes up to six recent problems per agent. A problem opens the answer when available or the visible request otherwise.
+
+| Stored result | Execution status | Weekly report |
+| --- | --- | --- |
+| Published answer | `done` | Successful |
+| Unexpired proposal or question waiting for the reader | `waiting_approval` or `waiting_input` | Successful |
+| Answer with `agent_replies.truncated` | `limit_reached` | Cut short by the provider’s output limit or the server’s answer length limit |
+| Service failure | `failed` | Failed |
+| Interrupted attempt | `interrupted` | Counts toward attempts |
+| Cancellation or revocation | `stopped` | Counts toward attempts |
+
+Declining a proposal adds a refused approval to the requester’s report. The answer that proposed the action can still have succeeded. The server has no skill or work attribution or budget pauses for these replies. The corresponding lists stay empty and `paused` is zero.
+
+Tool statistics count rounds with a recognized tool name and show the 95th percentile duration and failure rate of those service rounds. The recorded time includes the provider call. It does not measure time spent making a decision or carrying out an approved action.
+
+## Monthly usage
+
+`usage()` groups the month’s [reply receipts](../db/migrations/0040_reply_receipts.sql) by day, agent and configured model. Multiple rounds count as one attempt and their service times add up. Attempts without receipts still appear in executions and the weekly attempt counts. Historical attempts can predate receipt collection.
+
+Usage sums reported tokens. An unknown count contributes no tokens and its receipt still counts for time and attempts. A single execution displays a token total only when all its rounds have counts. Weekly averages include measured attempts for each metric and default to zero without measurements. Models use the `endpoint` engine. The receipts contain no billing amounts, so `apiUsd` remains zero.
+
+The comparison covers the prior month up to the equivalent day and minute, capped at that month’s end. Without a receipt in the prior month, `lastMonth` is absent.
+
+## Executions
+
+`executions({ days, agentId, status, beforeAt, beforeId })` accepts 1 to 35 rolling days. The optional status filter groups successful attempts under `ok`, failures under `failed` and other completed attempts under `stopped`. The list includes visible archived authors. Attempts without receipts use elapsed time since start or, if unavailable, creation.
+
+The server orders by completion time and ID descending. Each page contains at most 50 rows. Send both values in `next` as `beforeAt` and `beforeId` with the same filters. Count, error rate and nearest-rank percentiles cover the entire filtered selection, even on the last page.
+
+Pass the row ID as `messageId` to `executionSteps`. The ID is the answer’s message ID when available. An attempt without an answer uses its own ID and an empty preview. Steps include only recognized tool names, round numbers, durations and outcomes. The server never returns arguments, tool outputs or retry instructions. Missing and inaccessible attempts give the same refusal.
+
+## Verification
+
+Run `npm test -- test/postgres-operations-reports.test.ts` for the rules. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-operations-reports.test.ts` for the [two-installation proof](postgres-proof.md), including revocation, membership boundaries, tied pages, partial usage and private decisions.

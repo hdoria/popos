@@ -1,19 +1,14 @@
 // The report (spec §20): computed on demand from replies, approvals and receipts,
 // for one calendar week (Monday to Sunday), with the five before it for the trend.
 import { countedTokens, isTeam, OK_STATUSES, type AgentReport, type Message, type Problem, type Rate, type Report, type SkillReport } from '../shared/types'
+import { weekStart } from './week-start'
+export { weekStart } from './week-start'
 import type { Db } from './db'
 import { backstage, toolStats, type CanRead } from './executions'
 
 const WEEKS = 6
 const PROBLEMS = 6 // per agent, the latest
 
-// Monday 00:00 of the week `t` is in.
-export const weekStart = (t: number): number => {
-  const d = new Date(t)
-  d.setHours(0, 0, 0, 0)
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
-  return d.getTime()
-}
 const plusWeeks = (week: number, n: number): number => {
   const d = new Date(week)
   d.setDate(d.getDate() + 7 * n)
