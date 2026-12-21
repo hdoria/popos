@@ -5,6 +5,7 @@ import { L } from '../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { serves } from '../../served'
 import { amAdmin, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, ContextMenu, type MenuItem, type MenuState } from '../Dialogs'
@@ -81,7 +82,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
     return false
   }
   const approvalItem = (): MenuItem[] => {
-    if (!admin || folder.privateTo || fromAbove()) return []
+    if (!admin || !serves('docDecide') || folder.privateTo || fromAbove()) return []
     const on = folder.needsApproval
     return [
       {

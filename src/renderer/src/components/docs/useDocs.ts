@@ -8,7 +8,7 @@ import { accessInWords, effectiveAccess, mayApprove } from '../../../../shared/d
 import { headsOf } from '../../../../shared/org'
 import type { Routine } from '../../../../shared/types'
 import { call } from '../../rpc'
-import { serves } from '../../served'
+import { onPostgres, serves } from '../../served'
 import { personName, useStore, type Agent, type State } from '../../store'
 import { message } from '../Invite'
 
@@ -44,7 +44,11 @@ export function useDocs(): DocsState {
     if (again) trees.clear()
     once(trees, rev, () => call('docs')).then(
       (t) => alive && (setTree(t), setError(null)),
-      (e: unknown) => alive && setError(message(e))
+      (e: unknown) => {
+        if (!alive) return
+        if (onPostgres()) setTree(null)
+        setError(message(e))
+      }
     )
     return () => {
       alive = false

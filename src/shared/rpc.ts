@@ -319,11 +319,11 @@ export interface Api {
   wikiPage(p: { title: string }): WikiPage | null
   wikiSearch(p: { q: string }): WikiHit[]
   wikiSave(p: { title: string; body: string; kind?: string; expectedHash?: string; rename?: string }): WikiPage // throws on a conflict or a taken title
-  wikiRemove(p: { title: string }): void
+  wikiRemove(p: { title: string; expectedHash?: string }): void
   wikiHistory(p: { title: string }): WikiVersion[]
   wikiRelease(p: { title: string }): void // "Liberar pro time": a page held for me since the Tucano got its second person
   heritageSeen(): void // the owner read the notice about what changed when the Tucano got its second person
-  wikiRestore(p: { id: number }): WikiPage
+  wikiRestore(p: { id: number; expectedHash?: string }): WikiPage
   wikiSchema(): string
   wikiSaveSchema(p: { text: string }): void
   openWikiFolder(): void
@@ -356,7 +356,8 @@ export interface Api {
   docPurge(p: { id: string }): void // out of the trash, for good: the owner's or an admin's (in a personal folder, its person's)
   docText(p: { id: string; version?: number }): Promise<{ text: string }> // what the file says, for the viewer (the file itself is served at docUrl)
   docHistory(p: { id: string }): { versions: DocVersion[]; events: DocEvent[] }
-  docRestoreVersion(p: { id: string; n: number }): Promise<Doc> // an older version's bytes become a new version
+  docAddVersion(p: { id: string; folderId: string; expectedVersion: number; audience?: string; name: string; data: string }): Promise<Doc>
+  docRestoreVersion(p: { id: string; n: number; expectedVersion?: number; folderId?: string; audience?: string }): Promise<Doc> // an older version's bytes become a new version
   docToWiki(p: { id: string }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back

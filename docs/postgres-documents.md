@@ -1,103 +1,128 @@
 # Documentos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, each signed-in person keeps their own files in Documentos: a personal folder, the folders they make inside it, and the files in those folders. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The contract is the SQLite one: `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts`, and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), described for Drizzle in `src/core/postgres/documents-schema.ts`.
+On an installation whose data lives in PostgreSQL, Documentos holds two kinds of folders. Each signed-in person keeps a personal folder, the folders they make inside it and the files in those. The team keeps its own folders: one at the top made by an owner or an admin, the folders inside it and their files, seen by the people its access names. `PostgresDocuments` in `src/core/postgres/documents.ts` holds the rules, with who sees what in `src/core/postgres/document-access.ts` and the checks that need no database in `src/core/postgres/documents-rules.ts`. `serveDocuments` in `src/server/postgres-documents.ts` registers the methods on the chat's pages, and `serveDocument` there serves the files. The contract is the SQLite one: `DocsTree`, `Doc` and `DocFolder` in `src/shared/docs.ts`, and the methods in `src/shared/rpc.ts`. The tables are `document_folders`, `documents` and `document_events` (migration `0018_documents.sql`), with the team's scope, `document_folder_access` and the authors added by `0020_shared_documents.sql`, all described for Drizzle in `src/core/postgres/documents-schema.ts`. The access rule is the one the page shows: `personMay`, `effectiveAccess` and `visibleFolderIds` in `src/shared/doc-access.ts`.
 
 ## What it covers
 
 | Method | What it does on PostgreSQL |
 | --- | --- |
-| `docs()` | The caller's folders and files, the trashed ones included. Makes their personal folder the first time they look. |
-| `docFolderSave` | Makes a folder inside one of the caller's folders, or renames, describes or moves one of theirs. |
-| `docFolderRemove` | Removes one of the caller's folders when nothing is left in it. |
-| `docAdd` | Keeps a file in one of the caller's folders. |
-| `docRename`, `docMove` | Renames a file, or moves it to another of the caller's folders. |
+| `docs()` | The caller's personal folders and the team folders they see, with every file in them, the trashed ones included, and `can` (`view` or `edit`) per folder. Makes their personal folder the first time they look. |
+| `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
+| `docFolderRemove` | Removes a folder when nothing is left in it. |
+| `docAdd` | Keeps a file in a folder the caller may change. |
+| `docAddVersion` | Replaces the current bytes with a new upload in the same format. |
+| `docRestoreVersion` | Makes a previous revision current by creating another version. |
+| `docRename`, `docMove` | Renames a file, or moves it to another folder the caller may change. |
 | `docTrash`, `docRestore`, `docPurge` | Sends a file to the trash, brings it back, or deletes it for good. |
 | `docText` | The file's text, for the viewer. |
-| `docHistory` | The file's one version and what happened to it. |
-| `docSearch` | Finds the caller's files by name and text. |
+| `docHistory` | The file's versions and what happened to it, as far as the caller may know. |
+| `docSearch` | Finds the files the caller sees, by name and text. |
 
-The other Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): team folders and who sees them, approval, Chegada and its cataloguer, questions to the documents, dates and reminders, the wiki, older versions and keeping a file from the chat.
+The remaining Documentos methods are not registered, so the opening's `postgres.methods` leaves them out and the page does not offer them (`serves` in `src/renderer/src/served.ts`): approval, Chegada and its cataloguer, questions to the documents, dates and reminders, publishing a document to the wiki and keeping a file from the chat.
 
-## Whose files they are
+## Who sees what
 
-- Folders and files belong to their person alone. Every read and write names the caller as the owner. The owner of the installation and the admins read and change only their own, like everyone else.
-- The database holds this too: a folder's parent and a file's folder are always the same person's (composite foreign keys on `owner`).
-- The server reads the caller again from the database by the id its sign-in found, in the same transaction. A person who was removed is refused with "You may not do that." from the commit of their removal on. Their files stay in the database and no one can read them.
-- A file id that is not one of the caller's gets "That document doesn't exist, or you don't have access to it.". A folder id gets "That folder doesn't exist, or you don't have access to it.". The answer is the same for an id that never existed, one that was purged, one that belongs to someone else and one from another installation.
+- **Personal**: a personal folder, every folder under it and their files belong to their person alone. The owner of the installation and the admins neither read, find nor change another person's, and no answer (the tree, a search, a history, an error, an event) tells them it exists: the server never even reads someone else's personal folders.
+- **Team**: a team folder is seen and changed by the owner and every admin, and by the people its access names: `everyone` (`view` or `edit`, the whole team) and `people` (`view` or `edit` per person). A folder with `access: null` follows the nearest folder above that says one; with nothing said up to the top, only the owner and the admins see it. A folder that says its own access replaces what it would inherit, so it can open to fewer people than its parent. Someone who sees a folder but not its parent sees it at the top.
+- Team folders do not support agent access, sectors or approval. `access` with `allAgents`, `agents` or `sectors`, and `needsApproval: true` on a team folder, get "This isn't available on this server yet." and nothing is kept. On a personal folder they get "A personal folder cannot be shared.". Answers always carry empty `agents` and `sectors` and `needsApproval: false`.
+- The database holds the split whatever the application sends. A row is personal (`owner` set, `team` false) or the team's (`owner` null, `team` true), and composite foreign keys keep a folder's parent and a file's folder of the same kind, a personal one of the same person. `document_folder_access` names only a team folder.
+- The server reads the caller again from the database by the id its sign-in found, in the same transaction, with their role. A person who was removed is refused with "You may not do that." from the commit of their removal on. Their personal files stay in the database and no one can read them; the team's files they added stay the team's, and the access no longer names them.
+- An id the caller may not see gets "That document doesn't exist, or you don't have access to it." or "That folder doesn't exist, or you don't have access to it.", the same as an id that never existed, was purged, or comes from another installation. Where the caller sees a folder but may not change it, a change gets "You may not do that.".
 - Each installation is its own database.
+
+## Sharing
+
+`docFolderSave` with `access` decides who sees a team folder. Left out, the access stays; `null` makes the folder follow the one above; an object says it here.
+
+- **Owner and admins** change any team folder's access, give `everyone`, and switch a folder between its own access and the one above.
+- Editors can change files and create subfolders. Only owners and admins can change who has access, including through a direct request.
+- Taking access away holds from its commit on: the next read, search, history, text or download refuses as for a file that isn't there. A person named on a folder who is later removed stops counting at once and drops out of `access` the next time it is written.
+- A person given access keeps it if whoever gave it later loses theirs: access belongs to the folder, not to who gave it.
 
 ## Folders
 
 - Each person has one personal folder, with no parent. It is made by the first `docs()` call. Two first calls at the same moment still make one. Its name and description come from the installation's language when it is made ("Only mine").
-- The top of Documentos holds only personal folders. A folder with `parentId: null` gets "This isn't available on this server yet.".
-- A folder is always private to its person: `privateTo` is the owner, `access` is `null` and `needsApproval` is `false`. Sending an `access` other than `null`, or `needsApproval: true`, gets "A personal folder cannot be shared.".
+- A folder with `parentId: null` is a team folder at the top, made only by an owner or an admin ("Only the owner or an admin can do that."). Two at the top never share a name, case aside.
+- A folder inside a personal folder is personal; inside a team folder it is the team's. Making one needs a change of its parent. Only an owner or an admin gives a new team folder its own access.
+- A folder never changes hands. A personal folder moves only under the same person's folders, a team folder only under the team's or to the top, and only by an owner or an admin, since moving it changes who sees what is in it. Anything else gets "You may not do that.". Not inside itself ("A folder can't go inside itself.") and not deeper than 8 levels.
 - A folder's name is cleaned like a file's (below), without an extension. An empty name gets "Give the folder a name.". A name already used beside it, case aside, gets the next free one: `Contratos (2)`.
 - The personal folder keeps its name and its place. Only its description (`rule`, up to 5,000 characters) changes.
-- A folder can move under another of the caller's folders, but not inside itself ("A folder can't go inside itself.").
-- `docFolderRemove` removes only a folder with no folders and no files in it. Files still in the trash get "This folder still has files in the trash.". The personal folder stays.
+- `docFolderRemove` removes only a folder with no folders and no files in it. Files still in the trash get "This folder still has files in the trash.". The personal folder stays. A team folder is removed by an owner, an admin or whoever made it, while they may change it.
 
 ## Files
 
 - **Name**: written one way (NFC), with no path separators, no control characters and none of `\ / : * ? " < > |`, single spaces, no leading or trailing dots or spaces, at most 120 characters. The extension is letters and digits after the last dot, kept apart so a long name never cuts it. A name is never a path: `../../etc/passwd` becomes `-..-etc-passwd`. A name already used in the folder, case aside, gets the next free one: `nota (2).txt`.
 - **Kind**: from the extension (`docKind` in `src/shared/docs.ts`), and it must agree with the bytes. A picture must start like a PNG, JPEG, GIF or WebP, a PDF like a PDF, a Word or Excel file like a zip. Text, Markdown, CSV and web pages must be UTF-8 without NUL. Anything else gets "That kind of file doesn't fit in Documents.". A rename keeps the kind: a new extension of another kind is refused.
 - **Size**: at most 10 MB, counted on the base64 text before it is decoded. The base64 of 10 MB fits a call's body (`RPC_MAX_BODY`). SQLite takes up to 20 MB.
-- **Limits**: 1,000 files and 512 MB per person, the trash included, and 200 folders, at most 8 levels under the personal folder. Each limit has its own sentence (`core.postgresDocuments.*`).
+- **Limits**: 1,000 files and 512 MB per person, the trash included, and 200 personal folders; 10,000 files and 4 GB for the team, the trash included, and 2,000 team folders; at most 8 levels under the personal folder or a team folder at the top; 200 people named on one folder. A file moved between personal and team counts against the side it goes to. Each limit has its own sentence (`core.postgresDocuments.*`); the team's reuse the personal ones' words.
+- **Who owns it**: a file in a team folder is the team's from the start; `createdBy` and `updatedBy` say who added and last changed it.
+- **Changing hands**: only `docMove` does it, never a rename, a trash or a restore. Its person moving a personal file into a team folder they may change gives it to the team. A team file goes into someone's personal folder only when no one else still here sees it where it is ("Other people see this document, so it does not go to a personal folder.").
 - **Text**: kept in `body` when the file is saved, for the viewer and the search. Text, Markdown and CSV are kept as written, a web page as its words (scripts and styles left out), and PDF, Word and Excel as `extractFile` (`src/core/wiki-extract.ts`) reads them, before the transaction opens. A file whose text can't be read is kept without it. Pictures have none. At most 400,000 characters.
 - **Summary**: the one sent (up to 2,000 characters), or the first words of the text.
 
-A file has one version. `version` is `1`, and `docText` or the download with any other version answer as for a file that isn't there.
-
 The browser checks the 10 MiB limit before reading the file. For PDF, Word and Excel, the server starts a separate worker before opening the write transaction. At most two workers run at once. A third upload that needs a reader asks the person to retry. A worker gets 20 seconds and a 192 MiB limit on the old generation of its JavaScript heap. If extraction fails, the original file is still available and search can use the file name.
 
-Removing a person blocks access to their files. Their rows remain in the database and count towards the size of a backup. The server has no automatic retention schedule.
+Removing a person blocks access to their personal files. Their rows remain in the database and count towards the size of a backup. The server has no automatic retention schedule.
+
+## Versions
+
+Migration `0021_document_versions.sql` starts each existing file at version 1. The document row keeps the current bytes, extracted text and summary. Replacing a file copies its previous contents to `document_versions` and updates the file and its history in one transaction. Restoring revision 1 of a two-version file creates revision 3. A file can have up to 1,000 versions.
+
+In Details, open Versions to upload a replacement. The editor confirms the folder before either operation and supplies its id and current version number. An edit made against an older version or a different folder fails. For team folders the editor also sends a fingerprint of the effective grants and active membership. Changes to either invalidate the confirmation. The server checks edit access again after extracting text. A separate upload with the same name still makes a separate file.
+
+Search covers the current file. Readers can open a previous version from the history or request it with `?v=N`. The server checks the current folder on each request. When someone moves their own file into a shared folder, older personal revisions and their events stay private. The version numbers keep their original order and can have gaps for other readers. An editor who can see a private revision may deliberately restore it as a new shared revision. Moving a file between team folders moves its team history with it.
+
+The current file counts against the destination quota. Archived versions keep their original quota, even after a move. Old personal drafts stay on the original person's quota. Team revisions stay on the team quota. Trashing a file releases no space. Purging it deletes all its revisions.
 
 ## Trash and history
 
 - `docTrash` sets `trashedAt`. The file stays in its folder and its name is free again there. Trashing it again changes nothing.
 - `docRestore` brings it back, under the next free name if its own was taken meanwhile.
-- `docPurge` deletes a trashed file and its history for good. A file not in the trash gets "Send the file to the trash before deleting it for good.".
+- `docPurge` deletes a trashed file and its history for good: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
 - A trashed file can't be renamed or moved ("This document is in the trash. Restore it before changing it."). It can still be read and downloaded.
-- `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), always by the file's person.
+- Trashing and restoring a team file needs a change of its folder.
+- `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
 
 ## Search
 
-`docSearch({ q, folderId? })` returns the caller's files out of the trash whose name or text contains every word of `q`, case aside, latest first, at most 20. Words are matched literally: `%` and `_` are not patterns. With `folderId`, it searches that folder and every folder under it. Each hit has about 200 characters of text around its first word, or the file's summary.
+`docSearch({ q, folderId? })` returns the files the caller sees, out of the trash, whose name or text contains every word of `q`, case aside, latest first, at most 20. Words are matched literally: `%` and `_` are not patterns. With `folderId`, it searches that folder and every folder under it that the caller sees; a folder they don't see gets "That folder doesn't exist, or you don't have access to it.". Each hit has about 200 characters of text around its first word, or the file's summary.
 
 ## Downloads
 
 The page asks for a file at `./doc/<id>/<name>` (`docUrl` in `src/shared/docs.ts`). The web server sends a signed-in request whose path passes `isDocumentPath` to `serveDocument(docs, req, res, url, person, fail)`, as it does for attachments (`src/server/postgres-attachments.ts`).
 
-- Only the file's own person gets it, read from the database on every request. The server rejects missing sessions with 401 and foreign origins with 403. Once authenticated, the wrong person, file name or version gets 404.
+- Only someone who sees its folder gets it, asked of the database on every request. The server rejects missing sessions with 401 and foreign origins with 403. Once authenticated, the wrong person, file name or version gets 404.
 - Pictures and PDFs are shown as themselves. Text, Markdown, CSV and web pages are shown as plain text, never as a page. Word and Excel files, and any file with `?download`, are only saved.
 - Every answer has `nosniff`, a CSP sandbox, `cache-control: private, no-store` and `cross-origin-resource-policy: same-origin`. The file's name goes only in `Content-Disposition`, escaped by `attachment` (`src/server/guard.ts`).
 - A database failure answers 503 and goes to `fail`; its error never reaches the page.
 
 ## Pages and concurrency
 
-- After a change commits, the caller's own pages get a `docs` event and read again. No other person's pages hear of it. A refusal, or a call that changed nothing (trashing a trashed file, renaming to the same name), tells no page.
-- A person's writes take turns under an advisory lock on their id, taken after the shared administration lock. Uploads at the same moment each count what the others committed, and two files of the same name at once get different names. Unique indexes hold the same in the database.
+- After a change commits, and only then, the store calls `told` with everyone who saw the changed folders before it or sees them after it, the people who just lost a folder included, among the people still here. `serveDocuments` sends each of them a bare `{ type: 'docs' }`, which names no folder, file or title, and their pages read `docs()` again and get only what they may see. A change in a personal folder tells its person alone. A refusal, a rollback, or a call that changed nothing (trashing a trashed file, renaming to the same name, saving an access as it was) tells no page.
+- Every Documentos write takes its turn under one advisory lock, after the shared administration lock (role changes take it exclusively). An access taken away, a move and an upload never interleave: an upload either commits before the access goes or is refused. Uploads at the same moment each count what the others committed, and two files or two folders of the same name at once get different names. Unique indexes hold the same in the database. Reads run on one snapshot (`REPEATABLE READ READ ONLY`).
 
 ## The page
 
-The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no new folders at the top, no Chegada (a file dropped on the page's background is ignored; a folder card still takes it), no questions to the documents, no "Send to the wiki" and no "Keep in Documentos" in the chat.
+The Documentos screens in `src/renderer/src/components/docs/` offer only what answers: no Chegada (a file dropped on the page's background is ignored; a folder card still takes it), no questions to the documents, no "Send to the wiki" and no "Keep in Documentos" in the chat.
 
 ## Differences from SQLite
 
-- Only personal folders. SQLite also has team folders with access rules, approval and Chegada.
+- Team folders say who sees them per person or for everyone, never for agents or sectors, and never ask for approval. No Chegada.
 - Files are in the database, not on disk, and nothing outside the app adds or changes them.
-- One version per file. SQLite keeps older versions.
 - The kind must agree with the bytes. SQLite trusts the extension.
 - Web pages are shown as plain text. SQLite shows them in a sandboxed frame.
 - Files are up to 10 MB, with per-person limits. SQLite takes up to 20 MB, with no limits.
 
 ## Tests
 
+The document version tests cover stale edits, restoration, quota accounting and audience changes. The browser tests open and restore a previous revision and revoke a folder grant during a search.
+
 `test/postgres-documents-rules.test.ts` runs in the normal suite with no database: names, kinds, text, search words, how a file is served, the `/doc` route against a fake store, and refusals at the door.
 
-`test/postgres-documents.test.ts` runs against real PostgreSQL servers in Docker, so it runs only with `POSTGRES_PROOF=1`:
+`test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agents and approval, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
 ```
 
-`test/postgres-drizzle-schema.test.ts` compares the three tables exported by `src/core/postgres/schema.ts` with the migrated database.
+`test/postgres-drizzle-schema.test.ts` compares the Drizzle tables with the migrated database, including folder grants and file versions.

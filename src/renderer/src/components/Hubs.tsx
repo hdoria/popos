@@ -61,7 +61,7 @@ export function useHubTabs(hub: HubId): Tab[] {
   const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
   if (onPostgres() && hub === 'knowledge') {
     return TABS.knowledge
-      .filter((t) => (t === 'memory' && serves('addMemory')) || (t === 'documents' && serves('docs')))
+      .filter((t) => (t === 'memory' && serves('addMemory')) || (t === 'wiki' && serves('wiki')) || (t === 'documents' && serves('docs')))
       .map((tab) => ({ tab, label: tabLabel(tab), badge: badges[tab] ?? 0, fresh: false }))
   }
   const open = TABS[hub].some((t) => shows[t] || t === current)

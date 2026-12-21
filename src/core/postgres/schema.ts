@@ -488,4 +488,6 @@ export const agentQuestions = pgTable(
   ]
 )
 
-export { documentFolders, documents, documentEvents } from './documents-schema'
+export { documentFolders, documentFolderAccess, documents, documentEvents } from './documents-schema'
+export { documentVersions } from './document-versions-schema'
+export { wikiPages, wikiVersions } from './wiki-schema'

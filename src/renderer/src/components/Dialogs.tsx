@@ -555,7 +555,13 @@ const fold = (s: string): string =>
 // The report, the usage and the Loja are the admins' screens, as in the sidebar (the Loja, once it has something in it).
 export const PAGES = (admin = true): { label: string; view: View; icon: IconName }[] => {
   const settings = { label: L('ui.dialogs.settings'), view: { kind: 'settings' }, icon: 'gear' } as const
-  if (onPostgres()) return serves('updateSettings') ? [settings] : []
+  if (onPostgres()) return [
+    ...(serves('tasks', 'saveTask', 'removeTask') ? [{ label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' } as const] : []),
+    ...(serves('addMemory') ? [{ label: L('ui.dialogs.memory'), view: { kind: 'memory' }, icon: 'book' } as const] : []),
+    ...(serves('wiki') ? [{ label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' } as const] : []),
+    ...(serves('docs') ? [{ label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' } as const] : []),
+    ...(serves('updateSettings') ? [settings] : [])
+  ]
   return [
     { label: L('ui.dialogs.approvals'), view: { kind: 'approvals' }, icon: 'shield' },
     { label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' },
@@ -610,7 +616,9 @@ const messagesFor = (q: string, conversationId?: string): Promise<MessageHit[]> 
     e instanceof Error && /busy/.test(e.message) ? new Promise<MessageHit[]>((done) => setTimeout(() => done(call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch(() => [])), 600)) : []
   )
 export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean } {
-  const [found, setFound] = useState<{ words: string; hits: Hit[] }>({ words: '', hits: [] })
+  // Invalidate results on a change of audience, even with the search box still open.
+  const revision = useStore((s) => conversationId ? '' : s.docsRev + '/' + s.wikiRev)
+  const [found, setFound] = useState<{ words: string; revision: string; hits: Hit[] }>({ words: '', revision: '', hits: [] })
   const words = q.trim()
   useEffect(() => {
     if (!words) return
@@ -624,7 +632,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
         if (!live) return
         const said = L('ui.dialogs.messages')
         setFound({
-          words,
+          words, revision,
           hits: [
             ...(pages ?? []).slice(0, FOUND_EACH).map((p): Hit => ({ key: `wiki-${p.title}`, label: p.title, detail: L('ui.dialogs.wikiPage'), icon: 'layers', go: () => navigate({ kind: 'wiki', title: p.title }) })),
             ...(docs ?? [])
@@ -653,8 +661,8 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
       live = false
       clearTimeout(t)
     }
-  }, [words, conversationId])
-  const ready = !!words && found.words === words
+  }, [words, conversationId, revision])
+  const ready = !!words && found.words === words && found.revision === revision
   return { hits: ready ? found.hits : [], pending: !!words && !ready }
 }
 

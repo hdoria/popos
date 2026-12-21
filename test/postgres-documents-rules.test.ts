@@ -112,6 +112,8 @@ async function get(path: string, o: { method?: string; headers?: Record<string, 
     file: async (person: string, id: string, version?: number) => {
       asked.push({ person, id, version })
       if (o.fails) throw new Error('database down')
+      // As the store answers: a file with one version, nothing for another.
+      if (version !== undefined && version !== 1) return undefined
       return 'file' in o ? o.file : FILE
     }
   }
@@ -163,7 +165,7 @@ describe('the /doc route', () => {
   })
 
   it('answers 404 alike for another name, another version, another site and a file that isn’t theirs', async () => {
-    for (const r of [await get(`/doc/${ID}/outro.txt`), await get(`${path}?v=2`), await get(path, { headers: { 'sec-fetch-site': 'cross-site' } }), await get(path, { file: undefined }), await get(`/doc/${ID}/%E0%A4%A`)]) {
+    for (const r of [await get(`/doc/${ID}/outro.txt`), await get(`${path}?v=2`), await get(`${path}?v=0`), await get(`${path}?v=1&v=1`), await get(path, { headers: { 'sec-fetch-site': 'cross-site' } }), await get(path, { file: undefined }), await get(`/doc/${ID}/%E0%A4%A`)]) {
       expect(r.status).toBe(404)
       expect(r.body).toBeUndefined()
     }

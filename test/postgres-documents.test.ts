@@ -1,7 +1,7 @@
 // Documentos on PostgreSQL (docs/postgres-documents.md): each person's personal folder, made the first time they look,
 // and the folders and files they keep in it, no one else's, the owner and an admin included; names cleaned and never a
 // path; a file's kind agreeing with its bytes; the text kept for reading and search; rename, move, trash, restore and
-// purge with their history; the limits counted under one person's turn; someone removed refused from the commit on,
+// purge with their history; the limits counted under the documents' turn; someone removed refused from the commit on,
 // the download included; each installation apart; and the person's own pages told only after the commit. Every file
 // and name is made up, and no text reader or AI service runs. These tests start real PostgreSQL servers in Docker, so
 // they run only with POSTGRES_PROOF=1.
@@ -109,7 +109,8 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     const folder = (await s.docs.saveFolder(bia, { parentId: top, name: ' ../Notas:2026\u0007 ', rule: 'Notas fictícias' })).value
     expect(folder).toMatchObject({ parentId: top, name: '-Notas-2026-', rule: 'Notas fictícias', privateTo: bia })
     expect((await s.docs.saveFolder(bia, { parentId: top, name: '-notas-2026-', rule: '' })).value.name).toBe('-notas-2026- (2)')
-    expect(await why(s.docs.saveFolder(bia, { parentId: null, name: 'No topo', rule: '' }))).toBe("This isn't available on this server yet.")
+    // The top holds each person's personal folder and the team's folders, which only an owner or an admin makes.
+    expect(await why(s.docs.saveFolder(bia, { parentId: null, name: 'No topo', rule: '' }))).toBe('Only the owner or an admin can do that.')
     expect(await why(s.docs.saveFolder(bia, { parentId: top, name: 'Partilhada', rule: '', access: { everyone: 'view', people: {}, sectors: {}, agents: {} } }))).toBe('A personal folder cannot be shared.')
     expect(await why(s.docs.saveFolder(bia, { parentId: top, name: 'Aprovada', rule: '', needsApproval: true }))).toBe('A personal folder cannot be shared.')
     expect(await why(s.docs.saveFolder(bia, { id: folder.id, parentId: folder.id, name: 'Dentro', rule: '' }))).toBe("A folder can't go inside itself.")

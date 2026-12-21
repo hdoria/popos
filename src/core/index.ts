@@ -4500,6 +4500,7 @@ const api: Handlers = {
   },
   docText: ({ id, version }, ctx) => viaDocsAsync(() => docs.text(ctx.person, id, version)),
   docHistory: ({ id }, ctx) => viaDocs(() => docs.history(ctx.person, id)),
+  docAddVersion: postgresOnly,
   docRestoreVersion: ({ id, n }, ctx) => viaDocsAsync(() => docs.restoreVersion(ctx.person, id, n)),
   // The same road as a file dropped on the wiki (wikiAddFile), from where the file already is: no second upload.
   docToWiki: async ({ id }, ctx) => {

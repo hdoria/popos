@@ -29,7 +29,7 @@ export function DocResults({ tree, query, folderId }: { tree: DocsTree; query: s
     }, 250)
     return () => clearTimeout(t)
   }, [query, rev, again, folderId])
-  useEffect(() => setHits(null), [query])
+  useEffect(() => setHits(null), [query, rev, folderId])
 
   if (error) return <DocsError title={L('ui.docs.docResults.iCouldntSearchRightNow')} text={error} onRetry={() => (setError(''), setAgain((n) => n + 1))} />
   if (!hits) return <DocsLoading label={L('ui.docs.docResults.searching')} />

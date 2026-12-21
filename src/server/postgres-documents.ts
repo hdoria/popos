@@ -1,13 +1,15 @@
 // Documentos as a signed-in page calls them on PostgreSQL (src/core/postgres/documents.ts, docs/postgres-documents.md):
-// each person's personal folder, the folders they make in it and their files. Registered on the chat's pages:
-// docs, docFolderSave, docFolderRemove, docAdd, docMove, docRename, docTrash, docRestore, docPurge, docText, docHistory,
-// docSearch. The params are checked at the door as on SQLite; whose folder or file it is is decided
-// in the database, from the signed-in person's id alone. After a change commits, that person's own pages hear `docs`
-// and read again; no one else's do, and a refusal, or a call that changed nothing, tells no page anything.
+// each person's personal folder and the folders they make in it, the team's folders, and the files in all of them.
+// Registered on the chat's pages: docs, docFolderSave, docFolderRemove, docAdd, docMove, docRename, docTrash,
+// docRestore, docPurge, docText, docHistory, docSearch. The params are checked at the door as on SQLite; what the
+// signed-in person may see or change is decided in the database, from their id alone. After a change commits, the pages
+// of everyone who saw what changed or sees it now hear `docs` and read again (someone who just lost a folder too); the
+// event names nothing, so it tells no one what changed or where. A refusal, or a call that changed nothing, tells no page
+// anything.
 //
 // The files themselves are served at /doc/<id>/<name> (the address docUrl, src/shared/docs.ts, gives a page on the
-// server), by serveDocument: only to their signed-in person, asked of the database on every request. The web server
-// sends a path that isDocumentPath accepts there, after its sign-in.
+// server), by serveDocument: only to a signed-in person who sees them, asked of the database on every request. The web
+// server sends a path that isDocumentPath accepts there, after its sign-in.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { servedDoc } from '../core/postgres/documents-rules'
@@ -20,36 +22,33 @@ import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch'] as const satisfies readonly Method[]
+export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch'] as const satisfies readonly Method[]
 
 export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, o: DocumentsOptions = {}): PostgresDocuments {
-  const docs = new PostgresDocuments(pool, { extract: documentReader(), ...o })
-  const changed = (personId: string): void => pages.tell({ type: 'docs' }, personId)
-  const told = <T>(personId: string, r: { value: T; changed: boolean }): T => (r.changed && changed(personId), r.value)
+  // The store calls this once a write committed, with everyone whose view of Documentos changed.
+  const told = (personIds: string[]): void => {
+    for (const id of personIds) pages.tell({ type: 'docs' }, id)
+  }
+  const docs = new PostgresDocuments(pool, { extract: documentReader(), ...o, told: (ids) => (told(ids), o.told?.(ids)) })
   pages.register('docs', async ({ person, now }) => docs.tree(person.id, now))
-  pages.register('docFolderSave', async ({ person, params, now }) => told(person.id, await docs.saveFolder(person.id, checked('docFolderSave', params), now)))
-  pages.register('docFolderRemove', async ({ person, params }) => {
-    if (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)) changed(person.id)
-  })
-  pages.register('docAdd', async ({ person, params, now }) => {
-    const doc = await docs.add(person.id, checked('docAdd', params), now)
-    changed(person.id)
-    return doc
+  pages.register('docFolderSave', async ({ person, params, now }) => (await docs.saveFolder(person.id, checked('docFolderSave', params), now)).value)
+  pages.register('docFolderRemove', async ({ person, params }) => void (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)))
+  pages.register('docAdd', async ({ person, params, now }) => docs.add(person.id, checked('docAdd', params), now))
+  pages.register('docAddVersion', async ({ person, params, now }) => docs.addVersion(person.id, checked('docAddVersion', params), now))
+  pages.register('docRestoreVersion', async ({ person, params, now }) => {
+    return docs.restoreVersion(person.id, checked('docRestoreVersion', params), now)
   })
   pages.register('docMove', async ({ person, params, now }) => {
     const p = checked('docMove', params)
-    return told(person.id, await docs.move(person.id, p.id, p.folderId, p.name, now))
+    return (await docs.move(person.id, p.id, p.folderId, p.name, now)).value
   })
   pages.register('docRename', async ({ person, params, now }) => {
     const p = checked('docRename', params)
-    return told(person.id, await docs.rename(person.id, p.id, p.name, now))
+    return (await docs.rename(person.id, p.id, p.name, now)).value
   })
-  pages.register('docTrash', async ({ person, params, now }) => told(person.id, await docs.trash(person.id, checked('docTrash', params).id, now)))
-  pages.register('docRestore', async ({ person, params, now }) => told(person.id, await docs.restore(person.id, checked('docRestore', params).id, now)))
-  pages.register('docPurge', async ({ person, params }) => {
-    await docs.purge(person.id, checked('docPurge', params).id)
-    changed(person.id)
-  })
+  pages.register('docTrash', async ({ person, params, now }) => (await docs.trash(person.id, checked('docTrash', params).id, now)).value)
+  pages.register('docRestore', async ({ person, params, now }) => (await docs.restore(person.id, checked('docRestore', params).id, now)).value)
+  pages.register('docPurge', async ({ person, params }) => void (await docs.purge(person.id, checked('docPurge', params).id)))
   pages.register('docText', async ({ person, params }) => {
     const p = checked('docText', params)
     return docs.text(person.id, p.id, p.version)
@@ -76,9 +75,9 @@ const SAVE_CSP = "sandbox; default-src 'none'"
 
 export const isDocumentPath = (path: string): boolean => DOCUMENT.test(path)
 
-// A signed-in person's request for one of their files (isDocumentPath): shown (a picture, a PDF, text as plain text)
-// or, with ?download and for Word and Excel, saved under its own name. `?v=1` is its one version. Anyone else, a
-// name that isn't the file's, another version or a person no longer here gets the same 404 as a file that isn't
+// A signed-in person's request for a file they see (isDocumentPath): shown (a picture, a PDF, text as plain text)
+// or, with ?download and for Word and Excel, saved under its own name. `?v=1` selects the first revision. Anyone else, a
+// name that isn't the file's, a missing or private revision or a person no longer here gets the same 404 as a file that isn't
 // there. Nothing is cached and nothing is ever served as a page. `fail`: what to do with a database failure.
 export function serveDocument(docs: Pick<PostgresDocuments, 'file'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, fail: (error: unknown) => void): void {
   const notFound = (): void => void (!res.headersSent && res.writeHead(404, { ...BASE_HEADERS, 'cache-control': 'no-store' }).end())
@@ -88,8 +87,8 @@ export function serveDocument(docs: Pick<PostgresDocuments, 'file'>, req: Incomi
   const m = DOCUMENT.exec(url.pathname)
   const name = m ? decodedPath(m[2]!) : undefined
   const v = url.searchParams.get('v')
-  if (!m || name === undefined || (v !== null && v !== '1')) return notFound()
-  docs.file(person.id, m[1]!, v === null ? undefined : 1).then(
+  if (!m || name === undefined || (v !== null && (!/^[1-9]\d{0,9}$/.test(v) || url.searchParams.getAll('v').length !== 1))) return notFound()
+  docs.file(person.id, m[1]!, v === null ? undefined : Number(v)).then(
     (file) => {
       if (!file || file.name !== name) return notFound()
       const as = servedDoc(file, url.searchParams.has('download'))

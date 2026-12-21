@@ -17,7 +17,11 @@ export const DOC_LIMITS = {
   totalBytes: 512 * 1024 * 1024, // all of one person's files, the trashed ones included
   files: 1_000, // one person's files, the trashed ones included
   folders: 200, // one person's folders, their personal one included
-  depth: 8, // folders inside folders, under the personal one
+  teamFiles: 10_000, // the team's files, the trashed ones included
+  teamBytes: 4 * 1024 * 1024 * 1024, // all of the team's files, the trashed ones included
+  teamFolders: 2_000, // the team's folders
+  grants: 200, // people named on one folder's access
+  depth: 8, // folders inside folders, under the personal one or a team folder at the top
   name: 120, // characters of a file's or a folder's name
   rule: 5_000, // characters of what a folder is for
   summary: 2_000, // characters of a file's summary
@@ -36,6 +40,9 @@ export const docGone = (): never => refuse(L('core.docsCore.thatDocumentDoesntEx
 export const folderGone = (): never => refuse(L('core.docsCore.thatFolderDoesntExistOrYou'))
 export const unsupportedHere = (): never => refuse(L('core.postgresTasks.unsupported'))
 export const notAKind = (): never => refuse(L('core.docsCore.thatKindOfFileDoesntFitIn'))
+export const notAllowed = (): never => refuse(L('core.postgresTasks.notAllowed'))
+export const onlyAdmin = (): never => refuse(L('core.docs.onlyTheOwnerOrAnAdminCan'))
+export const notShared = (): never => refuse(L('core.docs.personalFolderCannotBeShared'))
 
 // An id a page names: a short string, or nothing that could be anyone's.
 export const idOf = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 && v.length <= DOC_LIMITS.id ? v : undefined)

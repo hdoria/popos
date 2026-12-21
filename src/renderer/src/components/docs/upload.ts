@@ -4,7 +4,7 @@ import { useRef, useState } from 'react'
 import { L } from '../../../../shared/lang'
 import { acceptsDoc, DOC_EXTENSIONS, MAX_DOC_BYTES, MAX_SERVER_DOC_BYTES, type Doc } from '../../../../shared/docs'
 import { call } from '../../rpc'
-import { onPostgres } from '../../served'
+import { onPostgres, serves } from '../../served'
 import { toast } from '../../store'
 import { message } from '../Invite'
 import { sendToWiki } from './DocActions'
@@ -32,7 +32,7 @@ export function refusalFor(f: Pick<File, 'name' | 'size'>): string | null {
   return null
 }
 
-const base64 = (f: File): Promise<string> =>
+export const base64 = (f: File): Promise<string> =>
   new Promise((res, rej) => {
     const r = new FileReader()
     r.onload = () => res(String(r.result).split(',')[1] ?? '')
@@ -67,7 +67,7 @@ export function useDocUpload(): { sending: Sending[]; refused: Refusal[]; dismis
       setSending((s) => s.filter((x) => x.key !== key))
     }
     // Kept, and one step from the wiki when the folder is everyone's: nobody sends the same file twice.
-    const toWiki = forAll && docs.length ? { label: docs.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => docs.forEach((d) => sendToWiki(d, true)) } : undefined
+    const toWiki = forAll && serves('docToWiki') && docs.length ? { label: docs.length === 1 ? L('ui.docs.upload.sendToTheWiki') : L('ui.docs.upload.sendThemAllToTheWiki'), run: () => docs.forEach((d) => sendToWiki(d, true)) } : undefined
     if (kept) toast(kept === 1 ? L('ui.docs.upload.keptInFoldername', { folderName }) : L('ui.docs.upload.keptFilesKeptInFoldername', { kept, folderName }), toWiki)
   }
   return { sending, refused, dismiss: (key) => setRefused((r) => r.filter((x) => x.key !== key)), send }
