@@ -21,7 +21,7 @@ try {
   const r = spawnSync(process.execPath, [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', 'test/postgres-opening.test.ts'], {
     cwd: root,
     stdio: ['ignore', 'ignore', 'inherit'],
-    env: { ...process.env, POSTGRES_PROOF: '1', POSTGRES_OPENING_SIZES: sizes.join(','), POSTGRES_OPENING_SAMPLES: samples, POSTGRES_OPENING_WARMUP: warmup, POSTGRES_OPENING_OUT: out }
+    env: { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, '--no-experimental-sqlite'].filter(Boolean).join(' '), POSTGRES_PROOF: '1', POSTGRES_OPENING_SIZES: sizes.join(','), POSTGRES_OPENING_SAMPLES: samples, POSTGRES_OPENING_WARMUP: warmup, POSTGRES_OPENING_OUT: out }
   })
   if (r.status !== 0) throw new Error('the measurement failed')
   run = JSON.parse(readFileSync(out, 'utf8'))
@@ -37,7 +37,7 @@ const git = (...args) => {
   }
 }
 const commit = git('rev-parse', '--short=12', 'HEAD')
-const dirty = git('status', '--porcelain', '--untracked-files=no') ? ' (with uncommitted changes)' : ''
+const dirty = git('status', '--porcelain') ? ' (with uncommitted changes)' : ''
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 const cpus = os.cpus()
 console.log(`Version ${version}, commit ${commit || 'unknown'}${dirty}`)

@@ -48,7 +48,7 @@ Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The general 
 
 The channel, invite and web chat scenarios use the normalized results of the original core at `74f631e6`. Only PostgreSQL runs during these tests. The fixtures in `test/fixtures/postgres-channels/` keep the events and refusals for each client, including reconnection. The invite scenarios use `test/fixtures/postgres-invites/openings.json` for the two views of the invitation. The remaining short expectations, including the unread counts over HTTP and SSE, live beside the assertions. All scenarios use fictional data.
 
-When a behavior changes, review the expected events and access checks alongside the code. Never refresh the reference by copying the output of the implementation under test.
+[Compare the recorded views with the historical core](postgres-reference.md) to verify their origin. When a behavior changes, review the expected events and access checks alongside the code. Never refresh the reference by copying the output of the implementation under test.
 
 ## What each installation has
 
