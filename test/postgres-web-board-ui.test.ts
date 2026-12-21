@@ -1,7 +1,7 @@
 // The board (Quadro) in the app's real page on the built server (out/), on PostgreSQL, in Chromium: the owner opens it
 // from the sidebar, writes a to-do for an agent with @, starts it (startTask), and it leaves the list for good: it is
 // posted once, as their own message in the agent's DM, and asks the agent for exactly one reply. That reply is slow,
-// and the stop button over the field ("Parar resposta") ends it: cancelled, nothing written after. The server's AI
+// and the stop button ends it. The owner retries with a note, then continues the incomplete reply. The server's AI
 // service is answered inside the server process by test/helpers/fake-openai.mjs, which refuses anything leaving the
 // machine and holds a reply whose request says "devagar" until the test releases it after cancellation.
 // Same harness as test/postgres-web-agents-ui.test.ts. Needs `npm run build`, Chromium (Playwright) and Docker: runs
@@ -85,7 +85,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('starts and stops a private task, restores a document and a wiki page, approves a proposed edit, saves a note, then resumes a question after reload', async () => {
+  it('stops, retries and continues a private task, restores a document and a wiki page, approves a proposed edit, saves a note, then resumes a question after reload', async () => {
     cli('owner', 'Ana Ficticia')
     server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
@@ -198,8 +198,41 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     expect(await page.getByText(/Resposta simulada/).count()).toBe(0)
     await shot('dm-stopped-1280')
     await openBoard()
-    await page.locator('[data-col=done] .bd-card', { hasText: 'Revisar devagar' }).waitFor()
+    const stopped = page.locator('[data-col=done] .bd-card', { hasText: 'Revisar devagar' })
+    await stopped.waitFor()
     expect(await progress.count()).toBe(0)
+
+    // Only the original request plus this direction causes the simulated service to return a partial answer.
+    await stopped.click()
+    await page.getByText('Você interrompeu a resposta de Lia.').waitFor()
+    const retry = page.getByRole('button', { name: 'Tentar de novo', exact: true })
+    const resume = page.getByRole('button', { name: 'Continuar', exact: true })
+    const dialog = page.getByRole('dialog')
+    const note = 'Confira os prazos fictícios.'
+    await retry.click()
+    await dialog.getByRole('textbox', { name: 'Orientação para Lia (opcional)' }).fill(note)
+    await dialog.getByRole('button', { name: 'Tentar de novo' }).click()
+    const first = 'O primeiro prazo é em março.'
+    const secondPart = 'O segundo prazo é em abril.'
+    await page.getByText(first, { exact: true }).waitFor()
+    await resume.waitFor()
+    await page.reload()
+    await page.getByText('A resposta de Lia ficou incompleta.').waitFor()
+    await shot('dm-incomplete-1280')
+    await resume.click()
+    await dialog.getByRole('button', { name: 'Continuar' }).click()
+    await page.getByText(secondPart, { exact: true }).waitFor()
+    await page.reload()
+    for (const text of [TITLE, first, secondPart]) await page.getByText(text, { exact: true }).waitFor()
+    expect(await retry.or(resume).count()).toBe(0)
+    expect((await admin.query('SELECT author_kind, text FROM messages WHERE conversation_id = $1 ORDER BY seq', [message.conversation_id])).rows)
+      .toEqual([{ author_kind: 'person', text: TITLE }, { author_kind: 'agent', text: first }, { author_kind: 'agent', text: secondPart }])
+    expect((await admin.query('SELECT status, retry_note, truncated FROM agent_replies WHERE request_id = $1 ORDER BY created_at', [message.id])).rows)
+      .toEqual([
+        { status: 'cancelled', retry_note: null, truncated: false },
+        { status: 'done', retry_note: note, truncated: true },
+        { status: 'done', retry_note: null, truncated: false }
+      ])
 
     await privateChat(page)
     const sheet = await admin.query("SELECT body FROM documents WHERE owner = $1 AND name = 'prazos.xlsx'", [ownerId])

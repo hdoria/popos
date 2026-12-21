@@ -144,7 +144,7 @@ export function call<M extends Method>(method: M, ...params: Params<M> extends u
   const req: Request = { id, method, params: params[0] }
   return new Promise((resolve, reject) => {
     // A successful POST can still lose its reply on the event stream. Never retry a send automatically.
-    const timer = method === 'sendMessage' || method === 'openDm' ? setTimeout(() => {
+    const timer = method === 'sendMessage' || method === 'openDm' || method === 'retryAgentReply' || method === 'continueAgentReply' ? setTimeout(() => {
       pending.delete(id)
       reject(new Error(L('ui.rpc.noConfirmation')))
     }, 120_000) : undefined
