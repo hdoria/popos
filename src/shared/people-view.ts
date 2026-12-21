@@ -10,6 +10,10 @@ export const THEMES = ['system', 'light', 'dark'] as const
 export type Theme = (typeof THEMES)[number]
 export const isTheme = (v: unknown): v is Theme => typeof v === 'string' && (THEMES as readonly string[]).includes(v)
 
+// Personal sidebar keys on the server. Archived starts closed, so its mark means open.
+const PERSONAL_FOLDS = new Set(['section:channels', 'section:people-talks', 'section:agents', '+sector:archived'])
+export const isPersonalFold = (key: string): boolean => PERSONAL_FOLDS.has(key)
+
 // A person as a reader sees them: their roles and permissions only when the reader may read them.
 export type PersonView = Pick<PersonAdmin, 'id' | 'name' | 'role'> & Partial<Pick<PersonAdmin, 'roles' | 'permissions'>>
 

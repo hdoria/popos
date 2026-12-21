@@ -1,11 +1,11 @@
-// People, custom roles, invites and each person's theme, as a signed-in page asks for them on PostgreSQL (#34). Each
+// People, custom roles, invites and each person's display preferences, as a signed-in page asks for them on PostgreSQL (#34). Each
 // call goes to PostgresAdministration (src/core/postgres/administration.ts) with the id the sign-in found, never a
 // role or a permission the page sends: the store reads whoever acts again in its transaction and decides there. Once
 // a change committed, the pages it touches hear of it: everyone's people list (which tells each page to read its
 // access again), the invites when they changed, and a removed person's pages close at once.
 //
 // What a person reads of others follows src/shared/people-view.ts: names and base roles for everyone, roles and
-// permissions only for whoever oversees people or roles. A theme is the person's own, merged into their preferences
+// permissions only for whoever oversees people or roles. Display choices are the person's own, merged into their preferences
 // without touching the rest, and so are their name and what they do (setMyName): everyone's list hears the name, their
 // own pages their settings, which carry it. The installation's name stays the brand's, whoever renames themselves.
 // A picture is the person's own too (setMyPicture). Other pages hear only the updated picture. So are their devices
@@ -14,8 +14,8 @@ import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import { Refusal } from '../core/postgres/refusal'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
-import { L } from '../shared/lang'
-import { isTheme } from '../shared/people-view'
+import { L, LANGS } from '../shared/lang'
+import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
@@ -112,7 +112,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
   // A person's settings, as a write of their row returned them: each write counts up `themeRev` under the row's lock
-  // (a theme's here, a name's in renameSelf), so writes of one person are numbered in the order they committed, and
+  // (display settings here, a name in renameSelf), so writes of one person are numbered in the order they committed, and
   // their pages never hear an older write's settings after a newer one's, however late its answer comes back.
   const sent = new Map<string, number>()
   const settingsOf = (personId: string, row: { name: string; prefs: Record<string, unknown> }): void => {
@@ -140,17 +140,35 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
     await pages.pictureChanged(person.id)
   })
 
-  // Merged into the person's preferences in one statement: their language, view and the rest stay as they are. No
-  // lock beyond the person's own row.
-  on('setMyTheme', async (person, p) => {
-    if (!isTheme(p.theme)) refuse('invalid')
+  // Derive the change from the locked row, never a tab's copy of the full settings.
+  // Setting a mark twice is harmless. Concurrent changes to other sections survive.
+  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'>): Promise<void> => {
+    const mark = 'key' in change
+    const patch = mark
+      ? `jsonb_build_object('folded',
+           (CASE WHEN jsonb_typeof(prefs->'folded') = 'array' THEN prefs->'folded' ELSE '[]'::jsonb END - $2::text)
+           || CASE WHEN $3::boolean THEN jsonb_build_array($2::text) ELSE '[]'::jsonb END)`
+      : '$2::jsonb'
     const { rows } = await pool.query<{ name: string; prefs: Record<string, unknown> }>(
-      `UPDATE people SET prefs = prefs || jsonb_build_object('theme', $2::text, 'themeRev',
+      `UPDATE people SET prefs = prefs || ${patch} || jsonb_build_object('themeRev',
          CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
        WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
-      [person.id, p.theme]
+      mark ? [id, change.key, change.marked] : [id, change]
     )
-    settingsOf(person.id, rows[0] ?? refuse('not-allowed'))
+    settingsOf(id, rows[0] ?? refuse('not-allowed'))
+  }
+
+  on('setMyTheme', async (person, { theme }) => {
+    if (!isTheme(theme)) refuse('invalid')
+    await saveDisplay(person.id, { theme })
+  })
+  on('setMyLanguage', async (person, { language }) => {
+    if (!LANGS.includes(language)) refuse('invalid')
+    await saveDisplay(person.id, { language })
+  })
+  on('setMyFold', async (person, { key, marked }) => {
+    if (!isPersonalFold(key)) refuse('invalid')
+    await saveDisplay(person.id, { key, marked })
   })
 }
 

@@ -3391,13 +3391,13 @@ export function Toggle({ on, onChange, disabled, label }: { on: boolean; onChang
 
 // ---------- Settings ----------
 
-// Português or English: the app's, and the language agents answer in. Labeled in both, so anyone finds it.
-export function LanguagePicker({ className = '' }: { className?: string }): ReactNode {
+// Labeled in both languages, so anyone can find it. A personal picker supplies its own save action.
+export function LanguagePicker({ className = '', onChange = (language) => updateSettings({ language }) }: { className?: string; onChange?: (language: string) => void }): ReactNode {
   const language = useStore((s) => s.settings.language)
   return (
     <div className={`segmented lang-picker ${className}`} role="radiogroup" aria-label="Idioma · Language">
       {LANGS.map((l) => (
-        <button key={l} type="button" role="radio" lang={l} aria-checked={language === l} className={language === l ? 'is-active' : ''} onClick={() => language !== l && updateSettings({ language: l })}>
+        <button key={l} type="button" role="radio" lang={l} aria-checked={language === l} className={language === l ? 'is-active' : ''} onClick={() => language !== l && onChange(l)}>
           {langName(l)}
         </button>
       ))}

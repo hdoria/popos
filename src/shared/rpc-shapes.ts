@@ -329,6 +329,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setPersonRoles: { id: 's', add: 'S', remove: 'S' },
   setMemberPermissions: { add: 'S', remove: 'S' },
   setMyTheme: { theme: '[system,light,dark]' },
+  setMyLanguage: { language: 's' },
+  setMyFold: { key: 's', marked: 'b' },
   setPersonAccess: { id: 's', access: 'o', wasAccess: 'o?' },
   purgePerson: { id: 's' },
   leave: {},

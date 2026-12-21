@@ -1,4 +1,4 @@
-// Concurrent changes to roles, invites and themes through the web server (#34). Hold a database reply while a second
+// Concurrent changes to roles, invites and preferences through the web server (#34). Hold a database reply while a second
 // connection commits, then check what the page sees. Only runs with Docker and POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -15,7 +15,7 @@ import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { servePeople } from '../src/server/postgres-people'
-import type { CoreEvent } from '../src/shared/rpc'
+import type { CoreEvent, Snapshot } from '../src/shared/rpc'
 import type { Person } from '../src/shared/types'
 import { openPage, type Page } from './helpers/postgres-page'
 import { claimRegistry, cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
@@ -181,6 +181,50 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     // Their other preferences stay as they were.
     expect((await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [member().id])).rows[0]!.prefs).toMatchObject({ language: 'pt', onboarding: { done: true } })
     await one.call('setMyTheme', { theme: 'system' })
+  }, 60_000)
+
+  it('merges folds from two tabs with a rename and a language change even when the theme reply arrives last', async () => {
+    const owner = [...people.values()].find(p => p.role === 'owner')!
+    const store = new PostgresPeople(admin)
+    const invite = await store.createInvite(owner, { role: 'member' })
+    const joined = await store.join(invite.code, 'Pia Ficticia', Date.now(), { lang: 'pt' })
+    if ('error' in joined) throw new Error(joined.error)
+    const { id } = joined.person
+    people.set(id, joined.person)
+    const one = await openPage(base, { 'x-person': id })
+    const two = await openPage(base, { 'x-person': id })
+    pages.push(one, two)
+    const latest = (page: Page) => page.events().flatMap(e => e.type === 'settings' ? [e.settings] : []).at(-1)
+    const keys = ['section:agents', 'section:channels']
+    const expected = { workspaceName: 'Pia Prado', theme: 'dark', language: 'en', onboarding: { done: true } }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    holdNextSave = () => gate
+    const theme = one.call('setMyTheme', { theme: 'dark' })
+    try {
+      await expect.poll(() => holdNextSave).toBeUndefined()
+      expect(await kept(id)).toBe('dark')
+      await Promise.all([
+        one.call('setMyFold', { key: keys[0], marked: true }),
+        two.call('setMyFold', { key: keys[1], marked: true }),
+        one.call('setMyLanguage', { language: 'en' }),
+        two.call('setMyName', { name: expected.workspaceName })
+      ])
+      for (const page of [one, two]) {
+        await expect.poll(() => latest(page)).toMatchObject(expected)
+        await expect.poll(() => latest(page)?.folded?.slice().sort()).toEqual(keys)
+      }
+    } finally {
+      release()
+      await theme
+    }
+    // A snapshot reply on each stream follows even the delayed write's events.
+    for (const page of [one, two]) {
+      const { settings } = await page.call<Snapshot>('snapshot', {})
+      expect(settings).toMatchObject(expected)
+      expect(settings.folded?.slice().sort()).toEqual(keys)
+      expect(latest(page)).toEqual(settings)
+    }
   }, 60_000)
 
   // Commit a change on another connection after the first SELECT has fixed this request's snapshot.

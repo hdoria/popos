@@ -438,6 +438,8 @@ export interface Api {
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now
   setMemberPermissions(p: { add: Permission[]; remove: Permission[] }): void // the owner's: what every member holds without a role, turned on and off
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
+  setMyLanguage(p: { language: string }): void // the interface on my devices
+  setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
   activity(p: { personId?: string; kind?: string; before?: number; beforeId?: string }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)
   inbox(): Inbox

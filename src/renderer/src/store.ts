@@ -819,10 +819,11 @@ function trackExpiry(inbox: Inbox): void {
   // Use the server's deadline, not the device's wall clock. A delayed timer
   // can span several deadlines. Keep the next one active even on a slow read.
   const deadline = nextDeadline(inbox)
-  const due = Date.now() + inbox.refreshInMs
+  const due = performance.now() + inbox.refreshInMs
   expires = setTimeout(() => {
-    const remaining = expireInbox(state.inbox, deadline + Math.max(0, Date.now() - due))
+    const remaining = expireInbox(state.inbox, deadline + Math.max(0, performance.now() - due))
     set(s => ({ ...s, inbox: remaining }))
+    if (inboxClosed()) return
     trackExpiry(remaining)
     refreshInbox('keep')
   }, Math.max(1000, inbox.refreshInMs + 50))
@@ -1547,12 +1548,45 @@ export const goForward = (): void =>
     }
   })
 
-// On PostgreSQL, where the whole settings aren't served: the people page (who is here, roles, invites) and my theme.
+// The people page works on servers predating personal language and sidebar choices too.
 export const peoplePageServed = (): boolean => onPostgres() && serves('myAccess', 'peopleAndRoles', 'setMyTheme')
 // My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
 export function setMyTheme(theme: Settings['theme']): void {
   set((s) => withSettings(s, { ...s.settings, theme }))
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
+}
+
+// Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
+export function setMyLanguage(language: Settings['language']): void {
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
+}
+
+// A settings event or a snapshot replaces the whole list. Until then, replay just the clicks
+// that haven't failed, in click order, even if two refusals arrive in the opposite order.
+type FoldChange = { key: string; marked: boolean }
+let folds: { saved: Settings['folded']; shown: Settings['folded']; clicks: Set<FoldChange> } | undefined
+
+export function setMyFold(key: string, marked: boolean): void {
+  const saved = state.settings.folded
+  if (!folds || folds.shown !== saved) folds = { saved, shown: saved, clicks: new Set() }
+  const batch = folds
+  const click = { key, marked }
+  const show = () => {
+    let folded = batch.saved
+    for (const change of batch.clicks) {
+      const rest = (folded ?? []).filter(f => f !== change.key)
+      folded = change.marked ? [...rest, change.key] : rest
+    }
+    batch.shown = folded
+    set(s => ({ ...s, settings: { ...s.settings, folded } }))
+  }
+  batch.clicks.add(click)
+  show()
+  void call('setMyFold', click).catch((e: unknown) => {
+    batch.clicks.delete(click)
+    if (folds === batch && state.settings.folded === batch.shown) show()
+    if (!state.coreDown) toast(`${L('ui.store.iCouldntSaveTheSetting')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+  })
 }
 
 export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void {

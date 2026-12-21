@@ -335,7 +335,10 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.content()).not.toContain(SECRET)
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
     await owner.reload()
-    await owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' }).click()
+    const archived = owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' })
+    const fold = owner.waitForRequest(r => new URL(r.url()).pathname === '/rpc' && r.postDataJSON()?.method === 'setMyFold')
+    await archived.click()
+    expect((await fold).postDataJSON().params).toEqual({ key: '+sector:archived', marked: true })
     await owner.locator('.agent-row.is-archived').hover()
     await owner.locator('.agent-row__gear').click()
     await owner.getByRole('button', { name: 'Reativar', exact: true }).click()
@@ -343,7 +346,9 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(new URL(member.url()).hash).toBe(dm)
     expect(await fits(member)).toBe(true)
 
-    const served = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads']
+    expect(ownerWatch.methods.has('setMyFold')).toBe(true)
+    expect(memberWatch.methods.has('setMyFold')).toBe(false)
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads']
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
@@ -388,7 +393,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     await owner.reload()
-    await owner.locator('.agent-sector').getByRole('button', { name: 'Arquivados' }).click()
+    // The archived section stays open for this owner across a server restart.
+    await expect.poll(() => archived.getAttribute('aria-expanded')).toBe('true')
     await owner.locator('.agent-row.is-archived').hover()
     await owner.locator('.agent-row__gear').click()
     await owner.getByRole('button', { name: 'Excluir para sempre', exact: true }).click()

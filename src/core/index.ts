@@ -4788,6 +4788,8 @@ const api: Handlers = {
   setPersonRoles: postgresOnly,
   setMemberPermissions: postgresOnly,
   setMyTheme: postgresOnly,
+  setMyLanguage: postgresOnly,
+  setMyFold: postgresOnly,
   // Leaving on one's own: gone now, with what was theirs alone. Their own line closes a moment after
   // the answer, so the app hears that it worked.
   leave: (_, ctx) => {
