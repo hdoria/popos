@@ -481,6 +481,10 @@ async function checkDocumentQuestion(page: Page): Promise<void> {
     if (rpc?.method === 'docAsk') sent.push(rpc.params)
   }
   page.on('request', record)
+  await field.fill('ficticio pessoal')
+  await page.getByRole('heading', { name: '1 arquivo', exact: true }).waitFor()
+  await page.locator('.dc-list .dc-row', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
+  expect(sent).toHaveLength(0)
   // Let the ordinary search finish before asking. Neither typing nor cancelling sends a question.
   const [search] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname === '/rpc' && r.request().postDataJSON()?.method === 'docSearch'),

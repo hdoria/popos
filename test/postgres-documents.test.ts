@@ -143,6 +143,25 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     expect(await why(s.docs.search(FIXTURE.member, 'plano', top))).toBe("That folder doesn't exist, or you don't have access to it.")
   })
 
+  it('finds Portuguese words with or without accents and shows the matching text at its original spelling', async () => {
+    const s = await server(alpha)
+    const who = await newcomer(s, 'Marina Ficticia')
+    const folderId = personal(await s.docs.tree(who)).id
+    const doc = await s.docs.add(who, {
+      folderId, name: 'Relatório.txt', data: b64('antes '.repeat(110) + 'ORÇAMENTO em março e revisão de 50%_a')
+    })
+    const other = await s.docs.add(who, { folderId, name: 'outro.txt', data: b64('orcamento em outro arquivo') })
+    const find = (q: string) => s.docs.search(who, q, folderId)
+    const hits = await find('orcamento relatorio marco')
+    expect(hits.map(h => h.doc.id)).toEqual([doc.id])
+    expect(hits[0]!.snippet).toContain('ORÇAMENTO em março')
+    expect((await find('orçamento outro')).map(h => h.doc.id)).toEqual([other.id])
+    expect((await find('REVISAO 50%_a')).map(h => h.doc.id)).toEqual([doc.id])
+    expect((await find('orc\u0327amento marc\u0327o')).map(h => h.doc.id)).toEqual([doc.id])
+    expect(await find('50%Xa')).toEqual([])
+    expect(await find('50%_b')).toEqual([])
+  })
+
   it('renames, moves, trashes, restores and purges, with a history of each', async () => {
     const s = await server(alpha)
     const caio = await newcomer(s, 'Caio Ficticio')
