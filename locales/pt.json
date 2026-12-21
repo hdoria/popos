@@ -8644,6 +8644,8 @@
   "ui.routinePrompt.showAll": "Ver tudo",
   "ui.routinePrompt.showLess": "Ver menos",
   "ui.routineRuns.routine": "Rotina",
+  "ui.routines.personalInChannel": "Só você gerencia a rotina. Todos no canal podem ler o pedido e a resposta.",
+  "ui.routines.serverClock": "Os horários seguem o fuso do servidor ({zone}).",
   "ui.routines.afterThatItRanOksinceTimes": " Depois, rodou {okSince} vezes normalmente.",
   "ui.routines.afterThatItRanOnceAsUsual": " Depois, rodou 1 vez normalmente.",
   "ui.routines.agent": "Agente",

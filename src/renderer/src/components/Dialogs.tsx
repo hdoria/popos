@@ -561,6 +561,7 @@ export const PAGES = (admin = true): { label: string; view: View; icon: IconName
     ...(serves('addMemory') ? [{ label: L('ui.dialogs.memory'), view: { kind: 'memory' }, icon: 'book' } as const] : []),
     ...(serves('wiki') ? [{ label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' } as const] : []),
     ...(serves('docs') ? [{ label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' } as const] : []),
+    ...(serves('listRoutines') ? [{ label: L('ui.dialogs.routines'), view: { kind: 'routines' }, icon: 'clock' } as const] : []),
     ...(serves('updateSettings') ? [settings] : [])
   ]
   return [

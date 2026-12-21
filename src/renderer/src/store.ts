@@ -779,6 +779,53 @@ function trackExpiry(inbox: Inbox): void {
   if (inbox.refreshInMs !== undefined) expires = setTimeout(refreshInbox, Math.max(1000, inbox.refreshInMs + 50))
 }
 
+// A conversation also arrives after every message and markRead. Only changes to its
+// destination or membership can change the routines this person sees.
+function routineAudienceChanged(next: Conversation): boolean {
+  const was = state.conversations.find((c) => c.id === next.id)
+  return !was || was.kind !== next.kind || was.name !== next.name || was.owner !== next.owner ||
+    was.archived !== next.archived || was.pair !== next.pair || was.createdBy !== next.createdBy ||
+    !shallowEqual(was.members, next.members) || was.people?.length !== next.people?.length ||
+    !!next.people?.some((p, i) => p.id !== was.people?.[i]?.id || p.since !== was.people?.[i]?.since)
+}
+
+// PostgreSQL sends a hint without any private routine data. Withdraw affected rows
+// before publishing a change of access. Only the latest read since the opening wins.
+let routineRead = 0
+function syncRoutines(e: CoreEvent): void {
+  if (!onPostgres() || !serves('listRoutines')) return
+  let keep: ((r: Routine) => boolean) | undefined
+  switch (e.type) {
+    case 'conversation':
+      if (!routineAudienceChanged(e.conversation)) return
+      keep = (r) => r.conversationId !== e.conversation.id
+      break
+    case 'conversation_removed':
+      keep = (r) => r.conversationId !== e.id
+      break
+    case 'agent':
+      if (e.agent.archived || e.agent.deleted) keep = (r) => r.agentId !== e.agent.id
+      break
+    case 'agent_removed':
+      keep = (r) => r.agentId !== e.id
+      break
+    case 'people':
+    case 'agent_access':
+      keep = () => false
+      break
+    case 'routines_changed':
+      break
+    default:
+      return
+  }
+  const read = ++routineRead
+  if (keep && state.routines.length) set((s) => ({ ...s, routines: s.routines.filter(keep) }))
+  const accept = (routines: Routine[]): void => {
+    if (read === routineRead) set((s) => ({ ...s, routines }))
+  }
+  void call('listRoutines').then(accept, () => accept([]))
+}
+
 function apply(e: CoreEvent): void {
   // Streamed words and the browser's screen come many times a second: they wake only what shows them.
   if (e.type === 'delta') return stream(e.id, e.text)
@@ -787,6 +834,8 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
+  syncRoutines(e)
+  if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
     set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
   }
@@ -956,6 +1005,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
   if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
+  if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined
   return view
 }
@@ -1007,6 +1057,7 @@ export async function start(): Promise<void> {
   clearTimeout(expires)
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
+  routineRead++
   setAgentAccess(snap.postgres?.agents, snap.postgres?.pendingDms, snap.postgres?.boardReplies)
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)

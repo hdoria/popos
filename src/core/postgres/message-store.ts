@@ -25,6 +25,7 @@ export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy
       id: message.id,
       conversationId: message.conversationId,
       authorKind: message.author.kind,
+      routineRun: message.routine ?? null,
       authorId: message.author.id,
       text: message.text,
       at: message.at,

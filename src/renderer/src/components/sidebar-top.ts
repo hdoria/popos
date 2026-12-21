@@ -10,7 +10,7 @@
 import { L } from '../../../shared/lang'
 import { amAdmin, docsWaitingCount, getState, inboxCount, isTeam, pendingApprovals, teamMode, toast, updateSettings, useStore } from '../store'
 import { STORE } from '../../../shared/store'
-import { useHubTabs } from './Hubs'
+import { useHubTabs, type HubId } from './Hubs'
 import { useSidebarParts } from './Missions'
 import { onPostgres, serves } from '../served'
 import type { Method } from '../../../shared/rpc'
@@ -18,8 +18,8 @@ import type { Method } from '../../../shared/rpc'
 export type TopItem = 'tuca' | 'approvals' | 'board' | 'knowledge' | 'operations' | 'store'
 export const TOP_ITEMS: readonly TopItem[] = ['tuca', 'approvals', 'board', 'knowledge', 'operations', 'store']
 
-// The method each item's screen can't open without: where the server doesn't answer it (served.ts), the item isn't there.
-const TOP_METHOD: Record<TopItem, Method> = { tuca: 'ensureTuca', approvals: 'inbox', board: 'tasks', knowledge: 'wiki', operations: 'report', store: 'addFromStore' }
+// A hub is available when any of its tabs is. Other items require their own method.
+const TOP_METHOD: Record<Exclude<TopItem, HubId>, Method> = { tuca: 'ensureTuca', approvals: 'inbox', board: 'tasks', store: 'addFromStore' }
 
 export const topLabel = (item: TopItem, team: boolean): string =>
   ({
@@ -51,7 +51,13 @@ export function useAvailable(): TopItem[] {
   const operations = useHubTabs('operations').length
   const admin = useStore(amAdmin)
   const hasStore = useStore(() => STORE.length > 0)
-  return TOP_ITEMS.filter((i) => (i === 'knowledge' ? knowledge > 0 : serves(TOP_METHOD[i])) && (i === 'board' ? (onPostgres() ? serves('saveTask', 'removeTask') : agents > 0 && parts.shows('board')) : i === 'operations' ? operations > 0 : i === 'store' ? admin && hasStore : true))
+  return TOP_ITEMS.filter((i) => {
+    if (i === 'knowledge') return knowledge > 0
+    if (i === 'operations') return operations > 0
+    if (!serves(TOP_METHOD[i])) return false
+    if (i === 'board') return onPostgres() ? serves('saveTask', 'removeTask') : agents > 0 && parts.shows('board')
+    return i !== 'store' || (admin && hasStore)
+  })
 }
 
 // Takes an item out of the sidebar, or brings it back. Taking it out from the item says where it comes

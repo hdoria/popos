@@ -6,7 +6,7 @@ import { L } from '../../shared/lang'
 import { drizzleOn, type Tx } from './drizzle'
 import {
   agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  messageReceipts, people, personalMemories, readState, routines, tasks, unread
+  messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -40,6 +40,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
       SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING`, [id, now])
 
   await clearPersonalItems(db, id)
+  await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
   await db.delete(readState).where(eq(readState.personId, id))
   await db.delete(unread).where(eq(unread.personId, id))

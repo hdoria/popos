@@ -36,7 +36,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id'
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run'
 
 // Who reads, as the database has them now.
 interface Reader {
@@ -120,7 +120,7 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
     const names = await namesOf(c, hits)
     return hits.map((m): MessageHit => {
       const conv = byId.get(m.conversationId)!
-      const author = m.author.kind === 'person' ? (names.people.get(m.author.id) ?? '') : m.author.kind === 'routine' ? names.routines.get(m.author.id) || L('core.messageSearch.routine') : m.author.kind === 'system' ? 'Tucano' : ''
+      const author = m.author.kind === 'person' ? (names.people.get(m.author.id) ?? '') : m.author.kind === 'routine' ? m.routine?.name || names.routines.get(m.author.id) || L('core.messageSearch.routine') : m.author.kind === 'system' ? 'Tucano' : ''
       return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author, where: whereOf(r, conv, names.anyone), snippet: snippetOf(m.text, query) }
     })
   })

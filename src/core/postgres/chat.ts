@@ -50,8 +50,7 @@
 // setChannelPeople's is. Nothing is written in a channel set aside, by a person or an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
 // its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
-// (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts). Not here yet, and refused or left out rather than
-// guessed: routines and the inbox.
+// (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
@@ -75,6 +74,7 @@ import { historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConve
 import type { ChannelRevocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
+import { destination, takeRoutine } from './routine-dispatch'
 import { takeTask } from './tasks'
 
 // One event for one person.
@@ -91,6 +91,7 @@ export interface SentMessage {
   question?: QuestionAnswer
   // Chosen by the to-do owner. Text in its notes must never address other agents.
   taskAgentId?: string
+  routineAgentId?: string
   // Where an answer will appear, decided when the user sends the message.
   team: boolean
   replyThreadId: string | undefined
@@ -114,6 +115,7 @@ export interface ChatAgents {
 // Whether an agent's message may still go where it was asked for, decided inside its transaction after the
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
+  notify?: ReadonlySet<string>
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -146,7 +148,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -334,6 +336,18 @@ export class PostgresChat {
       const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       const threadId = target ?? question?.threadId
       return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, sharePersonalDocs: !!p.sharePersonalDocs, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+    })
+  }
+
+  async runRoutine(who: Pick<Person, 'id'>, id: string, now = Date.now(), due?: number): Promise<Message | undefined> {
+    const conversationId = await destination(this.pool, id)
+    return this.write(conversationId, who.id, now, async (c, at) => {
+      const conversation = at.conversation
+      if (!conversation || !at.person) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
+      if (this.options.agents?.service() !== 'available') throw new Refusal(L('core.postgresTasks.offline'))
+      const next = await takeRoutine(c, at.person, conversation, at.ownerId, id, now, due)
+      if (!next) return
+      return { by: 'routine', shared: next.shared, conversation, person: at.person, agentId: next.agentId, id, run: next.run, text: next.prompt }
     })
   }
 
@@ -529,9 +543,14 @@ export class PostgresChat {
         if (!w) return undefined
         if (w.by === 'sent-before') return { message: w.message, events: [], by: w.by }
         const conv = w.conversation
-        const author = w.by === 'person' ? { kind: 'person' as const, id: w.person.id } : { kind: 'agent' as const, id: w.agentId }
+        const author = w.by === 'routine' ? { kind: 'routine' as const, id: w.id } : w.by === 'person' ? { kind: 'person' as const, id: w.person.id } : { kind: 'agent' as const, id: w.agentId }
         const message: NewMessage = { id: randomUUID(), conversationId: conv.id, author, text: w.text, at: now, ...(w.threadId ? { threadId: w.threadId } : {}) }
         const to = addressees(message, conv, readers(at, conv), (id) => this.viewing.get(id) === conv.id, limit)
+        if (w.by === 'routine') {
+          message.routine = w.run
+          to.unread = []
+        }
+        if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread)
         if (w.by === 'person') {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
@@ -547,9 +566,17 @@ export class PostgresChat {
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {
             throw new Refusal(L('core.postgresTasks.changed'))
           }
+        } else if (w.by === 'routine') {
+          await this.options.agents!.sent(c, { person: w.person, conversation: conv, message, team: at.everyone.length > 1,
+            routineAgentId: w.agentId, replyThreadId: message.id, ownerId: at.ownerId }, now)
+          const queued = await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.agentId])
+          if (!queued.rowCount) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
         } else await w.gate.written(c, message)
         const events = to.shown.map((q): ChatDelivery => ({ to: q.id, event: { type: 'message', message } }))
         // Someone's count went up: everyone it is shown to gets the conversation with their own count.
+        if (w.by === 'routine') {
+          for (const p of w.shared ? to.shown : [w.person]) events.push({ to: p.id, event: { type: 'routines_changed' } })
+        }
         if (w.by === 'person' && w.task) {
           if (w.task.newDm) events.unshift(...(await conversationEvents(c, conv, [w.person])))
           events.push({ to: w.person.id, event: { type: 'tasks', for: w.person.id } })
@@ -559,7 +586,7 @@ export class PostgresChat {
       })
       if (!out) return undefined
       this.post(conversationId, out.events)
-      if (out.by === 'person' && out.message) this.options.agents?.committed(out.message)
+      if ((out.by === 'person' || out.by === 'routine') && out.message) this.options.agents?.committed(out.message)
       return out.message
     })
   }

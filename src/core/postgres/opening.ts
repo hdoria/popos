@@ -105,6 +105,7 @@ export interface MessageRow {
   thread_summary?: Message['threadSummary'] | null
   id: string
   conversation_id: string
+  routine_run?: Message['routine'] | null
   author_kind: Message['author']['kind']
   author_id: string | null
   text: string
@@ -185,7 +186,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
     [person.id, dms]
   )).rows.map((r) => r.conversation_id) : []
   // Use the same request set the page can read, including threads in channels.
-  const requests = messages.filter((m) => m.author.kind === 'person' && m.author.id === person.id).map((m) => m.id)
+  const requests = messages.filter((m) => m.author.kind === 'routine' || (m.author.kind === 'person' && m.author.id === person.id)).map((m) => m.id)
   const seen = new Set(agents.map((a) => a.id))
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
@@ -297,10 +298,10 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, ${threadSummaryColumn('$6', '$5')} FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
        UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, ${threadSummaryColumn('$6', '$5')} FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
@@ -311,6 +312,7 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN '' ELSE text END AS text,
             CASE WHEN hidden THEN 0 ELSE at END AS at,
             CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id,
+            CASE WHEN hidden THEN NULL ELSE routine_run END AS routine_run,
             CASE WHEN hidden THEN NULL ELSE thread_summary END AS thread_summary
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
@@ -380,5 +382,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}) }
 }

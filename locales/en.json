@@ -8644,6 +8644,8 @@
   "ui.routinePrompt.showAll": "Show all",
   "ui.routinePrompt.showLess": "Show less",
   "ui.routineRuns.routine": "Routine",
+  "ui.routines.personalInChannel": "Only you manage this routine. Everyone in the channel can read the request and the reply.",
+  "ui.routines.serverClock": "Schedules use the server time zone ({zone}).",
   "ui.routines.afterThatItRanOksinceTimes": " After that, it ran {okSince} times as usual.",
   "ui.routines.afterThatItRanOnceAsUsual": " After that, it ran once as usual.",
   "ui.routines.agent": "Agent",

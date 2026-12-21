@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { type AgentRecord, mentionedHandles, missingFor } from '../../shared/agents'
 import type { Conversation, Person } from '../../shared/types'
+import { isAdmin } from '../policy-people'
 import { permissionsIn } from './administration'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
@@ -13,6 +14,7 @@ export interface Asked {
   conversation: Conversation
   agent: AgentRecord
   seq: string
+  routine?: { id: string; scope: string; owner: string }
   requestThreadId: string | null
   joinedAfter: string | null
 }
@@ -40,8 +42,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   if (!(await canInvoke(c, conversation, person.id))) return undefined
   const agent = await activeAgent(c, row.agent_id)
   if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-  const { rows } = await c.query<{ seq: string; at: string; text: string; thread_id: string | null; joined_after_seq: string | null }>(
-    `SELECT m.seq, m.at, m.text, m.thread_id, p.joined_after_seq FROM messages m
+  const { rows } = await c.query<{ seq: string; at: string; text: string; author_kind: string; author_id: string; thread_id: string | null; joined_after_seq: string | null }>(
+    `SELECT m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, p.joined_after_seq FROM messages m
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
      WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
     [row.request_id, row.conversation_id, person.id]
@@ -50,9 +52,19 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   // A later attempt must never resurface the private part of a channel from before its first invite.
   if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(rows[0].at) < (await historyLimit(c))) return undefined
   // A call without an @ was for the sole agent fixed in a solo channel. Recheck before dispatch and publication.
-  if (conversation.kind === 'channel' && !mentionedHandles(rows[0].text).length) {
+  let routine: Asked['routine']
+  if (rows[0].author_kind === 'routine') {
+    // The prompt never chooses an agent. Removing or moving the routine, unpinning the
+    // agent or revoking the caller's role stops both dispatch and publication.
+    routine = (await c.query<NonNullable<Asked['routine']>>(
+      'SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 FOR SHARE',
+      [rows[0].author_id, agent.id, conversation.id]
+    )).rows[0]
+    if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
+    if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
+  } else if (conversation.kind === 'channel' && !mentionedHandles(rows[0].text).length) {
     if (conversation.pair || conversation.members.length !== 1 || conversation.members[0] !== agent.id) return undefined
     if ((await c.query('SELECT 1 FROM people WHERE removed_at IS NULL AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
   }
-  return { person, conversation, agent, seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
+  return { person, conversation, agent, ...(routine ? { routine } : {}), seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
 }

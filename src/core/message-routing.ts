@@ -3,7 +3,7 @@
 import type { Conversation, Message, Person } from '../shared/types'
 
 // A message written in a conversation: a person's or an agent's.
-export type NewMessage = Message & { author: { kind: 'person' | 'agent'; id: string } }
+export type NewMessage = Message & { author: { kind: 'person' | 'agent' | 'routine'; id: string } }
 
 // A message as the database holds it, for finding the thread a reply goes in.
 export interface StoredMessage {

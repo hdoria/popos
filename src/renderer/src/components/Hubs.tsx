@@ -27,8 +27,10 @@ export function hubTab(view: View | null | undefined): HubTab | undefined {
 export const hubOf = (tab: HubTab | undefined): HubId | undefined => (tab ? (Object.keys(TABS) as HubId[]).find((h) => TABS[h].includes(tab)) : undefined)
 
 export const hubTitle = (hub: HubId): string => (hub === 'knowledge' ? L('ui.hubs.knowledge') : L('ui.hubs.operations'))
-const hubLede = (hub: HubId): string =>
-  hub === 'knowledge' ? L('ui.hubs.whatTheTeamKnowsAndChecks') : L('ui.hubs.whatRunsOnItsOwnAndHowThe')
+function hubLede(hub: HubId): string | undefined {
+  if (onPostgres()) return hub === 'knowledge' ? L('ui.hubs.personalKnowledge') : undefined
+  return hub === 'knowledge' ? L('ui.hubs.whatTheTeamKnowsAndChecks') : L('ui.hubs.whatRunsOnItsOwnAndHowThe')
+}
 
 const tabLabel = (tab: HubTab): string =>
   ({ memory: L('ui.hubs.memory'), wiki: 'Wiki', skills: 'Skills', documents: L('ui.hubs.documents'), routines: L('ui.hubs.routines'), report: L('ui.hubs.report'), usage: L('ui.hubs.usageAndLimits') })[tab]
@@ -49,6 +51,15 @@ export function useHubTabs(hub: HubId): Tab[] {
   const suggestions = useStore((s) => pendingMemories(s).length)
   const proposals = useStore((s) => s.skills.filter((k) => k.state === 'pending').length)
   const current = useStore((s) => hubTab(s.view))
+  const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
+  if (onPostgres()) {
+    const available: Partial<Record<HubTab, boolean>> = {
+      memory: serves('addMemory'), wiki: serves('wiki'), documents: serves('docs'), routines: serves('listRoutines')
+    }
+    return TABS[hub]
+      .filter((t) => available[t])
+      .map((tab) => ({ tab, label: tabLabel(tab), badge: badges[tab] ?? 0, fresh: false }))
+  }
   const shows: Record<HubTab, boolean> = {
     memory: parts.shows('memory') || suggestions > 0,
     wiki: parts.shows('wiki'),
@@ -57,12 +68,6 @@ export function useHubTabs(hub: HubId): Tab[] {
     routines: parts.shows('routines'),
     report: admin && parts.shows('report'),
     usage: admin && parts.shows('usage')
-  }
-  const badges: Partial<Record<HubTab, number>> = { memory: suggestions, skills: proposals }
-  if (onPostgres() && hub === 'knowledge') {
-    return TABS.knowledge
-      .filter((t) => (t === 'memory' && serves('addMemory')) || (t === 'wiki' && serves('wiki')) || (t === 'documents' && serves('docs')))
-      .map((tab) => ({ tab, label: tabLabel(tab), badge: badges[tab] ?? 0, fresh: false }))
   }
   const open = TABS[hub].some((t) => shows[t] || t === current)
   const allowed: Record<HubTab, boolean> = { memory: true, wiki: true, skills: true, documents: true, routines: true, report: admin, usage: admin }
@@ -85,13 +90,14 @@ export function Hub({ tab, children }: { tab: HubTab; children: ReactNode }): Re
   const hub = hubOf(tab)!
   const tabs = useHubTabs(hub)
   const parts = useSidebarParts()
-  const fresh = parts.fresh(tab as SidebarPart)
+  const fresh = tabs.some((t) => t.tab === tab && t.fresh)
   // Opened, a tab a mission brought stops being new.
   useEffect(() => {
     lastTab[hub] = tab
     if (fresh) parts.seen(tab as SidebarPart)
   }, [hub, tab, fresh])
   const title = hubTitle(hub)
+  const lede = hubLede(hub)
   // A document open takes the whole panel: no title, no tabs.
   const bare = useStore((s) => s.view?.kind === 'documents' && !!s.view.doc)
   // Arrows walk the tabs, as in any tab list.
@@ -109,7 +115,7 @@ export function Hub({ tab, children }: { tab: HubTab; children: ReactNode }): Re
       <div className="hub__drag" />
       <header className="hub__head">
         <h1 className="hub__title">{title}</h1>
-        <p className="hub__lede">{onPostgres() && hub === 'knowledge' ? L('ui.hubs.personalKnowledge') : hubLede(hub)}</p>
+        {lede && <p className="hub__lede">{lede}</p>}
         <nav className="hub__tabs" role="tablist" aria-label={title} onKeyDown={keys}>
           {tabs.map((t) => (
             <button

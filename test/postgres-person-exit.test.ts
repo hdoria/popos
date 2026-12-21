@@ -78,6 +78,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
       VALUES ('dm-job', 'Draft', $1, $2, $3, 'me', 'private', '[]', '09:00', false, 1),
              ('my-job', 'Check', $1, $4, $3, 'me', 'private', '[]', '09:00', false, 1),
              ('team-job', 'Team', $1, $4, $3, 'channel', 'shared', '[]', '09:00', false, 1)`, [agent.id, dm.id, id, group])
+    await pool.query("UPDATE routines SET enabled = TRUE, next_at = 2000 WHERE id = 'team-job'")
     await pool.query("INSERT INTO tasks (id, owner, title, position, created_at) VALUES ('to-do', $1, 'Task', 1, 1)", [id])
     await pool.query("INSERT INTO personal_memories (id, owner, body, created_at, confirmed_at) VALUES ('memo', $1, 'Note', 1, 1)", [id])
     await chat.markRead({ id }, { conversationId: group })
@@ -91,7 +92,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
       expect(await people.removedKey(token)).toBe(true)
     }
     expect(await people.inviteOpen(pending.code)).toBe(false)
-    expect((await pool.query('SELECT id FROM routines WHERE owner = $1', [id])).rows).toEqual([{ id: 'team-job' }])
+    expect((await pool.query('SELECT id, enabled, next_at FROM routines WHERE owner = $1', [id])).rows).toEqual([{ id: 'team-job', enabled: false, next_at: null }])
     expect((await pool.query(`SELECT 1 FROM tasks WHERE owner = $1 UNION ALL SELECT 1 FROM personal_memories WHERE owner = $1
       UNION ALL SELECT 1 FROM read_state WHERE person_id = $1 UNION ALL SELECT 1 FROM unread WHERE person_id = $1`, [id])).rows).toEqual([])
     expect((await pool.query('SELECT 1 FROM person_roles WHERE person_id = $1', [id])).rowCount).toBe(0)

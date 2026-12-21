@@ -240,6 +240,7 @@ function HubNavItem({ hub, icon }: { hub: HubId; icon: 'knowledge' | 'operations
 function TopRow({ item, back, onMenu, sort, className = '', children }: { item: TopItem; back?: boolean; onMenu: (at: { x: number; y: number }, items: MenuItem[]) => void; sort?: HoldReorder; className?: string; children: ReactNode }): ReactNode {
   const row = useRef<HTMLDivElement>(null)
   const team = useStore(teamMode)
+  if (!serves('updateSettings')) return <div className={`top-row ${className}`}>{children}</div>
   const items = (): MenuItem[] => [
     { label: L('ui.sidebar.open'), icon: 'expand', onClick: () => row.current?.querySelector<HTMLButtonElement>('.nav-item')?.click() },
     { label: L('ui.sidebar.takeOutOfTheSidebar'), icon: 'hide', onClick: () => setHidden(item, true) }

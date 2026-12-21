@@ -57,6 +57,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Disable wiki reading for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
+   - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
    - Expire open questions in private chats. A person may already have answered them after the copy.
    - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server.
@@ -75,6 +76,12 @@ The restored installation keeps the original's id, server key and revocation reg
 The registry only tracks channel removals. It cannot tell which [agent read grants](adr/0006-leitura-pelos-agentes.md) someone revoked after the snapshot. A stale grant could let an agent send newly restricted content to the model provider. The proof therefore clears even grants that were still valid. Review and grant wiki and folder access again as needed.
 
 This reset preserves people's folder permissions and published replies. It applies only when restoring a disposable proof installation. An ordinary restart preserves the grants.
+
+### Resuming routines
+
+The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. Watching a routine only affects unread counts for people who can still read the channel.
+
+In **Routines**, review the agent, destination, prompt and schedule before turning a routine back on. The owner can resume a personal routine. A channel routine needs an administrator with access to the channel. If a one-time date has passed, choose a new date first. The server calculates the next run from the time you turn the routine back on and skips missed runs.
 
 ### Signing in again
 
@@ -154,6 +161,7 @@ With `POSTGRES_PROOF=1`, the test also checks the following on real PostgreSQL s
 - After the restoration, a new message is written with the next order number, counts as unread for the owner and clears when the owner reads. Only the people of the channel hear of it.
 - The original, started again, has the message sent during the copy and nothing written after the restoration. The other installation's tables are unchanged, and `verify` still passes.
 - A separate copy of `beta` includes active and archived agents with wiki access and folder grants for individual agents and all agents. Restoring it clears both revoked and still valid grants while keeping people's individual and shared folder permissions.
+- The same copy includes a channel routine with a subscriber. Every routine comes back paused with no next run. The schedule and subscription survive, and turning the routine back on skips the earlier time.
 - A missing `backup.json`, a missing secrets file and a dump cut short are refused before anything is made. A dump that was cut short before its checksum was taken is refused by `pg_restore`. A table that differs from `backup.json` fails the check. In both cases the restoration removes its container, volume and root, and no installation can be loaded. The error names no secret.
 - A restoration never goes to a directory that exists, including the original's root.
 - Cleaning the restored root removes one container and one volume. The original and the other installation still pass `verify`.

@@ -302,9 +302,10 @@ export class AgentReplies implements ChatAgents {
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
     if (conv.pair) return []
-    if (s.taskAgentId) {
-      if (conv.archived || !conv.members.includes(s.taskAgentId)) return []
-      const agent = await activeAgent(c, s.taskAgentId)
+    const assigned = s.routineAgentId ?? s.taskAgentId
+    if (assigned) {
+      if (conv.archived || !conv.members.includes(assigned)) return []
+      const agent = await activeAgent(c, assigned)
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
     const handles = mentionedHandles(s.message.text)
@@ -518,7 +519,7 @@ export class AgentReplies implements ChatAgents {
       state.initial = request
       // An explicit new attempt uses only this conversation. It cannot repeat a tool, pose a new
       // question or query external sources under the original request's permissions.
-      const knowledge = row.parent_reply_id
+      const knowledge = a.routine || row.parent_reply_id
         ? { offered: [], result: undefined }
         : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next?.call)
       if (!knowledge) return undefined
@@ -529,9 +530,9 @@ export class AgentReplies implements ChatAgents {
       }
       // External text cannot start a write or pose a question. The final
       // round only answers, with no additional tool offered.
-      const offered = row.parent_reply_id || state.results.length ? [] : await offeredTools(c, a.person.id)
+      const offered = a.routine || row.parent_reply_id || state.results.length ? [] : await offeredTools(c, a.person.id)
       const dm = a.conversation.kind === 'dm'
-      const asks = dm && !row.parent_reply_id && !state.results.length
+      const asks = dm && !a.routine && !row.parent_reply_id && !state.results.length
       const reads = state.results.length < MAX_READS ? knowledge.offered : []
       const tools = [...offered.map(t => TOOL_SPECS[t]), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t])]
       const instructions = reads.length || state.results.length
@@ -608,6 +609,12 @@ export class AgentReplies implements ChatAgents {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
         const a = open?.status === 'running' ? await stillAsked(c, row) : undefined
         if (!a) return false
+        if (a.routine) {
+          const watched = a.routine.scope === 'channel'
+            ? (await c.query<{ person_id: string }>('SELECT person_id FROM routine_watchers WHERE routine_id = $1', [a.routine.id])).rows.map(w => w.person_id)
+            : [a.routine.owner]
+          gate.notify = new Set(watched)
+        }
         if (carries.reads?.length && !(await knowledgeFor(c, a, row.shares_personal_docs, carries.reads))) return false
         if (question && a.conversation.kind !== 'dm') return false
         return !proposal || (await offeredTools(c, row.requested_by)).includes(proposal.tool)
@@ -667,12 +674,14 @@ export class AgentReplies implements ChatAgents {
       `SELECT id, author_kind, author_id, text,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
-        WHERE conversation_id = $1 AND seq <= $2 AND at >= $3 AND author_kind IN ('person', 'agent')
+        WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
+          AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
+          AND (NOT $9::boolean OR id = $8)
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       // Read where the person wrote. A new thread for the answer has no earlier context.
-      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id]
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel]
     )
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
     const names = new Map(
@@ -689,7 +698,7 @@ export class AgentReplies implements ChatAgents {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id
       const body = agentInput(m.text, channel && m.task).slice(0, this.limits.input)
       const who = names.get(m.author_id ?? '') ?? 'Someone'
-      const text = own || !channel ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
+      const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.
       if (input.length && (used + text.length > this.limits.context || input.length + follow.length >= this.limits.contextMessages)) break
       used += text.length
@@ -705,6 +714,7 @@ export class AgentReplies implements ChatAgents {
       }
       input.unshift(turn)
     }
+    if (a.routine && !calling) return undefined
     if (row.parent_reply_id && (!calling || used > this.limits.context)) return undefined
     input.push(...follow)
     if (row.shares_files) {
@@ -712,7 +722,7 @@ export class AgentReplies implements ChatAgents {
       if (!files || calling?.role !== 'user') return undefined
       calling.files = files
     }
-    if (!channel && !a.requestThreadId) {
+    if (!channel && !a.routine && !a.requestThreadId) {
       const background = await privateContext(c, a.person.id, conv.summary, this.limits.context - used, contextAt)
       if (background) input.unshift({ role: 'user', text: background })
     }
@@ -720,7 +730,7 @@ export class AgentReplies implements ChatAgents {
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
       : 'You are talking privately with one person.'
     // The last message answered or declined a question this agent asked here (agent-questions.ts).
-    const settled = conv.kind === 'dm' && !follow.length ? await answeredBy(c, row.request_id, a.agent.id) : undefined
+    const settled = !a.routine && conv.kind === 'dm' && !follow.length ? await answeredBy(c, row.request_id, a.agent.id) : undefined
     const after =
       settled === 'declined'
         ? ' The last message declines the question you asked: go on without that answer, and do not ask it again.'

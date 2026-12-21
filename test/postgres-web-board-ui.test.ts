@@ -85,7 +85,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('stops, retries and continues a private task, restores a document and a wiki page, approves a proposed edit, saves a note, then resumes a question after reload', async () => {
+  it('stops and retries a private task, restores a document and a wiki page, saves a note, resumes a question and runs a personal routine', async () => {
     cli('owner', 'Ana Ficticia')
     server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
@@ -252,10 +252,99 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     expect((await fetch(download, { redirect: 'manual' })).status).toBe(401)
     expect((await admin.query("SELECT status FROM agent_questions")).rows).toEqual([{ status: 'answered' }, { status: 'answered' }])
     expect((await admin.query("SELECT text FROM messages WHERE author_kind='person' AND text='Abril'")).rows).toEqual([{ text: 'Abril' }])
+    await checkPersonalRoutine(page, admin, ownerId, agentId, message.conversation_id)
     expect(errors).toEqual([])
     expect(failed).toEqual([])
   }, 300_000)
 })
+
+// Run in the same private conversation. A manual run must leave both clock times and the next deadline intact.
+async function checkPersonalRoutine(page: Page, admin: pg.Pool, owner: string, agentId: string, dm: string): Promise<void> {
+  const name = 'Prazos da semana'
+  const draft = 'Confira a lista da semana.'
+  const prompt = 'Liste os prazos fictícios.'
+  const answer = `Resposta simulada para: ${prompt}`
+  // Stay clear of an automatic run even when the test starts just before the default 09:00.
+  const times: [string, string] = new Date().getHours() < 12 ? ['15:30', '16:30'] : ['09:30', '10:30']
+  const list = page.getByRole('radio', { name: 'Lista', exact: true })
+  const reloadList = async (): Promise<void> => {
+    await page.reload()
+    await list.click()
+  }
+  const form = page.locator('.routine-form')
+  const instruction = form.getByRole('textbox', { name: 'O que fazer' })
+  const row = page.locator('.rt-row', { hasText: name })
+  const card = page.locator('.cal-pop')
+  const saved = async () => (await admin.query(`SELECT id, name, owner, scope, agent_id, conversation_id,
+    prompt, schedule, enabled, next_at, last_at FROM routines`)).rows
+  const runs = async () => (await admin.query(`SELECT m.author_id, m.conversation_id, m.text AS prompt, m.routine_run,
+    r.requested_by, r.agent_id, r.status, a.author_id AS answered_by, a.text AS answer
+    FROM messages m LEFT JOIN agent_replies r ON r.request_id = m.id
+    LEFT JOIN messages a ON a.thread_id = m.id AND a.conversation_id = m.conversation_id AND a.author_kind = 'agent'
+    WHERE m.author_kind = 'routine'`)).rows
+
+  await page.locator('.sidebar [data-hub=operations]').click()
+  await list.click()
+  await page.getByRole('button', { name: 'Nova rotina', exact: true }).click()
+  expect(await form.getByRole('radio', { name: 'Só pra mim' }).isChecked()).toBe(true)
+  await form.getByRole('textbox', { name: 'Nome', exact: true }).fill(name)
+  await instruction.fill(draft)
+  await form.locator('input[type=time]').fill(times[0])
+  await form.getByRole('button', { name: '+ horário' }).click()
+  await form.getByRole('button', { name: 'Criar rotina' }).click()
+  await form.waitFor({ state: 'detached' })
+  await row.waitFor()
+  const created = await saved()
+  expect(created).toEqual([{
+    id: expect.any(String), name, owner, scope: 'me', agent_id: agentId, conversation_id: dm, prompt: draft,
+    schedule: { days: [1, 2, 3, 4, 5], time: times[0], times }, enabled: true, next_at: expect.anything(), last_at: null
+  }])
+  const routine = { ...created[0], prompt }
+  expect(Number(routine.next_at)).toBeGreaterThan(Date.now())
+  await row.locator('.rt-row__open').click()
+  await card.getByTitle('Editar', { exact: true }).click()
+  await instruction.fill(prompt)
+  await form.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+  expect(await saved()).toEqual([routine])
+  expect(await runs()).toEqual([])
+
+  await row.hover()
+  await row.getByRole('button', { name: 'Rodar agora' }).click()
+  await row.getByText(answer, { exact: true }).waitFor()
+  await reloadList()
+  await row.getByText(answer, { exact: true }).waitFor()
+  const schedule = await row.locator('.rt-row__sub').innerText()
+  for (const time of times) expect(schedule).toContain(time)
+  const completed = await saved()
+  expect(completed).toEqual([{ ...routine, last_at: expect.anything() }])
+  const history = await runs()
+  expect(history).toEqual([{
+    author_id: routine.id, conversation_id: dm, prompt, requested_by: owner, agent_id: agentId, status: 'done',
+    routine_run: { name, scheduledAt: Number(completed[0]!.last_at), late: false }, answered_by: agentId, answer
+  }])
+  await row.locator('.rt-row__open').click()
+  await card.getByRole('button', { name: 'Ver a resposta' }).click()
+  await page.locator('.side-panel--thread').getByText(answer, { exact: true }).waitFor()
+
+  await page.locator('.sidebar [data-hub=operations]').click()
+  await row.hover()
+  await row.getByRole('switch', { checked: true }).click()
+  await page.locator('.rt-offbtn').waitFor()
+  await reloadList()
+  await page.locator('.rt-offbtn').click()
+  await row.getByRole('switch', { checked: false }).waitFor()
+  expect(await saved()).toEqual([{ ...completed[0], enabled: false, next_at: null }])
+  await row.locator('.rt-row__open').click()
+  await card.getByTitle('Apagar', { exact: true }).click()
+  await card.getByRole('button', { name: 'Apagar', exact: true }).click()
+  const empty = page.getByText('Nenhuma rotina ainda.', { exact: true })
+  await empty.waitFor()
+  await reloadList()
+  await empty.waitFor()
+  expect(await saved()).toEqual([])
+  expect(await runs()).toEqual(history)
+}
 
 // Follow the same DM from the board into Knowledge, answer a persistent question, and request a summary.
 // The local provider checks the prompt boundaries at each step.

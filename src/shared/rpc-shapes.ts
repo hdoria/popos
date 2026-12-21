@@ -154,6 +154,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   lendFolder: { agentId: 's', path: 's' },
   folderAction: { agentId: 's', name: 's', action: '[read_only,read_write,return]' },
   openExternal: { url: 's' },
+  listRoutines: {},
   saveRoutine: { routine: 'o' },
   setJevKey: { key: 's|null' },
   probeEndpoint: { baseUrl: 's', key: 's?' },

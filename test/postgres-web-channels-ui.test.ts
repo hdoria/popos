@@ -23,7 +23,7 @@ const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const SHOTS = process.env['CHANNELS_SHOTS']
 const FIELD = '.composer__field textarea'
-const SERVED = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'editThreadSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const SERVED = ['snapshot', 'inbox', 'listRoutines', 'olderMessages', 'threadMessages', 'editThreadSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
 const SUMMARY = 'Reunião reservada na terça-feira.'
 
 interface Watch {
