@@ -1,25 +1,89 @@
-// Settings › Phone, below the owner's own phone cards (the tab is the owner's): the numbers the team gave its agents, and one number's screen.
-// Everything saves as soon as it changes; a change that fails goes back and says why.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+// Team numbers on People and roles (PostgreSQL) and Settings › Phone (legacy).
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import type { Method, Params, Result } from '../../../shared/rpc'
 import { ALL_CHATS, clampSettings, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings, type WhatsAppState } from '../../../shared/whatsapp'
-import { call } from '../rpc'
+import { call as rpc } from '../rpc'
+import { serves } from '../served'
 import { toast, useStore, type Agent } from '../store'
 import { confirmDialog } from './Dialogs'
+import { Modal } from './Modal'
 import { Card } from './Pages'
 import { Qr } from './People'
 import { AddNumber, ChatPicker } from './WhatsAppAdd'
 import { CloudCard } from './WhatsAppCloud'
-import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, WaIcon, errText, phoneText } from './WhatsAppParts'
+import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, TeamSession, WaIcon, errText, phoneText, useWhatsApp } from './WhatsAppParts'
 import { AgentAvatar, Icon } from './ui'
+
+// People and roles mounts this only while the server confirms the reader is an admin.
+// A possible loss of access anywhere (even in the picker) discards the entire panel. Retry only reads.
+export function TeamWhatsApp(): ReactNode {
+  const [failed, setFailed] = useState(false)
+  if (!failed) return <VerifiedNumbers fail={setFailed} />
+  return (
+    <Card title={L('ui.whatsApp.whatsappNumbers')}>
+      <p className="note note--error" role="alert">{L('ui.peopleRoles.couldntLoad')}</p>
+      <button className="btn" onClick={() => setFailed(false)}>{L('ui.whatsApp.tryAgain')}</button>
+    </Card>
+  )
+}
+
+function VerifiedNumbers({ fail }: { fail: (failed: boolean) => void }): ReactNode {
+  const live = useRef(true)
+  useLayoutEffect(() => {
+    live.current = true
+    return () => { live.current = false }
+  }, [])
+  // Queued saves and follow-up reads must not continue under another session.
+  const call = useCallback(async <M extends Method,>(method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<Result<M>> => {
+    if (!live.current) throw new Error()
+    try {
+      const result = await rpc(method, ...params)
+      if (!live.current) throw new Error()
+      return result
+    } catch (error) {
+      // A full installation can say so in the add form without discarding the draft.
+      if (method === 'whatsappAdd' && error instanceof Error && error.message === L('shared.whatsapp.noQrSlot')) throw error
+      if (live.current) fail(true)
+      live.current = false
+      throw new Error(L('ui.peopleRoles.couldntLoad'))
+    }
+  }, [fail])
+  return <TeamSession.Provider value={call}><WhatsAppPane /></TeamSession.Provider>
+}
+
+// Keep confirmations with this number. Revocation or reuse of its slot hides the name too.
+type Question = Parameters<typeof confirmDialog>[0] & { answer: (ok: boolean) => void }
+
+function useNumberConfirmation(readOnly: boolean) {
+  const [question, setQuestion] = useState<Question | null>(null)
+  const ask: typeof confirmDialog = (options) => new Promise((answer) => setQuestion({ ...options, answer }))
+  const close = (ok: boolean): void => {
+    question?.answer(ok)
+    setQuestion(null)
+  }
+  const modal = question && (
+    <Modal title={question.title} onClose={() => close(false)}>
+      <p className="small modal__lead">{question.body}</p>
+      <footer className="modal__foot">
+        <button className="btn btn--ghost" autoFocus onClick={() => close(false)}>{L('ui.whatsApp.cancel')}</button>
+        <button className={question.danger ? 'btn btn--danger' : 'btn btn--primary'} onClick={() => close(true)}>{question.confirm}</button>
+      </footer>
+    </Modal>
+  )
+  return { confirm: readOnly ? ask : confirmDialog, modal }
+}
+
+const numberKey = (n: WhatsAppNumber) => `${n.id}:${n.createdAt}`
 
 // `onOpen`: told when one number's screen opens or closes, so the tab can show it alone.
 export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): ReactNode {
+  const { call, readOnly } = useWhatsApp()
   const rev = useStore((s) => s.whatsappRev)
   const agents = useStore((s) => s.agents)
   const [state, setState] = useState<WhatsAppState | null>(null)
   const [error, setError] = useState('')
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const seq = useRef(0)
 
@@ -29,26 +93,26 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
     try {
       const next = await call('whatsappState')
       if (mine !== seq.current) return
-      setState(next)
+      setState(readOnly ? { numbers: next.numbers.filter((n) => n.kind === 'qr') } : next)
       setError('')
     } catch (e) {
       if (mine === seq.current) setError(errText(e))
     }
-  }, [])
+  }, [call, readOnly])
   useEffect(() => {
     void load()
   }, [rev, load])
 
-  // A number that went away while its screen was open (removed from another window): back to the list.
+  // A slot can be removed and reused from another window. Its replacement starts on the list.
   useEffect(() => {
-    if (openId && state && !state.numbers.some((n) => n.id === openId)) setOpenId(null)
-  }, [state, openId])
+    if (openKey && state && !state.numbers.some((n) => numberKey(n) === openKey)) setOpenKey(null)
+  }, [state, openKey])
 
   const replace = useCallback((n: WhatsAppNumber): void => {
     setState((s) => (s ? { ...s, numbers: s.numbers.map((x) => (x.id === n.id ? n : x)) } : s))
   }, [])
 
-  const open = openId ? state?.numbers.find((n) => n.id === openId) : undefined
+  const open = openKey ? state?.numbers.find((n) => numberKey(n) === openKey) : undefined
   const isOpen = !!open
   useEffect(() => {
     onOpen?.(isOpen)
@@ -67,9 +131,13 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
       </Card>
     )
 
-  if (open) return <NumberScreen n={open} agents={agents} replace={replace} reload={load} loadError={error} onBack={() => setOpenId(null)} />
+  if (open) {
+    // A new account on the same slot starts with no draft or contact selection.
+    const account = readOnly ? `${openKey}:${open.phone}` : openKey
+    return <NumberScreen key={account} n={open} agents={agents} replace={replace} reload={load} loadError={error} onBack={() => setOpenKey(null)} />
+  }
 
-  const add = (
+  const add = serves('whatsappAdd') && (
     <button className="btn btn--primary btn--sm" onClick={() => setAdding(true)}>
       <Icon name="plus" size={14} />
       {L('ui.whatsApp.addANumber')}
@@ -83,24 +151,24 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
           <button className="btn btn--sm" onClick={() => void load()}>{L('ui.whatsApp.tryAgain')}</button>
         </div>
       )}
-      <Card title={L('ui.whatsApp.whatsappNumbers')} lead={L('ui.whatsApp.giveYourAgentsANumberEach')} action={state.numbers.length > 0 ? add : undefined}>
+      <Card title={L('ui.whatsApp.whatsappNumbers')} lead={readOnly ? L('ui.whatsApp.teamNumbersLead') : L('ui.whatsApp.giveYourAgentsANumberEach')} action={state.numbers.length > 0 ? add : undefined}>
         {state.numbers.length === 0 ? (
           <div className="empty empty--card wa-empty">
             <span className="wa-mark"><WaIcon size={22} /></span>
             <p><strong>{L('ui.whatsApp.noNumberYet')}</strong></p>
-            <p className="muted">{L('ui.whatsApp.yourAgentsCanReadAndAnswer')}</p>
+            {!readOnly && <p className="muted">{L('ui.whatsApp.yourAgentsCanReadAndAnswer')}</p>}
             <div className="wa-empty__go">{add}</div>
           </div>
         ) : (
           <div className="table">
             {state.numbers.map((n) => (
-              <NumberRow key={n.id} n={n} agents={agents} onOpen={() => setOpenId(n.id)} onChanged={() => void load()} />
+              <NumberRow key={numberKey(n)} n={n} agents={agents} onOpen={() => setOpenKey(numberKey(n))} onChanged={() => void load()} />
             ))}
           </div>
         )}
         <p className="hint">
           <Icon name="shield" size={13} />
-          {L('ui.whatsApp.messagesAreKeptInTucanoOnly')}
+          {readOnly ? L('ui.whatsApp.readOnlyNotice') : L('ui.whatsApp.messagesAreKeptInTucanoOnly')}
         </p>
       </Card>
       {adding && (
@@ -109,7 +177,7 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
           onAdded={(n) => {
             setState((s) => (s ? { ...s, numbers: [...s.numbers.filter((x) => x.id !== n.id), n] } : s))
             setAdding(false)
-            setOpenId(n.id)
+            setOpenKey(numberKey(n))
             void load()
           }}
         />
@@ -121,6 +189,7 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
 // ---------- the list ----------
 
 function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents: Agent[]; onOpen: () => void; onChanged: () => void }): ReactNode {
+  const { call } = useWhatsApp()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const off = n.status === 'disconnected'
@@ -173,7 +242,7 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
           {who.length > 4 && <span className="stack__count">+{who.length - 4}</span>}
         </span>
       )}
-      {off && (
+      {off && serves('whatsappConnect') && (
         <button className="btn btn--sm" disabled={busy} onClick={(e) => { e.stopPropagation(); void reconnect() }}>
           {busy ? L('ui.whatsApp.connecting') : L('ui.whatsApp.reconnect')}
         </button>
@@ -193,6 +262,8 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   loadError: string
   onBack: () => void
 }): ReactNode {
+  const { call, readOnly } = useWhatsApp()
+  const { confirm, modal } = useNumberConfirmation(readOnly)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [saved, setSaved] = useState(false)
@@ -218,14 +289,18 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
         const kept = await run()
         // Only the last save in line shows the server's copy; an earlier one would hide the changes still waiting.
         if (pending.current === 1) {
-          latest.current = kept
-          replace(kept)
+          // The server returns the saved configuration. Only a fresh read has the current pairing code.
+          if (readOnly) await reload()
+          else {
+            latest.current = kept
+            replace(kept)
+          }
         }
         setSaved(true)
         clearTimeout(savedTimer.current)
         savedTimer.current = setTimeout(() => setSaved(false), 1800)
       } catch (e) {
-        void reload()
+        if (!readOnly) void reload()
         throw e
       } finally {
         pending.current--
@@ -273,7 +348,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   }
 
   const remove = async (): Promise<void> => {
-    const ok = await confirmDialog({
+    const ok = await confirm({
       title: L('ui.whatsApp.removeName', { name: n.name }),
       body: n.kind === 'cloud' ? L('ui.whatsApp.tucanoForgetsThisNumbers') : L('ui.whatsApp.phoneIsDisconnectedAndTucano'),
       confirm: L('ui.whatsApp.removeNumber'),
@@ -283,17 +358,18 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       await act('remove', async () => {
         const out = await call('whatsappRemove', { id: n.id })
         // What couldn't be undone at Meta (its webhook address): the number is gone, and the person is told.
-        if (out?.warning) toast(out.warning)
+        if (!readOnly && out?.warning) toast(out.warning)
         onBack()
       })
   }
 
   const disconnect = async (ask: boolean): Promise<void> => {
-    if (ask) {
-      const ok = await confirmDialog({
+    if (ask || (readOnly && (n.phone || n.access.length > 0))) {
+      const ok = await confirm({
         title: L('ui.whatsApp.disconnectThisNumber'),
-        body: L('ui.whatsApp.agentsStopReadingAndSending'),
-        confirm: L('ui.whatsApp.disconnect')
+        body: readOnly ? L('ui.whatsApp.disconnectNotice') : L('ui.whatsApp.agentsStopReadingAndSending'),
+        confirm: L('ui.whatsApp.disconnect'),
+        danger: readOnly
       })
       if (!ok) return
     }
@@ -320,16 +396,18 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       {error && <p className="note note--error" role="alert">{error}</p>}
       {n.kind !== 'cloud' && <BanRisk />}
 
-      <Card title={L('ui.whatsApp.aboutTheNumber')}>
-        <label className="field">
-          <span className="field__label">{L('ui.whatsApp.name')}</span>
-          <DraftText label={L('ui.whatsApp.name')} value={n.name} maxLength={60} required onCommit={rename} />
-        </label>
-        <label className="field">
-          <span className="field__label">{L('ui.whatsApp.whatItsForTheAgentsReadThis')}</span>
-          <DraftText label={L('ui.whatsApp.whatItsFor')} multiline value={n.description} maxLength={300} placeholder={L('ui.whatsApp.eGSupportForStudentsAndClass')} onCommit={describe} />
-        </label>
-      </Card>
+      {serves('whatsappUpdate') && (
+        <Card title={L('ui.whatsApp.aboutTheNumber')}>
+          <label className="field">
+            <span className="field__label">{L('ui.whatsApp.name')}</span>
+            <DraftText label={L('ui.whatsApp.name')} value={n.name} maxLength={60} required onCommit={rename} />
+          </label>
+          <label className="field">
+            <span className="field__label">{readOnly ? L('ui.whatsApp.whatItsFor') : L('ui.whatsApp.whatItsForTheAgentsReadThis')}</span>
+            <DraftText label={L('ui.whatsApp.whatItsFor')} multiline value={n.description} maxLength={300} placeholder={L('ui.whatsApp.eGSupportForStudentsAndClass')} onCommit={describe} />
+          </label>
+        </Card>
+      )}
 
       {n.kind === 'cloud' ? (
         <CloudCard n={n} busy={busy} onCheck={() => void act('connect', () => call('whatsappConnect', { id: n.id }))} onSubscribe={() => void act('subscribe', () => call('whatsappSubscribe', { id: n.id }))} onChanged={() => void reload()} />
@@ -337,17 +415,20 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
         <ConnectionCard n={n} busy={busy} onConnect={(phone) => void act('connect', () => call('whatsappConnect', { id: n.id, ...(phone ? { phone } : {}) }))} onDisconnect={(ask) => void disconnect(ask)} />
       )}
 
-      <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />
-      <InboundCard n={n} onSettings={settings} />
-      <LimitsCard n={n} onSettings={settings} />
+      {serves('whatsappChats', 'whatsappSetAccess') && <AccessCard n={n} agents={agents} confirm={confirm} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />}
+      {!readOnly && <InboundCard n={n} onSettings={settings} />}
+      {!readOnly && <LimitsCard n={n} onSettings={settings} />}
 
-      <Card title={L('ui.whatsApp.removeNumber')} lead={L('ui.whatsApp.disconnectsThePhoneAndDeletes')}>
-        <button className="btn btn--danger" disabled={busy === 'remove'} onClick={() => void remove()}>
-          {busy === 'remove' ? L('ui.whatsApp.removing') : L('ui.whatsApp.removeNumber')}
-        </button>
-      </Card>
+      {serves('whatsappRemove') && (
+        <Card title={L('ui.whatsApp.removeNumber')} lead={L('ui.whatsApp.disconnectsThePhoneAndDeletes')}>
+          <button className="btn btn--danger" disabled={busy === 'remove'} onClick={() => void remove()}>
+            {busy === 'remove' ? L('ui.whatsApp.removing') : L('ui.whatsApp.removeNumber')}
+          </button>
+        </Card>
+      )}
 
       {pickAgent && <ChatPicker n={n} agent={pickAgent} onClose={() => setPickFor(null)} onSubmit={(rows, names) => setAccess((cur) => [...cur, ...rows], names)} />}
+      {modal}
     </>
   )
 }
@@ -355,17 +436,26 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
 // ---------- link status ----------
 
 function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumber; busy: string; onConnect: (phone?: string) => void; onDisconnect: (ask: boolean) => void }): ReactNode {
+  const { readOnly } = useWhatsApp()
   const working = busy === 'connect' || busy === 'disconnect'
   const [byPhone, setByPhone] = useState(false)
   const [phone, setPhone] = useState('')
   const digits = phoneDigits(phone)
+  const requestCode = (number?: string): void => {
+    if (working || !serves('whatsappConnect')) return
+    if (readOnly) {
+      setPhone('')
+      setByPhone(false)
+    }
+    onConnect(number)
+  }
   const phoneForm = byPhone && (
     <div className="wa-phone">
       <label className="field">
         <span className="field__label">{L('ui.whatsApp.phoneNumberWithCountryAnd')}</span>
         <div className="row">
-          <input className="grow" inputMode="tel" autoComplete="off" value={phone} placeholder="5511999990000" onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 15))} onKeyDown={(e) => e.key === 'Enter' && digits && onConnect(digits)} />
-          <button className="btn" disabled={!digits || working} onClick={() => digits && onConnect(digits)}>
+          <input className="grow" inputMode="tel" autoComplete="off" value={phone} placeholder="5511999990000" onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 15))} onKeyDown={(e) => e.key === 'Enter' && digits && requestCode(digits)} />
+          <button className="btn" disabled={!digits || working} onClick={() => digits && requestCode(digits)}>
             {working ? L('ui.whatsApp.makingIt') : L('ui.whatsApp.getCode')}
           </button>
         </div>
@@ -373,7 +463,7 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
       </label>
     </div>
   )
-  const phoneLink = (
+  const phoneLink = serves('whatsappConnect') && (
     <button className="btn btn--sm btn--ghost wa-link" onClick={() => setByPhone((v) => !v)}>
       {byPhone ? L('ui.whatsApp.backToTheQrCode') : L('ui.whatsApp.connectWithAn8CharacterCode')}
     </button>
@@ -384,21 +474,21 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
         <StatusTag n={n} />
         {n.phone && <span className="num mono muted small">{phoneText(n.phone)}</span>}
         <span className="grow" />
-        {n.status === 'connected' && (
+        {n.status === 'connected' && serves('whatsappDisconnect') && (
           <button className="btn btn--sm" disabled={working} onClick={() => onDisconnect(true)}>
             {busy === 'disconnect' ? L('ui.whatsApp.disconnecting') : L('ui.whatsApp.disconnect')}
           </button>
         )}
-        {n.status === 'pairing' && (
+        {n.status === 'pairing' && serves('whatsappDisconnect') && (
           <button className="btn btn--sm btn--ghost" disabled={working} onClick={() => onDisconnect(false)}>{L('ui.whatsApp.cancel')}</button>
         )}
-        {n.status === 'disconnected' && (
-          <button className="btn btn--primary btn--sm" disabled={working} onClick={() => onConnect()}>
+        {n.status === 'disconnected' && serves('whatsappConnect') && (
+          <button className="btn btn--primary btn--sm" disabled={working} onClick={() => requestCode()}>
             {busy === 'connect' ? L('ui.whatsApp.connecting') : n.error || n.phone ? L('ui.whatsApp.reconnect') : L('ui.whatsApp.connect')}
           </button>
         )}
       </div>
-      {n.status === 'connected' && <p className="muted small wa-conn__text">{L('ui.whatsApp.allGoodTheAllowedAgentsCan')}</p>}
+      {n.status === 'connected' && !readOnly && <p className="muted small wa-conn__text">{L('ui.whatsApp.allGoodTheAllowedAgentsCan')}</p>}
       {n.status === 'connecting' && <p className="muted small wa-conn__text"><span className="spinner wa-inline-spinner" />{L('ui.whatsApp.connectingToWhatsappItUsually')}</p>}
       {n.status === 'disconnected' && (
         <>
@@ -407,7 +497,7 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
           {phoneForm}
         </>
       )}
-      {n.status === 'pairing' && (
+      {n.status === 'pairing' && !(readOnly && working) && (
         <>
           {byPhone && !n.pairingCode ? (
             phoneForm

@@ -1,15 +1,23 @@
 // WhatsApp for agents, the small pieces the number's screen is built from: its cards (who may use it,
 // what happens when a message arrives, the limits) and the helpers they share.
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { ALL_CHATS, limitsOf, MEDIA_OUT_MAX, replyHolder, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings } from '../../../shared/whatsapp'
 import { call } from '../rpc'
+import { serves } from '../served'
 import { isTeam, type Agent } from '../store'
-import { confirmDialog } from './Dialogs'
+import type { confirmDialog } from './Dialogs'
 import { Card, Toggle } from './Pages'
 import { AccessPill } from './AccessPill'
 import { Select } from './Select'
 import { AgentAvatar, Icon, UsageBar } from './ui'
+
+// The team page scopes every request to the verified reader.
+export const TeamSession = createContext<typeof call | null>(null)
+export function useWhatsApp() {
+  const session = useContext(TeamSession)
+  return { call: session ?? call, readOnly: !!session }
+}
 
 // What a person reads when a call failed: the core's sentence, without the transport's prefix.
 export const errText = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
@@ -183,6 +191,7 @@ type HistoryNote = { ok: boolean; text: string }
 // Asks the phone for the conversation's earlier messages. Only a connected number can, and only
 // for one specific conversation. The answer (or the reason it failed) goes up to the row, which shows it under itself.
 function HistoryButton({ n, chat, onNote }: { n: WhatsAppNumber; chat: string; onNote: (note: HistoryNote | null) => void }): ReactNode {
+  const { call, readOnly } = useWhatsApp()
   const [busy, setBusy] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
@@ -197,7 +206,7 @@ function HistoryButton({ n, chat, onNote }: { n: WhatsAppNumber; chat: string; o
     onNote(null)
     try {
       await call('whatsappHistory', { id: n.id, chat })
-      if (alive.current) onNote({ ok: true, text: L('ui.whatsAppParts.askedThePhoneIfItIsOnThe') })
+      if (alive.current) onNote({ ok: true, text: readOnly ? L('ui.whatsApp.historyRequested') : L('ui.whatsAppParts.askedThePhoneIfItIsOnThe') })
     } catch (e) {
       if (alive.current) onNote({ ok: false, text: errText(e) })
     } finally {
@@ -213,6 +222,7 @@ function HistoryButton({ n, chat, onNote }: { n: WhatsAppNumber; chat: string; o
 }
 
 function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a: WhatsAppAccess; holder?: string; onChange: (patch: Partial<WhatsAppAccess>) => void; onRemove: () => void }): ReactNode {
+  const { readOnly } = useWhatsApp()
   const [note, setNote] = useState<HistoryNote | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
@@ -236,18 +246,22 @@ function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a:
         </div>
       </div>
       <div className="wa-chat__ctl">
-        {!all && n.kind !== 'cloud' && n.status === 'connected' && <HistoryButton n={n} chat={a.chat} onNote={onNote} />}
-        <AccessPill
-          value={a.level}
-          label={L('ui.whatsAppParts.whatTheAgentMayDo')}
-          options={[
-            { value: 'read', label: L('ui.whatsAppParts.readOnly'), tone: 'read' },
-            // One agent answers a conversation: while another does, this one can only read.
-            { value: 'reply', label: L('ui.whatsAppParts.readAndReply'), tone: 'write', disabled: !!holder, title: holder ? L('ui.whatsAppParts.holderAlreadyAnswersHere', { holder }) : undefined }
-          ]}
-          onChange={(level) => onChange(level === 'read' ? { level: 'read', send: 'ask' } : { level: 'reply' })}
-        />
-        {a.level === 'reply' && (
+        {!all && n.kind !== 'cloud' && n.status === 'connected' && serves('whatsappHistory') && <HistoryButton n={n} chat={a.chat} onNote={onNote} />}
+        {readOnly ? (
+          <span className="tag">{L('ui.whatsAppParts.readOnly')}</span>
+        ) : (
+          <AccessPill
+            value={a.level}
+            label={L('ui.whatsAppParts.whatTheAgentMayDo')}
+            options={[
+              { value: 'read', label: L('ui.whatsAppParts.readOnly'), tone: 'read' },
+              // One agent answers a conversation: while another does, this one can only read.
+              { value: 'reply', label: L('ui.whatsAppParts.readAndReply'), tone: 'write', disabled: !!holder, title: holder ? L('ui.whatsAppParts.holderAlreadyAnswersHere', { holder }) : undefined }
+            ]}
+            onChange={(level) => onChange(level === 'read' ? { level: 'read', send: 'ask' } : { level: 'reply' })}
+          />
+        )}
+        {!readOnly && a.level === 'reply' && (
           <div className="wa-select">
             <Select
               aria-label={L('ui.whatsAppParts.howTheAnswerLeaves')}
@@ -269,7 +283,7 @@ function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a:
           {note.text}
         </p>
       )}
-      {all && a.level === 'reply' && a.send === 'auto' && n.kind !== 'cloud' && (
+      {!readOnly && all && a.level === 'reply' && a.send === 'auto' && n.kind !== 'cloud' && (
         <p className="hint hint--warn wa-chat__warn">
           <Icon name="shield" size={13} />
           {L('ui.whatsAppParts.itAppliesToAnyoneTheFirst')}
@@ -279,15 +293,17 @@ function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a:
   )
 }
 
-export function AccessCard({ n, agents, onAccess, onPick, onRevoke }: {
+export function AccessCard({ n, agents, confirm, onAccess, onPick, onRevoke }: {
   n: WhatsAppNumber
   agents: Agent[]
+  confirm: typeof confirmDialog
   // Changes the list by what it is now: the screen applies the change to the newest copy of it.
   onAccess: (edit: (rows: WhatsAppAccess[]) => WhatsAppAccess[]) => void
   onPick: (agentId: string) => void
   // Takes an agent off this number: all its conversations, or only the one row given.
   onRevoke: (agentId: string, row?: WhatsAppAccess) => void
 }): ReactNode {
+  const { readOnly } = useWhatsApp()
   const byAgent = new Map<string, WhatsAppAccess[]>()
   for (const a of n.access) byAgent.set(a.agentId, [...(byAgent.get(a.agentId) ?? []), a])
   // The "every conversation" row first, then the others in the order they were given.
@@ -307,16 +323,16 @@ export function AccessCard({ n, agents, onAccess, onPick, onRevoke }: {
     </div>
   )
   const removeAgent = async (agentId: string, name: string): Promise<void> => {
-    const ok = await confirmDialog({
+    const ok = await confirm({
       title: L('ui.whatsAppParts.removeNameFromThisNumber', { name }),
-      body: L('ui.whatsAppParts.itStopsReadingAndSending'),
+      body: readOnly ? L('ui.whatsApp.revokeNotice') : L('ui.whatsAppParts.itStopsReadingAndSending'),
       confirm: L('ui.whatsAppParts.remove'),
       danger: true
     })
     if (ok) onRevoke(agentId)
   }
   return (
-    <Card title={L('ui.whatsAppParts.whoCanUseIt')} lead={L('ui.whatsAppParts.agentCantSeeAnyConversation')} action={byAgent.size > 0 ? adder : undefined}>
+    <Card title={L('ui.whatsAppParts.whoCanUseIt')} lead={readOnly ? L('ui.whatsApp.readOnlyNotice') : L('ui.whatsAppParts.agentCantSeeAnyConversation')} action={byAgent.size > 0 ? adder : undefined}>
       {byAgent.size === 0 ? (
         <div className="wa-empty">
           <p>
@@ -351,7 +367,7 @@ export function AccessCard({ n, agents, onAccess, onPick, onRevoke }: {
                   key={a.chat}
                   n={n}
                   a={a}
-                  holder={holderName(n.access, agents, agentId, a.chat)}
+                  holder={readOnly ? undefined : holderName(n.access, agents, agentId, a.chat)}
                   onChange={(patch) => onAccess((rows) => rows.map((r) => (same(r, a) ? { ...r, ...patch } : r)))}
                   onRemove={() => onRevoke(agentId, a)}
                 />
@@ -428,12 +444,13 @@ export function LimitRow({ label, value, onCommit, used, caption }: { label: str
 
 // A number linked by QR goes around Meta's rules: say plainly what that can cost, before and after linking it.
 export function BanRisk(): ReactNode {
+  const { readOnly } = useWhatsApp()
   return (
     <div className="wa-risk" role="note">
       <Icon name="shield" size={16} />
       <div>
         <strong>{L('ui.whatsAppParts.banRiskTitle')}</strong>
-        <p>{L('ui.whatsAppParts.banRiskBody')}</p>
+        <p>{readOnly ? L('ui.whatsApp.linkRisk') : L('ui.whatsAppParts.banRiskBody')}</p>
       </div>
     </div>
   )
