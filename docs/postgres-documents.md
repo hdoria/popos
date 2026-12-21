@@ -26,7 +26,7 @@ The remaining Documentos methods are not registered, so the opening's `postgres.
 
 - **Personal**: a personal folder, every folder under it and their files belong to their person alone. The owner of the installation and the admins neither read, find nor change another person's, and no answer (the tree, a search, a history, an error, an event) tells them it exists: the server never even reads someone else's personal folders.
 - **Team**: a team folder is seen and changed by the owner and every admin, and by the people its access names: `everyone` (`view` or `edit`, the whole team) and `people` (`view` or `edit` per person). A folder with `access: null` follows the nearest folder above that says one; with nothing said up to the top, only the owner and the admins see it. A folder that says its own access replaces what it would inherit, so it can open to fewer people than its parent. Someone who sees a folder but not its parent sees it at the top.
-- Team folders do not support agent access or sectors. `access` with `allAgents`, `agents` or `sectors` gets "This isn't available on this server yet." and nothing is kept. On a personal folder it, and `needsApproval: true`, get "A personal folder cannot be shared.". Answers always carry empty `agents` and `sectors`. Approval has its own section below.
+- An owner or admin may let an agent read a team folder or allow every agent, including future ones. Subfolders inherit these grants until they set their own access. Omitting `allAgents` keeps its value and sending `null` clears it. A personal folder cannot grant access. The server refuses sector grants and agent writes. See [Reading the wiki and documents](postgres-agents.md#reading-the-wiki-and-documents).
 - The database holds the split whatever the application sends. A row is personal (`owner` set, `team` false) or the team's (`owner` null, `team` true), and composite foreign keys keep a folder's parent and a file's folder of the same kind, a personal one of the same person. `document_folder_access` names only a team folder.
 - The server reads the caller again from the database by the id its sign-in found, in the same transaction, with their role. A person who was removed is refused with "You may not do that." from the commit of their removal on. Their personal files stay in the database and no one can read them; the team's files they added stay the team's, and the access no longer names them.
 - An id the caller may not see gets "That document doesn't exist, or you don't have access to it." or "That folder doesn't exist, or you don't have access to it.", the same as an id that never existed, was purged, or comes from another installation. Where the caller sees a folder but may not change it, a change gets "You may not do that.".
@@ -91,7 +91,7 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 - `waitingFor` returns the newest 30 files awaiting the caller's review, with paths through visible folders. Both the opening and the inbox request include this list.
 - **Who is told**: as for every write, everyone who sees the folder, after the commit. A refusal or a decision already taken tells no one. There is no agent to tell about a request for changes: the editor reads the note on the file.
 - **Losing the right**: the decider is read again in the transaction. An admin made a member decides nothing from that commit on, even if named as an editor, and an editor who loses the folder no longer sees the file. Someone removed gets "You may not do that.".
-- **Readers**: everyone who sees the file reads its newest version, with its status. `text`, `file` and `search` do not switch to the approved version on PostgreSQL, since no agent reads these files.
+- People who can see a file read its newest version with its status. Agents can search, list and read only the latest official version while a draft or review is pending. With no official version, the file stays out of those results. An archived personal version stays private after a move to the team.
 
 ## Trash and history
 
@@ -126,7 +126,7 @@ The Documentos screens in `src/renderer/src/components/docs/` offer only what an
 
 ## Differences from SQLite
 
-- Team folders say who sees them per person or for everyone, never for agents or sectors. No Chegada.
+- Team folders support read grants for named agents and for all agents. Sectors, agent writes and Chegada remain unavailable.
 - In a folder that asks for approval, only the owner and the admins decide, and an editor's save waits for them. On SQLite anyone who may change the folder decides, and what waits comes from agents and the scan.
 - Files are in the database, not on disk, and nothing outside the app adds or changes them.
 - The kind must agree with the bytes. SQLite trusts the extension.
@@ -139,7 +139,7 @@ The document version tests cover stale edits, restoration, quota accounting and 
 
 `test/postgres-documents-rules.test.ts` runs in the normal suite with no database: names, kinds, text, search words, how a file is served, the `/doc` route against a fake store, and refusals at the door.
 
-`test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agents and approval, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
+`test/postgres-documents.test.ts` (personal folders) and `test/postgres-documents-team.test.ts` (team folders: who sees what, granting and revoking access, refusals for agent writes and sectors, files changing hands, histories, events after the commit, and writes in turns) run against real PostgreSQL servers in Docker, so they run only with `POSTGRES_PROOF=1`:
 
 ```sh
 POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts

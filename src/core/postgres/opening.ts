@@ -27,10 +27,10 @@ import { drizzleOn } from './drizzle'
 import { agentQuestions, agentReplies, toolApprovals } from './schema'
 import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
-import { type AgentRecord, type AgentServiceState, type BoardReplyProgress, toAgent } from '../../shared/agents'
+import { activeAgents } from './agent-rows'
+import { type AgentServiceState, type BoardReplyProgress, toAgent } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
-import { peopleFor } from '../access-policy'
-import { dmOwner } from '../people-rules'
+import { dmOwner, peopleFor } from '../people-rules'
 import { permissionsIn } from './administration'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
@@ -188,13 +188,7 @@ async function boardProgress(c: PoolClient, personId: string, requests: string[]
     .where(and(eq(r.requestedBy, personId), sql`${r.requestId} = ANY(${sql.param(requests)}::text[])`))
 }
 
-// Every agent not set aside, oldest first.
-export async function activeAgents(db: Pool | PoolClient): Promise<AgentRecord[]> {
-  const { rows } = await db.query<{ id: string; name: string; handle: string; instructions: string; created_at: string; updated_at: string }>(
-    'SELECT id, name, handle, instructions, created_at, updated_at FROM agents WHERE archived_at IS NULL ORDER BY created_at, id'
-  )
-  return rows.map((r) => ({ id: r.id, name: r.name, handle: r.handle, instructions: r.instructions, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) }))
-}
+export { activeAgents } from './agent-rows'
 
 interface PageRow {
   id: string

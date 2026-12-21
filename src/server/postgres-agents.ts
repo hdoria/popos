@@ -4,9 +4,10 @@
 // server's sign-in found: nothing here trusts what a page says of its person, role or permissions.
 //
 // - openDm: the person's own DM with an agent they see, the same one every time.
-// - createAgent, updateAgent: name, @handle and instructions, by whoever may manage agents. Every page whose
-//   person sees the agent hears of it after the commit (an `agent` event), with its instructions only for those who
-//   manage agents.
+// - createAgent, updateAgent: name, @handle, instructions and whether it reads the team wiki (`wiki`: 'none' or
+//   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
+//   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
+//   those who manage agents.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
 //   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
 // - cancelAgentReply: whoever asked stops their own reply while it waits or is with the service, in a conversation
@@ -72,14 +73,14 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}) }, now)
+          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}) }, now)
         }
       ],
       [
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}) }, now)
         }
       ],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],

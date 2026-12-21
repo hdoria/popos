@@ -1,9 +1,10 @@
 // Agents on an installation whose data is in PostgreSQL (src/server/postgres-agents.ts): making and editing one
-// (name, @handle, instructions) for whoever may manage agents, and what a conversation says of the replies its
-// person asked for: waiting, being written, failed or cancelled, and when this server has no AI service. The server
-// decides each of these; the page only says what it heard. A reply still waiting or being written has a stop button
-// for its person (cancelAgentReply); once the server says it is cancelled, its line goes, since they did it. A question
-// the agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
+// (name, @handle, instructions, whether it reads the team wiki) for whoever may manage agents, and what a
+// conversation says of the replies its person asked for: waiting, being written, failed or cancelled, and when this
+// server has no AI service. The server decides each of these; the page only says what it heard. A reply still
+// waiting or being written has a stop button for its person (cancelAgentReply); once the server says it is
+// cancelled, its line goes, since they did it. A question the agent asked in its DM shows over the field until it is
+// answered (PostgresAgentQuestions.tsx).
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
@@ -24,14 +25,18 @@ import '../postgres-agents.css'
 export const talkTo = (agentId: string): void =>
   void Promise.resolve(openDm(agentId)).catch((e: unknown) => toast(`${L('ui.store.iCouldntOpenTheConversation')} ${message(e)}`.trim()))
 
-// The new agent's page, or an agent's: its name, the @handle it is called by and its instructions. Shown only to
-// whoever manages agents; the server checks again on save.
+// The new agent's page, or an agent's: its name, the @handle it is called by, its instructions and whether it reads
+// the team wiki (off for a new one). Shown only to whoever manages agents; the server checks again on save. The wiki
+// goes with a save only once its box was touched here: an edit that leaves it alone keeps whatever the server has,
+// even a change another manager made while this page was open.
 export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void }): ReactNode {
   const agent = useStore((s) => (id ? agentById(s, id) : undefined))
   const access = useAgentAccess()
   const [name, setName] = useState(agent?.name ?? '')
   const [handle, setHandle] = useState(agent?.handle ?? '')
   const [instructions, setInstructions] = useState(agent?.instructions ?? '')
+  const [readWiki, setReadWiki] = useState<boolean | undefined>(undefined)
+  const wikiShown = readWiki ?? agent?.wiki === 'read'
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // No longer allowed while open (a change of role): nothing more to show or save here.
@@ -42,7 +47,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const save = (): void => {
     if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
     setSaving(true)
-    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions }
+    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}) }
     const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
     done.then(
       () => onClose(),
@@ -70,6 +75,10 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         <span className="field__label">{L('ui.postgresAgents.instructions')}</span>
         <textarea rows={6} value={instructions} maxLength={4000} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />
         <span className="hint">{L('ui.postgresAgents.instructionsHint')}</span>
+      </label>
+      <label className="row">
+        <input type="checkbox" checked={wikiShown} onChange={(e) => (setReadWiki(e.target.checked), setError(null))} />
+        {L('ui.postgresAgents.readWiki')}
       </label>
       {access?.service === 'unavailable' && <p className="hint">{L('ui.postgresAgents.serviceOffEditor')}</p>}
       {error && (

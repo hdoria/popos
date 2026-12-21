@@ -1,8 +1,9 @@
 // Team folders in Documentos on PostgreSQL (docs/postgres-documents.md): a team folder at the top only by an owner or an
 // admin; access said per person or for everyone, inherited by the folders under it until one says its own;
 // sharing controlled by owners and admins; a personal folder still its person's alone, the owner and the admins
-// included, and nothing of it in anyone else's answers; a personal file the team's only when its person moves it; agents,
-// sectors refused rather than kept (approval: postgres-document-approvals.test.ts); everyone who saw or sees a change told after the commit, with an event
+// included, and nothing of it in anyone else's answers; a personal file the team's only when its person moves it; an
+// agent that writes and sectors refused rather than kept (agents that read: postgres-document-agent-access.test.ts;
+// approval: postgres-document-approvals.test.ts); everyone who saw or sees a change told after the commit, with an event
 // that names nothing; and writes that take turns, so an access taken away, an upload and a limit never interleave.
 // Every file and name is made up, and no text reader or AI service runs. These tests start real PostgreSQL servers in
 // Docker, so they run only with POSTGRES_PROOF=1.
@@ -264,19 +265,20 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     expect(told).toEqual([])
   })
 
-  it('refuses agents and sectors rather than keeping them as if they held', async () => {
+  it('refuses agents that write and sectors rather than keeping them as if they held', async () => {
     const s = await server()
     const top = await root_(s, 'Sem agentes ficticios')
     for (const access of [
-      { ...noAccess(), allAgents: 'read' as const },
-      { ...noAccess(), agents: { 'agent-summary': 'read' as const } },
-      { ...noAccess(), sectors: { 'agent-summary': 'write' as const } }
+      { ...noAccess(), allAgents: 'write' as const },
+      { ...noAccess(), agents: { 'agent-summary': 'write' as const } },
+      { ...noAccess(), sectors: { 'agent-summary': 'read' as const } }
     ]) {
       expect(await why(s.docs.saveFolder(FIXTURE.owner, { id: top.id, parentId: null, name: top.name, rule: '', access }))).toBe(UNSUPPORTED)
       expect(await why(s.docs.saveFolder(FIXTURE.owner, { parentId: null, name: 'Nova', rule: '', access }))).toBe(UNSUPPORTED)
     }
-    const row = (await sql.query('SELECT own_access, everyone FROM document_folders WHERE id = $1', [top.id])).rows[0]
-    expect(row).toEqual({ own_access: false, everyone: null })
+    const row = (await sql.query('SELECT own_access, everyone, all_agents FROM document_folders WHERE id = $1', [top.id])).rows[0]
+    expect(row).toEqual({ own_access: false, everyone: null, all_agents: null })
+    expect((await sql.query('SELECT count(*)::int AS n FROM document_folder_agent_access WHERE folder_id = $1', [top.id])).rows[0].n).toBe(0)
     expect((await s.docs.tree(FIXTURE.owner)).folders.filter((f) => f.needsApproval)).toEqual([])
   })
 

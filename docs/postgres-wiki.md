@@ -14,7 +14,7 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 | `wikiHistory({ title })` | The last 100 versions of a page, newest first, including renames and deletion. |
 | `wikiRestore({ id, expectedHash? })` | Puts an earlier version's text back as a new edit. |
 
-The server does not register the other wiki methods. The opening's `postgres.methods` leaves them out, so the screen does not offer them (`serves` in `src/renderer/src/served.ts`). These are the curator and its changes, sources (files, links, notes, kept messages, documents sent to the wiki), the review, the schema, the folder, Obsidian import, git, and pages held for one person. Agents do not read the wiki on PostgreSQL.
+The server does not register the other wiki methods. The opening's `postgres.methods` leaves them out, so the screen does not offer them (`serves` in `src/renderer/src/served.ts`). These are the curator and its changes, sources (files, links, notes, kept messages, documents sent to the wiki), the review, the schema, the folder, Obsidian import, git, and pages held for one person. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Migration `0027_agent_wiki.sql` starts all agents with wiki access off. An enabled agent may search and read the team wiki. It cannot edit it.
 
 ## Who reads and writes it
 

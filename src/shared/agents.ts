@@ -9,7 +9,7 @@ import type { Permission } from './administration'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { ToolProposalView } from './tool-approvals'
-import { type Agent, type AgentColor, CODE_SPANS } from './types'
+import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './types'
 
 export const AGENT_LIMITS = {
   agents: 100, // agents in an installation
@@ -137,12 +137,19 @@ export interface AgentReplyView {
 // writes the message with no reply.
 export type AgentServiceState = 'available' | 'unavailable'
 
+// Whether an agent reads the team wiki on PostgreSQL. Always said, never left unset: the desktop's wikiAccess reads
+// an unset one as 'read'. A new agent starts at 'none'; only whoever may manage agents changes it.
+export const AGENT_WIKI = ['none', 'read'] as const satisfies readonly WikiAccess[]
+export type AgentWiki = typeof AGENT_WIKI[number]
+export const isAgentWiki = (v: unknown): v is AgentWiki => (AGENT_WIKI as readonly unknown[]).includes(v)
+
 // An agent as the store keeps it.
 export interface AgentRecord {
   id: string
   name: string
   handle: string
   instructions: string
+  wiki: AgentWiki
   createdAt: number
   updatedAt: number
 }
@@ -173,6 +180,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     used: 0,
     grants: {},
     memory: 'read',
+    wiki: r.wiki,
     computer: false,
     web: false,
     browser: false,

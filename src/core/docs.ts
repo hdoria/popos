@@ -11,6 +11,7 @@ import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAl
 import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
+import type { FolderAccessInput, Params } from '../shared/rpc'
 import type { Agent, Person } from '../shared/types'
 import { gone, noFolder, trashedError as trashed, unsupported } from './docs-core'
 import { DocsIndex } from './docs-db'
@@ -107,10 +108,10 @@ export class Docs extends DocsFiling {
 
   // Makes a folder (no `id`) or changes one. `access`: left out keeps it; null makes it follow its parent. Only an owner or
   // an admin makes a folder at the top, or changes who sees one; a personal folder is never shared.
-  saveFolder(person: Person, p: { id?: string; parentId: string | null; name: string; rule: string; access?: FolderAccess | null; needsApproval?: boolean }): DocFolder {
+  saveFolder(person: Person, p: Params<'docFolderSave'>): DocFolder {
     this.need()
     const folders = this.index.folders()
-    const clean = (a: FolderAccess): FolderAccess => cleanFolderAccess(a, this.deps.people().map((x) => x.id), this.deps.agents().map((x) => x.id))
+    const clean = (a: FolderAccessInput): FolderAccess => cleanFolderAccess(a, this.deps.people().map((x) => x.id), this.deps.agents().map((x) => x.id))
     // Changing who sees a folder is an owner's or an admin's, and never for a personal folder (or one in it).
     const sharing = (under: string | null): void => {
       if (!isAdmin(person)) throw onlyAdmin()

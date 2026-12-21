@@ -1,18 +1,20 @@
-// The PostgreSQL server (src/core/postgres, src/server) never loads the desktop's People service or its jobs:
-// the rules both sides read live in people-rules.ts and job-goal.ts, and the old modules hand the same
-// functions on rather than keeping copies.
+// The PostgreSQL server shares the reference core's rules, without depending on SQLite
+// for either code or types. Follow re-exports and intermediate imports as well.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import * as access from '../src/core/access-policy'
 import * as jobs from '../src/core/jobs'
 import * as jobGoal from '../src/core/job-goal'
+import * as search from '../src/core/message-search'
+import { snippetOf } from '../src/core/message-snippet'
 import * as people from '../src/core/people'
 import * as rules from '../src/core/people-rules'
+import type { Person } from '../src/shared/types'
 
 const ROOT = resolve(__dirname, '..')
-const LEGACY = ['src/core/people.ts', 'src/core/jobs.ts'].map((f) => join(ROOT, f))
-const NEUTRAL = ['src/core/people-rules.ts', 'src/core/job-goal.ts'].map((f) => join(ROOT, f))
-const FORBIDDEN_IN_NEUTRAL = ['src/core/people.ts', 'src/core/jobs.ts', 'src/core/db.ts'].map((f) => join(ROOT, f))
+const LEGACY = ['src/core/db.ts', 'src/core/people.ts', 'src/core/jobs.ts'].map((f) => join(ROOT, f))
+const NEUTRAL = ['src/core/people-rules.ts', 'src/core/job-goal.ts', 'src/core/message-snippet.ts'].map((f) => join(ROOT, f))
 
 const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? files(join(dir, d.name)) : /\.tsx?$/.test(d.name) ? [join(dir, d.name)] : []))
@@ -24,26 +26,20 @@ function resolveImport(from: string, spec: string): string | undefined {
   return undefined
 }
 
-// Every relative import and re-export, and whether it is erased at run time (`import type`, or braces of
-// `type` names only).
-const STATIC = /(?:^|\n)\s*(?:import|export)\s+(type\s+)?(?:(\{[^}]*\}|[^'";{}]*?)\s+from\s+)?['"]([^'"]+)['"]/g
+// Include type-only imports, re-exports, side effects and literal dynamic imports.
+const STATIC = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|[^'";{}]*?)\s+from\s+)?['"]([^'"]+)['"]/g
 const DYNAMIC = /import\(\s*['"]([^'"]+)['"]\s*\)/g
-function importsOf(file: string): { to: string; typeOnly: boolean }[] {
+function importsOf(file: string): string[] {
   const src = readFileSync(file, 'utf8')
-  const out: { to: string; typeOnly: boolean }[] = []
-  for (const m of src.matchAll(STATIC)) {
-    const to = resolveImport(file, m[3]!)
-    const names = m[2]?.startsWith('{') ? m[2].slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean) : undefined
-    if (to) out.push({ to, typeOnly: !!m[1] || (!!names && names.length > 0 && names.every((n) => n.startsWith('type '))) })
-  }
-  for (const m of src.matchAll(DYNAMIC)) {
-    const to = resolveImport(file, m[1]!)
-    if (to) out.push({ to, typeOnly: false })
+  const out: string[] = []
+  for (const match of [...src.matchAll(STATIC), ...src.matchAll(DYNAMIC)]) {
+    const to = resolveImport(file, match[1]!)
+    if (to) out.push(to)
   }
   return out
 }
 
-// Breadth first from the server's modules along what loads at run time; the chain to each legacy module found.
+// Breadth first, so failures show a shortest chain to each legacy module.
 function chainsTo(targets: string[], starts: string[]): string[] {
   const from = new Map<string, string | undefined>(starts.map((s) => [s, undefined]))
   const queue = [...starts]
@@ -56,29 +52,26 @@ function chainsTo(targets: string[], starts: string[]): string[] {
       found.push(chain.join(' -> '))
       continue
     }
-    for (const { to, typeOnly } of importsOf(file)) if (!typeOnly && !from.has(to)) (from.set(to, file), queue.push(to))
+    for (const to of importsOf(file)) if (!from.has(to)) (from.set(to, file), queue.push(to))
   }
   return found
 }
 
 const SERVER = [...files(join(ROOT, 'src/core/postgres')), ...files(join(ROOT, 'src/server'))]
 
-describe('the PostgreSQL server and the legacy people and jobs services', () => {
-  it('reads the graph it checks: a legacy module reaches itself, so an empty answer is not a blind walk', () => {
-    expect(chainsTo(LEGACY, [join(ROOT, 'src/core/runs.ts')]).length).toBeGreaterThan(0)
+describe('the PostgreSQL server and the SQLite core', () => {
+  it('detects both runtime and type imports in the legacy core', () => {
+    const runner = join(ROOT, 'src/core/runs.ts')
+    const paths = chainsTo(LEGACY, [runner])
+    for (const file of LEGACY) expect(paths).toContain(`${relative(ROOT, runner)} -> ${relative(ROOT, file)}`)
   })
 
-  it('loads neither people.ts nor jobs.ts from any module of src/core/postgres or src/server', () => {
+  it('keeps the server independent of db.ts, people.ts and jobs.ts, even through types', () => {
     expect(chainsTo(LEGACY, SERVER)).toEqual([])
   })
 
-  it('names neither of them in an import of its own, not even for a type', () => {
-    const named = SERVER.flatMap((f) => importsOf(f).filter((i) => LEGACY.includes(i.to)).map((i) => `${relative(ROOT, f)} -> ${relative(ROOT, i.to)}`))
-    expect(named).toEqual([])
-  })
-
-  it('keeps the shared rules free of the database and of the legacy services', () => {
-    for (const file of NEUTRAL) expect(importsOf(file).filter((i) => FORBIDDEN_IN_NEUTRAL.includes(i.to)).map((i) => relative(ROOT, i.to))).toEqual([])
+  it('keeps the shared rules independent of the SQLite core', () => {
+    expect(chainsTo(LEGACY, NEUTRAL)).toEqual([])
   })
 
   it('hands the same functions on from the old modules, so there is one rule and not two', () => {
@@ -87,6 +80,17 @@ describe('the PostgreSQL server and the legacy people and jobs services', () => 
     expect(people.INVITE_DAYS).toBe(rules.INVITE_DAYS)
     expect(people.MAX_NAME).toBe(rules.MAX_NAME)
     expect(jobs.withoutGoal).toBe(jobGoal.withoutGoal)
+    expect(access.accessVisibleTo).toBe(rules.accessVisibleTo)
+    expect(access.peopleFor).toBe(rules.peopleFor)
+    expect(search.snippetOf).toBe(snippetOf)
+  })
+
+  it('only shows access settings to the person, an admin or the owner', () => {
+    const person: Person = { id: 'm', name: 'Lia Exemplo', about: '', role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: ['c'] } }
+    const other = { id: 'p', role: 'member' } as const
+    expect(rules.peopleFor(other, [person])[0]).not.toHaveProperty('access')
+    for (const viewer of [person, { ...other, role: 'admin' }, { ...other, role: 'owner' }] as const)
+      expect(rules.peopleFor(viewer, [person])[0]?.access?.channels).toEqual(['c'])
   })
 
   it('answers as before for made-up people', () => {

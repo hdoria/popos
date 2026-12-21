@@ -1,6 +1,4 @@
-// The rules about people that need no database: names, keys and invite codes, a DM's owner and who may
-// change a channel. The desktop's People service (people.ts) and the PostgreSQL server both read them
-// from here, so neither side carries a copy and the server never loads the SQLite-backed service.
+// The reference core and PostgreSQL server share these rules about people without a database.
 import { createHash, randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
 import type { Conversation, Person } from '../shared/types'
@@ -14,6 +12,19 @@ export const MAX_NAME = 60
 export const newKey = (): string => `p_${randomBytes(32).toString('base64url')}`
 export const newInviteCode = (): string => randomBytes(24).toString('base64url')
 export const hashSecret = (secret: string): string => createHash('sha256').update(secret).digest('base64url')
+
+// What a person is told of another: their access only goes to admins and to themself.
+export function accessVisibleTo(viewer: Pick<Person, 'id' | 'role'>, who: Pick<Person, 'id'>): boolean {
+  return isAdmin(viewer) || viewer.id === who.id
+}
+
+export function peopleFor(viewer: Pick<Person, 'id' | 'role'>, people: Person[]): Person[] {
+  return people.map((p) => {
+    if (!p.access || accessVisibleTo(viewer, p)) return p
+    const { access: _a, ...rest } = p
+    return rest
+  })
+}
 
 // A DM is its person's (one without an owner, from before people, is the Tucano owner's); a channel is everyone's.
 export const dmOwner = (c: Pick<Conversation, 'kind' | 'owner'>, ownerId: string): string | undefined => (c.kind === 'dm' ? (c.owner ?? ownerId) : undefined)

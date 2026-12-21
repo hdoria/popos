@@ -5,8 +5,9 @@
 //
 // A personal folder and everything in it are its person's alone: no role, the owner's or an admin's included, reads,
 // finds or changes another's, and no answer tells it exists. A team folder is seen by the owner and the admins, and by
-// whoever its access names, or the nearest folder above's; nothing there is ever said for an agent or a sector
-// (refused, not kept). A team folder may ask for approval: what an editor saves there waits for an owner or an admin
+// whoever its access names, or the nearest folder above's. An owner or an admin may also let agents read a team folder
+// (every agent, or some): reading only, never a personal folder, never a sector; anything more is refused, not kept.
+// A team folder may ask for approval: what an editor saves there waits for an owner or an admin
 // (document-approvals.ts). Whoever acts is read again from the database by the id the server's sign-in
 // found, in the same transaction: someone removed is refused from the commit of their removal on. An id the actor may
 // not see gets the same answer as one that never existed.
@@ -26,16 +27,19 @@ import type { Person } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
-import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, seen, subtree, viewersOf, type World } from './document-access'
-import { documentEvents, documentFolderAccess, documentFolders, documents } from './documents-schema'
+import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
+import { documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { transaction } from './transaction'
 
-// Every document write takes its turn under this lock.
-const DOCS_LOCK = 731_804_318
+// Every document write takes its turn under this lock, held to the end of its transaction. Whoever must read what
+// Documentos says with no write between (an agent's reply checking its grants again) takes it shared: it waits for the
+// write under way, and the next one waits for it.
+export const DOCS_LOCK = 731_804_318
 const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
+export const shareDocsLock = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock_shared($1, 0)', [DOCS_LOCK]))
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
 // A file's row without its bytes or its text: what every list and every write reads.
@@ -162,7 +166,7 @@ export class PostgresDocuments {
       this.read(actorId, async ({ db, w, me }) => {
         if (!w.folders.some((f) => f.privateTo === me && f.parentId === null)) return undefined
         const ids = seen(w)
-        const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => visibleFolder(f, (id) => ids.has(id)))
+        const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => shownTo(w, visibleFolder(f, (id) => ids.has(id))))
         const can: DocsTree['can'] = {}
         const audience = audienceOf(w)
         for (const f of folders) {
@@ -196,7 +200,9 @@ export class PostgresDocuments {
   //  - Only owners and admins can change sharing or switch approval, on a team folder only. An unchanged grant or
   //    approval may accompany a rename. Switched off (or moved out from under a folder that asks), what waited or was
   //    approved there is a normal file again.
-  //  - Nothing for agents or sectors: refused, never kept as if it held.
+  //  - Agents only read, and only a team folder: every agent (`allAgents`) or some (`agents`). Writing or a sector is
+  //    refused, never kept as if it held. Left out of the request (`allAgents` or `agents` absent), what is stored
+  //    stays; an agent the actor doesn't see keeps its grant whatever they send.
   async saveFolder(actorId: string, input: unknown, now = Date.now()): Promise<Changed<DocFolder>> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
@@ -210,7 +216,8 @@ export class PostgresDocuments {
     const asked = accessAsked(p['access'], this.limits.grants)
     return this.write(actorId, async ({ db, w, me }) => {
       // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite.
-      const access = asked ? { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person))) } : asked
+      const stored = id === undefined ? null : (w.folders.find((x) => x.id === id)?.access ?? null)
+      const access = asked ? withAgents(w, { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person))) }, stored) : asked
       const askedApproval = p['needsApproval'] as boolean | undefined
       const siblingTaken = (parent: string | null, except?: string) => async (candidate: string) =>
         (
@@ -249,16 +256,20 @@ export class PostgresDocuments {
           createdBy: me,
           ownAccess: !!access,
           everyone: access?.everyone ?? null,
+          allAgents: access?.allAgents === 'read' ? 'read' : null,
           needsApproval: team && askedApproval === true
         })
-        if (access) await this.setGrants(db, fid, {}, access.people, me, now)
+        if (access) {
+          await this.setGrants(db, fid, {}, access.people, me, now)
+          await this.setAgentGrants(db, w, fid, {}, access.agents, me, now)
+        }
         return { value: await this.folderNow(db, w, fid), touched: [fid] }
       }
 
       const f = w.rows.get(id)
       if (!f || !may(w, id, 'view')) return folderGone()
       if (!may(w, id, 'edit')) return notAllowed()
-      const current = visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view'))
+      const current = shownTo(w, visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view')))
       if (!f.team && (access || askedApproval)) return notShared()
       const approvalChange = f.team && askedApproval !== undefined && askedApproval !== f.needsApproval ? askedApproval : undefined
       if (approvalChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
@@ -288,7 +299,7 @@ export class PostgresDocuments {
         const height = Math.max(...[...under].map((u) => depthOf(w, u))) - depthOf(w, f.id)
         if ((to === null ? 0 : depthOf(w, to) + 1) + height > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
       }
-      const accessChange = f.team && access !== undefined && !sameAccess(access, current.access) ? access : undefined
+      const accessChange = f.team && access !== undefined && !sameAccess(access, stored) ? access : undefined
       if (accessChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
       const kept = await uniqueName(name, siblingTaken(to, f.id))
       if (kept === f.name && rule === f.rule && !moving && accessChange === undefined && approvalChange === undefined) return same(current)
@@ -298,11 +309,14 @@ export class PostgresDocuments {
           name: kept,
           rule,
           parentId: to,
-          ...(accessChange !== undefined ? { ownAccess: accessChange !== null, everyone: accessChange?.everyone ?? null } : {}),
+          ...(accessChange !== undefined ? { ownAccess: accessChange !== null, everyone: accessChange?.everyone ?? null, allAgents: accessChange?.allAgents === 'read' ? ('read' as const) : null } : {}),
           ...(approvalChange !== undefined ? { needsApproval: approvalChange } : {})
         })
         .where(eq(documentFolders.id, f.id))
-      if (accessChange !== undefined) await this.setGrants(db, f.id, current.access?.people ?? {}, accessChange?.people ?? {}, me, now)
+      if (accessChange !== undefined) {
+        await this.setGrants(db, f.id, current.access?.people ?? {}, accessChange?.people ?? {}, me, now)
+        await this.setAgentGrants(db, w, f.id, stored?.agents ?? {}, accessChange?.agents ?? null, me, now)
+      }
       if (moving || approvalChange === false) {
         const folders = w.folders.map((x) => (x.id === f.id ? { ...x, parentId: to, needsApproval: approvalChange ?? x.needsApproval } : x))
         await settleUnder(db, folders, f.id)
@@ -718,8 +732,9 @@ export class PostgresDocuments {
   private async folderNow(db: Tx, w: World, id: string): Promise<DocFolder> {
     const [row] = await db.select().from(documentFolders).where(eq(documentFolders.id, id))
     const grants = row!.ownAccess ? await db.select().from(documentFolderAccess).where(eq(documentFolderAccess.folderId, id)) : []
-    const folder = folderOf(row!, grants, (person) => w.people.has(person))
-    return visibleFolder(folder, (id) => may(w, id, 'view'))
+    const agentGrants = row!.ownAccess ? await db.select().from(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.folderId, id)) : []
+    const folder = folderOf(row!, grants, (person) => w.people.has(person), agentGrants, (agent) => w.agents.has(agent))
+    return shownTo(w, visibleFolder(folder, (id) => may(w, id, 'view')))
   }
 
   // Keep the author and time of each grant or level change.
@@ -733,6 +748,24 @@ export class PostgresDocuments {
         .insert(documentFolderAccess)
         .values({ folderId, personId, level, grantedBy: me, grantedAt: now })
         .onConflictDoUpdate({ target: [documentFolderAccess.folderId, documentFolderAccess.personId], set: { level, grantedBy: me, grantedAt: now } })
+    }
+  }
+
+  // The agents that read a folder: `next` for those the actor sees; null, none at all (the folder follows the one
+  // above). A grant of an agent out of the actor's sight, or set aside, stays as it is.
+  private async setAgentGrants(db: Tx, w: World, folderId: string, was: Record<string, 'read' | 'write'>, next: Record<string, 'read' | 'write'> | null, me: string, now: number): Promise<void> {
+    if (next === null) {
+      await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.folderId, folderId))
+      return
+    }
+    const gone = [...w.agents].filter((a) => reachesAgent(w, a) && !next[a])
+    if (gone.length) await db.delete(documentFolderAgentAccess).where(and(eq(documentFolderAgentAccess.folderId, folderId), inArray(documentFolderAgentAccess.agentId, gone)))
+    for (const [agentId, level] of Object.entries(next)) {
+      if (was[agentId] === level || level !== 'read' || !reachesAgent(w, agentId)) continue
+      await db
+        .insert(documentFolderAgentAccess)
+        .values({ folderId, agentId, level, grantedBy: me, grantedAt: now })
+        .onConflictDoUpdate({ target: [documentFolderAgentAccess.folderId, documentFolderAgentAccess.agentId], set: { level, grantedBy: me, grantedAt: now } })
     }
   }
 
@@ -773,26 +806,49 @@ export class PostgresDocuments {
   }
 }
 
-// Whether two accesses say the same: who sees, who edits, and for everyone.
+// Whether two accesses say the same: who sees, who edits, for everyone, and which agents read.
 function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
   if (a === null || b === null) return a === b
-  if ((a.everyone ?? null) !== (b.everyone ?? null)) return false
-  const ka = Object.keys(a.people)
-  return ka.length === Object.keys(b.people).length && ka.every((k) => a.people[k] === b.people[k])
+  if ((a.everyone ?? null) !== (b.everyone ?? null) || (a.allAgents ?? null) !== (b.allAgents ?? null)) return false
+  const same = <T>(x: Record<string, T>, y: Record<string, T>): boolean => Object.keys(x).length === Object.keys(y).length && Object.keys(x).every((k) => x[k] === y[k])
+  return same(a.people, b.people) && same(a.agents, b.agents)
+}
+
+// What a page asked for agents, settled against what the folder says now (`stored`, its own access or null): left out,
+// what is stored stays; sent, it holds only for the agents the actor sees, and every other grant stays as stored. Nobody
+// widens or drops an agent's reading by leaving it out.
+function withAgents(w: World, asked: Asked, stored: FolderAccess | null): FolderAccess {
+  const { agentsAsked, allAgentsAsked, ...access } = asked
+  const allAgents = allAgentsAsked === undefined ? stored?.allAgents : (allAgentsAsked ?? undefined)
+  const kept = Object.entries(stored?.agents ?? {}).filter(([id]) => agentsAsked === undefined || !reachesAgent(w, id))
+  const sent = Object.entries(agentsAsked ?? {}).filter(([id]) => reachesAgent(w, id))
+  return { ...access, ...(allAgents ? { allAgents } : {}), agents: Object.fromEntries([...kept, ...sent]) }
 }
 
 const LEVELS: readonly DocLevel[] = ['view', 'edit']
 const AGENT_LEVELS: readonly AgentLevel[] = ['read', 'write']
 
-// The access a page asked for: undefined (keep it), null (follow the folder above) or what it says for people and
-// everyone. Anything for agents or sectors is refused: the server has neither, and keeping it would pretend it holds.
-function accessAsked(v: unknown, maxPeople: number): FolderAccess | null | undefined {
+// What a page asked, before it is settled against what is stored (withAgents): `agentsAsked` and `allAgentsAsked`
+// undefined when the request left them out.
+type Asked = FolderAccess & { agentsAsked?: Record<string, 'read'>; allAgentsAsked?: 'read' | null }
+
+// The access a page asked for: undefined (keep it), null (follow the folder above) or what it says for people,
+// everyone and the agents that read. An agent that writes, or a sector, is refused: keeping it would pretend it holds.
+function accessAsked(v: unknown, maxPeople: number): Asked | null | undefined {
   if (v === undefined || v === null) return v
   if (typeof v !== 'object' || Array.isArray(v)) return invalid()
   const a = v as Record<string, unknown>
   const record = (x: unknown): Record<string, unknown> => (x === undefined ? {} : x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : invalid())
-  if (a['allAgents'] !== undefined && a['allAgents'] !== null) return AGENT_LEVELS.includes(a['allAgents'] as AgentLevel) ? unsupportedHere() : invalid()
-  if (Object.keys(record(a['sectors'])).length || Object.keys(record(a['agents'])).length) return unsupportedHere()
+  const allAgentsAsked = a['allAgents'] === undefined ? undefined : a['allAgents'] === null ? null : a['allAgents'] === 'read' ? ('read' as const) : AGENT_LEVELS.includes(a['allAgents'] as AgentLevel) ? unsupportedHere() : invalid()
+  if (Object.keys(record(a['sectors'])).length) return unsupportedHere()
+  const agentsAsked: Record<string, 'read'> | undefined = a['agents'] === undefined ? undefined : {}
+  const askedAgents = Object.entries(record(a['agents']))
+  if (askedAgents.length > maxPeople) return refuse(L('core.postgresTasks.tooMany'))
+  for (const [id, level] of askedAgents) {
+    if (!idOf(id) || !AGENT_LEVELS.includes(level as AgentLevel)) return invalid()
+    if (level !== 'read') return unsupportedHere()
+    agentsAsked![id] = 'read'
+  }
   const everyone = a['everyone'] ?? undefined
   if (everyone !== undefined && !LEVELS.includes(everyone as DocLevel)) return invalid()
   const people: Record<string, DocLevel> = {}
@@ -802,5 +858,5 @@ function accessAsked(v: unknown, maxPeople: number): FolderAccess | null | undef
     if (!idOf(id) || !LEVELS.includes(level as DocLevel)) return invalid()
     people[id] = level as DocLevel
   }
-  return { ...(everyone ? { everyone: everyone as DocLevel } : {}), people, sectors: {}, agents: {} }
+  return { ...(everyone ? { everyone: everyone as DocLevel } : {}), people, sectors: {}, agents: {}, agentsAsked, allAgentsAsked }
 }

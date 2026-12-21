@@ -331,6 +331,54 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     await verifyProof(root)
   }, 300_000)
 
+  it('requires fresh wiki and team folder grants for every agent, keeping human access intact', async () => {
+    const source = admin(beta)
+    const work = scratch('pg-restore-grants-')
+    const snapshot = join(work, 'copy')
+    const target = join(work, 'restored')
+    try {
+      await source.query(`
+        INSERT INTO agents (id, name, handle, created_at, updated_at, archived_at, wiki)
+        VALUES ('active', 'Active', 'active', 1, 1, NULL, 'read'), ('archived', 'Archived', 'archived', 1, 1, 2, 'read');
+        INSERT INTO document_folders (id, parent_id, name, team, created_at, own_access, everyone, all_agents)
+        VALUES ('root', NULL, 'Root', true, 1, true, 'view', 'read'),
+               ('child', 'root', 'Child', true, 2, true, NULL, 'read'),
+               ('named', 'root', 'Named', true, 2, true, NULL, NULL);
+        INSERT INTO document_folder_agent_access (folder_id, agent_id, level, granted_at)
+        VALUES ('named', 'active', 'read', 2), ('child', 'archived', 'read', 2)`)
+      await source.query("INSERT INTO document_folder_access (folder_id, person_id, level, granted_at) VALUES ('child', $1, 'edit', 2)", [FIXTURE.member])
+      await backupInstallation(root, 'beta', snapshot)
+
+      // The registry cannot tell these later revocations from grants still in force on the original.
+      await source.query(`
+        UPDATE agents SET wiki = 'none' WHERE id = 'active';
+        UPDATE document_folders SET all_agents = NULL WHERE id = 'root';
+        DELETE FROM document_folder_agent_access WHERE agent_id = 'active'`)
+      const { installation } = await restoreBackup(snapshot, target, defaultRevocations(root))
+      const back = admin(installation)
+      try {
+        expect((await back.query('SELECT id, wiki FROM agents ORDER BY id')).rows).toEqual([
+          { id: 'active', wiki: 'none' }, { id: 'archived', wiki: 'none' }
+        ])
+        expect((await back.query('SELECT * FROM document_folder_agent_access')).rows).toEqual([])
+        expect((await back.query('SELECT id, own_access, everyone, all_agents FROM document_folders ORDER BY id')).rows).toEqual([
+          { id: 'child', own_access: true, everyone: null, all_agents: null },
+          { id: 'named', own_access: true, everyone: null, all_agents: null },
+          { id: 'root', own_access: true, everyone: 'view', all_agents: null }
+        ])
+        expect((await back.query('SELECT folder_id, person_id, level FROM document_folder_access')).rows).toEqual([
+          { folder_id: 'child', person_id: FIXTURE.member, level: 'edit' }
+        ])
+      } finally {
+        await ends(back)
+      }
+    } finally {
+      await ends(source)
+      if (existsSync(join(target, 'proof.json'))) await cleanProof(target)
+      discardBackup(snapshot)
+    }
+  }, 180_000)
+
   it('never makes an incomplete copy usable, and undoes what it started', async () => {
     expect(copy).not.toBe('')
     const variant = (change: (dir: string) => void): string => {

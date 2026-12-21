@@ -1,5 +1,6 @@
 // "Quem entra em <pasta>": who sees and who changes what is in a folder, people and agents, with the
 // result said in plain words as it is picked. Only an owner or an admin gets here; the core checks again.
+// On PostgreSQL agents only read a team folder, every agent or one by one, and nothing is said for a sector.
 import { useMemo, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { accessInWords, effectiveAccess } from '../../../../shared/doc-access'
@@ -13,14 +14,14 @@ import { Modal } from '../Modal'
 import { AgentAvatar, Icon, MeAvatar } from '../ui'
 import { AccessPill, type PillTone } from '../AccessPill'
 
-// A choice of three, the first one being "no": the level as a pill, the choices in its menu.
+// A choice of three (or two: no or read), the first one being "no": the level as a pill, the choices in its menu.
 const TONES: PillTone[] = ['off', 'read', 'write']
-function Seg({ labels, value, onChange, floor = 0, label }: { labels: [string, string, string]; value: number; onChange: (n: number) => void; floor?: number; label: string }): ReactNode {
+function Seg({ labels, value, onChange, floor = 0, label }: { labels: string[]; value: number; onChange: (n: number) => void; floor?: number; label: string }): ReactNode {
   return <AccessPill value={String(value)} label={label} options={labels.map((l, i) => ({ value: String(i), label: l, tone: TONES[i]!, disabled: i < floor }))} onChange={(v) => onChange(Number(v))} />
 }
 
 const PEOPLE = (): [string, string, string] => [L('ui.docs.docAccess.cantSee'), L('ui.docs.docAccess.sees'), L('ui.docs.docAccess.edits')]
-const AGENTS = (): [string, string, string] => [L('ui.docs.docAccess.cantRead'), L('ui.docs.docAccess.reads'), L('ui.docs.docAccess.readsAndSaves')]
+const AGENTS = (): string[] => (onPostgres() ? [L('ui.docs.docAccess.cantRead'), L('ui.docs.docAccess.reads')] : [L('ui.docs.docAccess.cantRead'), L('ui.docs.docAccess.reads'), L('ui.docs.docAccess.readsAndSaves')])
 const PL: (DocLevel | undefined)[] = [undefined, 'view', 'edit']
 const AL: (AgentLevel | undefined)[] = [undefined, 'read', 'write']
 const num = (l: DocLevel | AgentLevel | undefined): number => (l === 'view' || l === 'read' ? 1 : l === 'edit' || l === 'write' ? 2 : 0)
@@ -58,7 +59,8 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
       </Modal>
     )
 
-  const heads = headsOf(agents)
+  // PostgreSQL says nothing for a sector: every agent stands on its own there.
+  const heads = onPostgres() ? [] : headsOf(agents)
   const sectors = heads.map((head) => ({ head, members: [head, ...reportsOf(agents, head.id)].filter(isTeam) }))
   const inSector = new Set(sectors.flatMap((s) => s.members.map((m) => m.id)))
   const loose = agents.filter((a) => !inSector.has(a.id))
@@ -78,7 +80,9 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
 
   const save = (): void => {
     setBusy(true)
-    call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, access: inherit ? null : draft }).then(
+    // PostgreSQL keeps an omitted grant. Send null to revoke reading for all agents.
+    const access = inherit ? null : onPostgres() ? { ...draft, allAgents: draft.allAgents ?? null, sectors: {} } : draft
+    call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, access }).then(
       () => (toast(L('ui.docs.docAccess.accessSaved')), onClose()),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
@@ -159,31 +163,30 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
             </div>
           ))}
 
-          {!onPostgres() && (
-            <>
-              <h4 className="dc-eyebrow">{L('ui.docs.docAccess.agents')}</h4>
-              <div className="dc-acc">
-                <span className="dc-acc__ico">
-                  <Icon name="zap" size={14} />
-                </span>
-                <span className="dc-acc__who">
-                  {L('ui.docs.docAccess.allAgents')}
-                  <span>{L('ui.docs.docAccess.alsoAppliesToAgentsCreated')}</span>
-                </span>
-                <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(n) => edit({ allAgents: AL[n] })} />
+          <>
+            <h4 className="dc-eyebrow">{L('ui.docs.docAccess.agents')}</h4>
+            <div className="dc-acc">
+              <span className="dc-acc__ico">
+                <Icon name="zap" size={14} />
+              </span>
+              <span className="dc-acc__who">
+                {L('ui.docs.docAccess.allAgents')}
+                <span>{L('ui.docs.docAccess.alsoAppliesToAgentsCreated')}</span>
+              </span>
+              <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(n) => edit({ allAgents: AL[n] })} />
+            </div>
+            {sectors.length === 0 && loose.length === 0 && <p className="muted small">{L('ui.docs.docAccess.thereAreNoAgentsYetTheyShow')}</p>}
+            {sectors.map(({ head, members: list }) => sectorRow(head, list))}
+            {onPostgres() && loose.map((a) => agentRow(undefined, a))}
+            {loose.length > 0 && !onPostgres() && (
+              <div className="dc-acc-sector">
+                <button type="button" className="text-btn dc-acc__more" aria-expanded={open['_loose'] ?? false} onClick={() => setOpen({ ...open, _loose: !open['_loose'] })}>
+                  {open['_loose'] ? L('ui.docs.docAccess.closeTheOtherAgents') : L('ui.docs.docAccess.otherAgentsLoosecount', { looseCount: loose.length })}
+                </button>
+                {open['_loose'] && loose.map((a) => agentRow(undefined, a))}
               </div>
-              {sectors.length === 0 && loose.length === 0 && <p className="muted small">{L('ui.docs.docAccess.thereAreNoAgentsYetTheyShow')}</p>}
-              {sectors.map(({ head, members: list }) => sectorRow(head, list))}
-              {loose.length > 0 && (
-                <div className="dc-acc-sector">
-                  <button type="button" className="text-btn dc-acc__more" aria-expanded={open['_loose'] ?? false} onClick={() => setOpen({ ...open, _loose: !open['_loose'] })}>
-                    {open['_loose'] ? L('ui.docs.docAccess.closeTheOtherAgents') : L('ui.docs.docAccess.otherAgentsLoosecount', { looseCount: loose.length })}
-                  </button>
-                  {open['_loose'] && loose.map((a) => agentRow(undefined, a))}
-                </div>
-              )}
-            </>
-          )}
+            )}
+          </>
         </div>
       )}
 

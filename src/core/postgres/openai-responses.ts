@@ -11,6 +11,7 @@
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
 import type { AgentFileKind } from '../../shared/agent-files'
+import { READ_TOOLS } from '../../shared/agent-knowledge-tools'
 import type { ReplyFailure } from '../../shared/agents'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 
@@ -49,19 +50,31 @@ function turnInput(t: ReplyTurn): { role: string; content: unknown } {
   return { role: t.role, content: [{ type: 'input_text', text: t.text }, ...parts] }
 }
 
+// Stateless Responses calls replay the provider's output (including any
+// opaque reasoning items) together with the result for this exact call id.
+// Neither part is a message or a receipt. Both live only inside the run.
+export interface ReadContinuation {
+  callId: string
+  items: unknown[]
+}
+export interface ReadExchange extends ReadContinuation {
+  output: string
+}
+
 export interface ReplyRequest {
   instructions: string
   input: ReplyTurn[]
   maxOutputTokens: number
   // The tools this call may propose, if any.
   tools?: FunctionTool[]
+  reads?: ReadExchange[]
 }
 
 export type ServiceFailure = Exclude<ReplyFailure, 'not-configured' | 'interrupted' | 'revoked'>
 
 // An answer, `cut` when the service stopped it at the token limit, with the function calls it sent (only where tools
 // were offered); or why there is none.
-export type ReplyOutcome = { ok: true; text: string; cut: boolean; calls?: ToolCall[] } | { ok: false; reason: ServiceFailure }
+export type ReplyOutcome = { ok: true; text: string; cut: boolean; calls?: ToolCall[]; continuation?: ReadContinuation } | { ok: false; reason: ServiceFailure }
 
 export interface AgentService {
   readonly model: string
@@ -95,7 +108,10 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
       const body = JSON.stringify({
         model,
         instructions: request.instructions,
-        input: request.input.map(turnInput),
+        input: [
+          ...request.input.map(turnInput),
+          ...(request.reads ?? []).flatMap((r) => [...r.items, { type: 'function_call_output', call_id: r.callId, output: r.output }])
+        ],
         max_output_tokens: request.maxOutputTokens,
         store: false,
         ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
@@ -110,7 +126,7 @@ export function openAiService(env: Readonly<Record<string, string | undefined>>,
       if (answer.status === 408 || answer.status >= 500) return { ok: false, reason: 'unavailable' }
       if (answer.status < 200 || answer.status >= 300) return { ok: false, reason: 'rejected' }
       try {
-        return read(await answer.json(), !!request.tools?.length)
+        return read(await answer.json(), request.tools ?? [])
       } catch {
         return { ok: false, reason: signal.aborted ? 'timeout' : 'unavailable' }
       }
@@ -125,16 +141,18 @@ interface ResponseBody {
 
 // The text of a response, from its output messages (output_text is an SDK's convenience, not in the HTTP body), and
 // its function calls (`function_call` items, arguments as a JSON string) when tools were offered.
-function read(raw: unknown, tools: boolean): ReplyOutcome {
+function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   const body = (raw && typeof raw === 'object' ? raw : {}) as ResponseBody
   const texts: string[] = []
   const calls: ToolCall[] = []
   let refused = false
+  let callId: unknown
   for (const item of Array.isArray(body.output) ? body.output : []) {
     if (!item || typeof item !== 'object') continue
     const f = item as { type?: unknown; status?: unknown; name?: unknown; arguments?: unknown }
     if (f.type === 'function_call') {
-      if (!tools) continue
+      if (!tools.length) continue
+      callId = (item as { call_id?: unknown }).call_id
       // A malformed extra call must not turn a multi-call response into one valid proposal.
       if ((f.status !== undefined && f.status !== 'completed') || typeof f.name !== 'string' || typeof f.arguments !== 'string') return { ok: false, reason: 'incomplete' }
       calls.push({ name: f.name, arguments: f.arguments })
@@ -151,6 +169,13 @@ function read(raw: unknown, tools: boolean): ReplyOutcome {
   const text = texts.join('').trim()
   if (refused && calls.length) return { ok: false, reason: 'refusal' }
   const called = calls.length ? { calls } : {}
+  const name = calls.length === 1 && calls[0]!.name
+  if (body.status === 'completed' && name && Object.hasOwn(READ_TOOLS, name) && tools.some(t => t.name === name)
+    && typeof callId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(callId)
+    && Array.isArray(body.output) && body.output.every(i => i && ['message', 'reasoning', 'function_call'].includes(i.type))
+    && JSON.stringify(body.output).length <= 256_000) {
+    return { ok: true, text, cut: false, calls, continuation: { callId, items: body.output } }
+  }
   // A call cut at the token limit has arguments that may not be whole: only a completed answer proposes.
   if (body.status === 'completed') return text || calls.length ? { ok: true, text, cut: false, ...called } : { ok: false, reason: refused ? 'refusal' : 'empty' }
   if (body.status === 'incomplete') return text ? { ok: true, text, cut: true } : { ok: false, reason: refused ? 'refusal' : 'incomplete' }

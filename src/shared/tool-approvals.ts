@@ -6,6 +6,7 @@
 // A call is read from the service's structured function call (its name and JSON arguments), never from text: words
 // in an answer that say "approved" or "create it" authorize nothing. One proposal per answer, for a tool on the list
 // and offered to that person in that call; anything else proposes nothing.
+import type { ReadTool } from './agent-knowledge-tools'
 import type { ApprovalResult, ApprovalState } from './types'
 import { channelName } from './types'
 
@@ -24,7 +25,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | 'ask_question' // ask_question: src/shared/agent-questions.ts
+  name: ToolName | ReadTool | 'ask_question' // ask_question: src/shared/agent-questions.ts
   description: string
   parameters: Record<string, unknown>
   strict: true

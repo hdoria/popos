@@ -4018,6 +4018,18 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const [approvedFiles, setApprovedFiles] = useState<typeof images>()
   const shareFiles = shareable && images === approvedFiles
   useEffect(() => setApprovedFiles(undefined), [draft, images, shareable])
+  // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
+  // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
+  // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
+  const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
+  const docsOffered = onPostgres() && serves('docs') && agentService === 'available' && !!dmAgent
+  const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
+  const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
+  useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
+  const chooseDocs = (on: boolean): void => {
+    draft.forgetAttempt()
+    setDocsFor(on ? { text, items: images } : undefined)
+  }
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
@@ -4060,7 +4072,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const submit = (): void => {
     if (uploading || leaving) return
     const share = shareFiles && draft.read().items === approvedFiles
-    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share), share)
+    const now = draft.read()
+    const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
+    void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
     setMention(null)
   }
 
@@ -4206,6 +4220,14 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
             <label className="row" title={L('ui.postgresAgents.shareFilesHint')}>
               <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? images : undefined)} />
               <span className="composer__hint">{L('ui.postgresAgents.shareFiles', { name: members[0]?.name ?? L('ui.postgresAgents.theAgent') })}</span>
+            </label>
+          )}
+          {docsOffered && (
+            <label className="row" title={L('ui.agentKnowledge.personalHint')}>
+              <input type="checkbox" name="sharePersonalDocs" checked={sharePersonalDocs} onChange={(e) => chooseDocs(e.target.checked)} />
+              <span className="composer__hint">{L('ui.agentKnowledge.sharePersonal')}</span>
+              {/* Said in full once chosen, where a pointer's tooltip doesn't reach (a phone). */}
+              {sharePersonalDocs && <span className="composer__hint" data-hint="personal-docs">{L('ui.agentKnowledge.personalHint')}</span>}
             </label>
           )}
           {tools}

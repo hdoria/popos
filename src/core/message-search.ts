@@ -1,12 +1,14 @@
 // Searching the messages from ⌘K ("Go to…"). Only in the conversations this person reaches and, of those, only
 // what they see: the same rule as the history (People.pageFor). A hit carries the words around what was
 // found, who wrote it and where, to open the conversation on that message.
-import { foldText } from '../shared/fold-text'
 import { L } from '../shared/lang'
 import type { Db } from './db'
 import { pairLabelFor } from './access-policy'
+import { snippetOf } from './message-snippet'
 import type { People } from './people'
 import type { Message, MessageHit, Person } from '../shared/types'
+
+export { snippetOf }
 
 const MIN = 2 // letters before searching
 const MAX_QUERY = 200
@@ -47,16 +49,6 @@ function authorName(db: Db, people: People, person: Person, m: Message): string 
   if (a.kind === 'person') return db.person(a.id)?.name ?? ''
   if (a.kind === 'routine') return m.routine?.name || db.routine(a.id)?.name || L('core.messageSearch.routine')
   return 'Tucano'
-}
-
-// The words around what was found, on one line: a little before and after, with "…".
-export function snippetOf(text: string, q: string, before = 50, after = 90): string {
-  const flat = text.normalize('NFC').replace(/\s+/g, ' ').trim()
-  const at = foldText(flat).indexOf(foldText(q))
-  if (at < 0) return flat.slice(0, before + after)
-  const start = Math.max(0, at - before)
-  const end = Math.min(flat.length, at + q.length + after)
-  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 
 // One search at a time in the whole core, and not many in a row. Held back, it throws 'busy' (the screen tries
