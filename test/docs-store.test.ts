@@ -467,6 +467,9 @@ describe('changing folders', () => {
 it('lets a viewer send a document from the company folder or a sector opened to everyone', async () => {
   const company = await put(ana, 'Empresa', 'politica.md', 'reembolso em 30 dias')
   const sector = await put(ana, 'Financeiro', 'contrato.md', 'valor do contrato')
+  share('Financeiro', { maria: 'view', pedro: 'edit' })
+  expect(docs.tree(maria).forAll).not.toContain(sector.folderId)
+  expect(await failure(() => docs.forWiki(maria, sector.id))).toContain('nem todos veem')
   const f = folder('Financeiro')
   docs.saveFolder(ana, { id: f.id, parentId: f.parentId, name: f.name, rule: f.rule, access: { everyone: 'view', people: {}, sectors: f.access?.sectors ?? {}, agents: {} } })
   const tree = docs.tree(maria)
