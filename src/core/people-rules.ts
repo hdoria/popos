@@ -5,7 +5,7 @@ import type { Conversation, Person } from '../shared/types'
 import { isAdmin } from './policy-people'
 
 export const INVITE_DAYS = 7
-export const JOINED_NOTICE_DAYS = 14
+export { JOINED_NOTICE_DAYS } from '../shared/inbox-expiry'
 
 export const MAX_NAME = 60
 
