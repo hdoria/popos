@@ -9,6 +9,13 @@ import type { InviteInfo, Person } from '../src/shared/types'
 const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
 
 describe("a person's key on the server", () => {
+  it('denies an unsigned file request before consulting grants', async () => {
+    let asked = false
+    const grants = new Grants(async () => (asked = true))
+    expect(await grants.may(undefined, { artifact: 'file' })).toBe(false)
+    expect(asked).toBe(false)
+  })
+
   it('asks the core once, keeps the answer for a while, and never keeps a refusal', async () => {
     let now = 0
     const asked: string[] = []
