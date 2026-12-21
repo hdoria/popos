@@ -9107,7 +9107,7 @@
   "ui.sidebar.deleteName": "Excluir #{name}?",
   "ui.sidebar.deleteName2": "Excluir #{name}",
   "ui.sidebar.deleteChannelBody": "As mensagens, os anexos, os resumos e as rotinas deste canal serão apagados para todos. As cópias em Documentos e na wiki ficam guardadas. Não dá para desfazer.",
-  "ui.sidebar.deleteDmBody": "As mensagens, os anexos, os resumos e as rotinas desta conversa com {agentName} serão apagados. O agente e as cópias em Documentos continuam disponíveis. Não dá para desfazer.",
+  "ui.sidebar.deleteDmBody": "As mensagens, os anexos, os resumos e as rotinas desta conversa com {agentName} serão apagados. Os lembretes e as datas sugeridas vinculadas a eles também serão apagados. O agente e as cópias em Documentos continuam disponíveis. Não dá para desfazer.",
   "ui.sidebar.deleteTheConversation": "Apagar a conversa…",
   "ui.sidebar.deleteTheConversation2": "Apagar a conversa",
   "ui.sidebar.deleteTheConversationWith": "Apagar a conversa com {agentName}?",
