@@ -199,7 +199,10 @@ export class PostgresWhatsApp {
           const link = new WhatsAppLink(opts, { event() {}, log() {} })
           try {
             const ready = await link.start()
-            if (ready.linked && (!n.phone || n.phone !== ready.phone)) throw unavailable()
+            // A crash can leave keys in this slot before paired() records the phone.
+            // Only explicit removal may clear those keys. Never connect to them.
+            if (ready.linked && n.phone && n.phone !== ready.phone) throw unavailable()
+            await this.admin.authorize(actor, id, revision)
             await link.logout()
           } finally {
             await link.stop()
