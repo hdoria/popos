@@ -16,7 +16,7 @@ export type AvatarFinish = 'fluffy' | 'glass'
 export const AVATAR_FINISHES: readonly AvatarFinish[] = ['fluffy', 'glass']
 export type GrantLevel = 'none' | 'read' | 'read_write'
 export type ToolClass = 'read' | 'write' | 'sensitive'
-export type EngineId = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'cursor' | 'grok' | 'cline' | 'hermes' | 'endpoint' | 'copilot'
+export type EngineId = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'cursor' | 'grok' | 'cline' | 'hermes' | 'endpoint' | 'copilot' | 'dsh'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
 export type MemoryMode = 'auto' | 'approve' | 'read' // how an agent's `remember` calls land
 
@@ -244,6 +244,7 @@ export interface Step {
   error?: string // why it failed, in the tool's own words
   input?: string // what the call asked, the argument that says it (the SQL, the path), as it was sent
   output?: string // what came back, in a few words ("120 rows")
+  outputMore?: true // the summary left text out, and the whole of it (masked, clipped) is kept apart from the message: stepOutput brings it to whoever asked for the work and to admins
   keys?: string[] // the Cofre's keys the command used, by name (src/core/vault.ts)
   tool?: string // the tool that ran, by its own name (no connector): set on tool calls since Execuções
   account?: string // the person whose own account the call ran on (a connector each person connects), or whose own profile of the agent's browser, for its label; unset: the team's
@@ -256,6 +257,11 @@ export interface Step {
   // Not a tool call: something the person wrote. `steer` was handed to the reply while it ran,
   // between two calls, and its row carries their words (src/core/runs.ts, `steerIn`).
   kind?: 'steer'
+  // What kind of work this step represents, independent of the app's language:
+  // - 'think': only says the model is working / paused / closing (not work done; hidden from step rows)
+  // - 'look': read, searched, asked, waited, or routed (not progress that moves a job forward)
+  // Unset on steps that changed something (or on old saved runs, where labels are checked as fallback).
+  work?: 'think' | 'look'
 }
 
 export interface Receipt {
@@ -309,6 +315,7 @@ export interface Run {
   cutReason?: 'loop' | 'errors' | 'stall' | 'sleeping'
   status: RunStatus
   steps: Step[]
+  by?: string // the person this reply is for, when it is someone's own request (unset: a channel routine's, or nobody named)
   brief?: true // its steps came without what each sent and got back (src/shared/run-brief.ts): runSteps brings them whole
   endedAt?: number // when this reply ended, however it ended: where the conversation shows it (saidAt)
   startedAt?: number // when this attempt started, on a reply tried again (its message keeps the first `at`)
@@ -404,7 +411,8 @@ export interface Delegation {
   originConversationId: string // where it was asked from
   originThreadId?: string
   originMessageId: string // the reply that asked
-  requestedBy: string // the person that reply was for
+  requestedBy: string // the person that reply was for ('' when it was for several people)
+  askers?: string[] // a reply for several people: who they were, so what's handed on stays within what they all see
   text: string // what to do
   done?: string // what counts as finished
   dueAt?: number
@@ -532,6 +540,9 @@ export type Role = 'owner' | 'admin' | 'member'
 
 // What everyone may know of a person: never their keys.
 export interface Person {
+  email?: string // what they sign in with on a server (the Tucano account). Sent to admins and to the person alone, like the two below
+  emailBy?: string // who wrote that email for them (Pessoas › Pedir e-mail), until they say it is theirs; unset: they showed it is
+  emailAt?: number // when that was: only a device of theirs from before it can say yes or no
   id: string
   name: string
   role: Role
@@ -625,6 +636,7 @@ export interface ActivityEntry {
 
 // An invite as admins see it: never its code, which only its link carries.
 export interface Invite {
+  email?: string
   id: string // the code's hash
   role: Exclude<Role, 'owner'>
   about: string
@@ -641,6 +653,7 @@ export interface Invite {
 // What an invite's page shows before anyone comes in (src/server/people.ts), only for a code that
 // still lets someone in: the team, who invited, whom for, and who and what is already there.
 export interface InviteInfo {
+  email?: string
   team?: string // the company's name (workspaceLabel)
   picture?: string // the team's picture, an inline image only
   by?: string // whoever made the invite
@@ -765,6 +778,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark'
   holidayDecor?: boolean // Christmas: the hat, the lights, the snow and red for orange, Dec 1 to Jan 6 (shared/holiday.ts); unset: on
   language: Lang // the app's, and the language agents answer in
+  emailReminderAt?: number
   viewMode?: 'leve' | 'completo' // how the app shows itself to this person: Leve (simple, no technical parts) or Completo (everything). Unset: Completo
   openAtLogin?: boolean // so routines run without me opening the app
   menuBarOnly?: boolean // a Mac: Tucano stays in the menu bar and out of the Dock
@@ -872,7 +886,7 @@ export type BrowserOp =
 
 // What I do on the agent's browser from the panel, when it has no window of its own
 // (Tucano as a server): x and y are fractions of the screen.
-export type BrowserInput = { kind: 'click'; x: number; y: number } | { kind: 'text'; text: string } | { kind: 'key'; key: string } | { kind: 'scroll'; dy: number }
+export type BrowserInput = { kind: 'click'; x: number; y: number } | { kind: 'text'; text: string } | { kind: 'key'; key: string } | { kind: 'scroll'; dx?: number; dy: number }
 
 export interface BrowserElement {
   ref: number // its number in the last snapshot of the page
@@ -1004,6 +1018,9 @@ export const PENDING_WAIT_MINUTES = 5 // a connector result still running (a SQL
 export const CACHE_READ_WEIGHT = 0.1
 export const countedTokens = (u: { inputTokens: number; cacheReadTokens: number; outputTokens: number }): number =>
   Math.round((u.cacheReadTokens > u.inputTokens ? u.inputTokens + u.cacheReadTokens * CACHE_READ_WEIGHT : u.inputTokens - u.cacheReadTokens * (1 - CACHE_READ_WEIGHT)) + u.outputTokens)
+// Every token, as the CLI counts it, cache reads at full weight: the same rule for when they came apart.
+export const rawTokens = (u: { inputTokens: number; cacheReadTokens: number; outputTokens: number }): number =>
+  (u.cacheReadTokens > u.inputTokens ? u.inputTokens + u.cacheReadTokens : u.inputTokens) + u.outputTokens
 
 // `windows`: the install command for PowerShell, where the POSIX one doesn't run.
 export const ENGINES: Record<EngineId, { label: string; cli: string; login: string; install: string; min?: string; windows?: string; site: string }> = {
@@ -1019,7 +1036,10 @@ export const ENGINES: Record<EngineId, { label: string; cli: string; login: stri
   // No program to install: the app itself talks to an address in OpenAI's format (OpenRouter, OmniRoute,
   // Ollama, LM Studio, vLLM…) with a key, and runs each reply's tools itself (src/core/engines/endpoint.ts).
   endpoint: { label: 'Endpoint', cli: '', login: '', install: '', site: 'https://openrouter.ai' },
-  copilot: { label: 'GitHub Copilot', cli: 'copilot', login: 'copilot login', install: 'npm install -g @github/copilot', site: 'https://github.com/features/copilot/cli' }
+  copilot: { label: 'GitHub Copilot', cli: 'copilot', login: 'copilot login', install: 'npm install -g @github/copilot', site: 'https://github.com/features/copilot/cli' },
+  // No sign-in command: the DeepSeek API key, or OpenCode Go's, goes in `dsh web` (Models), or DEEPSEEK_API_KEY /
+  // OPENCODE_API_KEY in the environment.
+  dsh: { label: 'DeepSeek Harness', cli: 'dsh', login: 'dsh web', install: 'npm install -g @deepseek-ai/dsh', site: 'https://github.com/deepseek-ai/deepseek-harness' }
 }
 export const ENGINE_IDS = Object.keys(ENGINES) as EngineId[]
 
@@ -1412,12 +1432,27 @@ export type Trigger =
       error?: string // why the last check failed
     }
   | { kind: 'webhook'; token: string; outside?: HookOutside } // POST http://127.0.0.1:WEBHOOK_PORT/gatilho/<token>
+  | {
+      // The conversation went quiet: nothing running there, nothing waiting to try again, no message for
+      // `minutes`. A team left on a piece of work is woken to keep at it (src/core/routines.ts, quiet).
+      kind: 'quiet'
+      minutes: number
+      fired?: number[] // when it ran in the last day (QUIET_DAY_MAX)
+      idle?: number // runs in a row whose work moved nothing (QUIET_IDLE_STOP)
+      judged?: string // the last run's reply, once counted in `idle`
+    }
 
 export const WEBHOOK_PORT = 47_717
 
+export const QUIET_MINUTES = [15, 30, 60, 120, 240] // what the form offers
+export const QUIET_MIN = 5 // the least the core takes, whatever reached it
+export const QUIET_MAX = 24 * 60
+export const QUIET_DAY_MAX = 48 // runs in a day, at most: a backstop on what it spends
+export const QUIET_IDLE_STOP = 3 // runs in a row that moved nothing: it turns itself off
+
 // The services a call from outside can say it came from, by its headers; 'standard' is the Standard
 // Webhooks signature (webhook-signature or svix-signature), which many services send.
-export type HookService = 'github' | 'stripe' | 'standard'
+export type HookService = 'github' | 'stripe' | 'linear' | 'standard'
 // What a call must carry: a service's signature, or a password in the header (Authorization:
 // Bearer …) for an automation tool or a script. Until one is saved the address takes no call.
 export type HookCheck = HookService | 'bearer'
@@ -1714,11 +1749,15 @@ export interface UsageReport {
   monthStart: number
   daysInMonth: number
   total: number // counted tokens
+  // Older receipts and PostgreSQL reports may have only a total, without a cache breakdown.
+  raw?: number // every token, cache reads at full weight
+  cacheRead?: number // of raw, tokens re-read from the cache
   replies: number // agent replies with a receipt
   apiUsd: number // what the same usage would cost on the API, where the CLI tells
   avgMs: number // per agent reply
-  lastMonth?: number // counted tokens in the same stretch of last month; undefined before the first receipt then
-  days: Record<string, number>[] // one per day so far, tokens by who
+  lastMonth?: number // counted tokens in the same stretch of last month: phones from before `raw` still read it
+  lastMonthRaw?: number // raw tokens in the same stretch of last month; undefined before the first receipt then
+  days: Record<string, number>[] // one per day so far, raw tokens by who
   who: { id: string; tokens: number; replies: number; avgMs: number }[] // biggest first
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
 }

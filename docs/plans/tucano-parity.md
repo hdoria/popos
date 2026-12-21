@@ -4,15 +4,15 @@ O navegador e o desktop usam [um servidor por instalação](../adr/0005-nucleo-u
 
 ## Como conferir o que falta
 
-O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 320 métodos do [contrato do Tucano em a8668be4](https://github.com/eduwxyz/tucano/blob/a8668be46ceb60b83008d41f815def852c93e677/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
+O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [contrato do Tucano em 35d257e0](https://github.com/eduwxyz/tucano/blob/35d257e03ec592c79be965b26eb8c79ea53ac144/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
 
 | Grupo | Contagem | O que verificar |
 | --- | ---: | --- |
 | Mesmo nome por padrão | 118 | Confira os casos de uso. Por exemplo, `decideApproval` só atende à proposta de criar um canal fechado. |
 | Mesmo nome com WhatsApp configurado | 9 | O servidor só anuncia esses métodos com `TUCANO_WHATSAPP_SESSIONS` e o [conector configurado](../postgres-whatsapp.md). |
 | Outro nome ou cobertura parcial | 6 | `retryAgentReply` e `continueAgentReply` usam o id da tentativa. `saveAgent` se divide em criação e edição. Convites usam `invitePerson` e `openInvites`. De `updateSettings`, cada pessoa pode mudar o tema, o idioma e as seções que recolhe na barra lateral com `setMyTheme`, `setMyLanguage` e `setMyFold`. O dono e os administradores podem trocar a imagem do workspace com `setWorkspacePicture`. |
-| Sem correspondência RPC mapeada | 187 | Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
-| Exclusivos do fork | 22 | Incluem os substitutos acima, a gestão de papéis personalizados e o envio de uma nova versão de arquivo. Ficam fora dos 320. |
+| Sem correspondência RPC mapeada | 189 | O servidor PostgreSQL ainda não oferece `stepOutput`, `setPersonEmail` e `answerMyEmail`. Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
+| Exclusivos do fork | 22 | Incluem os substitutos acima, a gestão de papéis personalizados e o envio de uma nova versão de arquivo. Ficam fora dos 322. |
 
 A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
 

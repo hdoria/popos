@@ -14,7 +14,7 @@ const DAY = 86_400_000
 const APP = 'app' // the chart's one color for the app's own turns: router, memory, the Tuca
 const MODEL_COLORS = ['var(--accent)', 'var(--c-violet)', 'var(--c-teal)', 'var(--c-sky)', 'var(--text-3)']
 
-const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+const cap = (s: string): string => s.charAt(0).toLocaleUpperCase(locale()) + s.slice(1)
 // When a window that's over started over: the time today, the date before that.
 const resetAt = (at: number): string => {
   const today = new Date(at).toDateString() === new Date().toDateString()
@@ -203,7 +203,10 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
   const legend = order.map((k) => (k === APP ? { key: k, name: L('ui.usage.behindTheScenes'), color: 'var(--text-3)' } : whoOf(k, agents)))
   const color = (k: string): string => legend.find((l) => l.key === k)?.color ?? 'var(--text-3)'
 
-  const delta = u.lastMonth && (!pg || u.total) ? Math.round(((u.total - u.lastMonth) / u.lastMonth) * 100) : undefined
+  // PostgreSQL totals come from the visible receipts. The local report counts cache reads at full weight here.
+  const total = pg ? u.total : (u.raw ?? u.total)
+  const lastMonth = pg || u.raw === undefined ? u.lastMonth : u.lastMonthRaw
+  const delta = lastMonth && (!pg || total) ? Math.round(((total - lastMonth) / lastMonth) * 100) : undefined
   const shown = hover !== null ? days[hover] : undefined
 
   return (
@@ -212,9 +215,10 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
         <div>
           <span className="usage-eyebrow">{name}</span>
           <div className="usage-month__total">
-            <strong>{pg && !u.total ? '—' : tokens(u.total)}</strong>
+            <strong>{pg && !total ? '—' : tokens(total)}</strong>
             <span>tokens</span>
           </div>
+          {!pg && total > 0 && u.cacheRead !== undefined && <span className="usage-month__cache muted small">{L('ui.usage.percentReReadFromTheCache', { percent: percent(u.cacheRead / total) })}</span>}
           <span className="muted small">
             {delta === undefined ? (
               pg ? (u.replies ? null : L('ui.usage.noReceipts')) : L('ui.usage.firstMonthWithRecordedUsage')
