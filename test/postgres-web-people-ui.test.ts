@@ -1,7 +1,7 @@
 // The people page on PostgreSQL in Chromium (#34), on the built server (out/): the owner invites a member and an
 // admin from the page and copies each link, makes a custom role and gives it, takes it back and changes what every
 // member holds, and the member's open page gains and loses the action without reloading. Each person picks their own
-// theme, language and folded sections. The admin is offered only what an admin may do. Removing the member
+// theme, language and folded sections. The owner and admin can change the picture everyone sees. Removing the member
 // closes both of their pages at once. The page calls only what the server answers, fits a 390 px phone and a wide
 // screen, and shows no error.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture']
 
 interface Watch {
   methods: Set<string>
@@ -332,10 +332,14 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await expect.poll(() => permissionsOf(member)).toContain('Criar canais')
 
     // The base role, the owner's alone; the member's page says it at once.
+    const pictureRow = (page: Page) => page.locator('.people-roles .server-picture')
+    expect(await pictureRow(member).count()).toBe(0)
     await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('admin')
     await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Admin')
+    await pictureRow(member).waitFor()
     await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('member')
     await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Membro')
+    await pictureRow(member).waitFor({ state: 'detached' })
 
     // The admin: invites for members only, no base roles to change, what every member holds to read only.
     await openPeople(adminPage)
@@ -398,12 +402,37 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await memberPhoto.waitFor({ state: 'detached' })
     await profile.getByRole('button', { name: 'Escolher uma foto' }).waitFor()
 
-    // After a restart, both come back with their own theme.
+    // The admin picks a local square. The owner and member see it in their headers without a reload.
+    const logo = (page: Page) => page.locator('.workspace-picker__button .workspace__logo')
+    const workspaceImage = await adminPage.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 8
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#16785d'
+      ctx.fillRect(0, 0, 8, 8)
+      return canvas.toDataURL().split(',')[1]!
+    })
+    for (const page of [owner, member]) expect(await logo(page).textContent()).toBe('P')
+    await pictureRow(adminPage).locator('input[type=file]').setInputFiles({ name: 'pomar.png', mimeType: 'image/png', buffer: Buffer.from(workspaceImage, 'base64') })
+    const picture = await pictureRow(adminPage).locator('.server-picture__mark img').getAttribute('src')
+    expect(picture).toMatch(/^data:image\//)
+    expect(adminWatch.methods).toContain('setWorkspacePicture')
+    const showsPicture = async (page: Page): Promise<void> => {
+      const img = logo(page).locator('img')
+      await img.waitFor()
+      await expect.poll(() => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0)).toBe(true)
+      expect(await img.getAttribute('src')).toBe(picture)
+    }
+    for (const page of [owner, member]) await showsPicture(page)
+    expect(await pictureRow(member).count()).toBe(0)
+
+    // After a restart, both come back with their own theme and the shared picture.
     await stop()
     await start()
     for (const page of [owner, member]) {
       await page.reload()
       await card(page, 'Seu acesso').waitFor()
+      await showsPicture(page)
     }
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
@@ -430,6 +459,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await general(member).waitFor()
     await language(member, 'English').click()
     await english()
+    for (const page of [owner, member, second]) await showsPicture(page)
     for (const page of [member, second]) expect(await channels(page, 'Channels').getAttribute('aria-expanded')).toBe('true')
     await channels(member, 'Channels').click()
     for (const page of [member, second]) await expect.poll(() => channels(page, 'Channels').getAttribute('aria-expanded')).toBe('false')
@@ -441,6 +471,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(memberWatch.methods).toContain('setMyFold')
     await member.reload()
     await english()
+    await showsPicture(member)
     expect(await channels(member, 'Channels').getAttribute('aria-expanded')).toBe('false')
     expect(await general(member).isVisible()).toBe(false)
     expect(await language(owner, 'Português').getAttribute('aria-checked')).toBe('true')
@@ -455,6 +486,15 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await card(member, 'Seu acesso').waitFor()
     for (const page of [member, second]) expect(await channels(page, 'Canais').getAttribute('aria-expanded')).toBe('true')
     expect(await prefsOf('Bruno Ficticio')).toMatchObject({ language: 'pt', folded: [], theme: 'light' })
+
+    // Clearing the shared image restores Pomar's initial on every open page.
+    await pictureRow(owner).getByRole('button', { name: 'Tirar', exact: true }).click()
+    for (const page of [owner, member, second]) {
+      await logo(page).locator('img').waitFor({ state: 'detached' })
+      expect(await logo(page).textContent()).toBe('P')
+    }
+    expect(ownerWatch.methods).toContain('setWorkspacePicture')
+    expect(memberWatch.methods.has('setWorkspacePicture')).toBe(false)
 
     // Only what the server answers, and no error, before anyone is removed.
     for (const [who, w] of [['owner', ownerWatch], ['owner tab', tabWatch], ['member', memberWatch], ['member tab', secondWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {

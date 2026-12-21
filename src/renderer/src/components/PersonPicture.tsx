@@ -4,6 +4,8 @@ import { useRef, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { setMyPicture, toast, updateSettings, useStore, youPerson } from '../store'
 import { squarePicture } from '../picture-file'
+import { call } from '../rpc'
+import { onPostgres, serves } from '../served'
 import { MeAvatar } from './ui'
 
 const said = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
@@ -48,6 +50,15 @@ export function MyAvatar({ initials, size }: { initials: string; size?: number }
 export function useWorkspacePicture(): { field: ReactNode; pick: () => void; clear: () => void; picture: string | undefined } {
   const picture = useStore((s) => s.settings.workspacePicture || undefined)
   const input = useRef<HTMLInputElement>(null)
+  const postgres = onPostgres()
+  const save = async (image?: string): Promise<void> => {
+    if (postgres) {
+      // A demotion may have removed the picker while the image was being resized.
+      if (input.current && serves('setWorkspacePicture')) await call('setWorkspacePicture', image === undefined ? {} : { picture: image })
+      return
+    }
+    updateSettings({ workspacePicture: image ?? (null as unknown as string) }) // null clears it (settings-patch)
+  }
   const field = (
     <input
       ref={input}
@@ -59,10 +70,10 @@ export function useWorkspacePicture(): { field: ReactNode; pick: () => void; cle
         e.target.value = ''
         if (!file) return
         void squarePicture(file)
-          .then((p) => updateSettings({ workspacePicture: p }))
+          .then(save)
           .catch((err: unknown) => toast(err instanceof DOMException ? L('ui.personPicture.thatImageDidntOpenTryAnother') : said(err)))
       }}
     />
   )
-  return { field, pick: () => input.current?.click(), clear: () => updateSettings({ workspacePicture: null as unknown as string }), picture } // null clears it (settings-patch)
+  return { field, pick: () => input.current?.click(), clear: () => void save().catch((e: unknown) => toast(said(e))), picture }
 }
