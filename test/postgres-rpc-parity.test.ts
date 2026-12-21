@@ -7,11 +7,10 @@ import inventory from './fixtures/tucano-rpc.json'
 // Having a handler with the same name does not prove that every use of it works.
 it('accounts for each Tucano RPC exactly once and separates fork additions', () => {
   const inherited = Object.values(inventory.areas).flat()
-  expect(inherited).toHaveLength(320)
+  expect(inherited).toHaveLength(322)
   expect(new Set(inherited).size).toBe(inherited.length)
-  // Upstream added email after the fork. Keep the retired SQLite operations
-  // in the historical inventory too, without exposing them to current clients.
-  const absent = ['setPersonEmail', 'revealArtifact', 'saveArtifact', ...inventory.areas.recovery]
+  // Retired SQLite operations remain in the upstream inventory.
+  const absent = ['revealArtifact', 'saveArtifact', ...inventory.areas.recovery]
   expect(inherited.filter(name => !Object.hasOwn(SHAPES, name)).sort()).toEqual(absent.sort())
   const local = inherited.filter(name => !absent.includes(name))
   expect([...local, ...inventory.forkOnly].sort()).toEqual(Object.keys(SHAPES).sort())
@@ -40,5 +39,7 @@ it('keeps the published counts in sync with the RPC inventory', () => {
   const optional = Object.values(inventory.optional).flat().length
   const alternatives = Object.keys(inventory.alternative).length
   const inherited = Object.values(inventory.areas).flat().length
+  expect(guide).toContain(`/blob/${inventory.upstream}/src/shared/rpc.ts`)
+  expect(guide).toContain(`${inherited} métodos`)
   expect(counts).toEqual([same, optional, alternatives, inherited - same - optional - alternatives, inventory.forkOnly.length])
 })

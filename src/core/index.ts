@@ -39,6 +39,7 @@ import { clineAppDir, clineEngine, clineLoginDir, clineLoginEnv } from './engine
 import { hermesAppDir, hermesEngine } from './engines/hermes'
 import { endpointEngine, type EndpointTarget } from './engines/endpoint'
 import { copilotAppDir, copilotEngine } from './engines/copilot'
+import { dshAppDir, dshEngine } from './engines/dsh'
 import { accountDir, accountStatus, adoptLoginShellPath, detectEngines } from './engines/detect'
 import { detectEngine, EngineCheck, type EngineFindings } from './engine-check'
 import { refreshModelLists } from './model-refresh'
@@ -57,7 +58,7 @@ import { ConnectorManager, notAuthorized } from './connectors'
 import { harnessMcps, publicMcp, type FoundMcp } from './harness-mcp'
 import { Gateway } from './gateway'
 import { createServer } from 'node:http'
-import { classifierFor, classifierJobsOf, classifierList, cleanClassifierJobs, cleanClassifiers, JEV_CLASSIFIER, type ClassifierConfig } from '../shared/classifiers'
+import { classifierFor, classifierJobsOf, classifierList, cleanClassifierJobs, cleanClassifiers, JEV_CLASSIFIER, keyOptional, type ClassifierConfig } from '../shared/classifiers'
 import { checkClassifierKey, classifierSecret } from './classifiers'
 import { checkJevKey, JEV_MODEL, JEV_SECRET } from './jev'
 import { report } from './report'
@@ -219,7 +220,7 @@ const fakeFindings = (): Omit<EngineFindings, 'accounts'> => {
       claude: fakeOne('claude', fakeStatus('0.0.0')), codex: fakeOne('codex', fakeStatus('0.0.0')),
       opencode: fakeOne('opencode', { ...fakeStatus('0.0.0'), route: 'providers', account: 'OpenAI, OpenCode · 3 modelos' }),
       pi: fakeBrokenPi ? { ...fakeStatus('0.0.0'), route: 'providers', account: 'Anthropic · 1 modelo' } : { installed: false, loggedIn: false },
-      antigravity: { installed: false, loggedIn: false }, cursor: { installed: false, loggedIn: false }, grok: { installed: false, loggedIn: false }, cline: { installed: false, loggedIn: false }, hermes: { installed: false, loggedIn: false }, endpoint: { installed: false, loggedIn: false }, copilot: { installed: false, loggedIn: false },
+      antigravity: { installed: false, loggedIn: false }, cursor: { installed: false, loggedIn: false }, grok: { installed: false, loggedIn: false }, cline: { installed: false, loggedIn: false }, hermes: { installed: false, loggedIn: false }, endpoint: { installed: false, loggedIn: false }, copilot: { installed: false, loggedIn: false }, dsh: { installed: false, loggedIn: false },
       ...over.statuses
     },
     listed: { opencode: ['openai/gpt-5.5', 'opencode/big-pickle', 'opencode-go/qwen3.8-max'], ...(fakeBrokenPi ? { pi: ['anthropic/claude-haiku-4-5'] } : {}), ...over.listed },
@@ -229,9 +230,9 @@ const fakeFindings = (): Omit<EngineFindings, 'accounts'> => {
 // The harnesses' last check, kept in the data folder: the window opens on it while the next runs.
 const engineCheck = new EngineCheck({
   file: join(dataDir, 'engines.json'),
-  all: async () => (fake ? fakeFindings() : detectEngines(codexHome, clineLogin)),
+  all: async () => (fake ? fakeFindings() : detectEngines(codexHome, clineLogin, loginEnv)),
   one: async (e) => {
-    if (!fake) return detectEngine(e, codexHome, clineLogin)
+    if (!fake) return detectEngine(e, codexHome, clineLogin, loginEnv)
     const over = fakeModels()
     if (over.delayMs) await new Promise((done) => setTimeout(done, over.delayMs))
     if (over.errors?.[e]) throw new Error(over.errors[e])
@@ -436,8 +437,9 @@ const ready = gateway.start()
 // Classifiers kept Jev's under the old name, and that one still counts.
 const classifierKeySaved = (c: ClassifierConfig): boolean =>
   db.getSecret(classifierSecret(c.id)) !== undefined || (c.id === JEV_CLASSIFIER.id && db.getSecret(JEV_SECRET) !== undefined)
+// A gateway of the person's own may take no key: with none saved it's called with '' (no header).
 const classifierKeyOf = async (c: ClassifierConfig): Promise<string | undefined> =>
-  (await secrets.get(classifierSecret(c.id))) ?? (c.id === JEV_CLASSIFIER.id ? await secrets.get(JEV_SECRET) : undefined)
+  (await secrets.get(classifierSecret(c.id))) ?? (c.id === JEV_CLASSIFIER.id ? await secrets.get(JEV_SECRET) : keyOptional(c) ? '' : undefined)
 // The stored settings as the classifier helpers read them: whether Jev has a key lives in the secret
 // store, and an install whose only trace of Jev is that key still gets its row.
 const classifierSettings = (s: Omit<Settings, 'engines'> = db.getSettings(DEFAULTS)): Omit<Settings, 'engines'> => ({ ...s, jevKey: classifierKeySaved(JEV_CLASSIFIER) })
@@ -562,7 +564,7 @@ function moved(id: EngineId): Parameters<typeof relocating>[1] {
 }
 
 const engineImpls: Record<EngineId, Engine> = tracedEngines<EngineId>(fake
-  ? { claude: fakeEngine('claude'), codex: fakeEngine('codex'), opencode: fakeBrokenOpencode ? { ...fakeEngine('opencode'), async *run() { yield { type: 'error' as const, message: OPENCODE_CRASH } } } : fakeEngine('opencode'), pi: fakeBrokenPi ? { ...fakeEngine('pi'), async *run() { yield { type: 'error' as const, message: PI_EXPIRED } } } : fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
+  ? { claude: fakeEngine('claude'), codex: fakeEngine('codex'), opencode: fakeBrokenOpencode ? { ...fakeEngine('opencode'), async *run() { yield { type: 'error' as const, message: OPENCODE_CRASH } } } : fakeEngine('opencode'), pi: fakeBrokenPi ? { ...fakeEngine('pi'), async *run() { yield { type: 'error' as const, message: PI_EXPIRED } } } : fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot'), dsh: fakeEngine('dsh') }
   : {
       claude: relocating(claudeEngine(() => engines.claude.path, async () => quietClaude(userProvider())), moved('claude')),
       codex: relocating(codexEngine(() => engines.codex.path, codexHome, loginEnv, async () => quietCodex(userCodexProvider())), moved('codex')),
@@ -574,7 +576,8 @@ const engineImpls: Record<EngineId, Engine> = tracedEngines<EngineId>(fake
       cline: relocating(clineEngine(() => engines.cline.path, clineDir, loginEnv), moved('cline')),
       hermes: relocating(hermesEngine(() => engines.hermes.path, hermesAppDir(), loginEnv), moved('hermes')),
       endpoint: endpointEngine(endpointTarget),
-      copilot: relocating(copilotEngine(() => engines.copilot.path, copilotAppDir(dataDir), loginEnv), moved('copilot'))
+      copilot: relocating(copilotEngine(() => engines.copilot.path, copilotAppDir(dataDir), loginEnv), moved('copilot')),
+      dsh: relocating(dshEngine(() => engines.dsh.path, dshAppDir(dataDir), loginEnv), moved('dsh'))
     })
 
 // A command in the login shell, where SSO tools live; what it prints, trimmed.
@@ -864,7 +867,7 @@ const shots = new Map<string, { resolve: (b: Buffer) => void; reject: (e: Error)
 // Agents' browsers too (spec §24).
 const pages = new Map<string, { resolve: (r: BrowserReply) => void; reject: (e: Error) => void }>()
 process.parentPort.on('message', (e) => {
-  const r = e.data as { type?: string; id: string; data?: unknown; error?: string; awake?: boolean; agentId?: string; shown?: boolean; conversationId?: string | null; targetDir?: string; name?: string; about?: unknown; lang?: unknown; theme?: unknown; paused?: unknown; parts?: unknown; path?: unknown; person?: unknown; key?: unknown; code?: unknown; label?: unknown; artifact?: unknown; app?: unknown; port?: unknown; doc?: unknown; v?: unknown; on?: unknown } | undefined
+  const r = e.data as { type?: string; id: string; data?: unknown; error?: string; awake?: boolean; agentId?: string; shown?: boolean; conversationId?: string | null; targetDir?: string; name?: string; about?: unknown; email?: unknown; replace?: boolean; device?: unknown; lang?: unknown; theme?: unknown; paused?: unknown; parts?: unknown; path?: unknown; person?: unknown; key?: unknown; code?: unknown; label?: unknown; artifact?: unknown; app?: unknown; port?: unknown; doc?: unknown; v?: unknown; on?: unknown } | undefined
   if (r?.type === 'flush-traces') return void (cleanQuit(), flushTelemetry())
   // The app is quitting: what usage data is queued gets a second, then the app goes on closing.
   if (r?.type === 'usage-flush') {
@@ -973,6 +976,17 @@ process.parentPort.on('message', (e) => {
     return
   }
   // A server's sign-in: the person a key opens (src/server keeps the answer a few seconds).
+  if (r?.type === 'person-by-email') {
+    const data = typeof r.email === 'string' ? db.personByEmail(r.email) : undefined
+    return process.parentPort.postMessage({ type: 'account-result', id: r.id, data })
+  }
+  if (r?.type === 'link-email' || r?.type === 'owner-email') {
+    const owner = r.type === 'owner-email'
+    // In the language of the page that shows what it says (the way back from the sign-in).
+    const data = inLang(typeof r.lang === 'string' ? langOf(r.lang) : lang(), () => people.linkEmail(owner ? db.ownerId() : r.person, r.email, owner && r.replace, owner || typeof r.device !== 'string' ? undefined : r.device))
+    if ('ok' in data) emitPeople()
+    return process.parentPort.postMessage({ type: 'account-result', id: r.id, data })
+  }
   if (r?.type === 'auth') {
     const person = people.authenticate(r.key)
     return toMain({ type: 'auth-result', id: r.id, ...(person ? { person } : people.removedKey(r.key) ? { removed: true } : {}) })
@@ -1003,7 +1017,7 @@ process.parentPort.on('message', (e) => {
   // language the page was read in; someone new finds the Tuca's welcome, and whoever invited them is told.
   if (r?.type === 'join') {
     const joinLang = isLang(r.lang) ? r.lang : lang()
-    const out = inLang(joinLang, () => people.join(r.code, r.name, Date.now(), { about: r.about, lang: r.lang }))
+    const out = inLang(joinLang, () => people.join(r.code, r.name, Date.now(), { email: r.email, about: r.about, lang: r.lang }))
     if ('person' in out) {
       inherit()
       if (!out.invite.restore) welcomeGuest(out.person, joinLang)
@@ -1335,7 +1349,7 @@ const backups = join(dataDir, 'backups')
 // The runner runs routines, and agents schedule routines through the runner's tools.
 const routines = new Routines({
   db,
-  runner: { runRoutine: (r, when) => runner.runRoutine(r, when), retryRoutine: (r, when, id) => runner.retryRoutine(r, when, id) },
+  runner: { runRoutine: (r, when) => runner.runRoutine(r, when), retryRoutine: (r, when, id) => runner.retryRoutine(r, when, id), quietSince: (id) => runner.quietSince(id), planBack: (id) => runner.planBack(id) },
   connectors: { call: (id, tool, args) => connectors.call(id, tool, args), list: () => connectors.list() },
   connectorsReady: () => connectors.settled(),
   blocked: () => !!settings().paused || inQuietHours(settings().quietHours),
@@ -2988,6 +3002,17 @@ const api: Handlers = {
     }, { server: serverMode })
     return { ...snap, messages: snap.messages.map(briefSteps) }
   },
+  // The whole of what one step got back. A message's steps go to everyone who reads the conversation;
+  // this is what a command printed or a tool returned (a file of someone's computer, rows of a
+  // database), so it goes to whoever the reply was for and to admins, and to nobody else.
+  stepOutput: ({ messageId, stepId }, ctx) => {
+    reachMessage(ctx, messageId)
+    const run = db.message(messageId)?.run
+    if (!run || !(isAdmin(ctx.person) || run.by === ctx.person.id)) throw new Error(L('core.index.onlyWhoAskedAndAdminsSeeTheOutput'))
+    const text = db.stepOutput(messageId, stepId)
+    if (text === undefined) throw new Error(L('core.index.thatOutputWasntKept'))
+    return { text }
+  },
   runSteps: ({ ids }, ctx) => {
     const out: Record<string, Step[]> = {}
     for (const id of ids.slice(0, 200)) {
@@ -3842,7 +3867,7 @@ const api: Handlers = {
     if (k) await checkClassifierKey(c, k)
     await secrets.set(classifierSecret(c.id), k || undefined)
     if (c.id === JEV_CLASSIFIER.id) await secrets.set(JEV_SECRET, undefined) // one home for the key
-    if (!k) stopRoutingOn(c.id)
+    if (!k && !keyOptional(c)) stopRoutingOn(c.id) // a gateway that takes no key keeps working without one
     emit({ type: 'settings', settings: settings() })
   },
 
@@ -4693,6 +4718,20 @@ const api: Handlers = {
     emitPeople()
     emit({ type: 'inbox' })
     setTimeout(() => hub.closeFor(id), 200) // their open pages read the view again: a new role changes what they see
+  },
+  setPersonEmail: ({ id, email }, ctx) => {
+    const p = people.setPersonEmail(ctx.person, id, email)
+    emitPeople()
+    // The person hears of it on the devices they have: with that email, someone comes in as them.
+    notifyAll(L('core.index.nameWroteYourSignInEmail', { name: ctx.person.name }), L('core.index.openTucanoToSayIfEmailIsYours', { email: p.email ?? '' }), undefined, undefined, { to: [id] })
+  },
+  // My answer to an email someone wrote for me (the home's notice): it is mine, or it isn't (it goes,
+  // with the devices that came in since).
+  answerMyEmail: ({ mine }, ctx) => {
+    const { removed } = people.answerMyEmail(ctx.person, mine, ctx.device)
+    if (removed.length) toMain({ type: 'person-changed', id: ctx.person.id })
+    emitPeople()
+    for (const hash of removed) setTimeout(() => hub.closeDevice(hash), 200)
   },
   setPersonAccess: ({ id, access }, ctx) => {
     people.setPersonAccess(ctx.person, id, access)
