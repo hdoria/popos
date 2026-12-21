@@ -4,9 +4,13 @@
 // by listing them, with nothing to change here.
 import type { Method, Snapshot } from '../../shared/rpc'
 
+let zone: string | undefined
+export const serverTimeZone = (): string | undefined => zone
+
 let methods: ReadonlySet<Method> | null = null
 
 export function setServed(snap: Pick<Snapshot, 'postgres'>): void {
+  zone = snap.postgres?.timeZone
   methods = snap.postgres ? new Set(snap.postgres.methods) : null
 }
 
