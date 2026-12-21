@@ -71,6 +71,14 @@ When the only person in a closed channel leaves, the channel is set aside instea
 - A closed channel the caller doesn't read and an id that doesn't exist get "That channel isn't available to you." An open channel, a pair or the caller's DM change nothing and send nothing.
 - The channel gets the line "Bia looks after this group now.", and `kept_at` records the time. Its people get the line and the channel with its new keeper. It takes the same turn as the channel's messages and edits (`PostgresChat.changeChannel`).
 
+### When someone leaves the installation
+
+A removal or voluntary departure updates every closed group that person belonged to. Its pages and openings show only active members. The server keeps the membership records for decisions about the group's past. A private pair still uses both names.
+
+If the departing person looked after a group, its longest-standing active reader takes over. A tie in join time goes to the lowest person ID. The same transaction records a system message naming the successor. It adds no unread count. With no reader left, nobody takes over and the server writes no message. Restoring a copy never synthesizes a new message.
+
+After commit the server reads the current audience again. A reader who joined or rejoined after the message gets the updated group without the live announcement. Opening the channel later follows the usual history rules.
+
 ## Deleting a conversation
 
 A person can delete their DM with an agent. The agent remains available according to the person's access. Opening another DM starts a new history. A conversation between two people belongs to both and cannot be deleted.

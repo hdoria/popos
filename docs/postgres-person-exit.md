@@ -8,7 +8,7 @@ The server gets the caller's identity from the session. [PostgresAdministration]
 | `leave()` | An active member or administrator | Ends the caller's access and purges their private data in one transaction. Records `person.left`. |
 | `purgePerson({ id })` | The owner | Purges an already removed account once and records `person.purged`. |
 
-Removal and voluntary departure both drop custom roles and revoke unused invites from the departing person. A closed channel they looked after passes to its longest-standing active reader, if any. Nobody gains access. The server receives the changes to channels, sign-ins and invites only after commit. A failure to record the activity rolls back the whole operation.
+Removal and voluntary departure both drop custom roles and revoke unused invites from the departing person. A closed channel they looked after [passes to its longest-standing active reader](postgres-channels.md#when-someone-leaves-the-installation), if any. The channel history names the successor. Nobody gains access. The server receives the changes to channels, sign-ins and invites only after commit. A failure to record the activity rolls back the whole operation.
 
 ## What a purge deletes
 

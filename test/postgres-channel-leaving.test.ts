@@ -1,5 +1,5 @@
 // Leaving a closed channel, passing it on, setting it aside and bringing it back on PostgreSQL, and a channel's fixed
-// agents (docs/postgres-channels.md): the SQLite core's rules (test/closed-channels-core.test.ts), decided in the
+// agents (docs/postgres-channels.md): the channel rules, decided in the
 // database from the caller's id; whoever leaves is taken out as when the keeper takes them out (recorded in the
 // revocation registry before the commit, dropped from their pages, refused from then on); a new keeper said in the
 // channel; events only after the commit, only to who reads the channel then. These tests start real PostgreSQL
@@ -92,18 +92,105 @@ describe.skipIf(!PROOF)('leaving, passing on and setting aside a closed channel 
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  it('hands a closed channel only to an active reader, including when the keeper leaves the installation', async () => {
+  it('refreshes the group when a reader leaves the team and announces only a change of keeper', async () => {
     const s = await server()
-    const [a, b, c] = [await newcomer(s), await newcomer(s), await newcomer(s)]
-    const id = await s.channels.createChannel({ id: a }, { name: 'sucessao', people: [b, c] })
-    await s.admin.removePerson(FIXTURE.owner, b)
+    const [a, b] = [await newcomer(s), await newcomer(s)]
+    const [noa, eva] = [await newcomer(s, 'Noa Ficticia'), await newcomer(s, 'Eva Ficticia')]
+    // The first active reader joined the group earlier but sorts last by id.
+    const [first, last, name]: [string, string, string] = noa > eva ? [noa, eva, 'Noa Ficticia'] : [eva, noa, 'Eva Ficticia']
+    const now = Date.now()
+    const id = await s.channels.createChannel({ id: a }, { name: 'sucessao', people: [b] }, now)
+    await s.chat.setChannelPeople({ id: a }, { id, people: [b, first] }, now + 1)
+    await s.chat.setChannelPeople({ id: a }, { id, people: [b, first, last] }, now + 2)
+    await s.chat.idle()
+    s.heard.clear()
+
+    const left = await s.admin.removePerson(FIXTURE.owner, b, now + 3)
+    expect(left.changedChannels).toEqual([id])
+    expect(left.keeperMessages?.[id]).toBeUndefined()
+    await s.chat.refreshChannel(id, left.keeperMessages?.[id])
+    await s.chat.idle()
+    const active = [a, first, last]
+    expect([...s.heard.keys()].sort()).toEqual([...active].sort())
+    for (const who of active) {
+      expect(heardOf(s, who, id)).toEqual([`conversation keeper=${a} people=${[...active].sort().join(',')}`])
+      expect((await openingHas(s, who, id))?.people?.map(p => p.id)).toEqual(active)
+    }
+    expect((await sql.query('SELECT 1 FROM messages WHERE conversation_id = $1', [id])).rowCount).toBe(0)
     expect(await why(s.channels.passChannel({ id: a }, { id, to: b }))).toBe("Pick someone who's in the group.")
     expect(await why(s.channels.leaveChannel({ id: a }, { id, to: b }))).toBe('Before leaving, pick who looks after the group.')
-    const changes = await s.admin.removePerson(FIXTURE.owner, a)
+
+    s.heard.clear()
+    const changes = await s.admin.removePerson(FIXTURE.owner, a, now + 4)
     expect(changes.changedChannels).toEqual([id])
+    expect(changes.keeperMessages).toEqual({ [id]: expect.any(String) })
+    const messageId = changes.keeperMessages?.[id]
+    const line = { id: messageId, author: { kind: 'system' }, text: expect.stringContaining(name) }
+    // The line belongs to the committed history even before the server refreshes the channel.
+    expect((await s.chat.snapshot({ id: first })).messages.filter(m => m.conversationId === id)).toMatchObject([line])
+    await s.chat.refreshChannel(id, messageId)
+    await s.chat.idle()
+    expect([...s.heard.keys()].sort()).toEqual([first, last].sort())
+    for (const who of [first, last]) {
+      const room = await openingHas(s, who, id)
+      expect(room).toMatchObject({ createdBy: first, keptAt: now + 4, unread: 0 })
+      expect(room?.people?.map(p => p.id)).toEqual([first, last])
+      expect(heardOf(s, who, id).sort()).toEqual([`conversation keeper=${first} people=${[first, last].sort().join(',')}`, expect.stringContaining(name)])
+      expect(s.heard.get(who)?.flatMap(e => e.type === 'message' ? [e.message] : [])).toMatchObject([line])
+    }
+    await s.channels.renameChannel({ id: first }, { id, name: 'continuidade' })
+    expect((await row(id)).created_by).toBe(first)
+  }, 120_000)
+
+  it('never adds an outsider or announces a successor when the last reader leaves the installation', async () => {
+    const s = await server()
+    const maker = await newcomer(s)
+    const id = await s.channels.createChannel({ id: maker }, { name: 'sem-leitores', people: [] })
+    await s.chat.idle()
+    s.heard.clear()
+    const changes = await s.admin.leave(maker)
+    expect(changes.keeperMessages).toBeUndefined()
     await s.chat.refreshChannel(id)
-    await s.channels.renameChannel({ id: c }, { id, name: 'continuidade' })
-    expect((await sql.query('SELECT created_by FROM conversations WHERE id = $1', [id])).rows[0].created_by).toBe(c)
+    await s.chat.idle()
+    expect(s.heard.size).toBe(0)
+    expect(await openingHas(s, FIXTURE.owner, id)).toBeUndefined()
+    expect((await sql.query('SELECT 1 FROM messages WHERE conversation_id = $1', [id])).rowCount).toBe(0)
+  })
+
+  it('sends a delayed keeper announcement only to readers still present who had joined before it was written', async () => {
+    const s = await server()
+    const [maker, next, leaving, late] = [await newcomer(s), await newcomer(s), await newcomer(s), await newcomer(s)]
+    const now = Date.now()
+    const id = await s.channels.createChannel({ id: maker }, { name: 'aviso-atrasado', people: [next] }, now)
+    await s.chat.setChannelPeople({ id: maker }, { id, people: [next, leaving] }, now + 1)
+    const changes = await s.admin.removePerson(FIXTURE.owner, maker, now + 2)
+    expect(changes.keeperMessages?.[id]).toEqual(expect.any(String))
+    // Same millisecond, later transaction. The new reader gets the group, but not the earlier announcement.
+    await s.chat.setChannelPeople({ id: next }, { id, people: [late] }, now + 2)
+    await s.chat.idle()
+    s.heard.clear()
+    await s.chat.refreshChannel(id, changes.keeperMessages?.[id])
+    await s.chat.idle()
+    const update = `conversation keeper=${next} people=${[next, late].sort().join(',')}`
+    expect(heardOf(s, late, id)).toEqual([update])
+    expect(heardOf(s, next, id)).toContain(update)
+    expect(s.heard.get(next)?.flatMap(e => e.type === 'message' ? [e.message.id] : [])).toEqual([changes.keeperMessages?.[id]])
+    for (const who of [leaving, maker, FIXTURE.owner]) expect(heardOf(s, who, id)).toEqual([])
+  }, 120_000)
+
+  it('skips a live announcement dated before the reader joined even when the sequence is later', async () => {
+    const s = await server()
+    const [maker, next, recent] = [await newcomer(s), await newcomer(s), await newcomer(s)]
+    const now = Date.now()
+    const id = await s.channels.createChannel({ id: maker }, { name: 'relogios', people: [next] }, now)
+    await s.chat.setChannelPeople({ id: maker }, { id, people: [next, recent] }, now + 5)
+    const changes = await s.admin.removePerson(FIXTURE.owner, maker, now + 1)
+    await s.chat.idle()
+    s.heard.clear()
+    await s.chat.refreshChannel(id, changes.keeperMessages?.[id])
+    await s.chat.idle()
+    expect(heardOf(s, next, id).some(e => e.startsWith('system:'))).toBe(true)
+    expect(heardOf(s, recent, id)).toEqual([expect.stringContaining(`conversation keeper=${next}`)])
   })
 
   it('takes out whoever leaves as a revocation: recorded, removed from their pages, refused from then on', async () => {

@@ -161,10 +161,11 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
        FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id
       GROUP BY c.id ORDER BY c.created_at, c.id`
   )
+  const active = new Set(everyone.map(p => p.id))
   const conversations = rows
     .map(toConversation)
     .filter((c) => sees(person, c, ownerId))
-    .map((c) => forReader(c, person, names))
+    .map((c) => forReader(activeMembers(c, active), person, names))
   const ids = conversations.map((c) => c.id)
   // Before the limit, a channel's messages are the owner's: anyone else reads from the limit on.
   const limited = person.role === 'owner' || !limit ? [] : conversations.filter((c) => c.kind === 'channel').map((c) => c.id)
@@ -330,6 +331,12 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
   return rows
+}
+
+// Stored membership still protects the channel's past. A pair keeps both people for its title.
+export function activeMembers(conv: Conversation, active: ReadonlySet<string>): Conversation {
+  if (!conv.people || conv.pair) return conv
+  return { ...conv, people: conv.people.filter(p => active.has(p.id)) }
 }
 
 // Openings and events use the same projection. Keep hidden agents pinned in storage without giving out their ids.

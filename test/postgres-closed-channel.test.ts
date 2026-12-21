@@ -811,7 +811,7 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
 
     it('keeps the group private even when an outsider administers agents or the maker tries to open it', async () => {
       const original = await room(maker, group)
-      expect(original).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro', topic: 'O estande e os gastos', createdBy: maker.id, members: [agentId] })
+      expect(original).toMatchObject({ kind: 'channel', name: 'feira-de-dezembro', label, topic: 'O estande e os gastos', createdBy: maker.id, members: [agentId] })
       expect(original!.people!.map(p => p.id).sort()).toEqual([maker.id, guest.id].sort())
       expect(await room(guest, group)).toBeDefined()
       for (const who of [owner, manager]) {
@@ -871,8 +871,21 @@ describe.skipIf(!PROOF)('a closed channel on PostgreSQL', () => {
       await expect(channels.setTopic(manager, { id, topic: 'outro' })).rejects.toThrow()
       await channels.setTopic(successor, { id, topic: 'A feira' })
       expect((await room(manager, id))!.topic).toBe('A feira')
-      await new PostgresAdministration(pool).removePerson(owner.id, successor.id)
-      expect((await room(manager, id))!.createdBy).toBe(manager.id)
+      const pair = await channels.openPair(maker, { personId: successor.id })
+      const changes = await new PostgresAdministration(pool).removePerson(owner.id, successor.id)
+      expect(changes.changedChannels).toEqual([id])
+      expect(changes.keeperMessages).toEqual({ [id]: expect.any(String) })
+      await wired.chat.refreshChannel(id, changes.keeperMessages?.[id])
+      await wired.chat.idle()
+      const current = await room(manager, id)
+      expect(current!.createdBy).toBe(manager.id)
+      expect(current!.people!.map(p => p.id)).toEqual([manager.id])
+      const announced = deliveries.filter(d => d.event.type === 'message' && d.event.message.id === changes.keeperMessages?.[id])
+      expect(announced.map(d => d.to)).toEqual([manager.id])
+      const history = (await wired.chat.snapshot(manager)).messages.filter(m => m.conversationId === id && m.author.kind === 'system')
+      expect(history).toMatchObject([{ text: expect.stringContaining(successor.name) }, { id: changes.keeperMessages?.[id], text: expect.stringContaining(manager.name) }])
+      // Unlike the group's roster, a pair still needs the former reader's name.
+      expect(await room(maker, pair)).toMatchObject({ pair: true, name: successor.name, label: successor.name })
       expect(await room(owner, id)).toBeUndefined()
       await channels.leaveChannel(manager, { id })
       expect((await room(manager, id))!.archived).toBe(true)
