@@ -38,10 +38,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  async function setup(handle: string, transport: Transport) {
+  async function setup(handle: string, transport: Transport, receiptFailed?: (error: unknown) => void) {
     const events: unknown[] = []
     const service = openAiService({ TUCANO_OPENAI_API_KEY: 'fake', TUCANO_OPENAI_MODEL: model }, transport)!
-    server = agentChat(pool, { revocations: revocationsOf(alpha), service, deliver: batch => { events.push(...batch) } })
+    server = agentChat(pool, { receiptFailed, revocations: revocationsOf(alpha), service, deliver: batch => { events.push(...batch) } })
     await server.replies.start()
     const agent = await server.agents.create(FIXTURE.owner, { name: handle, handle, wiki: 'read' })
     const dm = await server.agents.openDm(actor.id, agent.id)
@@ -85,13 +85,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     expect(await receipts(id)).toMatchObject([{ round: 1, tool: 'wiki_read', status: 'failed', tokens: 17 }])
   })
 
+  it('keeps valid arguments separate from missing continuation data', async () => {
+    const { send, replies } = await setup('receipt-no-id', async () =>
+      result([{ ...call('wiki_read'), call_id: '' }], 13))
+    const id = await send()
+    await server.replies.idle()
+    expect(await replies()).toMatchObject([{ status: 'failed', reason: 'incomplete' }])
+    expect(await receipts(id)).toMatchObject([{ round: 1, tool: 'wiki_read', status: 'ok', tokens: 13 }])
+  })
+
   it('publishes an answer even if the usage insert fails', async () => {
-    const { send, replies } = await setup('receipt-write', async () => result([answer], 31))
+    const failure = vi.fn()
+    const { send, replies } = await setup('receipt-write', async () => result([answer], 31), failure)
     const reviewer = new pg.Pool(connection(alpha, 'admin'))
     try {
       await reviewer.query("ALTER TABLE reply_receipts ADD CONSTRAINT refuse_receipt CHECK (false) NOT VALID")
       const id = await send()
       await server.replies.idle()
+      expect(failure).toHaveBeenCalledTimes(1)
+      expect(failure).toHaveBeenCalledWith(expect.objectContaining({ code: '23514' }))
       expect(await receipts(id)).toEqual([])
       expect(await replies()).toMatchObject([{ id, status: 'done' }])
     } finally {

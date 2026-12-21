@@ -586,7 +586,7 @@ export class AgentReplies implements ChatAgents {
       const next = lookup && continuation && !state.exchanges.some(e => e.callId === continuation.callId)
         ? { call: lookup, continuation } : undefined
       if (receipt) {
-        const invalid = receipt.tool && !next && !proposal && !question
+        const invalid = receipt.tool && !lookup && !proposal && !question
         try {
           await recordReplyReceipt(this.pool, {
             replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
