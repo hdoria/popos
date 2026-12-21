@@ -534,13 +534,23 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       const before = ana.events().length
       const mine = await save({ title: 'Só da Ana', agentId: lia })
       await waitFor('the owner’s task update', () => ana.events().slice(before).some(e => e.type === 'tasks' && e.for === FIXTURE.owner))
-      // RPC results arrive on each page's own event stream, after its earlier events.
       expect(await bia.call('tasks')).toEqual([])
       await expect(bia.call('saveTask', { task: { id: mine.id, title: 'da Bia' } })).rejects.toThrow('That task no longer exists.')
       await expect(bia.call('startTask', { id: mine.id })).rejects.toThrow('That task no longer exists.')
       await bia.call('removeTask', { id: mine.id })
       expect(await list()).toEqual([mine])
-      expect(bia.events().filter((e) => e.type === 'tasks')).toEqual([])
+      // Neither tab has an opening in flight. A real edit by Bia checks that
+      // her stream receives her own updates and didn't receive Ana's.
+      const herId = (await bia.call<Snapshot>('snapshot')).you
+      const hers = await bia.call<Task>('saveTask', { task: { title: 'Só da Bia' } })
+      try {
+        await waitFor('the member’s task update', () => bia.events().some(e => e.type === 'tasks' && e.for === herId))
+        expect(bia.events().filter(e => e.type === 'tasks')).toEqual([{ type: 'tasks', for: herId }])
+        expect(ana.events().filter(e => e.type === 'tasks' && e.for === herId)).toEqual([])
+        expect(await list()).toEqual([mine])
+      } finally {
+        await bia.call('removeTask', { id: hers.id })
+      }
     })
 
     it('refuses an explicit DM and a channel without the assigned agent', async () => {
