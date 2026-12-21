@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// The program that links a WhatsApp number (native/whatsapp, Go + whatsmeow), packed inside the app:
-// build/whatsapp/<os>-<arch>/, which electron-builder copies to Resources/whatsapp.
+// Build the WhatsApp server helper in build/whatsapp/<os>-<arch>/.
 //
 //   node scripts/whatsapp-link.mjs mac arm64|x64
 //   node scripts/whatsapp-link.mjs win x64
@@ -51,7 +50,7 @@ execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(out, n
 writeFileSync(join(out, 'LICENSE'), readFileSync(join(src, 'LICENSE')))
 const modules = execFileSync('go', ['list', '-deps', '-f', '{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: src, encoding: 'utf8', env: { ...process.env, CGO_ENABLED: '0', GOOS: GOOS[os], GOARCH: GOARCH[arch] } })
 const seen = new Set()
-const notices = ['tucano-whatsapp: GPL-3.0 (LICENSE). Source: native/whatsapp in https://github.com/eduwxyz/tucano', '']
+const notices = ['tucano-whatsapp: GPL-3.0 (LICENSE). Source: native/whatsapp in https://github.com/hdoria/popos', '']
 for (const line of modules.split('\n').filter(Boolean)) {
   const [path, version, dir] = line.split('\t')
   if (seen.has(path)) continue

@@ -1,19 +1,53 @@
 # tucano-whatsapp protocol
 
-`tucano-whatsapp` links one WhatsApp number as a linked device and talks to the Tucano core over
+`tucano-whatsapp` links one WhatsApp number as a linked device and talks to the server over
 its stdin and stdout. The TypeScript client is `src/core/whatsapp/link.ts`.
 
 ```
-tucano-whatsapp -db <path> [-log-level debug|info|warn|error|none] [-device-name Tucano]
+tucano-whatsapp -number <uuid> -installation <id> [-log-level debug|info|warn|error|none] [-device-name Tucano]
 tucano-whatsapp -version
 ```
 
-- `-db`: this number's session database (SQLite). If it is missing, it is created with mode 0600
-  and its folder with 0700. The path can't contain `?` or `#`. Each number has its own process and
-  its own database.
-- `-log-level`: defaults to `warn`. Logs go to **stderr** only. At `debug`, whatsmeow can log
+- `-number` takes the link's lowercase, hyphenated UUIDv4. Keep the same ID across restarts.
+- `-installation` takes the installation ID (1 to 64 ASCII letters, digits or hyphens).
+- `-log-level` defaults to `warn`. Logs go to **stderr** only. At `debug`, whatsmeow can log
   message contents.
-- `-device-name`: the name the phone shows under "Linked devices".
+- `-device-name` sets the name the phone shows under "Linked devices".
+- `-version` works without credentials or a database.
+
+## PostgreSQL session
+
+The server starts one process per link. It passes the link's PostgreSQL URL in the child
+environment as `TUCANO_WHATSAPP_DATABASE_URL`. Keep the URL out of command arguments and logs.
+Use `postgres://` or `postgresql://` with a login, password, host and database name. The port
+defaults to 5432. The only supported query parameter is `sslmode`, which defaults to
+`verify-full` and also accepts `verify-ca`, `require` or `disable`.
+
+Before startup, provision the login and schema in the installation database. Both names are
+`wa_` followed by the link UUID without hyphens. The program sets its search path to that schema.
+The login needs `USAGE` and `CREATE` there and read-only access to the operator's
+`session_identity` table. That table must contain exactly one row matching both IDs.
+Keep the login separate from application and migration roles. Memberships, privileges on
+application tables in `public` or `meta`, and access to other links' schemas prevent startup.
+
+The program checks permissions and identity, takes a session-level advisory lock for this link,
+upgrades the whatsmeow tables, then reads the stored devices. A successful read of zero devices
+produces `ready` with `linked: false`. One valid device produces `linked: true`. A second process
+for the same link, multiple devices or a database error cause exit code 1 before `ready`.
+There is no fallback to a local file or the application's database credentials.
+
+Use a PostgreSQL connection that preserves the same server session for the process lifetime.
+Transaction pooling breaks the lock. If the driver invalidates or discards the connection,
+the process exits with code 1 without waiting for the next health check. A check runs every
+10 seconds, even while disconnected from WhatsApp. Its 5-second ping timeout starts once
+the connection is free. A failed ping also ends the process with code 1. The parent can
+restart it to repeat the checks and acquire a new lock.
+
+A successful `logout` removes the device, its LID mappings and its privacy tokens.
+WhatsApp can also remove a device remotely. Before starting a new pairing, the program
+clears any remaining mappings and tokens, including the in-memory LID cache. Cleanup
+requires an empty device table under lock. A failed cleanup blocks pairing and returns
+`failed`.
 
 ## Framing
 
@@ -46,14 +80,14 @@ tucano-whatsapp -version
 | `bad_request` | Missing or invalid fields. |
 | `unknown_command` | No command has that name. |
 | `not_connected` | The command needs a live, linked connection. |
-| `not_linked` | No number is linked in this database (`contacts`, `contact`). |
+| `not_linked` | No device is linked in this schema (`contacts`, `contact`). |
 | `unsupported_chat` | A group, broadcast or channel. |
 | `too_large` | The file is over the limit. |
 | `not_found` | The file to send isn't there or can't be read. |
 | `timeout` | WhatsApp took too long (an upload or a download). |
 | `unconfirmed` | The message was sent, but WhatsApp didn't confirm it in time, so it may have arrived. `messageId` holds its id. |
 | `media_expired` | WhatsApp no longer has that file (HTTP 404/410). |
-| `failed` | WhatsApp refused, or the network failed. |
+| `failed` | WhatsApp refused, the network or database failed, or the stored device was ambiguous. |
 | `internal` | A bug in the program. |
 
 The TS client adds codes of its own: `no_answer` (no response before its time limit),
@@ -66,7 +100,7 @@ The TS client adds codes of its own: `no_answer` (no response before its time li
 
 | event | fields | when |
 | --- | --- | --- |
-| `ready` | `version`, `whatsmeow`, `linked`, `phone?` | Once, at start, after the database opens. |
+| `ready` | `version`, `whatsmeow`, `linked`, `phone?` | Once, after the PostgreSQL session checks and device read succeed. |
 | `connecting` | — | `connect` started a connection. |
 | `qr` | `code`, `timeoutMs` | Linking by QR. Draw `code` as a QR. It rotates: the first lasts about 60 s, then about 20 s each (whatsmeow gives 6). |
 | `pairing_code` | `code` | Linking by phone number. 8 characters, no dash, to type on the phone. |
@@ -169,7 +203,7 @@ conversations (`name`, `lastAt`). Merge them by `chat`. A saved `name` wins over
 | `download` | `ref`, `path`, `maxBytes?` | `{path, size, mime}` |
 | `request_history` | `chat`, `before: {id, fromMe, at}`, `count?` | `{}`. Asks the phone for up to 50 messages older than `before`. They arrive later as `message` events with `live: false`, followed by a `history` event of type `ON_DEMAND`. |
 | `check_phone` | `phone` | `{exists, chat?, phone?}`. Whether the number is on WhatsApp, and its chat id. |
-| `contacts` | — | `{contacts: [{chat, phone?, name?, pushName?, businessName?}]}`. Read from the database, so it works without a connection once linked. |
+| `contacts` | — | `{contacts: [{chat, phone?, name?, pushName?, businessName?}]}`. Read from PostgreSQL, even when disconnected from WhatsApp. |
 | `contact` | `chat` | `{contact: {…} | null}` |
 
 Details:
