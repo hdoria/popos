@@ -61,6 +61,8 @@ The person who issued the invitation sees the new arrival at the bottom of the p
 
 The inbox returns up to 200 unseen arrivals, newest first. It includes only people still on the team who joined within the last 14 days, including the cutoff. The notice carries the person's ID and acceptance time. The page uses the recipient's own roster for the name and role.
 
+After a failed inbox read, an idle page retries after two seconds. Repeated failures double the delay up to one minute. A new snapshot, inbox or refresh replaces the retry. A change of access still clears the inbox before the page asks again.
+
 Migration `0047_joined_notices.sql` adds a flag to each invitation. Recent acceptances can appear on upgrade. A dismissal checks the caller's current membership and updates only invitations they issued. After commit, their open pages get an inbox refresh signal without the person's details. Concurrent dismissals change the flag once. A restored copy can show a notice again if the backup predates the dismissal.
 
 `test/postgres-invites.test.ts` covers the cutoff and concurrent dismissals. `test/postgres-web-people.test.ts` checks who receives the event and what survives a restart. `test/postgres-web-people-ui.test.ts` checks two tabs and both wide and narrow layouts.
