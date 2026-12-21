@@ -495,6 +495,7 @@ export const tasks = pgTable(
     notes: text('notes'),
     agentId: text('agent_id').references(() => agents.id),
     conversationId: text('conversation_id').references(() => conversations.id),
+    deletedConversationId: text('deleted_conversation_id'),
     dueAt: int8('due_at'),
     position: doublePrecision('position').notNull(),
     createdAt: int8('created_at').notNull()
@@ -502,6 +503,7 @@ export const tasks = pgTable(
   (t) => [
     check('tasks_title_check', sql.raw('((length(title) >= 1) AND (length(title) <= 300))')),
     check('tasks_notes_check', sql.raw('(length(notes) <= 8000)')),
+    check('tasks_one_destination', sql.raw('((conversation_id IS NULL) OR (deleted_conversation_id IS NULL))')),
     check('tasks_due_at_check', sql.raw("((due_at > 0) AND (due_at <= '8640000000000000'::bigint))")),
     check('tasks_position_check', sql.raw("((\"position\" > '-Infinity'::double precision) AND (\"position\" < 'Infinity'::double precision))")),
     index('tasks_by_conversation').on(t.conversationId).where(sql.raw('(conversation_id IS NOT NULL)')),

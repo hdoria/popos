@@ -45,8 +45,16 @@ export const TASK_LIMITS = {
 
 type Row = typeof tasks.$inferSelect
 
+// Before deleting a conversation, in the same transaction under the exclusive
+// administration lock. Keep the destination on each board without a live FK.
+export async function preserveTaskDestination(c: PoolClient, conversationId: string): Promise<void> {
+  await drizzleOn(c).update(tasks).set({ conversationId: null, deletedConversationId: conversationId })
+    .where(eq(tasks.conversationId, conversationId))
+}
+
 // A row as the contract has it: unset fields left out.
 export function taskFromRow(row: Row): Task {
+  const conversationId = row.conversationId ?? row.deletedConversationId
   return {
     id: row.id,
     owner: row.owner,
@@ -55,7 +63,7 @@ export function taskFromRow(row: Row): Task {
     createdAt: row.createdAt,
     ...(row.notes ? { notes: row.notes } : {}),
     ...(row.agentId ? { agentId: row.agentId } : {}),
-    ...(row.conversationId ? { conversationId: row.conversationId } : {}),
+    ...(conversationId ? { conversationId } : {}),
     ...(row.dueAt ? { dueAt: row.dueAt } : {})
   }
 }
@@ -68,13 +76,18 @@ const gone = (): never => refuse('core.index.thatTaskNoLongerExists')
 // One answer for a channel that isn't there, one the caller doesn't read and one they no longer read: nothing told.
 const unavailable = (): never => refuse('core.accessPolicy.thatChannelIsntAvailable')
 
-// Whether a to-do may go to `conv` for this person and agent now: a channel (not a pair) they read, not set aside, with
-// the agent fixed in it. Called with the row locked at start, unlocked when saving (the start decides).
-function checkDestination(conv: Conversation | undefined, actor: Person, ownerId: string, agentId: string | null): Conversation {
-  if (!conv || !sees(actor, conv, ownerId)) return unavailable()
-  if (conv.kind !== 'channel' || conv.pair) return refuse('core.index.pickAChannelOrLeaveItInThe')
-  if (conv.archived) throw new Refusal(setAsideError())
-  if (agentId && !conv.members.includes(agentId)) refuse('core.index.thatAgentIsntInThatChannel')
+// An existing destination may already be blocked when the person reassigns the to-do.
+function destinationError(conv: Conversation, actor: Person, ownerId: string, agentId: string | null): string | undefined {
+  if (!sees(actor, conv, ownerId)) return L('core.accessPolicy.thatChannelIsntAvailable')
+  if (conv.kind !== 'channel' || conv.pair) return L('core.index.pickAChannelOrLeaveItInThe')
+  if (conv.archived) return setAsideError()
+  if (agentId && !conv.members.includes(agentId)) return L('core.index.thatAgentIsntInThatChannel')
+}
+
+// Called with the row locked at start, unlocked when saving (the start decides).
+function checkDestination(conv: Conversation, actor: Person, ownerId: string, agentId: string | null): Conversation {
+  const why = destinationError(conv, actor, ownerId, agentId)
+  if (why) throw new Refusal(why)
   return conv
 }
 
@@ -198,16 +211,28 @@ export class PostgresTasks {
       const seen = await this.seenAgents(c, actor)
       const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
       if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
-      const conversationId = a.conversationId === KEEP ? (prev?.conversationId ?? null) : a.conversationId
-      // Checked when it or the agent changes: an edit of the words keeps a destination lost since, and the start refuses it.
-      if (conversationId && (conversationId !== prev?.conversationId || agentId !== (prev?.agentId ?? null))) {
-        checkDestination(await conversationAt(c, conversationId), actor, await ownerIdIn(c), agentId)
+      const agentChanged = agentId !== (prev?.agentId ?? null)
+      // A stale board may clear the channel automatically on reassignment.
+      // A retry can carry the same agent. Require a separate DM choice.
+      const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
+      const keepDeleted = prev?.deletedConversationId != null && (
+        a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || clearWithAgent
+      )
+      let conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
+      const checkId = clearWithAgent ? prev?.conversationId : conversationId
+      if (checkId && (checkId !== prev?.conversationId || agentChanged || clearWithAgent)) {
+        const channel = (await conversationAt(c, checkId)) ?? unavailable()
+        const ownerId = await ownerIdIn(c)
+        // Only a destination blocked before the reassignment can be kept without validating the new agent here.
+        if (checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId)) conversationId = checkId
+        else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
       }
       const fields = {
         title: a.title,
         notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
         agentId,
         conversationId,
+        deletedConversationId: keepDeleted ? prev.deletedConversationId : null,
         dueAt: a.dueAt === KEEP ? (prev?.dueAt ?? null) : a.dueAt
       }
       if (prev) {
@@ -292,6 +317,7 @@ export async function takeTask(c: PoolClient, actor: Person, ownerId: string, ta
       .where(and(eq(messageReceipts.personId, actor.id), eq(messageReceipts.clientId, clientId), sql`${messageReceipts.clientId} LIKE 'task %'`))
     return { kind: 'sent' as const, id: sent?.id ?? gone() }
   }
+  if (task.deletedConversationId !== null) unavailable()
   if (!online) refuse('core.postgresTasks.offline')
   const agentId = task.agentId ?? refuse('core.index.pickWhoDoesItBeforeStarting')
   const due = task.dueAt ? L('core.index.due') + ': ' + new Date(task.dueAt).toLocaleDateString(locale(), { timeZone: 'UTC', day: 'numeric', month: 'long' }) : undefined

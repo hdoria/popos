@@ -2,7 +2,7 @@
 // people picked, and a conversation between two people, with the rules and answers of the SQLite core
 // (createChannel and openPair in src/core/index.ts), made asynchronous.
 //
-// Each transaction takes the shared administration lock first, so changes to permissions wait for it.
+// Changes share the administration lock except deletion, which must also exclude sends and task edits.
 // createChannel then locks channel names before reading the caller's access and checking create_channels.
 // Even a restricted maker sees the grant from a previous request for the same name.
 // openPair looks up the two people and locks their pair. Starting a new conversation requires post.
@@ -30,12 +30,14 @@ import { seesAgent } from '../../shared/access'
 import { channelName, pairName, type Conversation, type Message, type Person, type PersonAccess, type Role } from '../../shared/types'
 import type { NewMessage } from '../message-routing'
 import { channelEditError, mayEditChannel } from '../people-rules'
-import { permissionsIn, shareAdministration } from './administration'
+import { adminError, isAdmin } from '../policy-people'
+import { lockAdministration, permissionsIn, shareAdministration } from './administration'
 import { leaving, passing, restoring } from './channel-keeping'
 import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
+import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { insertMessage } from './message-store'
-import { conversations } from './schema'
+import { activity, conversations } from './schema'
 import { activeAgents, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
@@ -72,8 +74,41 @@ function changed(...parts: (ChannelChange | undefined)[]): ChannelChange | undef
 export class PostgresChannels {
   constructor(
     private readonly pool: Pool,
-    private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel' | 'changeMembership'>
+    private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel' | 'changeMembership'>,
+    private readonly abortDeleted?: (ids: string[]) => void
   ) {}
+
+  // A missing or invisible conversation has the same answer, including on a retry.
+  async deleteConversation(who: Pick<Person, 'id'>, { id }: { id: string }, now = Date.now()): Promise<void> {
+    let running: string[] = []
+    await this.chat.changeMembership(id, async (c, revoke) => {
+      await lockAdministration(c)
+      const conv = await conversationAt(c, id, 'FOR UPDATE')
+      const at = await present(c, who.id)
+      if (!conv || !sees(at.person, conv, at.ownerId)) return []
+      if (conv.kind === 'channel') {
+        if (conv.pair) throw new Refusal(L('core.index.conversationBetweenTwoPeople'))
+        if (conv.people) {
+          if (!mayEditChannel(at.person, conv, at.ownerId)) throw new Refusal(channelEditError())
+        } else if (!isAdmin(at.person)) throw new Refusal(adminError())
+      }
+
+      const removed = at.everyone.filter((person) => sees(person, conv, at.ownerId)).map((person) => person.id)
+      running = (await c.query<{ id: string }>(
+        "SELECT id FROM agent_replies WHERE conversation_id = $1 AND status IN ('pending', 'running')", [id]
+      )).rows.map((row) => row.id)
+      await eraseConversation(c, id)
+      await drizzleOn(c).insert(activity).values({
+        id: randomUUID(), at: now, personId: at.person.id, target: id,
+        kind: conv.kind === 'channel' ? 'channel.deleted' : 'dm.deleted',
+        detail: conv.kind === 'channel' ? JSON.stringify(conv.people ? { closed: true } : { name: conv.name }) : null
+      })
+      const out = removed.map((to): ChatDelivery => ({ to, event: { type: 'conversation_removed', id, for: to } }))
+      await revoke({ conversationId: id, removed, members: [], deleted: true, at: now })
+      return out
+    })
+    if (running.length) this.abortDeleted?.(running)
+  }
 
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.

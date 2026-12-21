@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
+import { PostgresChannels } from '../src/core/postgres/channels'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresAdministration } from '../src/core/postgres/administration'
@@ -80,8 +81,9 @@ describe.skipIf(!PROOF)('stopping an agent reply on PostgreSQL', () => {
     const deliver = (out: ChatDelivery[]): void => {
       for (const d of out) heard.set(d.to, [...(heard.get(d.to) ?? []), d.event])
     }
+    const revocations = revocationsOf(alpha)
     const wired = agentChat(pool, {
-      revocations: revocationsOf(alpha),
+      revocations,
       deliver,
       ...(more.service ? { service: more.service } : {}),
       limits: { timeoutMs: 5_000, ...more.limits },
@@ -93,7 +95,7 @@ describe.skipIf(!PROOF)('stopping an agent reply on PostgreSQL', () => {
       await wired.replies.idle()
       await wired.chat.idle()
     }
-    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), heard, told, settle, ...wired }
+    return { pool, revocations, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), heard, told, settle, ...wired }
   }
   type Server = Awaited<ReturnType<typeof server>>
   let n = 0
@@ -317,4 +319,61 @@ describe.skipIf(!PROOF)('stopping an agent reply on PostgreSQL', () => {
     await until(async () => (await sql.query(`SELECT count(*)::int AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')`, [ana])).rows[0].n === 0)
     expect(outcomes.some((o) => o === 'cancelled')).toBe(true)
   }, 120_000)
+
+  it('only aborts the deleted DM after commit and discards both waiting and late answers', async () => {
+    const fake = heldService({ deaf: true })
+    const s = await server({ service: fake.service, limits: { running: 1 } })
+    const who = { id: await newcomer(s) }
+    const desk = await s.agents.create(FIXTURE.owner, { name: 'Draft Desk', handle: 'draft-desk' })
+    const { id } = await s.agents.openDm(who.id, desk.id)
+    const channels = new PostgresChannels(s.pool, s.chat, (ids) => s.replies.deleted(ids))
+    const first = await s.chat.sendMessage(who, { conversationId: id, text: 'running' })
+    const held = await fake.next(1)
+    const next = await s.chat.sendMessage(who, { conversationId: id, text: 'waiting' })
+    await s.chat.idle()
+    s.heard.clear()
+    // The owner cannot tell this private conversation from a missing id.
+    await channels.deleteConversation({ id: FIXTURE.owner }, { id })
+    expect((await replyOf(first!.id)).status).toBe('running')
+    expect((await replyOf(next!.id)).status).toBe('pending')
+    const record = vi.spyOn(s.revocations, 'record').mockImplementationOnce(() => { throw new Error('registry unavailable') })
+    await expect(channels.deleteConversation(who, { id })).rejects.toThrow('registry unavailable')
+    record.mockRestore()
+    await s.chat.idle()
+    expect(s.heard.size).toBe(0)
+    expect(held.aborted()).toBe(false)
+    expect((await replyOf(first!.id)).status).toBe('running')
+    expect((await sql.query('SELECT kind FROM activity WHERE target = $1 AND kind = $2', [id, 'dm.deleted'])).rowCount).toBe(0)
+
+    // Hold a successful reply read until after deletion, as a slow page refresh can do.
+    const pages = new PostgresAgentPages(s.pool, { ...s, log: () => undefined })
+    s.chat.onLeave((person, conversation) => pages.forget(person, conversation))
+    const stale = await s.replies.replies(who.id, id)
+    expect(stale.length).toBeGreaterThan(0)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const read = vi.spyOn(s.replies, 'replies').mockImplementationOnce(async () => {
+      await gate
+      return stale
+    })
+    pages.changed(who.id, id)
+    await until(async () => read.mock.calls.length === 1)
+    await Promise.all([channels.deleteConversation(who, { id }), channels.deleteConversation(who, { id })])
+    release()
+    await read.mock.results[0]!.value
+    read.mockRestore()
+    expect(held.aborted()).toBe(true)
+    held.answer(text('already on the way'))
+    await s.settle()
+    expect(fake.calls).toHaveLength(1)
+    expect(await replyOf(first!.id)).toBeUndefined()
+    expect(await replyOf(next!.id)).toBeUndefined()
+    expect(await agentTexts(id)).toEqual([])
+    expect([...s.heard]).toEqual([[who.id, [{ type: 'conversation_removed', id, for: who.id }]]])
+    expect(s.revocations.read().filter((r) => r.conversationId === id)).toMatchObject([{ deleted: true, removed: [who.id] }])
+    expect((await sql.query("SELECT detail FROM activity WHERE target = $1 AND kind = 'dm.deleted'", [id])).rows).toEqual([{ detail: null }])
+    const reopened = await s.agents.openDm(who.id, desk.id)
+    expect(reopened.id).not.toBe(id)
+    expect((await s.chat.snapshot(who)).messages.filter((m) => m.conversationId === reopened.id)).toEqual([])
+  }, 90_000)
 })

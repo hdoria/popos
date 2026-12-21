@@ -418,6 +418,11 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
+  // The deletion committed. Those pages have already dropped the conversation.
+  deleted(ids: string[]): void {
+    for (const id of ids) this.abort(id)
+  }
+
   private abort(id: string): void {
     const call = this.running.get(id)
     if (call) {

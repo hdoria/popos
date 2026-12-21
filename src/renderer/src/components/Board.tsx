@@ -77,7 +77,8 @@ const takesTask = (c: Conversation | undefined, agentId: string | undefined): c 
 
 // Reassigning a card never starts it. The start picker below only offers agents in its destination.
 function assignTask(t: Task, agentId: string, channel?: Conversation) {
-  return { id: t.id, title: t.title, agentId, ...(t.conversationId && !takesTask(channel, agentId) ? { conversationId: '' } : {}) }
+  const unavailable = onPostgres() && !takesTask(channel, t.agentId)
+  return { id: t.id, title: t.title, agentId, ...(t.conversationId && !unavailable && !takesTask(channel, agentId) ? { conversationId: '' } : {}) }
 }
 
 function Where({ conv }: { conv: Conversation | undefined }): ReactNode {

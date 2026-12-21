@@ -1,6 +1,6 @@
 # The board's to-dos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. The contract is the SQLite one: `Task` and `TaskInput` in `src/shared/types.ts`, and the methods in `src/shared/rpc.ts`. The table is `tasks` (migration `0013_tasks.sql`; `0023_task_channel.sql` indexes its destination).
+On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. PostgreSQL and SQLite share `Task` and `TaskInput` in `src/shared/types.ts` and the methods in `src/shared/rpc.ts`. Migration `0013_tasks.sql` creates `tasks` and `0023_task_channel.sql` indexes its destination.
 
 ## Starting a to-do in a DM
 
@@ -12,7 +12,7 @@ Choose an agent and press Start. The server checks the signed-in person, their p
 
 ## Sending to a channel
 
-A to-do goes to the agent's DM unless the person picks a channel as where it goes. A channel can be picked when the person reads it, it is not between two people, it is not set aside, and the agent is fixed in it. `saveTask` checks this when the destination or the agent changes. An edit of the title, notes or date keeps a destination the person lost since; the start decides.
+A to-do goes to the agent's DM unless the person picks a channel. A channel can be picked when the person reads it, it is not between two people, it is not set aside, and the agent is fixed in it. `saveTask` checks every newly chosen destination. An edit of the title, notes or date keeps the existing destination.
 
 `startTask({ id })` on such a to-do releases its first turn and comes back in the channel's own turn, with the channel's row locked. There it checks again, in this order: the person still reads the channel, it is a channel, it is not set aside, the agent is still fixed in it, the person may post, and the agent is still active and seen by them. Then it writes the person's own message, `@handle` followed by the title, notes and date, through the chat's single writer. The generated `@handle` stays in the channel. Only the title, notes and date count toward the agent input limit, just as in a DM. A mention typed by the person still counts. The chat checks the person's permission to call agents in a channel and queues a reply only from the assigned agent, identified by id. The message, its receipt, the agent's request and the removal of the to-do commit together. If the agent's request is not queued for any reason, the start is refused and nothing of it stays.
 
@@ -25,7 +25,17 @@ A refused start keeps the to-do and writes nothing anywhere. It never falls back
 
 A retry after the to-do went (another tab, a lost answer, a restart) returns the channel's id while the person still reads it, and "That task no longer exists." once they no longer do. A change of the channel at the same moment (people or agents) waits for the start or the start waits for it: either the message and its request are written and the to-do goes, or the start is refused and the to-do stays.
 
-The board shows a destination the person can no longer use as unavailable, on the card and in the panel, never as the DM. Choosing the DM again is the person's own choice. Reassigning a card to an agent outside the channel resets its destination to the DM. The start picker lists only agents in the chosen channel. A mention in the title or notes remains visible in the message but never starts another agent.
+The board marks an unavailable destination on the card and in the panel. When the current channel is usable, a replacement agent must be in it to keep that destination. Selecting an agent outside the channel on the board switches the destination to the DM.
+
+If the person lost access, the channel was set aside or the previous agent left it, reassignment keeps that channel. Even if a stale board sends an empty destination with the agent, switching to the DM requires a separate choice. The server checks the channel and the assigned agent again at start. The start picker lists only agents in the chosen channel. A mention in the title or notes remains visible in the message but never starts another agent.
+
+### When a channel is deleted
+
+Migration `0045_deleted_task_destination.sql` adds `tasks.deleted_conversation_id`. Before deleting a channel, the caller holds the exclusive administration lock and runs `preserveTaskDestination` in the deletion transaction. This moves the channel id from `conversation_id` to `deleted_conversation_id` on every affected to-do. The foreign key still protects live destinations. A check allows at most one of the two columns to contain an id. Two nulls mean the agent's DM.
+
+The owner still receives the original `conversationId` on the board. An edit that omits the destination or repeats that id keeps the to-do blocked. Starting the to-do returns the usual unavailable-channel error and leaves it on the board.
+
+A board that still shows the deleted channel may clear its destination automatically during reassignment. If a save supplies both `agentId` and an empty destination, the server keeps the deleted id, even on a retry. To clear it, pick an accessible channel with the assigned agent or select the DM in a separate edit that omits `agentId`.
 
 ## Following the work
 

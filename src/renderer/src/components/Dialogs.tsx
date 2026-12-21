@@ -3,7 +3,7 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
@@ -620,13 +620,18 @@ const messagesFor = (q: string, conversationId?: string): Promise<MessageHit[]> 
   call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch((e: unknown) =>
     e instanceof Error && /busy/.test(e.message) ? new Promise<MessageHit[]>((done) => setTimeout(() => done(call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch(() => [])), 600)) : []
   )
+function searchRevision(s: State, id?: string): string | null {
+  if (!id) return s.docsRev + '/' + s.wikiRev
+  if (onPostgres() && !s.conversations.some(c => c.id === id)) return null
+  return id + '/' + conversationRevision(id)
+}
 export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean } {
   // Invalidate results on a change of audience, even with the search box still open.
-  const revision = useStore((s) => conversationId ? '' : s.docsRev + '/' + s.wikiRev)
+  const revision = useStore((s) => searchRevision(s, conversationId))
   const [found, setFound] = useState<{ words: string; revision: string; hits: Hit[] }>({ words: '', revision: '', hits: [] })
   const words = q.trim()
   useEffect(() => {
-    if (!words) return
+    if (!words || revision === null) return
     let live = true
     const t = setTimeout(() => {
       void Promise.all([
@@ -645,7 +650,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
               .slice(0, FOUND_EACH)
               .map((h): Hit => ({ key: `doc-${h.doc.id}`, label: h.doc.name, detail: L('ui.dialogs.document'), icon: 'folder', go: () => navigate({ kind: 'documents', folder: h.doc.folderId, doc: h.doc.id }) })),
             // A message opens its conversation on it; a reply in a thread opens the thread too.
-            ...(messages ?? []).slice(0, MESSAGES_SHOWN).map(
+            ...(messages ?? []).filter(h => !onPostgres() || getState().conversations.some(c => c.id === h.conversationId)).slice(0, MESSAGES_SHOWN).map(
               (h): Hit => ({
                 key: `msg-${h.messageId}`,
                 group: said,
@@ -653,6 +658,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
                 detail: [h.author, h.where].filter(Boolean).join(' · '),
                 icon: 'bubble',
                 go: () => {
+                  if (revision !== searchRevision(getState(), conversationId)) return
                   navigate({ kind: 'conversation', id: h.conversationId, message: h.threadId ?? h.messageId })
                   if (h.threadId) openThread(h.threadId, h.messageId)
                 }
@@ -668,7 +674,7 @@ export function useFoundHits(q: string, conversationId?: string): { hits: Hit[];
     }
   }, [words, conversationId, revision])
   const ready = !!words && found.words === words && found.revision === revision
-  return { hits: ready ? found.hits : [], pending: !!words && !ready }
+  return { hits: ready ? found.hits : [], pending: !!words && revision !== null && !ready }
 }
 
 function Shortcuts({ onClose }: { onClose: () => void }): ReactNode {

@@ -70,6 +70,16 @@ When the only person in a closed channel leaves, the channel is set aside instea
 - A closed channel the caller doesn't read and an id that doesn't exist get "That channel isn't available to you." An open channel, a pair or the caller's DM change nothing and send nothing.
 - The channel gets the line "Bia looks after this group now.", and `kept_at` records the time. Its people get the line and the channel with its new keeper. It takes the same turn as the channel's messages and edits (`PostgresChat.changeChannel`).
 
+## Deleting a conversation
+
+A person can delete their DM with an agent. The agent remains available according to the person's access. Opening another DM starts a new history. A conversation between two people belongs to both and cannot be deleted.
+
+Only the owner or an administrator can delete an open channel, even when a member created it. In a closed channel only the current keeper can delete it, including after setting it aside. A missing conversation and one the caller cannot read both produce an empty acknowledgment.
+
+The server takes the exclusive administration lock before locking the conversation. In one transaction it preserves [board destinations](postgres-tasks.md), removes the conversation with its messages, attachments, summaries, routines, agent replies and pending decisions, and records who deleted it. The activity row omits the names of closed channels and DMs. Copies saved separately in Documents and the wiki remain. Content that already reached a service or a reader cannot be recalled.
+
+The [revocation registry](postgres-restore.md#the-revocation-registry) records the deletion before commit. A failed write rolls back the deletion. After commit the server cancels outstanding calls and tells each current reader's pages to drop the conversation. A retry produces no second event. If the installation has no conversations at all on restart, the first channel setup creates a fresh empty channel with a new ID.
+
 ## Fixed agents
 
 `setChannelMembers({ id, agentIds })` sets the agents fixed in a channel (`conversations.agent_ids`, migration `0016_channel_archive.sql`). The opening and each `conversation` event list only the agents visible to the reader in `members`.
@@ -103,12 +113,12 @@ The [reply rules](postgres-agents.md#where-the-answer-goes) use the setting at t
 
 The server queues the events after commit. Each current reader gets one `conversation` event. A pair is named after the other person, as in the opening. A transaction that fails sends nothing.
 
-`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. `PostgresChat.changeMembership` does the same for a change that takes someone out (`setChannelPeople`, `leaveChannel`). Someone removed from a closed channel receives no further updates to its name or topic.
+`PostgresChat.changeChannel` orders edits with the messages and membership changes of the same conversation. `PostgresChat.changeMembership` does the same for a change that takes someone out (`setChannelPeople`, `leaveChannel`, `deleteConversation`). Someone removed from a closed channel receives no further updates to its name or topic.
 
 ## Differences from SQLite
 
 - The new keeper isn't sent an inbox notification ("You look after a group now"): the inbox currently lists questions, tool proposals and documents awaiting review. The line in the channel and `keptAt` on the conversation tell them.
-- Routines aren't run on PostgreSQL, so setting a channel aside holds none and bringing it back resumes none.
+- [Routines](postgres-routines.md) check current access before posting. Deleting their destination removes the routines.
 - Opening a channel set aside to everyone is refused. On SQLite it opens, and then no one can bring it back.
 - A [restore](postgres-restore.md) can hand a channel to the named successor only if that person still reads it in the copy. If the keeper is gone, the longest-standing active reader takes over. The same fallback applies when a keeper leaves the installation. Nobody gains access.
 

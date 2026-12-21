@@ -353,6 +353,32 @@ describe('the board on PostgreSQL', () => {
     { id: 'c-par', kind: 'channel', name: 'par', members: [], pair: true, people: [{ id: 'ana', since: 1 }, { id: 'bia', since: 1 }] }
   ]
 
+  it.each(['c-geral', 'c-guardado', 'c-outro', 'dm-desk'])('opens completed work in %s and drops its card when the conversation disappears', async conversationId => {
+    await open({ conversations: rooms })
+    const now = Date.now()
+    await act(async () => {
+      setState((s) => ({ ...s, messages: { [conversationId]: [
+        { id: 'ask', conversationId, text: 'Review this', author: { kind: 'person', id: 'ana' }, at: now },
+        { id: 'answer', conversationId, text: 'Reviewed', author: { kind: 'agent', id: 'a1' }, at: now }
+      ] } }))
+      agentNews({ type: 'agent_replies', conversationId, replies: [{
+        id: 'r', requestId: 'ask', answerId: 'answer', agentId: 'a1', conversationId, createdAt: now, finishedAt: now, status: 'done'
+      }] })
+    })
+    const done = () => document.querySelector('[data-col=done] .bd-card')
+    expect(done()?.textContent).toContain('Reviewed')
+    await click(done()!)
+    expect(state().view).toEqual({ kind: 'conversation', id: conversationId })
+    expect(panel()).toBeNull()
+    expect(buttons(L('ui.board.doItAgain'))).toHaveLength(0)
+
+    // Even if the old messages and reply progress are still cached, the card is gone.
+    await act(async () => setState((s) => ({ ...s, view: { kind: 'board' }, conversations: s.conversations.filter(c => c.id !== conversationId) })))
+    expect(done()).toBeNull()
+    expect(of('saveTask')).toEqual([])
+    expect(of('startTask')).toEqual([])
+  })
+
   it('sends a to-do to a channel its agent is in, never one set aside or between two people, and opens it once started', async () => {
     onStart = async () => ({ conversationId: 'c-geral' })
     await open({ conversations: rooms, tasks: [task('t1', { agentId: 'a1' })] })
@@ -407,6 +433,30 @@ describe('the board on PostgreSQL', () => {
   it('takes a to-do out of a channel when it goes to an agent who is not there', async () => {
     const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
     await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-geral' })] })
+    await click(card('t1'))
+    await click(buttons('Lea')[0]!)
+    await flush()
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2', conversationId: '' } }])
+  })
+
+  it.each(['c-sumiu', 'c-guardado'])('keeps unavailable destination %s on reassignment until the person chooses the DM', async conversationId => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId })] })
+    await click(card('t1'))
+    await click(buttons('Lea')[0]!)
+    await flush()
+    expect(of('saveTask')).toEqual([{ task: { id: 't1', title: 'Tarefa t1', agentId: 'a2' } }])
+    expect(card('t1').textContent).toContain(L('ui.board.channelUnavailable'))
+    expect(places()).toContain(conversationId)
+    await choose('')
+    expect(of('saveTask').at(-1)).toEqual({ task: { id: 't1', title: 'Tarefa t1', conversationId: '' } })
+    expect(card('t1').textContent).not.toContain(L('ui.board.channelUnavailable'))
+  })
+
+  it('preserves the SQLite board’s reassignment to a DM for a missing channel', async () => {
+    const lea = { ...desk, id: 'a2', name: 'Lea', handle: 'lea' } as Agent
+    await open({ agents: [desk, lea], conversations: rooms, tasks: [task('t1', { agentId: 'a1', conversationId: 'c-sumiu' })] })
+    setServed({})
     await click(card('t1'))
     await click(buttons('Lea')[0]!)
     await flush()

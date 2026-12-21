@@ -170,6 +170,7 @@ export class PostgresChatPages {
     // what their lines still hold of that conversation (queued before the commit, waiting for an opening) goes.
     // The removal itself comes after, in its own batch.
     this.chat.onLeave((personId, conversationId) => {
+      this.agentPages.forget(personId, conversationId)
       for (const line of this.lines.values()) {
         if (line.person !== personId) continue
         line.access++

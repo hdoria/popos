@@ -384,4 +384,41 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
       await wired.replies.stop()
     }
   }, 120_000)
+
+  it('only lets an administrator delete an open channel and the current keeper delete a closed one, even when archived', async () => {
+    const s = await server(alpha)
+    const maker = { id: await newcomer(s) }
+    const keeper = { id: await newcomer(s) }
+    const admin = { id: await newcomer(s) }
+    const owner = { id: FIXTURE.owner }
+    await s.admin.setBaseRole(owner.id, admin.id, 'admin')
+    const pair = await s.channels.openPair(owner, { personId: maker.id })
+    for (const who of [owner, maker]) await expect(s.channels.deleteConversation(who, { id: pair })).rejects.toThrow(/two people/)
+    const open = await s.channels.createChannel(maker, { name: 'open for removal' })
+    await expect(s.channels.deleteConversation(maker, { id: open })).rejects.toThrow(/admin/i)
+    expect((await opened(s, maker.id)).ids).toContain(open)
+    await s.channels.deleteConversation(admin, { id: open })
+    expect((await opened(s, maker.id)).ids).not.toContain(open)
+
+    const id = await s.channels.createChannel(maker, { name: 'private notes', people: [admin.id, keeper.id] })
+    await s.channels.passChannel(maker, { id, to: keeper.id })
+    await s.channels.deleteConversation(owner, { id })
+    for (const who of [maker, admin]) await expect(s.channels.deleteConversation(who, { id })).rejects.toThrow()
+    expect((await opened(s, keeper.id)).ids).toContain(id)
+    await s.chat.idle()
+    s.heard.clear()
+    await s.channels.deleteConversation(keeper, { id })
+    await s.chat.idle()
+    expect([...s.heard.keys()].sort()).toEqual([maker.id, admin.id, keeper.id].sort())
+    for (const [to, events] of s.heard) expect(events).toEqual([{ type: 'conversation_removed', id, for: to }])
+    const log = (await sql.query("SELECT person_id, detail FROM activity WHERE target = $1 AND kind = 'channel.deleted'", [id])).rows
+    expect(log).toEqual([{ person_id: keeper.id, detail: JSON.stringify({ closed: true }) }])
+    expect((await opened(s, maker.id)).ids).toContain(pair)
+
+    const solo = await s.channels.createChannel(keeper, { name: 'archive for removal', people: [] })
+    await s.channels.leaveChannel(keeper, { id: solo })
+    expect((await opened(s, keeper.id)).conversations.find((c) => c.id === solo)?.archived).toBe(true)
+    await s.channels.deleteConversation(keeper, { id: solo })
+    expect((await opened(s, keeper.id)).ids).not.toContain(solo)
+  }, 90_000)
 })

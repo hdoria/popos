@@ -18,8 +18,8 @@ The dump includes documents, wiki content and attachments stored in PostgreSQL. 
 
 A copy holds the database as it was at one point. Restoring it alone would bring back the access people lost after that point, and the keys they had. The revocation registry closes that gap. Each installation has one file, `<installation id>.revocations.jsonl`, kept outside its directory and apart from its copies. In the proof it lives in `<root>-revocations/`, or in `POSTGRES_PROOF_REVOCATIONS`.
 
-- **What it records.** Each change that takes people out of a channel: its id, the channel, who left, who reads the channel from then on and the time. Letting someone in is not recorded.
-- **When.** `setChannelPeople` writes the change's id to the `channel_revocations` table and then records it in the registry, forced to disk, as the last step before the commit. If the registry can't be written, or isn't the one the database names, the change is refused and rolled back. `PostgresChat` can't be built without a registry.
+- **What it records.** Each entry names the conversation, the people who lost access, the remaining readers and the time. A deletion marks the entire channel or agent DM for removal. The first deletion upgrades the registry from format 1 to format 2 in the same file write. Older readers reject the new format. Keep this registry and use a reader that understands deletions even with older backups. Letting someone in adds no entry.
+- **When.** The server writes the change's id to the `channel_revocations` table and then records it in the registry, forced to disk, as the last step before the commit. If the registry can't be written, or isn't the one the database names, the change is refused and rolled back. `PostgresChat` can't be built without a registry.
 - **Whose.** The first line names the installation by id, name and server key fingerprint, and gives the registry a random id. `prepare` writes that id to `meta.revocation_registry` once. A copy records it in `backup.json`. A registry of another installation, or one started over for the same installation, is refused.
 - **Whole or refused.** The last line is a closing line with the number of revocations and the SHA-256 of everything before it. Each recording writes the whole file anew, forces it to disk and renames it over the old one. A file that is missing, unreadable, cut, ends in a partial line, lost a revocation, or whose last revocation changed, is refused as a whole.
 - **Never started over.** If the database names a registry and the file is missing, `prepare` fails and doesn't make a new one.
@@ -55,7 +55,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
 8. Apply the migrations this code has and the copy doesn't, as `prepare` does. A copy with a migration this code doesn't know is refused.
 9. In one transaction, still with the migration credentials:
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
-   - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
+   - Apply missing revocations in registry order and store their ids in `channel_revocations`. For a deletion, erase the whole channel or agent DM and preserve any board cards with an unavailable destination. For a membership change in a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Disable wiki reading for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
    - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
@@ -73,7 +73,7 @@ The restored installation keeps the original's id, server key and revocation reg
 
 ### Restoring agent access
 
-The registry only tracks channel removals. It cannot tell which [agent read grants](adr/0006-leitura-pelos-agentes.md) someone revoked after the snapshot. A stale grant could let an agent send newly restricted content to the model provider. The proof therefore clears even grants that were still valid. Review and grant wiki and folder access again as needed.
+The registry tracks conversation removals and deletions. It cannot tell which [agent read grants](adr/0006-leitura-pelos-agentes.md) someone revoked after the snapshot. A stale grant could let an agent send newly restricted content to the model provider. The proof therefore clears even grants that were still valid. Review and grant wiki and folder access again as needed.
 
 This reset preserves people's folder permissions and published replies. It applies only when restoring a disposable proof installation. An ordinary restart preserves the grants.
 

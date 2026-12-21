@@ -1,5 +1,5 @@
 // The revocation registry of an installation whose data lives in PostgreSQL (docs/postgres-restore.md): every
-// change that took people out of a channel, written to a file of the installation's own, outside its directory
+// change that took people out of a conversation, written to a file of the installation's own, outside its directory
 // and apart from its copies, before the change commits. A copy holds the database at one point; the registry
 // holds what was taken away since, so restoring the copy can take it away again even when the original is gone.
 //
@@ -21,7 +21,8 @@ import type { Pool } from 'pg'
 import type { InstallationIdentity } from './installation'
 import { transaction } from './transaction'
 
-const FORMAT = 1
+const MEMBERSHIP_FORMAT = 1
+const DELETION_FORMAT = 2
 export const INSTALLATION_ID = /^[A-Za-z0-9-]{1,64}$/
 const REGISTRY = /^[0-9a-f]{16}$/
 
@@ -32,6 +33,7 @@ export interface ChannelRevocation {
   conversationId: string
   removed: string[]
   members: string[]
+  deleted?: true // erase the whole conversation on restore, including an agent DM
   keeper?: string // successor chosen on departure, when there was a handover
   at: number
 }
@@ -58,6 +60,7 @@ const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) =
 function validRevocation(r: unknown): r is ChannelRevocation {
   const v = r as Partial<ChannelRevocation> | null
   return !!v && typeof v.id === 'string' && v.id.length > 0 && typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) &&
+    (v.deleted === undefined || (v.deleted === true && !v.members.length && v.keeper === undefined)) &&
     (v.keeper === undefined || (v.members.includes(v.keeper) && !v.removed.includes(v.keeper))) && Number.isFinite(v.at)
 }
 
@@ -124,7 +127,7 @@ export class RevocationLog {
     const stat = lstatSync(folder, { throwIfNoEntry: false })
     if (!stat?.isDirectory() || stat.isSymbolicLink()) throw new Error(`${folder} is not a directory for a revocation registry`)
     const path = RevocationLog.fileIn(folder, identity.id)
-    const header: Header = { format: FORMAT, installation: { id: identity.id, name: identity.name, keyFingerprint: identity.keyFingerprint }, registry: randomBytes(8).toString('hex') }
+    const header: Header = { format: MEMBERSHIP_FORMAT, installation: { id: identity.id, name: identity.name, keyFingerprint: identity.keyFingerprint }, registry: randomBytes(8).toString('hex') }
     writeWhole(path, whole([JSON.stringify(header)]), false)
     return new RevocationLog(path, header.installation, header.registry)
   }
@@ -147,6 +150,12 @@ export class RevocationLog {
     if (!validRevocation(revocation)) throw new Error('Refusing to record an incomplete revocation')
     const { lines, entries } = this.current()
     if (entries.some((e) => e.id === revocation.id)) throw new Error(`Revocation ${revocation.id} is already in ${this.path}`)
+    // Older readers ignore unknown fields, and could restore a deleted DM. Upgrade the
+    // header atomically with the first deletion so they reject the entire registry.
+    if (revocation.deleted) {
+      const header = JSON.parse(lines[0]!) as Header
+      lines[0] = JSON.stringify({ ...header, format: DELETION_FORMAT })
+    }
     const entry: Entry = { seq: entries.length + 1, revocation }
     writeWhole(this.path, whole([...lines, JSON.stringify(entry)]), true)
   }
@@ -190,7 +199,7 @@ function check(path: string, identity: InstallationIdentity): { lines: string[];
   if (end.end !== lines.length - 1) refuse(`it holds ${lines.length - 1} revocations, not the ${String(end.end)} its closing line counts`)
   if (end.sha256 !== sha256(lines.map((l) => l + '\n').join(''))) refuse('its checksum does not match: it was damaged')
   const header = parse(0) as Partial<Header>
-  if (header.format !== FORMAT) refuse(`its format is ${String(header.format)}, not ${FORMAT}`)
+  if (header.format !== MEMBERSHIP_FORMAT && header.format !== DELETION_FORMAT) refuse(`its format ${String(header.format)} is unknown`)
   if (typeof header.registry !== 'string' || !REGISTRY.test(header.registry)) refuse('it names no registry id')
   const own = header.installation
   if (own?.id !== identity.id || own.name !== identity.name || own.keyFingerprint !== identity.keyFingerprint) {
@@ -202,6 +211,7 @@ function check(path: string, identity: InstallationIdentity): { lines: string[];
     const entry = parse(n) as Partial<Entry>
     if (entry.seq !== n) refuse(`line ${n + 1} is numbered ${String(entry.seq)}, not ${n}`)
     if (!validRevocation(entry.revocation)) refuse(`line ${n + 1} is not a complete revocation`)
+    if (entry.revocation!.deleted && header.format !== DELETION_FORMAT) refuse('its format does not support deletions')
     if (seen.has(entry.revocation!.id)) refuse(`revocation ${entry.revocation!.id} is there twice`)
     seen.add(entry.revocation!.id)
     entries.push(entry.revocation!)

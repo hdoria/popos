@@ -158,13 +158,18 @@ export class PostgresAgentPages {
     )
   }
 
+  forget(personId: string, conversationId: string): void {
+    this.reading.delete(`${personId} ${conversationId}`)
+  }
+
   // A reply of this person's changed there: their pages hear their replies in that conversation, after what was
   // queued before for it. Someone who no longer reads it hears nothing.
   changed(personId: string, conversationId: string): void {
     const key = `${personId} ${conversationId}`
-    const next = (this.reading.get(key) ?? Promise.resolve()).then(async () => {
+    const next: Promise<void> = (this.reading.get(key) ?? Promise.resolve()).then(async () => {
       try {
         const replies = await this.o.replies.replies(personId, conversationId)
+        if (this.reading.get(key) !== next) return
         this.o.chat.announce([{ to: personId, event: { type: 'agent_replies', conversationId, replies } }], conversationId)
       } catch (error) {
         if (!(error instanceof AgentRefusal)) this.o.log('agentReplies', error)

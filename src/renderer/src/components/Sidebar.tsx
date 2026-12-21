@@ -11,6 +11,7 @@ import {
   makeAgent,
   openTuca,
   isTeam,
+  conversationRevision,
   deleteConversation,
   openPair,
   personName,
@@ -73,7 +74,7 @@ import { markStoreSeen, storeSeen } from './store/seen'
 import { MiniAppMark } from './MiniApp'
 import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
 import { talkTo } from './PostgresAgents'
 
@@ -394,7 +395,7 @@ export function Sidebar(): ReactNode {
   const navShown = navItems.map((i) => i.id).filter((i) => shows(i) || back(i))
   const open = (e: React.MouseEvent, items: MenuItem[]): void => {
     e.preventDefault()
-    setMenu({ x: e.clientX, y: e.clientY, items })
+    setMenu(items.length ? { x: e.clientX, y: e.clientY, items } : null)
   }
   // The order and groups are the person's: the core only keeps them.
   const layout = settings.channelLayout
@@ -448,6 +449,12 @@ export function Sidebar(): ReactNode {
     onDrop: (id, before) => updateSettings({ sectorOrder: moveBefore(groups ?? [], settings.sectorOrder, id, before === 'end:sectors' ? undefined : before) }),
     onNudge: (id, by) => updateSettings({ sectorOrder: nudge(groups ?? [], settings.sectorOrder, id, by) })
   })
+  // The delete permission is independent of whether the server saves sidebar preferences.
+  const canDelete = (c: Conversation): boolean => {
+    if (!serves('deleteConversation') || c.pair || (onPostgres() && !me)) return false
+    if (c.kind === 'dm') return !onPostgres() || (c.owner ? c.owner === you : owner)
+    return c.people ? canEditChannel({ people, you }, c) : admin
+  }
   // Its "•••", on hover like the top items': open it, or take it out of the sidebar (or put it back).
   const channelShort = (c: (typeof channels)[number]): MenuItem[] => [
     { label: L('ui.sidebar.open'), icon: 'expand', onClick: () => navigate({ kind: 'conversation', id: c.id }) },
@@ -459,16 +466,16 @@ export function Sidebar(): ReactNode {
       : { label: L('ui.sidebar.takeOutOfTheSidebar'), icon: 'hide', onClick: () => setChannelHidden(c.id, true) }
   const channelRow = (c: (typeof channels)[number]): ReactNode =>
     channelShows(c.id) && (
-      <div key={c.id} className={`channel-row${sortClass(channelSort, c.id)}`} {...(serves('updateSettings') ? channelSort.rowProps(c.id) : {})} onContextMenu={(e) => (channelMenu(c).length ? open(e, channelMenu(c)) : e.preventDefault())}>
+      <div key={c.id} className={`channel-row${sortClass(channelSort, c.id)}`} {...(serves('updateSettings') ? channelSort.rowProps(c.id) : {})} onContextMenu={(e) => open(e, channelMenu(c))}>
         <ChannelItem id={c.id} name={c.name} unread={c.unread} closed={!!c.people} />
-        {serves('updateSettings') && <button
+        {(serves('updateSettings') || canDelete(c)) && <button
           type="button"
           className="icon-btn icon-btn--sm channel-row__more"
           title={L('ui.sidebar.moreOptionsName', { name: c.name })}
           aria-label={L('ui.sidebar.moreOptionsName', { name: c.name })}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()
-            setMenu({ x: r.left, y: r.bottom + 4, items: channelShort(c) })
+            setMenu({ x: r.left, y: r.bottom + 4, items: onPostgres() ? channelMenu(c) : channelShort(c) })
           }}
         >
           <Icon name="more" size={14} />
@@ -489,14 +496,14 @@ export function Sidebar(): ReactNode {
     onClick: () => void call('setProactive', { conversationId: id, on: !on })
   })
   // Each item only where the server answers what it does (served.ts).
-  const channelMenu = (c: (typeof channels)[number]): MenuItem[] => [
+  const channelMenu = (c: (typeof channels)[number]): MenuItem[] => withDelete(c, [
     ...(teamAgents.length > 0 && canEditChannel({ people, you }, c) && serves('setChannelMembers') ? [{ label: L('ui.sidebar.addOrRemoveAgents'), icon: 'users' as const, onClick: () => openDialog({ kind: 'members', id: c.id }) }] : []),
     ...(serves('renameChannel') ? [{ label: L('ui.sidebar.channelSettings'), icon: 'gear' as const, onClick: () => openDialog({ kind: 'settings', id: c.id }) }] : []),
     ...(team && (canEditChannel({ people, you }, c) || c.people) && serves('setChannelPeople') ? [{ label: L('ui.sidebar.whoReadsThisChannel'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
     ...(canEditChannel({ people, you }, c) && serves('setWikiCapture', 'setProactive') ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
     ...(serves('updateSettings') ? [channelHide(c), ...channelMenuRest(c)] : [])
-  ]
+  ])
   const channelMenuRest = (c: (typeof channels)[number]): MenuItem[] => [
     'separator',
     // Both ways to move a channel say which way they go with an arrow: a label alone reads as two dead
@@ -505,32 +512,13 @@ export function Sidebar(): ReactNode {
     { label: L('ui.sidebar.moveDown'), icon: 'down', onClick: () => saveLayout(nudgeChannel(channels, layout, c.id, 1)) },
     ...arranged.groups.filter((g) => !g.channels.includes(c)).map((g): MenuItem => ({ label: L('ui.sidebar.moveToName', { name: g.name }), onClick: () => saveLayout(moveChannel(channels, layout, c.id, { group: g.id })) })),
     ...(arranged.groups.some((g) => g.channels.includes(c)) ? [{ label: L('ui.sidebar.takeOutOfTheGroup'), onClick: () => saveLayout(moveChannel(channels, layout, c.id, {})) }] : []),
-    { label: L('ui.sidebar.newGroupWithThisChannel'), icon: 'plus', onClick: () => newGroup(c.id) },
-    // An open channel is the admins' to delete; a closed one, whoever looks after it (the core's rule).
-    ...((c.people ? canEditChannel({ people, you }, c) : admin) && serves('deleteConversation') ? channelDelete(c) : [])
-  ]
-  const channelDelete = (c: (typeof channels)[number]): MenuItem[] => [
-    'separator',
-    {
-      label: L('ui.sidebar.deleteChannel'),
-      icon: 'trash',
-      danger: true,
-      onClick: () =>
-        void confirmDialog({
-          title: L('ui.sidebar.deleteName', { name: c.name }),
-          body: L('ui.sidebar.itsMessagesAndTheRoutines'),
-          confirm: L('ui.sidebar.deleteName2', { name: c.name }),
-          danger: true
-        }).then((ok) => {
-          if (ok) void deleteConversation(c.id)
-        })
-    }
+    { label: L('ui.sidebar.newGroupWithThisChannel'), icon: 'plus', onClick: () => newGroup(c.id) }
   ]
   // One menu for an agent's row: what the DM's menu had and what the agent's had.
   const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agentAccess ? [
     ...(!agent.archived ? [{ label: L('ui.sidebar.sendAMessage'), icon: 'send' as const, onClick: () => talkTo(agent.id) }] : []),
     ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? L('ui.sidebar.reactivate') : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openDialog({ kind: 'agent-editor', agentId: agent.id }) }] : []),
-    ...(dm ? [{ label: L('ui.sidebar.markAsRead'), icon: 'check' as const, onClick: () => markRead(dm.id) }] : [])
+    ...(dm ? dmMenu(dm, agent.name) : [])
   ] : agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : [
     { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => void openDm(agent.id) },
     admin && !agent.archived
@@ -539,25 +527,37 @@ export function Sidebar(): ReactNode {
     ...(dm ? dmMenu(dm, agent.name) : []),
     ...(admin && !agent.archived ? agentArchive(agent.id, agent.name) : [])
   ]
-  const dmMenu = (dm: Conversation, agentName: string): MenuItem[] => [
+  const dmMenu = (dm: Conversation, agentName: string): MenuItem[] => withDelete(dm, [
     { label: L('ui.sidebar.markAsRead'), icon: 'check', onClick: () => markRead(dm.id) },
-    wikiItem(dm.id, dm.wikiCapture !== false),
-    'separator',
-    {
-      label: L('ui.sidebar.deleteTheConversation'),
+    ...(serves('setWikiCapture') ? [wikiItem(dm.id, dm.wikiCapture !== false)] : [])
+  ], agentName)
+  const withDelete = (c: Conversation, items: MenuItem[], agentName?: string): MenuItem[] => {
+    if (!canDelete(c)) return items
+    const revision = conversationRevision(c.id)
+    if (items.length) items.push('separator')
+    items.push({
+      label: c.kind === 'dm' ? L('ui.sidebar.deleteTheConversation') : L('ui.sidebar.deleteChannel'),
       icon: 'trash',
       danger: true,
-      onClick: () =>
-        void confirmDialog({
+      onClick: async () => {
+        if (revision !== conversationRevision(c.id)) return
+        const ok = await confirmDialog(c.kind === 'dm' ? {
           title: L('ui.sidebar.deleteTheConversationWith', { agentName }),
-          body: L('ui.sidebar.messagesAndRoutinesOfThis', { agentName }),
+          body: onPostgres() ? L('ui.sidebar.deleteDmBody', { agentName }) : L('ui.sidebar.messagesAndRoutinesOfThis', { agentName }),
           confirm: L('ui.sidebar.deleteTheConversation2'),
           danger: true
-        }).then((ok) => {
-          if (ok) void deleteConversation(dm.id)
+        } : {
+          title: L('ui.sidebar.deleteName', { name: c.name }),
+          body: onPostgres() ? L('ui.sidebar.deleteChannelBody') : L('ui.sidebar.itsMessagesAndTheRoutines'),
+          confirm: L('ui.sidebar.deleteName2', { name: c.name }),
+          danger: true
         })
-    }
-  ]
+        // A removal or a new session while the dialog was open cancels the request.
+        if (ok && revision === conversationRevision(c.id)) await deleteConversation(c.id)
+      }
+    })
+    return items
+  }
   const agentArchive = (agentId: string, agentName: string): MenuItem[] => [
     'separator',
     {
