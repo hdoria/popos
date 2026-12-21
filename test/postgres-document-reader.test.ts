@@ -1,10 +1,25 @@
 import { expect, it } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
-import { bodyOf } from '../src/core/postgres/documents-rules'
+import { extractFile } from '../src/core/wiki-extract'
+import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
+import { wordFile } from './helpers/word-file'
 
 const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
 const bytes = Buffer.from('example')
+
+it('extracts the words of a Word document for search and keeps no text from a damaged copy', async () => {
+  const name = 'contrato.docx'
+  const data = await wordFile()
+  const { kind } = fileKind(name, data)
+  expect(kind).toBe('docx')
+  expect(await bodyOf(kind, name, data, extractFile)).toBe('Cláusula sobre o pangolim')
+
+  // Remove the ZIP end record, leaving the signature and the paragraph intact.
+  const damaged = data.subarray(0, -22)
+  expect(fileKind(name, damaged).kind).toBe('docx')
+  expect(await bodyOf(kind, name, damaged, extractFile)).toBeNull()
+})
 
 it('bounds concurrent readers, stops a stalled parser and admits more work afterwards', async () => {
   const read = documentReader(worker('setInterval(() => {}, 1000)'), 100)
