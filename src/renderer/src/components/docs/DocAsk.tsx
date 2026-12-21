@@ -74,7 +74,16 @@ export function useAsk(scope?: AskScope): Asking {
   // Drop both consent and answers before painting a different set of files or permissions.
   useLayoutEffect(() => {
     if (pg) clear()
-  }, [pg, rev, you, access, available, folder, doc])
+  }, [pg, you, access?.service, available, folder?.id, doc?.id])
+  useLayoutEffect(() => {
+    if (!pg) return
+    seq.current++
+    setPending('')
+    setState(s => {
+      if (s.status === 'busy') return { status: 'error', text: L('core.documentQuestions.changed') }
+      return s.status === 'done' ? IDLE : s
+    })
+  }, [pg, rev, folder?.name, doc?.name, doc?.version])
   const confirmation = pending && available && pg && (
     <QuestionConsent
       question={pending}

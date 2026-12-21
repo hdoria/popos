@@ -1,3 +1,4 @@
+import { answerFrom } from '../src/core/postgres/document-questions'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -96,6 +97,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal questions in Do
     expect(hits[0]!.doc).toEqual(doc)
     expect(hits[0]!.text).toHaveLength(1500)
     expect(hits[0]!.text).toContain('orchid lavender')
+    const answer = answerFrom({ ok: true, cut: false, text: '{"achou":true,"resposta":"Flower [1]"}' }, hits)
+    expect(answer.sources[0]!.snippet).toContain('orchid lavender')
     expect(await ask({ q: 'unrelated', folderId })).toEqual([])
     expect(await ask({ q: 'unrelated', docId: doc.id })).toEqual([{ doc, text: 'x'.repeat(6000) }])
   })

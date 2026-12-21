@@ -1,18 +1,17 @@
 // A one-off question from Documents. Nothing here starts an agent, adds to chat history or grants future access.
 import type { Pool, PoolClient } from 'pg'
 import { AGENT_LIMITS } from '../../shared/agents'
-import type { Doc, DocAnswer } from '../../shared/docs'
+import type { DocAnswer } from '../../shared/docs'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
 import { permissionsIn, shareAdministration } from './administration'
-import { excerpts, stillReadable } from './document-excerpts'
+import { excerpts, stillReadable, type Excerpt } from './document-excerpts'
 import { shareDocsLock } from './documents'
 import type { AgentService, ReplyOutcome } from './openai-responses'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
 type Question = Params<'docAsk'>
-type Excerpt = { doc: Doc; text: string }
 
 const missing = (): DocAnswer => ({ found: false, answer: L('core.docsBrain.iDidntFindThatInTheFiles'), sources: [] })
 const failed = (): never => { throw new Refusal(L('core.documentQuestions.failed')) }
@@ -49,8 +48,8 @@ export function answerFrom(reply: ReplyOutcome, used: Excerpt[]): DocAnswer {
   }
   if (!cited.size) return failed()
   const sources = [...cited].sort((a, b) => a - b).map(n => {
-    const { doc, text } = used[n - 1]!
-    return { n, doc, snippet: text.replace(/\s+/g, ' ').trim().slice(0, 220) }
+    const { doc, text, snippet } = used[n - 1]!
+    return { n, doc, snippet: (snippet ?? text).replace(/\s+/g, ' ').trim().slice(0, 220) }
   })
   return { found: true, answer, sources }
 }

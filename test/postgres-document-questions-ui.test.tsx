@@ -210,3 +210,17 @@ it('keeps SQLite questions immediate with the original payload', async () => {
   expect(ask.mock.calls).toEqual([[{ q: question, docId: doc.id }]])
   expect(document.querySelector('.dc-answer')?.textContent).toContain('Next April')
 })
+
+it('ignores an unchanged service and explains when a revision invalidates a pending answer', async () => {
+  await show({ q: question })
+  let finish!: (a: DocAnswer) => void
+  ask.mockReturnValueOnce(new Promise<DocAnswer>(resolve => { finish = resolve }))
+  await request()
+  await confirm()
+  await act(async () => service(true))
+  expect(document.querySelector('.dc-reading')).toBeTruthy()
+  await act(async () => emit({ type: 'docs' }))
+  await act(async () => finish(answer))
+  expect(document.querySelector('.dc-answer')).toBeNull()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(L('core.documentQuestions.changed'))
+})

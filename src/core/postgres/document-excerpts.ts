@@ -12,11 +12,11 @@ import { documents as files } from './documents-schema'
 import { drizzleOn } from './drizzle'
 
 type Question = Params<'docAsk'>
-type Excerpt = { doc: Doc; text: string }
+export type Excerpt = { doc: Doc; text: string; snippet?: string }
 const { data: _data, body, ...metadata } = getTableColumns(files)
 
 // A pending change rules out the entire file, including an earlier official revision.
-// Both a file and a folder may be specified. Neither may broaden the other.
+// A file or folder can only narrow the set the caller may see.
 async function scope(c: PoolClient, personId: string, { folderId, docId }: Question) {
   if (docId !== undefined && (!idOf(docId) || docId.includes('\0'))) return
   const person = await presentPerson(c, personId)
@@ -48,10 +48,17 @@ export async function excerpts(c: PoolClient, personId: string, p: Question): Pr
   const at = sql`regexp_instr(${body}, ${pattern}, 1, 1, 0, 'i')`
   const text = sql<string>`case when ${at} > 0 then substring(${body} from greatest(1, ${at} - 500) for 1500)
     else left(${body}, ${p.docId ? 6000 : 1500}) end`
-  const rows = await drizzleOn(c).select({ ...metadata, text }).from(files)
+  const rows = await drizzleOn(c).select({ ...metadata, text, offset: sql<number>`least(500, greatest(0, ${at} - 1))` }).from(files)
     .where(and(allowed, p.docId ? undefined : matches(pattern)))
     .orderBy(desc(score), desc(files.updatedAt), asc(files.id)).limit(6)
-  return rows.flatMap(row => row.text.trim() ? [{ doc: docFromRow(row), text: row.text.trim() }] : [])
+  return rows.flatMap(row => {
+    const text = row.text.trim()
+    if (!text) return []
+    // PostgreSQL counts characters. Keep the match in the shorter source preview too.
+    const start = Math.max(0, row.offset - 60)
+    const snippet = start ? [...row.text].slice(start, start + 220).join('') : undefined
+    return [{ doc: docFromRow(row), text, ...(snippet ? { snippet } : {}) }]
+  })
 }
 
 // Recheck only what the provider saw. A new match, even a better one, is irrelevant.
