@@ -232,12 +232,26 @@ export const routines = pgTable(
     prompt: text('prompt').notNull(),
     days: text('days').notNull(),
     time: text('time').notNull(),
+    schedule: jsonb('schedule').$type<import('../../shared/types').Schedule>(),
     enabled: boolean('enabled').notNull(),
     nextAt: int8('next_at'),
     lastAt: int8('last_at'),
     createdAt: int8('created_at').notNull()
   },
-  () => [check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`))]
+  (t) => [
+    check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),
+    check('routines_schedule_owner', sql.raw('((schedule IS NULL) OR (owner IS NOT NULL))')),
+    index('routines_due').on(t.nextAt, t.id).where(sql.raw('(enabled AND (next_at IS NOT NULL))'))
+  ]
+)
+
+export const routineWatchers = pgTable(
+  'routine_watchers',
+  {
+    routineId: text('routine_id').notNull().references(() => routines.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id, { onDelete: 'cascade' })
+  },
+  (t) => [primaryKey({ columns: [t.routineId, t.personId] })]
 )
 
 // 0004: each change that took people out of a channel. No foreign key: a revocation of a conversation that is
