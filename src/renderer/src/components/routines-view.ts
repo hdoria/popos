@@ -144,6 +144,8 @@ export function calledWords(o: Pick<HookOutside, 'check' | 'service'>): string {
       return L('ui.routinesView.whenGithubCalls')
     case 'stripe':
       return L('ui.routinesView.whenStripeCalls')
+    case 'linear':
+      return L('ui.routinesView.whenLinearCalls')
     case 'bearer':
       return L('ui.routinesView.whenZapierN8nOrAScriptCalls')
     default:
@@ -151,11 +153,15 @@ export function calledWords(o: Pick<HookOutside, 'check' | 'service'>): string {
   }
 }
 
+// A routine that runs when its conversation goes quiet: "quando a conversa fica parada por 30 min".
+export const quietWords = (minutes: number): string => L('ui.routinesView.whenQuietForMinutes', { minutes })
+
 // A routine's schedule or what it watches, in a few words: also "quando chega um e-mail".
 export function routineWords(r: Pick<Routine, 'schedule' | 'trigger'>, connectorName?: string, server = false): string {
   const t = r.trigger
   if (!t) return scheduleWords(r.schedule)
   if (t.kind === 'webhook') return t.outside ? calledWords(t.outside) : server ? L('ui.routinesView.whenCalledOnTheServer') : L('ui.routinesView.whenCalledOnThisComputer')
+  if (t.kind === 'quiet') return quietWords(t.minutes)
   if (connectorName && /mail|outlook/i.test(connectorName)) return L('ui.routinesView.whenAnEmailArrives')
   return L('ui.routinesView.whenSomethingNewShowsUpIn', { connectorName, hasConnectorName: connectorName != null })
 }
