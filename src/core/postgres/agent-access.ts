@@ -14,7 +14,7 @@ export async function soleActivePin(c: PoolClient, members: string[]): Promise<s
   if (members.length < 2) return members[0] // callers check the selected agent is active
   const { rows } = await c.query<{ id: string }>(
     'SELECT id FROM agents WHERE id = ANY($1::text[]) AND archived_at IS NULL LIMIT 2', [members])
-  return rows.length === 1 ? rows[0].id : undefined
+  return rows.length === 1 ? rows[0]?.id : undefined
 }
 
 // Whoever called, where, and the agent, as they are now: while the call may still be answered.
