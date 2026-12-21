@@ -5,6 +5,7 @@ import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../tho
 import { L, lang, locale } from '../../../shared/lang'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
+import { seesChannel } from '../../../shared/access'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
 import { neverAllowedForGood, ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions } from '../../../shared/actions'
@@ -34,6 +35,7 @@ import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
 import {
   canEditChannel,
+  channelSummaryRevision,
   canReadThreadSummary,
   agentById,
   approvalsIn,
@@ -109,6 +111,7 @@ import {
   canDecide,
   confirmQuestion,
   personById,
+  youPerson,
   mentionsOnly,
   teamMode,
   useWholeSteps,
@@ -147,6 +150,7 @@ import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { toolName } from '../../../shared/tool-aliases'
+import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
@@ -246,7 +250,10 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   useEffect(() => {
     if (focus) setJump(null)
   }, [focus])
-  const [showSummary, setShowSummary] = useState(false)
+  const [summaryFor, setSummaryFor] = useState<string | null>(null)
+  const showSummary = summaryFor === id
+  const calledOnly = useStore(mentionsOnly) && conv?.kind === 'channel'
+  const viewer = useStore(youPerson)
   const [studyOpen, setStudyOpen] = useState(false)
   const layout = useDesktopLayout()
   const platform = useStore((s) => s.platform)
@@ -276,7 +283,11 @@ export function ConversationView({ id }: { id: string }): ReactNode {
       </div>
     )
   const dmAgent = conv.kind === 'dm' ? members[0] : undefined
-  const calledOnly = useStore(mentionsOnly) && conv.kind === 'channel'
+  const pgChannel = onPostgres() && conv.kind === 'channel'
+  const membership = conv.people?.find((p) => p.id === viewer?.id)
+  const offersSummary = pgChannel
+    ? serves('channelSummary') && !conv.pair && !conv.archived && !!viewer && (conv.people ? !!membership : seesChannel(viewer, id))
+    : serves('editSummary')
   // Who here runs its commands right on this computer: said once, up top, not on every message.
   const onMac = members.filter(isMac)
   // On a server an agent's "own computer" is the server: said as that, never as the person's laptop.
@@ -369,8 +380,8 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="clock" size={14} /> {L('ui.conversation.routineshereRoutines', { routinesHere })}
               </button>
             )}
-            {serves('editSummary') && (!onPostgres() || conv.kind === 'dm') && (
-              <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
+            {offersSummary && (
+              <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} aria-pressed={showSummary} onClick={() => setSummaryFor(showSummary ? null : id)}>
                 <Icon name="book" size={14} /> {L('ui.conversation.summary')}
               </button>
             )}
@@ -403,7 +414,10 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           </div>
         </header>
 
-        {showSummary && <SummaryPanel conv={conv} messages={timeline} onClose={() => setShowSummary(false)} />}
+        {offersSummary && showSummary && (pgChannel
+          ? <ChannelSummaryPanel key={`${id}/${viewer?.id}/${membership?.since}`} conversationId={id} messages={timeline} onClose={() => setSummaryFor(null)} />
+          : <SummaryPanel conv={conv} messages={timeline} onClose={() => setSummaryFor(null)} />
+        )}
 
         <MessageList messages={timeline} replies={chat ? undefined : replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
@@ -2333,6 +2347,74 @@ function DraftCard({ text }: { text: string }): ReactNode {
   )
 }
 
+// A channel's summary is read for this viewer only. Hide it as soon as the server signals
+// a change, even before the next effect. Keep a draft off screen until access is confirmed.
+function ChannelSummaryPanel({ conversationId, messages, onClose }: { conversationId: string; messages: Message[]; onClose: () => void }): ReactNode {
+  const access = useAgentAccess()
+  const { rev, floor } = useStore((s) => ({ rev: channelSummaryRevision(s, conversationId), floor: s.summaryFloor ?? 0 }))
+  const [attempt, setAttempt] = useState(0)
+  const [read, setRead] = useState<{ rev: string; attempt: number; draftKey: number; sourceAt: number | null; view: ChannelSummaryView | null }>()
+  const view = read?.rev === rev && read.attempt === attempt ? read.view : undefined
+  const sequence = useRef(0)
+  const retry = () => setAttempt((n) => n + 1)
+  useEffect(() => {
+    const request = sequence.current
+    const accept = (view: ChannelSummaryView | null) => {
+      if (request !== sequence.current) return
+      setRead((previous) => {
+        // A failed read cannot confirm access. Retain only the prior version for checking
+        // whether a later blank response hides the source or represents a newer edit.
+        const prior = previous?.sourceAt ?? null
+        const sourceAt = view === null ? prior : view.text ? view.updatedAt : null
+        const lost = view && (!view.canEdit || (!view.text && prior !== null && (view.updatedAt === null || prior === view.updatedAt)))
+        return { rev, attempt, view, sourceAt, draftKey: (previous?.draftKey ?? 0) + (lost ? 1 : 0) }
+      })
+    }
+    void call('channelSummary', { conversationId }).then(accept, () => accept(null))
+    return () => { sequence.current++ }
+  }, [conversationId, rev, attempt])
+
+  // A rejected edit may mean another session already changed the text. Fetch that
+  // version too, so the editor can keep the draft without overwriting the newer one.
+  const write = async (request: Promise<void>, failed: string): Promise<void> => {
+    const started = sequence.current
+    const current = () => started === sequence.current && channelSummaryRevision(getState(), conversationId) === rev
+    try {
+      await request
+    } catch (e) {
+      if (current()) toast(e instanceof Error ? e.message : failed)
+    }
+    if (current()) retry()
+  }
+  const until = view?.text ? view.until ?? 0 : 0
+  const covered = view?.text && view.coveredIds
+  const fresh = messages.some((m) => m.at >= floor && !m.threadId &&
+    (m.author.kind === 'person' || m.author.kind === 'agent') && m.text.trim() &&
+    (m.at > until || (covered && m.at === until && !covered.includes(m.id))))
+  return (
+    <SummaryBox
+      key={`${floor}/${read?.draftKey ?? 0}`}
+      versioned
+      loading={view === undefined}
+      onRetry={view === null ? retry : undefined}
+      title={L('ui.conversation.conversationSummary')}
+      summary={view?.text}
+      at={view?.updatedAt ?? undefined}
+      ready={fresh && access?.service === 'available'}
+      notYet={access?.service === 'available' ? L('ui.conversation.nothingNewSinceTheSummary') : L('ui.postgresAgents.serviceOffMention')}
+      empty=""
+      hint={view?.canEdit ? L('ui.conversation.channelSummaryHint') : L('ui.conversation.channelSummaryReadOnly')}
+      onSummarize={view?.canEdit && serves('summarizeNow')
+        ? () => write(call('summarizeNow', { conversationId, expectedAt: view.updatedAt ?? 0 }), L('ui.store.iCouldntSummarizeTheConversation'))
+        : undefined}
+      onSave={view?.canEdit && serves('editSummary')
+        ? (text, expectedAt) => write(call('editSummary', { conversationId, text, expectedAt }), L('ui.store.iCouldntSaveTheSummary'))
+        : undefined}
+      onClose={onClose}
+    />
+  )
+}
+
 function SummaryPanel({ conv, messages, onClose }: { conv: Conversation; messages: Message[]; onClose: () => void }): ReactNode {
   // The agents read it as the conversation so far: a channel's is written by whoever manages it.
   const editable = useStore((s) => conv.kind !== 'channel' || canEditChannel(s, conv))
@@ -2423,6 +2505,8 @@ function SummaryBox(p: {
   empty: string
   hint: string
   versioned?: boolean
+  loading?: boolean
+  onRetry?: () => void
   onSummarize?: () => void | Promise<void>
   onSave?: (text: string, expectedAt: number) => void | Promise<void> // none: read only (a channel someone else manages)
   onClose: () => void
@@ -2439,6 +2523,15 @@ function SummaryBox(p: {
     const t = setTimeout(() => setAsked(null), 120_000) // give up waiting; the core logs failures
     return () => clearTimeout(t)
   }, [asked])
+  if (p.loading) return <div className="summary" role="status">{L('ui.account.loading')}</div>
+  if (p.onRetry) {
+    return (
+      <div className="summary" role="alert">
+        {L('ui.conversation.channelSummaryUnavailable')}
+        <button className="text-btn" onClick={p.onRetry}>{L('ui.workspaces.retry')}</button>
+      </div>
+    )
+  }
   const busy = asked !== null && (onPostgres() || (p.at ?? 0) < asked)
   const text = draft?.text ?? p.summary ?? ''
   const changed = text.trim() !== (p.summary ?? '').trim()

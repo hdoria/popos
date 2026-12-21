@@ -74,6 +74,14 @@ export type ModelRefreshResult = { added: ModelRefreshGroup[]; removed: ModelRef
 // On PostgreSQL, omitting allAgents preserves the grant and null revokes it. A folder read back has no null level.
 export type FolderAccessInput = Omit<FolderAccess, 'allAgents'> & { allAgents?: FolderAccess['allAgents'] | null }
 
+export interface ChannelSummaryView {
+  text: string
+  updatedAt: number | null
+  until: number | null
+  coveredIds?: string[]
+  canEdit: boolean
+}
+
 export interface Api {
   markRead(p: { conversationId: string }): void
   snapshot(): Snapshot
@@ -213,8 +221,10 @@ export interface Api {
   decideMemory(p: { id: string; accept: boolean }): void // a pending one
   forgetMemory(p: { id: string; reason?: string }): void
   purgeMemory(p: { id: string }): void // removes even the record that it was forgotten
-  editSummary(p: { conversationId: string; text: string }): void
-  summarizeNow(p: { conversationId: string }): void
+  channelSummary(p: { conversationId: string }): ChannelSummaryView
+  // On PostgreSQL a channel needs the version seen by the editor (0 for a first draft). DMs omit it.
+  editSummary(p: { conversationId: string; text: string; expectedAt?: number }): void
+  summarizeNow(p: { conversationId: string; expectedAt?: number }): void
   editThreadSummary(p: { rootId: string; text: string; expectedAt?: number }): void
   summarizeThreadNow(p: { rootId: string }): void
   computerAction(p: { agentId: string; action: 'start' | 'restart' | 'erase' | 'open_folder' | 'refresh' }): void
@@ -497,6 +507,7 @@ export type CoreEvent =
   | { type: 'mini_app_data'; appId: string; change: MiniAppDataChange } // one of an app's records set or taken out: open pages get it
   | { type: 'routine'; routine: Routine }
   | { type: 'routines_changed' }
+  | { type: 'channel_summary_changed'; conversationId: string }
   | { type: 'skills_changed' }
   | { type: 'routine_removed'; id: string; for?: string } // for: a DM's person, the only one who saw it
   | { type: 'conversation_removed'; id: string; for?: string }
@@ -513,7 +524,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

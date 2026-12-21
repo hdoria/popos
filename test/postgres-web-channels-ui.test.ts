@@ -23,7 +23,8 @@ const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const SHOTS = process.env['CHANNELS_SHOTS']
 const FIELD = '.composer__field textarea'
-const SERVED = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'editThreadSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const SERVED = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'editThreadSummary', 'channelSummary', 'editSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const CHANNEL_SUMMARY = 'A equipe reservou o auditório para terça.'
 const SUMMARY = 'Reunião reservada na terça-feira.'
 
 interface Watch {
@@ -172,7 +173,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     let sawPrivate = false
     stream.on('Network.eventSourceMessageReceived', ({ data }) => {
       sawPublic ||= data.includes('Bom dia no mural')
-      sawPrivate ||= data.includes(SUMMARY) || data.includes('Pauta reservada do projeto')
+      sawPrivate ||= data.includes('channel_summary_changed') || data.includes(CHANNEL_SUMMARY) || data.includes(SUMMARY) || data.includes('Pauta reservada do projeto')
     })
     await expect.poll(() => sidebar(owner)).toContain('Caio Ficticio')
 
@@ -206,6 +207,13 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await expect.poll(() => bruno.locator('.topbar__topic').innerText()).toBe('Pauta final')
     await shot(bruno, 'wide-closed-channel-as-member')
     await checkThreadSummary(owner, bruno)
+    const reader = await openChannelSummary(bruno)
+    expect(await reader.isEditable()).toBe(false)
+    const editor = await openChannelSummary(owner)
+    await editor.fill(CHANNEL_SUMMARY)
+    await owner.getByRole('button', { name: 'Salvar resumo' }).click()
+    await expect.poll(() => reader.inputValue()).toBe(CHANNEL_SUMMARY)
+    for (const page of [owner, bruno]) await page.getByTitle('O que esta conversa já cobriu').click()
 
     // Phone: Caio makes an open channel from the drawer; everyone hears of it.
     await caio.locator('.mobile-nav').click()
@@ -337,9 +345,20 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     await owner.goto(`${url()}/`)
     await owner.locator(FIELD).waitFor()
     expect(await owner.locator('body').innerText()).not.toMatch(/so entre nos|conversa so nossa/)
+    await owner.locator('.sidebar').getByText('projeto-sigiloso').click()
+    await owner.getByText('Pauta reservada do projeto', { exact: true }).waitFor()
+    const restored = await openChannelSummary(owner)
+    expect(await restored.inputValue()).toBe(CHANNEL_SUMMARY)
     expect(caioWatch.errors).toEqual([])
   }, 300_000)
 })
+
+async function openChannelSummary(page: Page) {
+  await page.getByTitle('O que esta conversa já cobriu').click()
+  const field = page.getByRole('textbox', { name: 'Resumo da conversa' })
+  await field.waitFor()
+  return field
+}
 
 // The member sees the keeper's edit live, read-only. Reopening the thread loads the saved text.
 async function checkThreadSummary(owner: Page, member: Page): Promise<void> {

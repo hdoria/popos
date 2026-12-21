@@ -390,6 +390,18 @@ export class PostgresChat {
     })
   }
 
+  refreshChannelSummary(id: string): Promise<void> {
+    // Even the signal that a channel changed stays within its current audience.
+    return this.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, '', id, 'FOR SHARE')
+      if (!at.conversation) return []
+      return readers(at, at.conversation).map((p): ChatDelivery => ({
+        to: p.id, event: { type: 'channel_summary_changed', conversationId: id }
+      }))
+    })
+  }
+
   refreshThreadSummary(id: string, rootId: string): Promise<void> {
     // A removal that commits before this turn must be reflected in its audience. Read the
     // current version here too, in case two saves finished before the first notification.

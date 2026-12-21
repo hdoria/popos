@@ -165,6 +165,8 @@ export interface State {
   browsers: BrowserView[]
   routines: Routine[]
   skills: Skill[]
+  channelSummaryRev: number // access changes invalidate every open summary
+  channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
@@ -224,6 +226,8 @@ let state: State = {
   node: null,
   ready: false,
   threadSeen: loadSeen(),
+  channelSummaryRev: 0,
+  channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
   whatsappRev: 0,
@@ -334,6 +338,10 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 export const getState = (): State => state
+
+export function channelSummaryRevision(s: State, id: string): string {
+  return `${s.channelSummaryRev}/${s.channelSummaryChanges[id] ?? 0}`
+}
 
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
@@ -877,6 +885,10 @@ function apply(e: CoreEvent): void {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
+      case 'channel_summary_changed': {
+        const id = e.conversationId
+        return { ...s, channelSummaryChanges: { ...s.channelSummaryChanges, [id]: (s.channelSummaryChanges[id] ?? 0) + 1 } }
+      }
       case 'thread_summary': {
         const id = e.conversationId
         const conv = s.conversations.find((c) => c.id === id)
@@ -912,7 +924,10 @@ function apply(e: CoreEvent): void {
       }
       case 'conversation': {
         const changed = onPostgres() && conversationAudienceChanged(e.conversation)
-        return { ...s, conversations: upsert(s.conversations, e.conversation), reportsRev: changed ? s.reportsRev + 1 : s.reportsRev }
+        const conversations = upsert(s.conversations, e.conversation)
+        return changed
+          ? { ...s, conversations, reportsRev: s.reportsRev + 1, channelSummaryRev: s.channelSummaryRev + 1 }
+          : { ...s, conversations }
       }
       case 'store_catalog':
         setStore(e.items.map(fromData))
@@ -962,6 +977,8 @@ function apply(e: CoreEvent): void {
           conversations: left,
           ...(onPostgres() ? {
             artifacts: s.artifacts.filter(a => a.conversationId !== e.id),
+            channelSummaryRev: s.channelSummaryRev + 1,
+            channelSummaryChanges: {},
             reportsRev: s.reportsRev + 1,
             docsRev: s.docsRev + 1
           } : {}),
@@ -991,7 +1008,10 @@ function apply(e: CoreEvent): void {
         const next = { ...s, invitesRev: s.invitesRev + 1 }
         if (!e.summaryFloor) return next
         next.summaryFloor = e.summaryFloor
-        if (onPostgres()) next.reportsRev++
+        if (onPostgres()) {
+          next.reportsRev++
+          next.channelSummaryRev++
+        }
         next.messages = { ...s.messages }
         for (const [id, list] of Object.entries(s.messages)) {
           if (list.some(m => m.threadSummary && m.at < e.summaryFloor!)) next.messages[id] = list.map(m => visibleSummary(next, m))
@@ -1045,7 +1065,8 @@ function recheckReports(s: State): State {
   if (!onPostgres()) return s
   const allowed = (v: View) => reportAllowed(v, s)
   return {
-    ...s, reportsRev: s.reportsRev + 1,
+    ...s, reportsRev: s.reportsRev + 1, channelSummaryRev: s.channelSummaryRev + 1,
+    channelSummaryChanges: {},
     view: !s.view || allowed(s.view) ? s.view : completoStart(s),
     navBack: s.navBack.filter(allowed),
     navForward: s.navForward.filter(allowed)
