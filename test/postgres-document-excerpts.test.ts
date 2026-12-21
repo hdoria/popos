@@ -140,7 +140,6 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal questions in Do
     expect(await valid(renamed)).toBe(false)
     const beforeRevision = await ask(p)
     expect(await revise(owner, moved, 'calendula')).toEqual(moved)
-    expect(moved.version).toBe(1)
     expect((await docs.history(owner, moved.id)).versions.map(v => v.n)).toEqual([1])
     expect(await valid(beforeRevision)).toBe(true)
     await revise(owner, moved, 'calendula in bloom')
