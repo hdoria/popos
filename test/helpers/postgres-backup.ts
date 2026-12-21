@@ -25,13 +25,13 @@ import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, isNotNull } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people'
 import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
-import { agentQuestions, agentReplies, toolApprovals } from '../../src/core/postgres/schema'
+import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, toolApprovals } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -376,9 +376,14 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
       reapplied.push(r.id)
     }
+    const db = drizzleOn(c)
+    // The registry only tracks channel removals. Any agent's read grant may have been revoked
+    // since the copy, including grants held by archived agents or on nested folders.
+    await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
+    await db.delete(documentFolderAgentAccess)
+    await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // The original server may have dispatched these calls since the recovery point. Only an ordinary
     // restart may resume them. Keep the requests and completed replies in the restored history.
-    const db = drizzleOn(c)
     await db.update(agentReplies)
       .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
       .where(inArray(agentReplies.status, ['pending', 'running']))
