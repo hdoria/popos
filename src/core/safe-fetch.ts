@@ -10,10 +10,10 @@ import { isIP } from 'node:net'
 import { L } from '../shared/lang'
 import { InsideNetworkError } from '../shared/errors'
 import { blockedAddress } from '../shared/net'
+import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
 
 export { blockedAddress } from '../shared/net'
 export const MAX_REDIRECTS = 5
-const MAX_BODY = 21 * 1024 * 1024 // a little past the wiki's 20 MB, so it can say the page is too big
 
 type Resolve = (host: string) => Promise<{ address: string; family: number }[]>
 
@@ -36,7 +36,7 @@ export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => b
       const res = await once(at, addrs[0]!, init)
       const location = res.statusCode && res.statusCode >= 300 && res.statusCode < 400 ? res.headers.location : undefined
       if (!location) return toResponse(res, at.href, init.signal)
-      res.resume()
+      res.destroy() // A redirect body has no use and may have no end.
       if (hop >= MAX_REDIRECTS) throw new Error(L('core.safeFetch.pageRedirectsTooManyTimes'))
       at = new URL(location, at)
     }
@@ -69,16 +69,18 @@ function once(at: URL, addr: { address: string; family: number }, init: { header
 }
 
 async function toResponse(res: IncomingMessage, url: string, signal?: AbortSignal): Promise<Response> {
+  const tooLarge = (): never => {
+    res.destroy()
+    throw new Error(L('core.wikiExtract.pageIsOver20Mb'))
+  }
+  if (Number(res.headers['content-length']) > MAX_WIKI_FILE) tooLarge()
   const chunks: Buffer[] = []
   let size = 0
   for await (const c of res) {
     signal?.throwIfAborted()
     size += (c as Buffer).length
+    if (size > MAX_WIKI_FILE) tooLarge()
     chunks.push(c as Buffer)
-    if (size > MAX_BODY) {
-      res.destroy()
-      break
-    }
   }
   const headers = new Headers()
   for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
