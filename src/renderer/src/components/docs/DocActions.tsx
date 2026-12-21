@@ -12,9 +12,9 @@ import { FolderPicker, NameDialog } from './doc-ui'
 import { pathText, useDocs } from './useDocs'
 
 // Down to the computer. (The file itself is served at docUrl; the browser or the app saves it.)
-export function downloadDoc(doc: Pick<Doc, 'id' | 'name'>): void {
+export function downloadDoc(doc: Pick<Doc, 'id' | 'name'>, version?: number): void {
   const a = document.createElement('a')
-  a.href = docUrl(doc)
+  a.href = docUrl(doc, version)
   a.download = doc.name
   a.click()
   toast(L('ui.docs.docActions.downloadingName', { name: doc.name }))

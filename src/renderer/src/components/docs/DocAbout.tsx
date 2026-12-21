@@ -5,6 +5,8 @@ import { L } from '../../../../shared/lang'
 import { describeSchedule } from '../../../../shared/types'
 import type { Doc, DocAction, DocEvent, DocFolder, DocsTree, DocVersion } from '../../../../shared/docs'
 import { call } from '../../rpc'
+import { onPostgres, serves } from '../../served'
+import { ACCEPT, base64, refusalFor } from './upload'
 import { amAdmin, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog } from '../Dialogs'
@@ -76,15 +78,36 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
   // Only worth saying when the official version is not the one on screen.
   const official = doc.officialVersion !== null && doc.officialVersion < doc.version
 
+  const file = useRef<HTMLInputElement>(null)
+  const uploadVersion = async (next: File): Promise<void> => {
+    const why = refusalFor(next)
+    if (why) return toast(why)
+    if (!await confirmDialog({
+      title: L('ui.docs.docAbout.addVersion'),
+      body: L('ui.docs.docAbout.versionAudience', { file: next.name, document: doc.name, folder: folder.name }),
+      confirm: L('ui.docs.docAbout.addVersion')
+    })) return
+    setBusy(0)
+    try {
+      await call('docAddVersion', { id: doc.id, folderId: folder.id, expectedVersion: doc.version, audience: folder.audience, name: next.name, data: await base64(next) })
+      onView(null)
+      toast(L('ui.docs.docAbout.versionAdded'))
+    } catch (error) {
+      toast(message(error))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const revert = async (v: DocVersion): Promise<void> => {
     const ok = await confirmDialog({
       title: L('ui.docs.docAbout.goBackToVersionN', { n: v.n }),
-      body: L('ui.docs.docAbout.itBecomesVersionVersionThe', { version: doc.version + 1 }),
+      body: onPostgres() ? L('ui.docs.docAbout.restoreAudience', { n: v.n, folder: folder.name }) : L('ui.docs.docAbout.itBecomesVersionVersionThe', { version: doc.version + 1 }),
       confirm: L('ui.docs.docAbout.goBackToThisOne')
     })
     if (!ok) return
     setBusy(v.n)
-    call('docRestoreVersion', { id: doc.id, n: v.n }).then(
+    call('docRestoreVersion', { id: doc.id, n: v.n, ...(onPostgres() ? { expectedVersion: doc.version, folderId: folder.id, audience: folder.audience } : {}) }).then(
       () => (toast(L('ui.docs.docAbout.wentBackToVersionN', { n: v.n })), onView(null), setBusy(null)),
       (e: unknown) => (toast(`${L('ui.docs.docAbout.iCouldntGoBackToThatVersion')} ${message(e)}`), setBusy(null))
     )
@@ -156,8 +179,20 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
           )}
         </Fold>
 
-        <Fold title={L('ui.docs.docAbout.versions')} meta={String(doc.version)}>
+        <Fold title={L('ui.docs.docAbout.versions')} meta={history ? String(versions.length) : ''}>
           {!history && <p className="muted small">{historyError || L('ui.docs.docAbout.openingTheVersions')}</p>}
+          {may && onPostgres() && serves('docAddVersion') && (
+            <>
+              <input hidden type="file" ref={file} accept={ACCEPT} onChange={(e) => {
+                const picked = e.currentTarget.files?.[0]
+                e.currentTarget.value = ''
+                if (picked) void uploadVersion(picked)
+              }} />
+              <button className="btn btn--sm" disabled={busy !== null} onClick={() => file.current?.click()}>
+                <Icon name="clip" size={14} /> {L('ui.docs.docAbout.addVersion')}
+              </button>
+            </>
+          )}
           {versions.map((v) => {
             const now = v.n === doc.version
             const seen = viewing === v.n || (now && viewing === null)
@@ -177,8 +212,8 @@ export function DocAbout({ doc, folder, tree, words, may, history, historyError,
                     <button className="btn btn--sm" disabled={seen} onClick={() => onView(v.n)}>
                       {seen ? L('ui.docs.docAbout.showingNow') : L('ui.docs.docAbout.view')}
                     </button>
-                    {may && (
-                      <button className="btn btn--sm btn--ghost" disabled={busy === v.n} onClick={() => void revert(v)}>
+                    {may && serves('docRestoreVersion') && (
+                      <button className="btn btn--sm btn--ghost" disabled={busy !== null} onClick={() => void revert(v)}>
                         {busy === v.n ? L('ui.docs.docAbout.goingBack') : L('ui.docs.docAbout.goBackToThisOne')}
                       </button>
                     )}

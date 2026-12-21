@@ -85,7 +85,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('starts and stops a private task, saves a file and a note, then resumes a question after reload', async () => {
+  it('starts and stops a private task, restores a document and a wiki page, saves a note, then resumes a question after reload', async () => {
     cli('owner', 'Ana Ficticia')
     server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
@@ -207,6 +207,12 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     expect(authorized.status()).toBe(200)
     expect(authorized.headers()['content-disposition']).toContain('attachment')
     expect(await authorized.text()).toBe('documento fictício em pasta pessoal')
+    expect((await ctx.request.get(download + '&v=1&v=2')).status()).toBe(404)
+    const second = await ctx.request.get(download + '&v=2')
+    expect(second.status()).toBe(200)
+    expect(await second.text()).toBe('segunda versão fictícia')
+    expect((await ctx.request.get(download + '&v=4')).status()).toBe(404)
+    expect((await ctx.request.get(download + '&v=1.5')).status()).toBe(404)
     expect((await fetch(download, { redirect: 'manual' })).status).toBe(401)
     expect((await admin.query("SELECT status FROM agent_questions")).rows).toEqual([{ status: 'answered' }])
     expect((await admin.query("SELECT text FROM messages WHERE author_kind='person' AND text='Abril'")).rows).toEqual([{ text: 'Abril' }])
@@ -246,6 +252,8 @@ async function privateChat(page: Page): Promise<void> {
   await page.locator('.dc-row', { hasText: 'prazos.xlsx' }).first().waitFor()
   await page.reload()
   await file.waitFor()
+  await checkVersions(page)
+  await checkTeamWiki(page)
   await page.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
   const toggle = page.getByRole('button', { name: 'Resumo', exact: true })
   await toggle.click()
@@ -266,4 +274,44 @@ async function privateChat(page: Page): Promise<void> {
   await expect.poll(() => summary.inputValue()).toBe('resumo de exemplo')
   await page.getByRole('button', { name: 'Resumir agora' }).click()
   await expect.poll(() => summary.inputValue()).toBe('Resumo gerado localmente')
+}
+
+async function checkVersions(page: Page): Promise<void> {
+  await page.locator('.dc-row__main', { hasText: 'teste.txt' }).click()
+  const versions = page.locator('.dc-fold').filter({ hasText: 'Versões' })
+  await versions.locator('summary').click()
+  await versions.locator('input[type=file]').setInputFiles({
+    name: 'teste.txt', mimeType: 'text/plain', buffer: Buffer.from('segunda versão fictícia')
+  })
+  await page.locator('.modal').getByRole('button', { name: 'Enviar nova versão' }).click()
+  await versions.getByText('Versão 2 · atual').waitFor()
+  await page.locator('.dc-paper', { hasText: 'segunda versão fictícia' }).waitFor()
+  await versions.getByRole('button', { name: 'Ver', exact: true }).click()
+  await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
+  await versions.getByRole('button', { name: 'Voltar para esta' }).click()
+  await page.locator('.modal').getByRole('button', { name: 'Voltar para esta' }).click()
+  await versions.getByText('Versão 3 · atual').waitFor()
+  await page.reload()
+  await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
+}
+
+async function checkTeamWiki(page: Page): Promise<void> {
+  await page.locator('.dc-doc__bar .dc-back').click()
+  await page.locator('[data-tab=wiki]').click()
+  await page.getByRole('button', { name: 'Nova página', exact: true }).first().click()
+  await page.locator('.wiki-editor__title').fill('Calendário da equipe')
+  const editor = page.locator('.wiki-editor__text')
+  const save = page.getByRole('button', { name: 'Salvar', exact: true })
+  const article = page.locator('.wk-page')
+  await editor.fill('Prazo original em maio')
+  await save.click()
+  await article.getByText('Prazo original em maio', { exact: true }).waitFor()
+  await article.getByRole('button', { name: 'Editar', exact: true }).click()
+  await editor.fill('Novo prazo em junho')
+  await save.click()
+  await article.getByText('Novo prazo em junho', { exact: true }).waitFor()
+  await page.reload()
+  await article.getByRole('button', { name: 'Histórico', exact: true }).click()
+  await article.locator('.wk-history button').first().click()
+  await article.getByText('Prazo original em maio', { exact: true }).waitFor()
 }

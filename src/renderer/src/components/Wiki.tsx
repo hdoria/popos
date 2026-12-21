@@ -17,6 +17,7 @@ import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
 import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
+import { serves } from '../served'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g
@@ -76,6 +77,13 @@ function rel(t: number): string {
   return new Date(t).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
 }
 const when = (t: number): string => new Date(t).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
+
+// What of the wiki this server answers (served.ts): everything on SQLite; on PostgreSQL the pages, their search
+// and their history, with no curator, sources, review, folder, schema, import or git, so none of those is offered.
+const curates = (): boolean => serves('wikiChanges', 'wikiReview')
+const takesSources = (): boolean => serves('wikiSources', 'wikiAddFile')
+const configures = (): boolean => serves('setWikiDir', 'wikiSchema')
+const imports = (): boolean => serves('wikiImport', 'wikiImportZip')
 
 // Who changed something: a person (by their id; "me" from before people is whoever this is), an
 // agent, the curator, the review, or another app (Obsidian). Someone who left keeps their name.
@@ -824,8 +832,9 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const [only, setOnly] = useState<string | null>(null)
   const [pending, setPending] = useState<WikiChange[]>([])
   const [reading, setReading] = useState<WikiSource[]>([])
-  useEffect(() => void Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(([a, b]) => setPending([...a, ...b].filter((c) => c.by !== 'review'))), [rev])
-  useEffect(() => void call('wikiSources').then((l) => setReading(l.filter((s) => s.status === 'reading'))), [rev])
+  const [curated, sourced, configured, importing] = [curates(), takesSources(), configures(), imports()]
+  useEffect(() => void (curated && Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(([a, b]) => setPending([...a, ...b].filter((c) => c.by !== 'review')))), [rev])
+  useEffect(() => void (sourced && call('wikiSources').then((l) => setReading(l.filter((s) => s.status === 'reading')))), [rev])
   const panel = !!(view.title || view.source || view.tab)
   // The panel over the whole map, to read a long page; it stays wide from page to page until it's shrunk or closed.
   const [wide, setWide] = useState(false)
@@ -900,8 +909,8 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     return list
   }, [data])
   // The curator's decisions, the review and the wiki's place are the admins'; anyone reads and writes pages.
-  const curating = admin ? (view.tab === 'pending' ? <WikiPending /> : view.tab === 'review' ? <WikiReviewPane /> : null) : view.tab === 'pending' || view.tab === 'review' ? <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly> : null
-  const content = view.source ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' ? <WikiSources errors={dropError} /> : curating
+  const curating = !curated ? null : admin ? (view.tab === 'pending' ? <WikiPending /> : view.tab === 'review' ? <WikiReviewPane /> : null) : view.tab === 'pending' || view.tab === 'review' ? <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly> : null
+  const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} /> : curating
 
   return (
     <Sheet
@@ -928,7 +937,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
             <Icon name="search" size={14} />
             <kbd>{SEARCH_KEY}</kbd>
           </button>
-          {admin && (
+          {admin && configured && (
             <button className="btn btn--ghost btn--sm wk-icon-btn" title={L('ui.wiki.wikiSettings')} onClick={() => setSettings(true)}>
               <Icon name="gear" size={15} />
             </button>
@@ -974,8 +983,9 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
       )}
 
       {data && <WikiHeritage held={data.held ?? []} notice={!!data.heritage} />}
-      <div className="wk-stage" {...drop}>
-        {data && count === 0 && !panel ? <WikiEmpty onImport={startImport} /> : data && <WikiCanvas graph={data.graph} selected={view.title} pending={touched} only={only} panel={panel} />}
+      {/* Dropping a file in brings in a source: only where sources are taken. */}
+      <div className="wk-stage" {...(sourced ? drop : {})}>
+        {data && count === 0 && !panel ? <WikiEmpty {...(importing ? { onImport: startImport } : {})} /> : data && <WikiCanvas graph={data.graph} selected={view.title} pending={touched} only={only} panel={panel} />}
         {panel && content && (
           <aside className={`wk-panel ${wide ? 'is-wide' : ''}`} key={JSON.stringify([view.title, view.tab, view.source])}>
             <div className="wk-panel__tools">
@@ -1005,23 +1015,27 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
         )}
       </div>
 
-      <footer className="cal-foot wk-foot">
-        <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'sources' })}>
-          <Icon name="book" size={13} /> {data?.sources === 1 ? L('ui.wiki.n1Source') : L('ui.wiki.sourcesSources', { sources: data?.sources ?? 0 })}
-        </button>
-        {admin && (
-          <>
-            <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
-              <Icon name="hand" size={13} /> {L('ui.wiki.curatorsChanges')}
+      {(sourced || (admin && curated)) && (
+        <footer className="cal-foot wk-foot">
+          {sourced && (
+            <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'sources' })}>
+              <Icon name="book" size={13} /> {data?.sources === 1 ? L('ui.wiki.n1Source') : L('ui.wiki.sourcesSources', { sources: data?.sources ?? 0 })}
             </button>
-            <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'review' })}>
-              <Icon name="shield" size={13} /> {L('ui.wiki.reviewTheWiki')}
-            </button>
-          </>
-        )}
-        <span className="grow" />
-        <span>{L('ui.wiki.dragAFileHereToBringItIn')}</span>
-      </footer>
+          )}
+          {admin && curated && (
+            <>
+              <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
+                <Icon name="hand" size={13} /> {L('ui.wiki.curatorsChanges')}
+              </button>
+              <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'review' })}>
+                <Icon name="shield" size={13} /> {L('ui.wiki.reviewTheWiki')}
+              </button>
+            </>
+          )}
+          <span className="grow" />
+          {sourced && <span>{L('ui.wiki.dragAFileHereToBringItIn')}</span>}
+        </footer>
+      )}
       {searching && <WikiSearch pages={data?.pages ?? []} onClose={() => setSearching(false)} />}
       {settings && <WikiSettingsDialog data={data} onClose={() => setSettings(false)} onImport={startImport} />}
       {imported && <ImportResult result={imported} onClose={() => setImported(null)} />}
@@ -1029,7 +1043,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   )
 }
 
-function WikiEmpty({ onImport }: { onImport: () => void }): ReactNode {
+function WikiEmpty({ onImport }: { onImport?: () => void }): ReactNode {
   // a little constellation, to show what it becomes
   const dots = [
     [120, 70, 'rose'],
@@ -1066,11 +1080,13 @@ function WikiEmpty({ onImport }: { onImport: () => void }): ReactNode {
         <button className="btn btn--primary" onClick={() => navigate({ kind: 'wiki', edit: true, title: '' })}>
           <Icon name="edit" size={14} /> {L('ui.wiki.writeTheFirstPage')}
         </button>
-        <button className="btn" onClick={onImport}>
-          <Icon name="folder" size={14} /> {L('ui.wiki.importFromObsidian')}
-        </button>
+        {onImport && (
+          <button className="btn" onClick={onImport}>
+            <Icon name="folder" size={14} /> {L('ui.wiki.importFromObsidian')}
+          </button>
+        )}
       </div>
-      <small className="muted">{L('ui.wiki.importAnObsidianVaultWith')}</small>
+      {onImport && <small className="muted">{L('ui.wiki.importAnObsidianVaultWith')}</small>}
     </div>
   )
 }
@@ -1155,8 +1171,14 @@ function WikiSearch({ pages, onClose }: { pages: WikiPageInfo[]; onClose: () => 
   const [at, setAt] = useState(0)
   useEffect(() => {
     if (!q.trim()) return setHits(null)
-    const t = setTimeout(() => void call('wikiSearch', { q }).then((h) => (setHits(h), setAt(0))), 120)
-    return () => clearTimeout(t)
+    let active = true
+    setHits(null)
+    setAt(0)
+    const t = setTimeout(() => void call('wikiSearch', { q }).then(
+      (h) => { if (active) setHits(h) },
+      () => { if (active) setHits([]) }
+    ), 120)
+    return () => { active = false; clearTimeout(t) }
   }, [q])
   const titleHits = q.trim() ? pages.filter((p) => fold(p.title).includes(fold(q))) : []
   const rows: { title: string; kind: string; snippet?: string }[] = q.trim()
@@ -2091,7 +2113,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
 export function WikiChip({ id }: { id: string }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [c, setC] = useState<WikiChange | null>(null)
-  useEffect(() => void call('wikiChange', { id }).then(setC), [id, rev])
+  useEffect(() => void (curates() && call('wikiChange', { id }).then(setC)), [id, rev])
   if (!c || c.state === 'refused') return null
   const pages = [...new Set(c.ops.map((o) => o.page))]
   const label = c.state === 'applied' ? L('ui.wiki.savedToWiki') : c.state === 'undone' ? L('ui.wiki.undoneInTheWiki') : c.state === 'conflict' ? L('ui.wiki.wikiChangeWithAConflict') : L('ui.wiki.proposedWikiChange')
@@ -2130,7 +2152,8 @@ export function WikiChip({ id }: { id: string }): ReactNode {
 export function KeepInWiki({ messageId, icon = false }: { messageId: string; icon?: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none'>('idle')
   const [error, setError] = useState('')
-  if (state === 'done') return null // the chip above says what was kept
+  // Only where the curator keeps messages: on PostgreSQL the wiki takes nothing from a conversation.
+  if (state === 'done' || !serves('wikiKeepMessage')) return null // the chip above says what was kept
   const words = state === 'busy' ? L('ui.wiki.saving') : state === 'none' ? L('ui.wiki.nothingToSave') : L('ui.wiki.saveToWiki')
   return (
     <span className="wiki-keep">
@@ -2175,7 +2198,7 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
   const [sources, setSources] = useState<WikiSource[]>([])
   const [error, setError] = useState('')
   useEffect(() => void call('wikiPage', { title }).then(setPage), [title, rev])
-  useEffect(() => void call('wikiSources').then(setSources), [rev])
+  useEffect(() => void (takesSources() && call('wikiSources').then(setSources)), [rev])
   useEffect(() => {
     if (history) void call('wikiHistory', { title }).then(setHistory)
   }, [rev])
@@ -2191,14 +2214,14 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
       </div>
     )
   const missing = new Set(page.missing.map((t) => t.toLowerCase()))
-  const cited = sourcesIn(page.body)
+  const cited = takesSources() ? sourcesIn(page.body) : []
   const remove = (): void =>
     void confirmDialog({
       title: L('ui.wiki.deleteTitle', { title: page.title }),
       body: L('ui.wiki.itCanBeRestoredFromTheHistory'),
       confirm: L('ui.wiki.deleteTitle2', { title: page.title })
     }).then((ok) => {
-      if (ok) void call('wikiRemove', { title: page.title }).then(() => navigate({ kind: 'wiki' }))
+      if (ok) void call('wikiRemove', { title: page.title, expectedHash: page.hash }).then(() => navigate({ kind: 'wiki' }), (e: Error) => setError(e.message))
     })
   const kindOf = (t: string): string => data?.pages.find((p) => p.title === t)?.kind ?? ''
   return (
@@ -2247,10 +2270,10 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
           })}
         </section>
       )}
+      {error && <p className="field__error">{error}</p>}
       {history && (
         <section className="wk-page__more">
           <h5>{L('ui.wiki.history')}</h5>
-          {error && <p className="field__error">{error}</p>}
           <ol className="wk-history">
             {history.map((v) => (
               <li key={v.id}>
@@ -2263,7 +2286,7 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
                   </small>
                 </span>
                 {v.after !== null && v.after !== page.body && (
-                  <button className="text-btn" onClick={() => void call('wikiRestore', { id: v.id }).then(() => setError(''), (e: Error) => setError(e.message))}>
+                  <button className="text-btn" onClick={() => void call('wikiRestore', { id: v.id, expectedHash: page.hash }).then(() => setError(''), (e: Error) => setError(e.message))}>
                     {L('ui.wiki.restore')}
                   </button>
                 )}
@@ -2318,7 +2341,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const save = (): void => {
     setError('')
     if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => navigate({ kind: 'wiki' }))
-    void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, ...(page ? { expectedHash: page.hash, rename: page.title } : {}) }).then(
+    void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
       (p) => navigate({ kind: 'wiki', title: p.title }),
       (e: Error) => setError(e.message)
     )

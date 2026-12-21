@@ -1,59 +1,71 @@
-// Documentos on PostgreSQL (docs/postgres-documents.md): each person's own folders and files, with the contract of the
-// SQLite core (docs, docFolderSave, docAdd… in src/shared/rpc.ts; DocsTree, Doc and DocFolder in src/shared/docs.ts),
-// made asynchronous and kept to what PostgreSQL has: a personal folder per person and the folders they make in it.
+// Documentos on PostgreSQL (docs/postgres-documents.md): each person's personal folder and the folders they make in it,
+// and the team's folders, with the contract of the SQLite core (docs, docFolderSave, docAdd… in src/shared/rpc.ts;
+// DocsTree, Doc and DocFolder in src/shared/docs.ts) made asynchronous. Who sees and who changes a team folder is the
+// rule of src/shared/doc-access.ts, applied by document-access.ts to what the database says in the same transaction.
 //
-// Everything is its person's alone: every read and write names the caller as owner, so no role, the owner's or an
-// admin's included, reads, finds or changes another's. Whoever acts is read again from the database by the id the
-// server's sign-in found, in the same transaction: someone removed is refused from the commit of their removal on, and
-// their files with them. An id that isn't one of the caller's gets the same answer as one that never existed.
+// A personal folder and everything in it are its person's alone: no role, the owner's or an admin's included, reads,
+// finds or changes another's, and no answer tells it exists. A team folder is seen by the owner and the admins, and by
+// whoever its access names, or the nearest folder above's; nothing there is ever said for an agent or a sector, nor
+// asks for approval (refused, not kept). Whoever acts is read again from the database by the id the server's sign-in
+// found, in the same transaction: someone removed is refused from the commit of their removal on. An id the actor may
+// not see gets the same answer as one that never existed.
 //
-// A person's writes take turns under DOCS_LOCK and their id, after the shared administration lock: two uploads at once
-// each count what the other committed, and a rename never lands on a file purged meanwhile. The text of a PDF, Word or
-// Excel file is read before the transaction opens (`extract`), so no lock waits on it.
+// Every write takes its turn under DOCS_LOCK, after the shared administration lock: an access taken away, a move and an
+// upload never interleave, and two uploads each count what the other committed. Reads run on one snapshot. The text of
+// a PDF, Word or Excel file is read before the transaction opens (`extract`), so no lock waits on it. Once a write
+// commits, `told` gets everyone who saw what changed before it or sees it after (someone who just lost a folder too),
+// and only then: a refusal, a rollback or a call that changed nothing tells no one.
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, sum, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { actorOfPerson, docKind, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocsTree, type DocVersion } from '../../shared/docs'
+import { actorOfPerson, docKind, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess } from '../../shared/docs'
 import { L } from '../../shared/lang'
+import type { Params } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
-import { documentEvents, documentFolders, documents } from './documents-schema'
-import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
+import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, seen, subtree, viewersOf, type World } from './document-access'
+import { documentEvents, documentFolderAccess, documentFolders, documents } from './documents-schema'
+import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
+import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { transaction } from './transaction'
 
-// Each person's document writes take turns under this lock and the hash of their id.
+// Every document write takes its turn under this lock.
 const DOCS_LOCK = 731_804_318
-const lockDocs = async (c: PoolClient, owner: string): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [DOCS_LOCK, owner]))
+const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
-type FolderRow = typeof documentFolders.$inferSelect
 // A file's row without its bytes or its text: what every list and every write reads.
 const META = {
   id: documents.id,
   owner: documents.owner,
+  team: documents.team,
   folderId: documents.folderId,
   name: documents.name,
   kind: documents.kind,
   mime: documents.mime,
   summary: documents.summary,
+  version: documents.version,
   size: documents.size,
   hash: documents.hash,
   createdAt: documents.createdAt,
+  createdBy: documents.createdBy,
   updatedAt: documents.updatedAt,
+  updatedBy: documents.updatedBy,
   trashedAt: documents.trashedAt
 }
 type DocRow = { [K in keyof typeof META]: (typeof documents.$inferSelect)[K] }
 
-// A folder as the contract has it: always private to its person, never shared, never asking for approval.
-export function folderFromRow(row: FolderRow): DocFolder {
-  return { id: row.id, parentId: row.parentId, name: row.name, rule: row.rule, access: null, privateTo: row.owner, needsApproval: false, createdBy: actorOfPerson(row.owner), createdAt: row.createdAt }
+const actorOf = (id: string | null): string => (id ? actorOfPerson(id) : OUTSIDE)
+
+// The same folder projection applies to the tree and to every save result, including a no-op.
+function visibleFolder(f: DocFolder, sees: (id: string) => boolean): DocFolder {
+  return f.parentId && !sees(f.parentId) ? { ...f, parentId: null } : f
 }
 
-// A file as the contract has it: one version, made and changed by its person, with none of the team's workflow.
+// A file as the contract has it: the current version, with none of the team's workflow (approval, routines, filing).
 export function docFromRow(row: DocRow): Doc {
-  const by = actorOfPerson(row.owner)
   return {
     id: row.id,
     folderId: row.folderId,
@@ -62,11 +74,11 @@ export function docFromRow(row: DocRow): Doc {
     summary: row.summary,
     size: row.size,
     hash: row.hash,
-    version: 1,
+    version: row.version,
     origin: {},
-    createdBy: by,
+    createdBy: actorOf(row.createdBy),
     createdAt: row.createdAt,
-    updatedBy: by,
+    updatedBy: actorOf(row.updatedBy),
     updatedAt: row.updatedAt,
     trashedAt: row.trashedAt,
     status: null,
@@ -88,7 +100,7 @@ export interface DocFile {
   data: Buffer
 }
 
-// What a write did: the file or folder as it is now, and whether anything changed (only then are pages told).
+// What a write did: the file or folder as it is now, and whether anything changed (only then is anyone told).
 export interface Changed<T> {
   value: T
   changed: boolean
@@ -98,14 +110,32 @@ export interface DocumentsOptions {
   limits?: Partial<Limits>
   // The text of a PDF, Word or Excel file (src/core/wiki-extract.ts extractFile); a failure keeps the file without text.
   extract?: (name: string, data: Buffer) => Promise<string>
+  // After a write commits: the people whose view of Documentos changed (the ids, never what changed).
+  told?: (personIds: string[]) => void
 }
 
 const noExtract = async (): Promise<string> => ''
 type Limits = Record<keyof typeof DOC_LIMITS, number>
 
+// One write's answer and the folders whose viewers, before and after, are told.
+interface Out<T> {
+  value: T
+  touched: string[]
+}
+const same = <T>(value: T): Out<T> => ({ value, touched: [] })
+
+// What a write runs with: its connection, Drizzle on it, and the actor's world as it was when the write took its turn.
+interface Ctx {
+  c: PoolClient
+  db: Tx
+  w: World
+  me: string
+}
+
 export class PostgresDocuments {
   private readonly limits: Limits
   private readonly extract: (name: string, data: Buffer) => Promise<string>
+  private readonly told: (personIds: string[]) => void
 
   constructor(
     private readonly pool: Pool,
@@ -113,26 +143,31 @@ export class PostgresDocuments {
   ) {
     this.limits = { ...DOC_LIMITS, ...o.limits }
     this.extract = o.extract ?? noExtract
+    this.told = o.told ?? (() => undefined)
   }
 
-  // What this person sees: their folders, their files (the trashed ones too) and that they may change all of it. Their
+  // What this person sees: their personal folders and the team's they may see (one whose parent they don't see stands
+  // at the top for them), every file in those, the trashed ones too, and whether they may change each folder. Their
   // personal folder is made the first time they look.
   async tree(actorId: string, now = Date.now()): Promise<DocsTree> {
     const read = (): Promise<DocsTree | undefined> =>
-      transaction(
-        this.pool,
-        async (c) => {
-          const actor = await this.actor(c, actorId)
-          const db = drizzleOn(c)
-          const folders = await db.select().from(documentFolders).where(eq(documentFolders.owner, actor.id)).orderBy(asc(documentFolders.createdAt), asc(documentFolders.id))
-          if (!folders.some((f) => f.parentId === null)) return undefined
-          const docs = await db.select(META).from(documents).where(eq(documents.owner, actor.id)).orderBy(desc(documents.updatedAt), asc(documents.id))
-          const can: DocsTree['can'] = {}
-          for (const f of folders) can[f.id] = 'edit'
-          return { folders: folders.map(folderFromRow), docs: docs.map(docFromRow), dates: [], can, forAll: [] }
-        },
-        READ
-      )
+      this.read(actorId, async ({ db, w, me }) => {
+        if (!w.folders.some((f) => f.privateTo === me && f.parentId === null)) return undefined
+        const ids = seen(w)
+        const folders = w.folders.filter((f) => ids.has(f.id)).map((f) => visibleFolder(f, (id) => ids.has(id)))
+        const can: DocsTree['can'] = {}
+        const audience = audienceOf(w)
+        for (const f of folders) {
+          can[f.id] = may(w, f.id, 'edit') ? 'edit' : 'view'
+          if (!f.privateTo && can[f.id] === 'edit') f.audience = audience(f.id)
+        }
+        const docs = await db
+          .select(META)
+          .from(documents)
+          .where(inArray(documents.folderId, [...ids]))
+          .orderBy(desc(documents.updatedAt), asc(documents.id))
+        return { folders, docs: docs.map(docFromRow), dates: [], can, forAll: [] }
+      })
     const tree = await read()
     if (tree) return tree
     await transaction(this.pool, async (c) => {
@@ -140,95 +175,146 @@ export class PostgresDocuments {
       const actor = await this.actor(c, actorId)
       await drizzleOn(c)
         .insert(documentFolders)
-        .values({ id: randomUUID(), owner: actor.id, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), this.limits.rule), createdAt: now })
+        .values({ id: randomUUID(), owner: actor.id, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), this.limits.rule), createdAt: now, createdBy: actor.id })
         .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
     })
-    return (await read()) ?? refuse(L('core.postgresTasks.notAllowed'))
+    return (await read()) ?? notAllowed()
   }
 
-  // A new folder inside one of this person's (no id), or one of theirs changed: its name, what it is for and where it
-  // is. The personal folder keeps its name and its place. None is ever shared or asks for approval.
+  // A new folder (no id) or one changed: its name, what it is for, where it is and who sees it.
+  //  - At the top: a team folder, made by an owner or an admin only. Inside a personal folder: personal, never shared.
+  //    Inside a team folder: the team's, for whoever may change that one.
+  //  - A folder stays personal or the team's: it moves only among its own kind, a team folder by an owner or an admin.
+  //  - Only owners and admins can change sharing. An unchanged grant may accompany a rename.
+  //  - Nothing for agents, sectors or approval: refused, never kept as if it held.
   async saveFolder(actorId: string, input: unknown, now = Date.now()): Promise<Changed<DocFolder>> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
-    if (p['access'] !== undefined && p['access'] !== null) refuse(L('core.docs.personalFolderCannotBeShared'))
-    if (p['needsApproval'] === true) refuse(L('core.docs.personalFolderCannotBeShared'))
+    if (p['needsApproval'] !== undefined && typeof p['needsApproval'] !== 'boolean') invalid()
     if (typeof p['name'] !== 'string' || typeof p['rule'] !== 'string') invalid()
     if (p['parentId'] !== null && typeof p['parentId'] !== 'string') invalid()
     const id = p['id'] === undefined ? undefined : (idOf(p['id']) ?? folderGone())
     const parentId = p['parentId'] === null ? null : (idOf(p['parentId']) ?? folderGone())
     const name = cleanName(p['name'] as string)
     const rule = cleanText(p['rule'] as string, this.limits.rule)
-    return this.write(actorId, async (c, db, owner) => {
-      const folders = await db.select().from(documentFolders).where(eq(documentFolders.owner, owner))
-      const byId = new Map(folders.map((f) => [f.id, f]))
-      const depth = (fid: string): number => {
-        let n = 0
-        for (let f = byId.get(fid); f?.parentId && n <= folders.length; f = byId.get(f.parentId)) n++
-        return n
-      }
-      const siblingTaken = (parent: string, except?: string) => async (candidate: string) =>
-        (await db.select({ id: documentFolders.id }).from(documentFolders).where(and(eq(documentFolders.parentId, parent), sql`lower(${documentFolders.name}) = lower(${candidate})`, except ? ne(documentFolders.id, except) : undefined)).limit(1)).length > 0
+    const asked = accessAsked(p['access'], this.limits.grants)
+    return this.write(actorId, async ({ db, w, me }) => {
+      // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite.
+      const access = asked ? { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person))) } : asked
+      // Approval needs an approver the server doesn't have: refused for the team's, and never for a personal folder.
+      const approval = (team: boolean): void => void (p['needsApproval'] === true && (team ? unsupportedHere() : notShared()))
+      const siblingTaken = (parent: string | null, except?: string) => async (candidate: string) =>
+        (
+          await db
+            .select({ id: documentFolders.id })
+            .from(documentFolders)
+            .where(
+              and(
+                parent === null ? and(isNull(documentFolders.parentId), eq(documentFolders.team, true)) : eq(documentFolders.parentId, parent),
+                sql`lower(${documentFolders.name}) = lower(${candidate})`,
+                except ? ne(documentFolders.id, except) : undefined
+              )
+            )
+            .limit(1)
+        ).length > 0
+
       if (id === undefined) {
-        // Only inside a folder of theirs: the top holds only each person's personal folder here.
-        if (parentId === null) return unsupportedHere()
-        if (!byId.has(parentId)) return folderGone()
         if (!name) return refuse(L('core.docsCore.giveTheFolderAName'))
-        if (folders.length >= this.limits.folders) return refuse(L('core.postgresDocuments.tooManyFolders', { max: this.limits.folders }))
-        if (depth(parentId) + 1 > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
-        const [row] = await db
-          .insert(documentFolders)
-          .values({ id: randomUUID(), owner, parentId, name: await uniqueName(name, siblingTaken(parentId)), rule, createdAt: now })
-          .returning()
-        return { value: folderFromRow(row!), changed: true }
+        if (parentId === null) {
+          if (!isAdmin(w.actor)) return onlyAdmin()
+        } else if (!w.rows.has(parentId) || !may(w, parentId, 'edit')) return folderGone()
+        const team = parentId === null || isTeam(w, parentId)
+        if (!team && access) return notShared()
+        approval(team)
+        if (team && access && !isAdmin(w.actor)) return onlyAdmin()
+        await this.roomForFolder(db, w, team)
+        if (parentId !== null && depthOf(w, parentId) + 1 > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
+        const fid = randomUUID()
+        await db.insert(documentFolders).values({
+          id: fid,
+          owner: team ? null : me,
+          team,
+          parentId,
+          name: await uniqueName(name, siblingTaken(parentId)),
+          rule,
+          createdAt: now,
+          createdBy: me,
+          ownAccess: !!access,
+          everyone: access?.everyone ?? null
+        })
+        if (access) await this.setGrants(db, fid, {}, access.people, me, now)
+        return { value: await this.folderNow(db, w, fid), touched: [fid] }
       }
-      const f = byId.get(id) ?? folderGone()
-      if (f.parentId === null) {
-        // The personal folder: only what it is for changes.
-        if (rule === f.rule) return { value: folderFromRow(f), changed: false }
-        const [row] = await db.update(documentFolders).set({ rule }).where(and(eq(documentFolders.id, f.id), eq(documentFolders.owner, owner))).returning()
-        return { value: folderFromRow(row!), changed: true }
+
+      const f = w.rows.get(id)
+      if (!f || !may(w, id, 'view')) return folderGone()
+      if (!may(w, id, 'edit')) return notAllowed()
+      const current = visibleFolder(w.folders.find((x) => x.id === id)!, (id) => may(w, id, 'view'))
+      if (!f.team && access) return notShared()
+      approval(f.team)
+      if (!f.team && f.parentId === null) {
+        // The personal folder: only what it is for changes; it keeps its name and its place.
+        if (rule === f.rule) return same(current)
+        await db.update(documentFolders).set({ rule }).where(eq(documentFolders.id, f.id))
+        return { value: await this.folderNow(db, w, f.id), touched: [f.id] }
       }
       if (!name) return refuse(L('core.docsCore.giveTheFolderAName'))
-      if (parentId === null) return unsupportedHere()
-      if (!byId.has(parentId)) return folderGone()
-      if (parentId !== f.parentId) {
-        // Not inside itself, nor deeper than a folder may go with everything under it.
-        const under = subtree(folders, f.id)
-        if (under.has(parentId)) return refuse(L('core.docsCore.folderCantGoInsideItself'))
-        const height = Math.max(...[...under].map((u) => depth(u))) - depth(f.id)
-        if (depth(parentId) + 1 + height > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
+      // A folder shown at the top because its parent is out of sight stays where it is.
+      const hidden = current.parentId !== f.parentId
+      const to = parentId === null && hidden ? f.parentId : parentId
+      const moving = to !== f.parentId
+      if (moving) {
+        if (to === null) {
+          if (!f.team) return unsupportedHere()
+        } else {
+          if (!w.rows.has(to) || !may(w, to, 'view')) return folderGone()
+          if (isTeam(w, to) !== f.team) return notAllowed()
+          if (!may(w, to, 'edit')) return notAllowed()
+        }
+        // Moving a team folder changes who sees everything in it, as its access would.
+        if (f.team && !isAdmin(w.actor)) return onlyAdmin()
+        const under = subtree(w.folders, f.id)
+        if (to !== null && under.has(to)) return refuse(L('core.docsCore.folderCantGoInsideItself'))
+        const height = Math.max(...[...under].map((u) => depthOf(w, u))) - depthOf(w, f.id)
+        if ((to === null ? 0 : depthOf(w, to) + 1) + height > this.limits.depth) return refuse(L('core.postgresDocuments.tooDeep', { max: this.limits.depth }))
       }
-      const kept = await uniqueName(name, siblingTaken(parentId, f.id))
-      if (kept === f.name && rule === f.rule && parentId === f.parentId) return { value: folderFromRow(f), changed: false }
-      const [row] = await db
+      const accessChange = f.team && access !== undefined && !sameAccess(access, current.access) ? access : undefined
+      if (accessChange !== undefined && !isAdmin(w.actor)) return onlyAdmin()
+      const kept = await uniqueName(name, siblingTaken(to, f.id))
+      if (kept === f.name && rule === f.rule && !moving && accessChange === undefined) return same(current)
+      await db
         .update(documentFolders)
-        .set({ name: kept, rule, parentId })
-        .where(and(eq(documentFolders.id, f.id), eq(documentFolders.owner, owner)))
-        .returning()
-      return { value: folderFromRow(row!), changed: true }
+        .set({ name: kept, rule, parentId: to, ...(accessChange !== undefined ? { ownAccess: accessChange !== null, everyone: accessChange?.everyone ?? null } : {}) })
+        .where(eq(documentFolders.id, f.id))
+      if (accessChange !== undefined) await this.setGrants(db, f.id, current.access?.people ?? {}, accessChange?.people ?? {}, me, now)
+      // Who sees anything under it may have changed: everyone who saw or sees any of it is told.
+      return { value: await this.folderNow(db, w, f.id), touched: [...subtree(w.folders, f.id)] }
     })
   }
 
-  // One of this person's folders, when nothing is left in it: no folders and no files, the trashed ones included.
-  // Their personal folder stays.
+  // A folder with nothing left in it: no folders and no files, the trashed ones included. A personal folder by its
+  // person (their personal folder at the top stays); a team folder by an owner, an admin or whoever made it, while they
+  // may change it.
   async removeFolder(actorId: string, folderId: unknown): Promise<boolean> {
     const id = idOf(folderId) ?? folderGone()
-    return this.write(actorId, async (_c, db, owner) => {
-      const [f] = await db.select().from(documentFolders).where(and(eq(documentFolders.id, id), eq(documentFolders.owner, owner)))
-      if (!f) return folderGone()
-      if (f.parentId === null) return refuse(L('core.docs.yourPersonalFolderStays'))
-      const [inner] = await db.select({ id: documentFolders.id }).from(documentFolders).where(and(eq(documentFolders.parentId, id), eq(documentFolders.owner, owner))).limit(1)
-      const files = await db.select({ trashedAt: documents.trashedAt }).from(documents).where(and(eq(documents.folderId, id), eq(documents.owner, owner)))
+    return (await this.write(actorId, async ({ db, w, me }) => {
+      const f = w.rows.get(id)
+      if (!f || !may(w, id, 'view')) return folderGone()
+      if (!may(w, id, 'edit')) return notAllowed()
+      if (!f.team && f.parentId === null) return refuse(L('core.docs.yourPersonalFolderStays'))
+      if (f.team && !isAdmin(w.actor) && f.createdBy !== me) return refuse(L('core.docs.onlyAnAdminOrWhoeverMade'))
+      const [inner] = await db.select({ id: documentFolders.id }).from(documentFolders).where(eq(documentFolders.parentId, id)).limit(1)
+      const files = await db.select({ trashedAt: documents.trashedAt }).from(documents).where(eq(documents.folderId, id))
       if (inner || files.some((d) => d.trashedAt === null)) return refuse(L('core.docs.onlyAnEmptyFolderCanBeDeleted'))
       if (files.length) return refuse(L('core.docs.thisFolderStillHasFilesIn'))
-      await db.delete(documentFolders).where(and(eq(documentFolders.id, id), eq(documentFolders.owner, owner)))
-      return true
-    })
+      await db.delete(documentFolders).where(eq(documentFolders.id, id))
+      return { value: true, touched: [id] }
+    })).value
   }
 
-  // A file kept in one of this person's folders, under its own name cleaned (or the next free one there). What it is
-  // comes from its name and must agree with its bytes; its text is read here, before anything is locked.
+  // A file kept in a folder this person may change, under its own name cleaned (or the next free one there). What it
+  // is comes from its name and must agree with its bytes; its text is read here, before anything is locked. In a team
+  // folder it is the team's from the start; in a personal one, its person's.
   async add(actorId: string, input: unknown, now = Date.now()): Promise<Doc> {
     if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
     const p = input as Record<string, unknown>
@@ -241,26 +327,64 @@ export class PostgresDocuments {
     const { kind, mime } = fileKind(name, data)
     const body = await bodyOf(kind, name, data, this.extract)
     const summary = cleanText((p['summary'] as string | undefined) ?? '', this.limits.summary) || summaryOf(body ?? '')
-    return this.write(actorId, async (_c, db, owner) => {
-      await this.folder(db, owner, folderId)
-      const [held] = await db
-        .select({ n: count(), bytes: sum(documents.size) })
-        .from(documents)
-        .where(eq(documents.owner, owner))
-      if ((held?.n ?? 0) >= this.limits.files) return refuse(L('core.postgresDocuments.tooManyFiles', { max: this.limits.files }))
-      if (Number(held?.bytes ?? 0) + data.length > this.limits.totalBytes) return refuse(L('core.postgresDocuments.full', { mb: Math.floor(this.limits.totalBytes / 1024 / 1024) }))
+    return (await this.write(actorId, async ({ db, w, me }) => {
+      if (!w.rows.has(folderId) || !may(w, folderId, 'view')) return folderGone()
+      if (!may(w, folderId, 'edit')) return notAllowed()
+      const team = isTeam(w, folderId)
+      await this.roomForFiles(db, team ? null : me, 1, data.length)
       const id = randomUUID()
       const [row] = await db
         .insert(documents)
-        .values({ id, owner, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash: sha256(data), data, body, createdAt: now, updatedAt: now })
+        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash: sha256(data), data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me })
         .returning(META)
-      await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created' })
-      return docFromRow(row!)
-    })
+      await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
+      return { value: docFromRow(row!), touched: [folderId] }
+    })).value
   }
 
-  // One of this person's files to another of their folders and/or under another name of the same kind. A name taken
-  // there gets the next free one.
+  async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {
+    const id = idOf(input.id) ?? docGone()
+    const upload = await versionUpload(input, this.extract)
+    return this.revise(actorId, id, now, input, { upload })
+  }
+
+  async restoreVersion(actorId: string, input: Params<'docRestoreVersion'>, now = Date.now()): Promise<Doc> {
+    if (!validVersion(input.n)) return docGone()
+    return this.revise(actorId, idOf(input.id) ?? docGone(), now, input, { n: input.n })
+  }
+
+  // Restoring creates another revision, so a mistaken restore never destroys a newer upload.
+  private async revise(actorId: string, id: string, now: number,
+    expected: { expectedVersion?: number; folderId?: string; audience?: string },
+    source: { upload: Awaited<ReturnType<typeof versionUpload>> } | { n: number }): Promise<Doc> {
+    const result = await this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'edit')
+      checkRevision(d, expected.expectedVersion, expected.folderId)
+      if (expected.audience !== undefined && expected.audience !== audienceOf(w)(d.folderId)) return refuse(L('core.postgresDocuments.changed'))
+      if ('upload' in source) checkFormat(d, source.upload)
+      else if (source.n === d.version) return refuse(L('core.docs.thatIsAlreadyTheCurrentVersion'))
+      const content = 'upload' in source ? source.upload.content : await archivedContent(db, id, source.n, me)
+      if (!content) return docGone()
+      if (content.size > this.limits.bytes) return refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
+      await this.roomForFiles(db, d.owner, 0, content.size)
+      await archiveCurrent(db, id)
+      const revision = d.version + 1
+      const [row] = await db.update(documents).set({ ...content, version: revision, updatedBy: me, updatedAt: now })
+        .where(and(eq(documents.id, id), eq(documents.version, d.version))).returning(META)
+      if (!row) return refuse(L('core.postgresDocuments.changed'))
+      await db.insert(documentEvents).values({
+        documentId: id, revision, at: now, byPerson: me, privateTo: d.owner,
+        action: 'upload' in source ? 'version' : 'reverted', detail: 'upload' in source ? '' : String(source.n)
+      })
+      return { value: docFromRow(row), touched: [d.folderId] }
+    })
+    return result.value
+  }
+
+  // A file to another folder and/or under another name of the same kind; a name taken there gets the next free one.
+  // Needs a change of both folders. This is the only way a file changes hands: its person moving their personal file into
+  // a team folder gives it to the team (what happened before stays theirs to read); a team file goes to someone's
+  // personal folder only when no one else still here sees it.
   move(actorId: string, docId: unknown, folderId: unknown, newName?: unknown, now = Date.now()): Promise<Changed<Doc>> {
     return this.relocate(actorId, docId, idOf(folderId) ?? folderGone(), newName, now)
   }
@@ -277,58 +401,70 @@ export class PostgresDocuments {
     const asked = newName === undefined ? undefined : cleanFileName(newName as string) || invalid()
     // Never another kind: what a file is was checked against its bytes when it came.
     if (asked !== undefined && docKind(asked) === null) notAKind()
-    return this.write(actorId, async (_c, db, owner) => {
-      const d = await this.doc(db, owner, id)
+    return this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt !== null) return refuse(L('core.docsCore.thisDocumentIsInTheTrash'))
       if (asked !== undefined && docKind(asked) !== d.kind) return notAKind()
       const into = to ?? d.folderId
-      const folder = await this.folder(db, owner, into)
+      if (!w.rows.has(into) || !may(w, into, 'view')) return folderGone()
+      if (!may(w, into, 'edit')) return notAllowed()
       const name = asked ?? d.name
-      if (into === d.folderId && name === d.name) return { value: docFromRow(d), changed: false }
+      if (into === d.folderId && name === d.name) return same(docFromRow(d))
+      const team = isTeam(w, into)
+      if (team !== d.team) {
+        if (!team) {
+          // Into someone's personal folder: only when no one else still here sees it where it is.
+          for (const p of viewersOf(w, [d.folderId])) if (p !== me) return refuse(L('core.docs.otherPeopleSeeThisDocument'))
+        }
+        await this.roomForFiles(db, team ? null : me, 1, d.size)
+      }
       const kept = await uniqueName(name, this.nameTaken(db, into, d.id))
       const [row] = await db
         .update(documents)
-        .set({ folderId: into, name: kept, updatedAt: now })
-        .where(and(eq(documents.id, d.id), eq(documents.owner, owner)))
+        .set({ folderId: into, name: kept, updatedAt: now, updatedBy: me, owner: team ? null : me, team })
+        .where(eq(documents.id, d.id))
         .returning(META)
-      if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', detail: folder.name })
-      if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept })
-      return { value: docFromRow(row!), changed: true }
+      const privateTo = team ? null : me
+      if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', byPerson: me, privateTo, folderId: into, revision: team && !d.team ? d.version : null })
+      if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept, byPerson: me, privateTo })
+      return { value: docFromRow(row!), touched: [d.folderId, into] }
     })
   }
 
   // To the trash, still in its folder; a name is free again there. One there already stays as it is.
   async trash(actorId: string, docId: unknown, now = Date.now()): Promise<Changed<Doc>> {
     const id = idOf(docId) ?? docGone()
-    return this.write(actorId, async (_c, db, owner) => {
-      const d = await this.doc(db, owner, id)
-      if (d.trashedAt !== null) return { value: docFromRow(d), changed: false }
-      const [row] = await db.update(documents).set({ trashedAt: now }).where(and(eq(documents.id, d.id), eq(documents.owner, owner))).returning(META)
-      await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'trashed' })
-      return { value: docFromRow(row!), changed: true }
+    return this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'edit')
+      if (d.trashedAt !== null) return same(docFromRow(d))
+      const [row] = await db.update(documents).set({ trashedAt: now }).where(eq(documents.id, d.id)).returning(META)
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'trashed', byPerson: me, privateTo: d.team ? null : me })
+      return { value: docFromRow(row!), touched: [d.folderId] }
     })
   }
 
   // Back from the trash into its folder, under the next free name there if its own was taken meanwhile.
   async restore(actorId: string, docId: unknown, now = Date.now()): Promise<Changed<Doc>> {
     const id = idOf(docId) ?? docGone()
-    return this.write(actorId, async (_c, db, owner) => {
-      const d = await this.doc(db, owner, id)
-      if (d.trashedAt === null) return { value: docFromRow(d), changed: false }
+    return this.write(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'edit')
+      if (d.trashedAt === null) return same(docFromRow(d))
       const name = await uniqueName(d.name, this.nameTaken(db, d.folderId, d.id))
-      const [row] = await db.update(documents).set({ trashedAt: null, name }).where(and(eq(documents.id, d.id), eq(documents.owner, owner))).returning(META)
-      await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'restored', detail: name === d.name ? '' : name })
-      return { value: docFromRow(row!), changed: true }
+      const [row] = await db.update(documents).set({ trashedAt: null, name }).where(eq(documents.id, d.id)).returning(META)
+      await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'restored', detail: name === d.name ? '' : name, byPerson: me, privateTo: d.team ? null : me })
+      return { value: docFromRow(row!), touched: [d.folderId] }
     })
   }
 
-  // Out of the trash for good, with its history. Only a file in the trash.
+  // Out of the trash for good, with its history. Only a file in the trash; the team's only by an owner or an admin.
   async purge(actorId: string, docId: unknown): Promise<void> {
     const id = idOf(docId) ?? docGone()
-    await this.write(actorId, async (_c, db, owner) => {
-      const d = await this.doc(db, owner, id)
+    await this.write(actorId, async ({ db, w }) => {
+      const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt === null) return refuse(L('core.docs.sendTheFileToTheTrashBefore'))
-      await db.delete(documents).where(and(eq(documents.id, d.id), eq(documents.owner, owner)))
+      if (d.team && !isAdmin(w.actor)) return onlyAdmin()
+      await db.delete(documents).where(eq(documents.id, d.id))
+      return { value: undefined, touched: [d.folderId] }
     })
   }
 
@@ -336,90 +472,108 @@ export class PostgresDocuments {
   // a file whose text could not be read, has none to show (it still downloads).
   async text(actorId: string, docId: unknown, version?: unknown): Promise<{ text: string }> {
     const id = idOf(docId) ?? docGone()
-    if (version !== undefined && version !== 1) docGone()
-    return transaction(
-      this.pool,
-      async (c) => {
-        const owner = (await this.actor(c, actorId)).id
-        const db = drizzleOn(c)
-        const [d] = await db.select({ kind: documents.kind, body: documents.body }).from(documents).where(and(eq(documents.id, id), eq(documents.owner, owner)))
-        if (!d) return docGone()
-        if (d.kind === 'text' || d.kind === 'markdown' || d.kind === 'csv') {
-          const [raw] = await db.select({ data: documents.data }).from(documents).where(and(eq(documents.id, id), eq(documents.owner, owner)))
-          return { text: raw!.data.toString('utf8') }
-        }
-        return d.body ? { text: d.body } : refuse(L('core.postgresDocuments.noText'))
-      },
-      READ
-    )
+    if (version !== undefined && !validVersion(version)) return docGone()
+    return this.read(actorId, async ({ db, w }) => {
+      const d = await this.doc(db, w, id, 'view')
+      const rawText = d.kind === 'text' || d.kind === 'markdown' || d.kind === 'csv'
+      if (version !== undefined && version !== d.version) {
+        const prior = await archivedContent(db, id, version, actorId)
+        if (!prior) return docGone()
+        if (rawText) return { text: prior.data.toString('utf8') }
+        return prior.body ? { text: prior.body } : refuse(L('core.postgresDocuments.noText'))
+      }
+      if (rawText) {
+        const [raw] = await db.select({ data: documents.data }).from(documents).where(eq(documents.id, d.id))
+        return { text: raw!.data.toString('utf8') }
+      }
+      const [row] = await db.select({ body: documents.body }).from(documents).where(eq(documents.id, d.id))
+      return row?.body ? { text: row.body } : refuse(L('core.postgresDocuments.noText'))
+    })
   }
 
-  // Its one version and what happened to it, oldest first.
+  // Its visible versions and what happened to it, oldest first. What happened while it was someone's personal file only
+  // that person reads; a move names the folder only to whoever sees it now.
   async history(actorId: string, docId: unknown): Promise<{ versions: DocVersion[]; events: DocEvent[] }> {
     const id = idOf(docId) ?? docGone()
-    return transaction(
-      this.pool,
-      async (c) => {
-        const owner = (await this.actor(c, actorId)).id
-        const db = drizzleOn(c)
-        const d = await this.doc(db, owner, id)
-        const by = actorOfPerson(owner)
-        const events = await db.select().from(documentEvents).where(eq(documentEvents.documentId, d.id)).orderBy(asc(documentEvents.id))
-        return {
-          versions: [{ id: 1, docId: d.id, n: 1, at: d.createdAt, by, note: '', size: d.size, hash: d.hash }],
-          events: events.map((e) => ({ docId: d.id, at: e.at, by, action: e.action, detail: e.detail }))
-        }
-      },
-      READ
-    )
+    return this.read(actorId, async ({ db, w, me }) => {
+      const d = await this.doc(db, w, id, 'view')
+      const ids = seen(w)
+      const rows = await db
+        .select()
+        .from(documentEvents)
+        .where(and(eq(documentEvents.documentId, d.id), or(isNull(documentEvents.privateTo), eq(documentEvents.privateTo, me))))
+        .orderBy(asc(documentEvents.id))
+      const events = rows.map((e) => ({
+        docId: d.id,
+        at: e.at,
+        by: actorOf(e.byPerson),
+        action: e.action,
+        detail: e.action === 'moved' && e.folderId !== null ? (ids.has(e.folderId) ? (w.rows.get(e.folderId)?.name ?? '') : '') : e.detail
+      }))
+      const revisions = new Map<number, DocEvent>()
+      rows.forEach((row, i) => {
+        // The first visible event for a revision is its origin for this reader. Someone who cannot
+        // see the private upload sees when it was shared, even after a rename or a later revision.
+        const n = row.action === 'created' ? 1 : row.revision
+        if (n !== null && !revisions.has(n)) revisions.set(n, events[i]!)
+      })
+      const versions = await versionHistory(db, docFromRow(d), revisions, me)
+      const visible = new Set(versions.map((v) => v.n))
+      for (const event of events) {
+        if (event.action === 'reverted' && !visible.has(Number(event.detail))) event.detail = ''
+      }
+      return { versions, events }
+    })
   }
 
-  // This person's files out of the trash whose name or text has every word of `q`, the latest first; in one of their
-  // folders and every folder under it when `folderId` is set. Each with a bit of the text around its first word.
+  // The files out of the trash this person sees whose name or text has every word of `q`, the latest first; in one
+  // folder they see and every folder under it they see too, when `folderId` is set. Each with a bit of the text around
+  // its first word.
   async search(actorId: string, q: unknown, folderId?: unknown): Promise<DocHit[]> {
     const words = searchWords(q)
     const scope = folderId === undefined ? undefined : (idOf(folderId) ?? folderGone())
-    return transaction(
-      this.pool,
-      async (c) => {
-        const owner = (await this.actor(c, actorId)).id
-        const db = drizzleOn(c)
-        let folders: string[] | undefined
-        if (scope !== undefined) {
-          const all = await db.select().from(documentFolders).where(eq(documentFolders.owner, owner))
-          if (!all.some((f) => f.id === scope)) return folderGone()
-          folders = [...subtree(all, scope)]
-        }
-        if (!words.length) return []
-        const first = words[0]!
-        const each: SQL[] = words.map((w) => or(ilike(documents.name, likeAnywhere(w)), ilike(documents.body, likeAnywhere(w)))!)
-        const rows = await db
-          .select({ ...META, snippet: sql<string | null>`substring(${documents.body} from greatest(1, strpos(lower(${documents.body}), ${first}) - 60) for 200)` })
-          .from(documents)
-          .where(and(eq(documents.owner, owner), isNull(documents.trashedAt), folders ? inArray(documents.folderId, folders) : undefined, ...each))
-          .orderBy(desc(documents.updatedAt), asc(documents.id))
-          .limit(this.limits.hits)
-        return rows.map(({ snippet, ...row }) => ({ doc: docFromRow(row), snippet: snippet?.replace(/\s+/g, ' ').trim() || row.summary }))
-      },
-      READ
-    )
+    return this.read(actorId, async ({ db, w }) => {
+      const ids = seen(w)
+      let folders = [...ids]
+      if (scope !== undefined) {
+        if (!ids.has(scope)) return folderGone()
+        folders = [...subtree(w.folders, scope)].filter((f) => ids.has(f))
+      }
+      if (!words.length || !folders.length) return []
+      const first = words[0]!
+      const each: SQL[] = words.map((x) => or(ilike(documents.name, likeAnywhere(x)), ilike(documents.body, likeAnywhere(x)))!)
+      const rows = await db
+        .select({ ...META, snippet: sql<string | null>`substring(${documents.body} from greatest(1, strpos(lower(${documents.body}), ${first}) - 60) for 200)` })
+        .from(documents)
+        .where(and(inArray(documents.folderId, folders), isNull(documents.trashedAt), ...each))
+        .orderBy(desc(documents.updatedAt), asc(documents.id))
+        .limit(this.limits.hits)
+      return rows.map(({ snippet, ...row }) => ({ doc: docFromRow(row), snippet: snippet?.replace(/\s+/g, ' ').trim() || row.summary }))
+    })
   }
 
-  // A file of this person's for the download (`version`: only its one), or nothing: not theirs, not there, or they
-  // are no longer here. Asked of the database on every request.
+  // A file this person sees, for the download (latest or a visible revision), or nothing: not one they see, not there, or
+  // they are no longer here. Asked of the database on every request.
   async file(actorId: string, docId: string, version?: number): Promise<DocFile | undefined> {
     const id = idOf(docId)
-    if (!id || (version !== undefined && version !== 1)) return undefined
+    if (!id || (version !== undefined && !validVersion(version))) return undefined
     return transaction(
       this.pool,
       async (c) => {
         const actor = await presentPerson(c, actorId)
         if (!actor) return undefined
-        const [row] = await drizzleOn(c)
-          .select({ name: documents.name, kind: documents.kind, mime: documents.mime, data: documents.data })
+        const w = await loadWorld(c, actor)
+        const db = drizzleOn(c)
+        const [row] = await db
+          .select({ folderId: documents.folderId, version: documents.version, name: documents.name, kind: documents.kind, mime: documents.mime })
           .from(documents)
-          .where(and(eq(documents.id, id), eq(documents.owner, actor.id)))
-        return row
+          .where(eq(documents.id, id))
+        if (!row || !w.rows.has(row.folderId) || !may(w, row.folderId, 'view')) return undefined
+        const file = version !== undefined && version !== row.version
+          ? await archivedContent(db, id, version, actorId)
+          : (await db.select({ data: documents.data }).from(documents).where(eq(documents.id, id)))[0]
+        if (!file) return undefined
+        return { name: row.name, kind: row.kind, mime: row.mime, data: file.data }
       },
       READ
     )
@@ -429,27 +583,91 @@ export class PostgresDocuments {
 
   // Whoever acts, while they are here.
   private async actor(c: PoolClient, actorId: string): Promise<Person> {
-    return (await presentPerson(c, actorId)) ?? refuse(L('core.postgresTasks.notAllowed'))
+    return (await presentPerson(c, actorId)) ?? notAllowed()
   }
 
-  // One write of this person's, in its own transaction, after theirs that came before.
-  private write<T>(actorId: string, fn: (c: PoolClient, db: Tx, owner: string) => Promise<T>): Promise<T> {
-    return transaction(this.pool, async (c) => {
+  // One read on one snapshot, with the actor's world.
+  private read<T>(actorId: string, fn: (x: Ctx) => Promise<T>): Promise<T> {
+    return transaction(
+      this.pool,
+      async (c) => {
+        const actor = await this.actor(c, actorId)
+        return fn({ c, db: drizzleOn(c), w: await loadWorld(c, actor), me: actor.id })
+      },
+      READ
+    )
+  }
+
+  // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
+  // before it or sees one after it is told.
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>): Promise<Changed<T>> {
+    const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
-      await lockDocs(c, actor.id)
-      return fn(c, drizzleOn(c), actor.id)
+      await lockDocs(c)
+      const db = drizzleOn(c)
+      const before = await loadWorld(c, actor)
+      const out = await fn({ c, db, w: before, me: actor.id })
+      if (!out.touched.length) return { value: out.value, changed: false, tell: [] as string[] }
+      const after = await loadWorld(c, actor)
+      return { value: out.value, changed: true, tell: [...new Set([...viewersOf(before, out.touched), ...viewersOf(after, out.touched)])] }
     })
+    if (done.tell.length) this.told(done.tell)
+    return { value: done.value, changed: done.changed }
   }
 
-  private async folder(db: Tx, owner: string, id: string): Promise<FolderRow> {
-    const [f] = await db.select().from(documentFolders).where(and(eq(documentFolders.id, id), eq(documentFolders.owner, owner)))
-    return f ?? folderGone()
+  // A file the actor sees (`view`) or may change (`edit`) where it is; the same answer as for one that isn't there.
+  private async doc(db: Tx, w: World, id: string, need: DocLevel): Promise<DocRow> {
+    const [d] = await db.select(META).from(documents).where(eq(documents.id, id))
+    if (!d || !w.rows.has(d.folderId) || !may(w, d.folderId, 'view')) return docGone()
+    if (need === 'edit' && !may(w, d.folderId, 'edit')) return notAllowed()
+    return d
   }
 
-  private async doc(db: Tx, owner: string, id: string): Promise<DocRow> {
-    const [d] = await db.select(META).from(documents).where(and(eq(documents.id, id), eq(documents.owner, owner)))
-    return d ?? docGone()
+  // A folder as it is now, read again after a write.
+  private async folderNow(db: Tx, w: World, id: string): Promise<DocFolder> {
+    const [row] = await db.select().from(documentFolders).where(eq(documentFolders.id, id))
+    const grants = row!.ownAccess ? await db.select().from(documentFolderAccess).where(eq(documentFolderAccess.folderId, id)) : []
+    const folder = folderOf(row!, grants, (person) => w.people.has(person))
+    return visibleFolder(folder, (id) => may(w, id, 'view'))
+  }
+
+  // Keep the author and time of each grant or level change.
+  private async setGrants(db: Tx, folderId: string, was: Record<string, DocLevel>, next: Record<string, DocLevel>, me: string, now: number): Promise<void> {
+    // Everyone not named any more goes, someone removed meanwhile included.
+    const kept = Object.keys(next)
+    await db.delete(documentFolderAccess).where(and(eq(documentFolderAccess.folderId, folderId), kept.length ? notInArray(documentFolderAccess.personId, kept) : undefined))
+    for (const [personId, level] of Object.entries(next)) {
+      if (was[personId] === level) continue
+      await db
+        .insert(documentFolderAccess)
+        .values({ folderId, personId, level, grantedBy: me, grantedAt: now })
+        .onConflictDoUpdate({ target: [documentFolderAccess.folderId, documentFolderAccess.personId], set: { level, grantedBy: me, grantedAt: now } })
+    }
+  }
+
+  // Room for one more folder: a person's own, or the team's.
+  private async roomForFolder(db: Tx, w: World, team: boolean): Promise<void> {
+    if (team) {
+      const [n] = await db.select({ n: count() }).from(documentFolders).where(eq(documentFolders.team, true))
+      if ((n?.n ?? 0) >= this.limits.teamFolders) refuse(L('core.postgresDocuments.tooManyFolders', { max: this.limits.teamFolders }))
+      return
+    }
+    const mine = [...w.rows.values()].filter((r) => r.owner === w.actor.id).length
+    if (mine >= this.limits.folders) refuse(L('core.postgresDocuments.tooManyFolders', { max: this.limits.folders }))
+  }
+
+  // Room for `files` more files of `bytes` in all: a person's (`owner`) or the team's (null). The trash counts.
+  private async roomForFiles(db: Tx, owner: string | null, files: number, bytes: number): Promise<void> {
+    const [held] = await db
+      .select({ n: count(), bytes: sum(documents.size) })
+      .from(documents)
+      .where(owner === null ? eq(documents.team, true) : eq(documents.owner, owner))
+    const maxFiles = owner === null ? this.limits.teamFiles : this.limits.files
+    const maxBytes = owner === null ? this.limits.teamBytes : this.limits.totalBytes
+    if ((held?.n ?? 0) + files > maxFiles) refuse(L('core.postgresDocuments.tooManyFiles', { max: maxFiles }))
+    const history = await archivedBytes(db, owner)
+    if (Number(held?.bytes ?? 0) + history + bytes > maxBytes) refuse(L('core.postgresDocuments.full', { mb: Math.floor(maxBytes / 1024 / 1024) }))
   }
 
   // Whether a name is in use in a folder, by a file out of the trash other than `except`.
@@ -465,12 +683,34 @@ export class PostgresDocuments {
   }
 }
 
-// A folder and every folder under it.
-function subtree(folders: Pick<FolderRow, 'id' | 'parentId'>[], id: string): Set<string> {
-  const out = new Set([id])
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const f of folders) if (f.parentId && out.has(f.parentId) && !out.has(f.id)) (out.add(f.id), (grew = true))
+// Whether two accesses say the same: who sees, who edits, and for everyone.
+function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
+  if (a === null || b === null) return a === b
+  if ((a.everyone ?? null) !== (b.everyone ?? null)) return false
+  const ka = Object.keys(a.people)
+  return ka.length === Object.keys(b.people).length && ka.every((k) => a.people[k] === b.people[k])
+}
+
+const LEVELS: readonly DocLevel[] = ['view', 'edit']
+const AGENT_LEVELS: readonly AgentLevel[] = ['read', 'write']
+
+// The access a page asked for: undefined (keep it), null (follow the folder above) or what it says for people and
+// everyone. Anything for agents or sectors is refused: the server has neither, and keeping it would pretend it holds.
+function accessAsked(v: unknown, maxPeople: number): FolderAccess | null | undefined {
+  if (v === undefined || v === null) return v
+  if (typeof v !== 'object' || Array.isArray(v)) return invalid()
+  const a = v as Record<string, unknown>
+  const record = (x: unknown): Record<string, unknown> => (x === undefined ? {} : x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : invalid())
+  if (a['allAgents'] !== undefined && a['allAgents'] !== null) return AGENT_LEVELS.includes(a['allAgents'] as AgentLevel) ? unsupportedHere() : invalid()
+  if (Object.keys(record(a['sectors'])).length || Object.keys(record(a['agents'])).length) return unsupportedHere()
+  const everyone = a['everyone'] ?? undefined
+  if (everyone !== undefined && !LEVELS.includes(everyone as DocLevel)) return invalid()
+  const people: Record<string, DocLevel> = {}
+  const asked = Object.entries(record(a['people']))
+  if (asked.length > maxPeople) return refuse(L('core.postgresTasks.tooMany'))
+  for (const [id, level] of asked) {
+    if (!idOf(id) || !LEVELS.includes(level as DocLevel)) return invalid()
+    people[id] = level as DocLevel
   }
-  return out
+  return { ...(everyone ? { everyone: everyone as DocLevel } : {}), people, sectors: {}, agents: {} }
 }

@@ -6,6 +6,7 @@ import { accessInWords, effectiveAccess } from '../../../../shared/doc-access'
 import { noAccess, type AgentLevel, type DocFolder, type DocLevel, type DocsTree, type FolderAccess } from '../../../../shared/docs'
 import { headsOf, reportsOf, sectorName } from '../../../../shared/org'
 import { call } from '../../rpc'
+import { onPostgres } from '../../served'
 import { initials, isTeam, toast, useStore, type Agent } from '../../store'
 import { message } from '../Invite'
 import { Modal } from '../Modal'
@@ -158,26 +159,30 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
             </div>
           ))}
 
-          <h4 className="dc-eyebrow">{L('ui.docs.docAccess.agents')}</h4>
-          <div className="dc-acc">
-            <span className="dc-acc__ico">
-              <Icon name="zap" size={14} />
-            </span>
-            <span className="dc-acc__who">
-              {L('ui.docs.docAccess.allAgents')}
-              <span>{L('ui.docs.docAccess.alsoAppliesToAgentsCreated')}</span>
-            </span>
-            <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(n) => edit({ allAgents: AL[n] })} />
-          </div>
-          {sectors.length === 0 && loose.length === 0 && <p className="muted small">{L('ui.docs.docAccess.thereAreNoAgentsYetTheyShow')}</p>}
-          {sectors.map(({ head, members: list }) => sectorRow(head, list))}
-          {loose.length > 0 && (
-            <div className="dc-acc-sector">
-              <button type="button" className="text-btn dc-acc__more" aria-expanded={open['_loose'] ?? false} onClick={() => setOpen({ ...open, _loose: !open['_loose'] })}>
-                {open['_loose'] ? L('ui.docs.docAccess.closeTheOtherAgents') : L('ui.docs.docAccess.otherAgentsLoosecount', { looseCount: loose.length })}
-              </button>
-              {open['_loose'] && loose.map((a) => agentRow(undefined, a))}
-            </div>
+          {!onPostgres() && (
+            <>
+              <h4 className="dc-eyebrow">{L('ui.docs.docAccess.agents')}</h4>
+              <div className="dc-acc">
+                <span className="dc-acc__ico">
+                  <Icon name="zap" size={14} />
+                </span>
+                <span className="dc-acc__who">
+                  {L('ui.docs.docAccess.allAgents')}
+                  <span>{L('ui.docs.docAccess.alsoAppliesToAgentsCreated')}</span>
+                </span>
+                <Seg label={L('ui.docs.docAccess.allAgents')} labels={AGENTS()} value={allAgents} onChange={(n) => edit({ allAgents: AL[n] })} />
+              </div>
+              {sectors.length === 0 && loose.length === 0 && <p className="muted small">{L('ui.docs.docAccess.thereAreNoAgentsYetTheyShow')}</p>}
+              {sectors.map(({ head, members: list }) => sectorRow(head, list))}
+              {loose.length > 0 && (
+                <div className="dc-acc-sector">
+                  <button type="button" className="text-btn dc-acc__more" aria-expanded={open['_loose'] ?? false} onClick={() => setOpen({ ...open, _loose: !open['_loose'] })}>
+                    {open['_loose'] ? L('ui.docs.docAccess.closeTheOtherAgents') : L('ui.docs.docAccess.otherAgentsLoosecount', { looseCount: loose.length })}
+                  </button>
+                  {open['_loose'] && loose.map((a) => agentRow(undefined, a))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

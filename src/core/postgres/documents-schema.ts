@@ -1,8 +1,8 @@
-// 0018: Documentos on PostgreSQL, typed for Drizzle (documents.ts). The migration db/migrations/0018_documents.sql is
-// the authority; this describes what it builds, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
+// 0018 and 0020: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts). The migrations
+// db/migrations/0018_documents.sql and 0020_shared_documents.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
 // them back), so test/postgres-drizzle-schema.test.ts compares it once schema.ts lists these tables.
 import { sql } from 'drizzle-orm'
-import { bigint, check, customType, foreignKey, index, integer, pgTable, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { people } from './schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
@@ -10,68 +10,107 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
 
 export const DOCUMENT_KINDS = ['pdf', 'docx', 'xlsx', 'csv', 'markdown', 'text', 'html', 'image'] as const
-export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored'] as const
+export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted'] as const
+export const DOCUMENT_LEVELS = ['view', 'edit'] as const
 
-// A person's folder: their personal one (no parent) or one inside it, always theirs.
+// A person's folder (their personal one, with no parent, or one inside it, always theirs: `owner` set) or the team's
+// (`owner` null, `team` true): one at the top or inside another of the team's.
 export const documentFolders = pgTable(
   'document_folders',
   {
     id: text('id').primaryKey(),
-    owner: text('owner')
-      .notNull()
-      .references(() => people.id, { onDelete: 'cascade' }),
+    owner: text('owner').references(() => people.id, { onDelete: 'cascade' }),
     parentId: text('parent_id'),
     name: text('name').notNull(),
     rule: text('rule').notNull().default(''),
-    createdAt: int8('created_at').notNull()
+    createdAt: int8('created_at').notNull(),
+    team: boolean('team').notNull().default(false),
+    ownAccess: boolean('own_access').notNull().default(false),
+    everyone: text('everyone', { enum: DOCUMENT_LEVELS }),
+    createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' })
   },
   (t) => [
     unique('document_folders_owner_id_key').on(t.owner, t.id),
+    unique('document_folders_team_id_key').on(t.team, t.id),
     foreignKey({ columns: [t.owner, t.parentId], foreignColumns: [t.owner, t.id] as [AnyPgColumn, AnyPgColumn] }),
+    foreignKey({ columns: [t.team, t.parentId], foreignColumns: [t.team, t.id] as [AnyPgColumn, AnyPgColumn] }),
+    check('document_folders_access', sql.raw('((team OR (NOT own_access)) AND (own_access OR (everyone IS NULL)))')),
     check('document_folders_check', sql.raw('(parent_id <> id)')),
+    check('document_folders_everyone_check', sql.raw(`(everyone = ANY (${textArray(DOCUMENT_LEVELS)}))`)),
     check('document_folders_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
     check('document_folders_rule_check', sql.raw('(length(rule) <= 5000)')),
+    check('document_folders_scope', sql.raw('(team = (owner IS NULL))')),
     uniqueIndex('document_folders_personal').on(t.owner).where(sql.raw('(parent_id IS NULL)')),
-    uniqueIndex('document_folders_by_name').on(t.parentId, sql.raw('lower(name)')).where(sql.raw('(parent_id IS NOT NULL)'))
+    uniqueIndex('document_folders_by_name').on(t.parentId, sql.raw('lower(name)')).where(sql.raw('(parent_id IS NOT NULL)')),
+    uniqueIndex('document_folders_team_roots').on(sql.raw('lower(name)')).where(sql.raw('((parent_id IS NULL) AND team)'))
   ]
 )
 
-// A person's file in one of their folders, with its bytes and the text read from it.
+// Who sees or also changes what is in a team folder that says its own access.
+export const documentFolderAccess = pgTable(
+  'document_folder_access',
+  {
+    folderId: text('folder_id').notNull(),
+    team: boolean('team').notNull().default(true),
+    personId: text('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    level: text('level', { enum: DOCUMENT_LEVELS }).notNull(),
+    grantedBy: text('granted_by').references(() => people.id, { onDelete: 'set null' }),
+    grantedAt: int8('granted_at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.folderId, t.personId] }),
+    foreignKey({ columns: [t.team, t.folderId], foreignColumns: [documentFolders.team, documentFolders.id] }).onDelete('cascade'),
+    check('document_folder_access_level_check', sql.raw(`(level = ANY (${textArray(DOCUMENT_LEVELS)}))`)),
+    check('document_folder_access_team_check', sql.raw('team')),
+    index('document_folder_access_by_person').on(t.personId)
+  ]
+)
+
+// A file in a person's folder or in the team's, with its bytes and the text read from it.
 export const documents = pgTable(
   'documents',
   {
     id: text('id').primaryKey(),
-    owner: text('owner')
-      .notNull()
-      .references(() => people.id, { onDelete: 'cascade' }),
+    owner: text('owner').references(() => people.id, { onDelete: 'cascade' }),
     folderId: text('folder_id').notNull(),
     name: text('name').notNull(),
     kind: text('kind', { enum: DOCUMENT_KINDS }).notNull(),
     mime: text('mime').notNull(),
     summary: text('summary').notNull().default(''),
     size: integer('size').notNull(),
+    version: integer('version').notNull().default(1),
     hash: text('hash').notNull(),
     data: bytea('data').notNull(),
     body: text('body'),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
-    trashedAt: int8('trashed_at')
+    trashedAt: int8('trashed_at'),
+    team: boolean('team').notNull().default(false),
+    createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' }),
+    updatedBy: text('updated_by').references(() => people.id, { onDelete: 'set null' })
   },
   (t) => [
     foreignKey({ columns: [t.owner, t.folderId], foreignColumns: [documentFolders.owner, documentFolders.id] }),
+    foreignKey({ columns: [t.team, t.folderId], foreignColumns: [documentFolders.team, documentFolders.id] }),
     check('documents_body_check', sql.raw('(length(body) <= 400000)')),
+    check('documents_version_check', sql.raw('(version >= 1)')),
     check('documents_check', sql.raw('(octet_length(data) = size)')),
     check('documents_hash_check', sql.raw('(length(hash) = 64)')),
     check('documents_kind_check', sql.raw(`(kind = ANY (${textArray(DOCUMENT_KINDS)}))`)),
     check('documents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
+    check('documents_scope', sql.raw('(team = (owner IS NULL))')),
     check('documents_size_check', sql.raw('((size >= 1) AND (size <= 10485760))')),
     check('documents_summary_check', sql.raw('(length(summary) <= 2000)')),
     uniqueIndex('documents_by_name').on(t.folderId, sql.raw('lower(name)')).where(sql.raw('(trashed_at IS NULL)')),
-    index('documents_by_owner').on(t.owner, t.updatedAt)
+    index('documents_by_owner').on(t.owner, t.updatedAt),
+    index('documents_by_folder').on(t.folderId, t.updatedAt)
   ]
 )
 
-// What happened to a file, by its person, for its history.
+// What happened to a file, by whom, for its history; `privateTo`: only that person reads it (it happened while the
+// file was theirs alone).
 export const documentEvents = pgTable(
   'document_events',
   {
@@ -80,12 +119,17 @@ export const documentEvents = pgTable(
       .notNull()
       .references(() => documents.id, { onDelete: 'cascade' }),
     at: int8('at').notNull(),
+    revision: integer('revision'),
     action: text('action', { enum: DOCUMENT_ACTIONS }).notNull(),
-    detail: text('detail').notNull().default('')
+    detail: text('detail').notNull().default(''),
+    byPerson: text('by_person').references(() => people.id, { onDelete: 'set null' }),
+    privateTo: text('private_to').references(() => people.id, { onDelete: 'cascade' }),
+    folderId: text('folder_id')
   },
   (t) => [
     check('document_events_action_check', sql.raw(`(action = ANY (${textArray(DOCUMENT_ACTIONS)}))`)),
     check('document_events_detail_check', sql.raw('(length(detail) <= 300)')),
+    check('document_events_folder_id_check', sql.raw('(length(folder_id) <= 200)')),
     index('document_events_by_document').on(t.documentId, t.id)
   ]
 )

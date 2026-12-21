@@ -3,6 +3,7 @@
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
+import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
 
@@ -230,11 +231,11 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   wikiPage: { title: 's' },
   wikiSearch: { q: 's' },
   wikiSave: { title: 's', body: 's', kind: 's?', expectedHash: 's?', rename: 's?' },
-  wikiRemove: { title: 's' },
+  wikiRemove: { title: 's', expectedHash: 's?' },
   wikiHistory: { title: 's' },
   wikiRelease: { title: 's' },
   heritageSeen: {},
-  wikiRestore: { id: 'n' },
+  wikiRestore: { id: 'n', expectedHash: 's?' },
   wikiSchema: {},
   wikiSaveSchema: { text: 's' },
   openWikiFolder: {},
@@ -265,7 +266,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   docPurge: { id: 's' },
   docText: { id: 's', version: 'n?' },
   docHistory: { id: 's' },
-  docRestoreVersion: { id: 's', n: 'n' },
+  docAddVersion: { id: 's', folderId: 's', expectedVersion: 'n', audience: 's?', name: 's', data: 's' },
+  docRestoreVersion: { id: 's', n: 'n', expectedVersion: 'n?', folderId: 's?', audience: 's?' },
   docToWiki: { id: 's' },
   docSearch: { q: 's', folderId: 's?' },
   searchMessages: { q: 's', conversationId: 's?' },
@@ -416,6 +418,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   wikiAddFile: { name: 300, data: MAX_WIKI_FILE_B64 },
   importSkill: { name: 300, data: MAX_WIKI_FILE_B64 },
   wikiAddLink: { url: 4_000 },
+  docAddVersion: { name: 300, data: Math.ceil(MAX_SERVER_DOC_BYTES / 3) * 4 },
   docAdd: { name: 300, data: MAX_WIKI_FILE_B64, summary: 2_000 }, // a document is up to the same 20 MB (shared/docs.ts MAX_DOC_BYTES)
   docFolderSave: { name: 200, rule: 5_000 },
   docMove: { name: 300 },

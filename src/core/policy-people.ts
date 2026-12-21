@@ -200,6 +200,7 @@ export const NEEDS: Record<Method, Need> = {
   docFolderSave: 'anyone',
   docFolderRemove: 'anyone',
   docAdd: 'anyone',
+  docAddVersion: 'anyone',
   docSaveArtifact: 'anyone',
   docMove: 'anyone',
   docRename: 'anyone',

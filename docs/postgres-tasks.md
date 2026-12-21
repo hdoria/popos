@@ -1,8 +1,8 @@
 # The board's to-dos on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. The contract is the SQLite one: `Task` and `TaskInput` in `src/shared/types.ts`, and the methods in `src/shared/rpc.ts`. The table is `tasks` (migration `0013_tasks.sql`).
+On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. The contract is the SQLite one: `Task` and `TaskInput` in `src/shared/types.ts`, and the methods in `src/shared/rpc.ts`. The table is `tasks` (migration `0013_tasks.sql`; `0023_task_channel.sql` indexes its destination).
 
-## Starting a to-do
+## Starting a to-do in a DM
 
 Choose an agent and press Start. The server checks the signed-in person, their permission to post and call an agent privately, and whether they still see that agent. Without an AI service you can keep and edit the list.
 
@@ -10,9 +10,26 @@ Choose an agent and press Start. The server checks the signed-in person, their p
 
 `PostgresChat.startTask` uses the chat's message writer. A new DM, the message, its receipt, the reply request and removal of the to-do commit together. For an existing DM, the chat enters its turn and checks the task and the agent again. Only after commit does the caller's board refresh. Starting the same task again returns its DM while the caller can still see it. The receipt uses a reserved prefix and the task id so a retry works after restart. Creating a new to-do twice still creates two separate entries.
 
+## Sending to a channel
+
+A to-do goes to the agent's DM unless the person picks a channel as where it goes. A channel can be picked when the person reads it, it is not between two people, it is not set aside, and the agent is fixed in it. `saveTask` checks this when the destination or the agent changes. An edit of the title, notes or date keeps a destination the person lost since; the start decides.
+
+`startTask({ id })` on such a to-do releases its first turn and comes back in the channel's own turn, with the channel's row locked. There it checks again, in this order: the person still reads the channel, it is a channel, it is not set aside, the agent is still fixed in it, the person may post, and the agent is still active and seen by them. Then it writes the person's own message, `@handle` followed by the title, notes and date, through the chat's single writer. The generated `@handle` stays in the channel. Only the title, notes and date count toward the agent input limit, just as in a DM. A mention typed by the person still counts. The chat checks the person's permission to call agents in a channel and queues a reply only from the assigned agent, identified by id. The message, its receipt, the agent's request and the removal of the to-do commit together. If the agent's request is not queued for any reason, the start is refused and nothing of it stays.
+
+A refused start keeps the to-do and writes nothing anywhere. It never falls back to the DM. The answers are:
+
+- A channel that is not there, one the person never read and one they were taken out of or hidden from: "That channel isn't available to you.". The same answer for all, so nothing is learned about a channel the person does not read.
+- A channel set aside: the set-aside answer, to whoever still reads it.
+- The agent taken out of the channel: "That agent isn’t in that channel.".
+- The agent set aside or hidden from the person: "That agent is no longer on the team.".
+
+A retry after the to-do went (another tab, a lost answer, a restart) returns the channel's id while the person still reads it, and "That task no longer exists." once they no longer do. A change of the channel at the same moment (people or agents) waits for the start or the start waits for it: either the message and its request are written and the to-do goes, or the start is refused and the to-do stays.
+
+The board shows a destination the person can no longer use as unavailable, on the card and in the panel, never as the DM. Choosing the DM again is the person's own choice. Reassigning a card to an agent outside the channel resets its destination to the DM. The start picker lists only agents in the chosen channel. A mention in the title or notes remains visible in the message but never starts another agent.
+
 ## Following the work
 
-The board shows the person's agent replies for private requests in the current message window. On reload it reads the status for requests in the opening, in the same snapshot. A card opens the DM for decisions and cancellation. Finished and stopped work stays under Done for the current day. Cancelling a reply keeps the request in the chat. If a provider already received it, the call may still incur a charge.
+The board shows the person's agent replies for private requests in the current message window. On reload it reads the status for requests in the opening, in the same snapshot. A card opens the DM for decisions and cancellation. Finished and stopped work stays under Done for the current day. Cancelling a reply keeps the request in the chat. A to-do started in a channel is followed in that channel: the board does not list channel requests yet. If a provider already received it, the call may still incur a charge.
 
 ## Whose list it is
 
@@ -28,7 +45,7 @@ The board shows the person's agent replies for private requests in the current m
 - **Title**: required text. Control characters other than newlines are removed, whitespace runs become one space, and the text is trimmed and cut to 300 characters, as on SQLite. A title that ends up empty gets "Write what is to be done.".
 - **Notes**: text, cleaned the same way and cut to 8,000 characters. `null` or empty text clears them.
 - **Agent**: an agent the caller sees now and that is not set aside. Any other id gets "Pick one of the team's agents.". `null` or empty text clears it.
-- **Where it goes**: the agent's DM only. PostgreSQL keeps no agents in channels yet, so any `conversationId` that is not empty or `null` gets "This isn't available on this server yet.", whatever conversation it names.
+- **Where it goes**: the agent's DM when `conversationId` is unset, empty or `null`. Otherwise a channel, as in "Sending to a channel": one the caller does not read, or that is not there, gets "That channel isn't available to you."; a DM or a conversation between two people gets "Pick a channel, or leave it in the agent’s DM."; an agent not fixed in it gets "That agent isn’t in that channel.".
 - **Due date**: milliseconds since the epoch, rounded, up to the last millisecond a `Date` holds. `0` or `null` clears it. A negative number, or a value that is not a number, is refused.
 - **Position**: the to-do's place in the list, smallest first. A new to-do without a position goes on top: one less than the smallest position on the list, or `0` on an empty list. A page moves a to-do by sending a position between its neighbours. Positions beyond ±10^15, and values that are not finite numbers, are refused.
 - A field left out keeps its value. The server sets `id`, `owner` and `createdAt`; values a page sends for them are ignored.
@@ -48,7 +65,8 @@ A refusal writes nothing and tells no page.
 
 ## Differences from SQLite
 
-- The destination is the agent's DM only. SQLite also takes a channel the agent is in.
+- A channel destination that can no longer be used refuses the start. SQLite sends the to-do to the agent's DM instead.
+- A channel destination is checked when it or the agent changes, not on every edit. SQLite checks it on every save.
 - A negative due date is refused. SQLite clears it.
 - The list has a limit of 500 to-dos. SQLite has none.
 - `tasks()` leaves out an agent the caller no longer sees. SQLite returns it.
@@ -59,7 +77,7 @@ A refusal writes nothing and tells no page.
 
 ```sh
 npm run build
-POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/postgres-web-board-ui.test.ts test/postgres-web-people.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/postgres-tasks-channel.test.ts test/postgres-web-board-ui.test.ts test/postgres-web-people.test.ts --maxWorkers=1
 ```
 
-The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations.
+The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state.

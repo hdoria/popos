@@ -72,6 +72,14 @@ const names = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1
 const firstLine = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
 const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
+// Whether a to-do may go to this conversation: a channel (not between two people, not set aside) its agent is in.
+const takesTask = (c: Conversation | undefined, agentId: string | undefined): c is Conversation => c?.kind === 'channel' && !c.pair && !c.archived && (!agentId || c.members.includes(agentId))
+
+// Reassigning a card never starts it. The start picker below only offers agents in its destination.
+function assignTask(t: Task, agentId: string, channel?: Conversation) {
+  return { id: t.id, title: t.title, agentId, ...(t.conversationId && !takesTask(channel, agentId) ? { conversationId: '' } : {}) }
+}
+
 function Where({ conv }: { conv: Conversation | undefined }): ReactNode {
   if (!conv) return null
   return <span className="where">{conv.kind === 'channel' ? `#${conv.name}` : 'DM'}</span>
@@ -144,8 +152,6 @@ export function BoardPage(): ReactNode {
   // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
   const canStart = serves('startTask') && team.length > 0 && (!pg || service === 'available')
   const canSave = serves('saveTask')
-  // Channels as a to-do's place: PostgreSQL sends a to-do to its agent's DM only.
-  const channels = !pg
 
   const [group, setGroup] = useState<Group>('none')
   const [allDone, setAllDone] = useState(false)
@@ -256,15 +262,18 @@ export function BoardPage(): ReactNode {
   // One start per to-do at a time: a second click, key or drop while the first is on its way does nothing.
   const startingRef = useRef(new Set<string>())
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set())
+  const candidates = (t: Task | undefined): Agent[] => t?.conversationId ? team.filter((a) => takesTask(convs.get(t.conversationId!), a.id)) : team
   const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
     if (!canStart || startingRef.current.has(t.id)) return
     if (!t.agentId || !agents.has(t.agentId)) {
+      if (!candidates(t).length) {
+        setOpen('t:' + t.id)
+        return
+      }
       const r = (anchor ?? root.current!.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
       setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
       return
     }
-    // Never a channel here on PostgreSQL: the server takes the agent's DM alone.
-    if (!channels && t.conversationId) return void toast(L('ui.board.couldntStartTheTask'))
     startingRef.current.add(t.id)
     setStarting(new Set(startingRef.current))
     try {
@@ -365,7 +374,7 @@ export function BoardPage(): ReactNode {
       if (!t) return land()
       if (who && canSave) {
         land()
-        void save({ id: t.id, title: t.title, agentId: who }).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
+        void save(assignTask(t, who, t.conversationId ? convs.get(t.conversationId) : undefined)).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
         return
       }
       if (col === 'doing' && canStart) {
@@ -528,7 +537,7 @@ export function BoardPage(): ReactNode {
       <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
-        <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
+        <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{takesTask(conv, t.agentId) ? <Where conv={conv} /> : t.conversationId && <span className="where">{L('ui.board.channelUnavailable')}</span>}</div>
         {canStart && <button className="bd-go" disabled={starting.has(t.id)} onClick={(e) => void start(t, e.currentTarget)}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
@@ -679,14 +688,14 @@ export function BoardPage(): ReactNode {
         </div>
       </div>
 
-      {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={canSave && canStart && agents.has(openC.agentId) && (channels || convs.get(openC.conversationId)?.kind !== 'channel') ? async (c) => {
-        const t = await save({ title: c.title, agentId: c.agentId, ...(channels && convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
+      {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={canSave && canStart && agents.has(openC.agentId) && (convs.get(openC.conversationId)?.kind !== 'channel' || !!convs.get(openC.conversationId)?.members.includes(openC.agentId)) ? async (c) => {
+        const t = await save({ title: c.title, agentId: c.agentId, ...(convs.get(c.conversationId)?.kind === 'channel' ? { conversationId: c.conversationId } : {}) })
         if (t) {
           setOpen(null)
           void start(t)
         }
       } : undefined} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} channels={channels} leave={leaveTask} canSave={canSave} canStart={canStart} serviceOff={pg && service !== 'available'} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} serviceOff={pg && service !== 'available'} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         await call('removeTask', { id: t.id }).catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask')))
       } : undefined} />}
@@ -704,7 +713,7 @@ export function BoardPage(): ReactNode {
           ) : (
             <>
               <p>{L('ui.board.whoDoesIt')}</p>
-              {team.map((a) => (
+              {candidates(tasks.find((x) => x.id === pop.task)).map((a) => (
                 <button key={a.id} onClick={async () => {
                   const t = tasks.find((x) => x.id === pop.task)
                   setPop(null)
@@ -1156,11 +1165,13 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-function TaskPanel({ t, team, conversations, channels, leave, canSave, canStart, serviceOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; channels: boolean; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; serviceOff: boolean; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, serviceOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; serviceOff: boolean; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
-  const places = conversations.filter((c) => c.kind === 'channel' && (!t.agentId || c.members.includes(t.agentId)))
+  const places = conversations.filter((c) => takesTask(c, t.agentId))
+  // A destination the person no longer reads, set aside or without the agent: said so, never shown as the DM it isn't.
+  const lost = !!t.conversationId && !places.some((c) => c.id === t.conversationId)
   const due = t.dueAt ? new Date(t.dueAt) : undefined
   const dueValue = due ? `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(due.getDate()).padStart(2, '0')}` : ''
   // The words as last saved, and the save on its way: a blur and a close right after it save them once.
@@ -1203,21 +1214,22 @@ function TaskPanel({ t, team, conversations, channels, leave, canSave, canStart,
             {L('ui.board.whoDoesIt2')}
             <span className="bd-pick">
               {team.map((x) => (
-                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={!canSave} onClick={() => void save({ id: t.id, title: title.trim() || t.title, agentId: x.id, ...(t.conversationId && !conversations.find((c) => c.id === t.conversationId)?.members.includes(x.id) ? { conversationId: '' } : {}) })}>
+                <button key={x.id} type="button" aria-pressed={t.agentId === x.id} disabled={!canSave} onClick={() => void save(assignTask({ ...t, title: title.trim() || t.title }, x.id, conversations.find((c) => c.id === t.conversationId)))}>
                   <AgentAvatar agent={x} size={22} />{x.name}
                 </button>
               ))}
             </span>
           </label>
           <div className="bd-row2">
-            {/* Where it goes: a channel the agent is in, or its DM. On PostgreSQL its DM alone, so nothing to pick. */}
-            {channels && <label>
+            {/* Where it goes: a channel the agent is in, or its DM. */}
+            <label>
               {L('ui.board.where')}
-              <select value={t.conversationId ?? ''} onChange={(e) => void save({ id: t.id, title: title.trim() || t.title, conversationId: e.target.value })}>
+              <select value={t.conversationId ?? ''} disabled={!canSave} onChange={(e) => void save({ id: t.id, title: title.trim() || t.title, conversationId: e.target.value })}>
                 <option value="">{a ? L('ui.board.dmWithName', { name: a.name }) : 'DM'}</option>
+                {lost && <option value={t.conversationId} disabled>{L('ui.board.channelUnavailable')}</option>}
                 {places.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
               </select>
-            </label>}
+            </label>
             <label>
               {L('ui.board.due')}
               <input type="date" value={dueValue} disabled={!canSave} onChange={(e) => {

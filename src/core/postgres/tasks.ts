@@ -6,8 +6,10 @@
 // sign-in found: someone removed is refused. An id that isn't one of the caller's to-dos gets the same answer as one
 // that never existed, and an agent the caller doesn't see the same answer as one that isn't there.
 //
-// The agent picked is one the caller sees now, as on SQLite. Where it is posted is the agent's DM: PostgreSQL keeps no
-// agents in channels yet, so a conversation set on a to-do is refused, whatever it names. The chat starts a task in its message transaction.
+// The agent picked is one the caller sees now, as on SQLite. Where it is posted is the agent's DM, or a channel the
+// caller reads and the agent is fixed in, picked by the caller (destination). A destination is checked when it or the
+// agent changes, and again when the to-do starts, in the channel's own turn: one lost, hidden or set aside since then
+// refuses the start and keeps the to-do, never falling back to the DM. The chat starts a task in its message transaction.
 //
 // A person's writes take turns under TASKS_LOCK and their id, after the shared administration lock: two new to-dos at
 // once each go above the other, the limit counts what committed, and an edit never lands on a to-do removed meanwhile.
@@ -16,11 +18,14 @@ import { and, asc, count, eq, min, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { L, locale } from '../../shared/lang'
+import { AdministrationRefusal } from '../../shared/administration'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Conversation, type Person, type Task } from '../../shared/types'
-import { shareAdministration } from './administration'
-import { presentPerson, reserveDm } from './agents'
+import { permissionsIn, shareAdministration } from './administration'
+import { activeAgent, ownerIdIn, presentPerson, reserveDm } from './agents'
+import { setAsideError } from './channel-keeping'
+import { conversationAt } from './chat'
 import { drizzleOn } from './drizzle'
-import { activeAgents } from './opening'
+import { activeAgents, sees } from './opening'
 import { Refusal } from './refusal'
 import { messageReceipts, tasks } from './schema'
 import { transaction } from './transaction'
@@ -60,6 +65,18 @@ const refuse = (key: string): never => {
 }
 const invalid = (): never => refuse('core.postgresTasks.invalid')
 const gone = (): never => refuse('core.index.thatTaskNoLongerExists')
+// One answer for a channel that isn't there, one the caller doesn't read and one they no longer read: nothing told.
+const unavailable = (): never => refuse('core.accessPolicy.thatChannelIsntAvailable')
+
+// Whether a to-do may go to `conv` for this person and agent now: a channel (not a pair) they read, not set aside, with
+// the agent fixed in it. Called with the row locked at start, unlocked when saving (the start decides).
+function checkDestination(conv: Conversation | undefined, actor: Person, ownerId: string, agentId: string | null): Conversation {
+  if (!conv || !sees(actor, conv, ownerId)) return unavailable()
+  if (conv.kind !== 'channel' || conv.pair) return refuse('core.index.pickAChannelOrLeaveItInThe')
+  if (conv.archived) throw new Refusal(setAsideError())
+  if (agentId && !conv.members.includes(agentId)) refuse('core.index.thatAgentIsntInThatChannel')
+  return conv
+}
 
 // A to-do's text as kept, as on SQLite: no control characters but newlines, trimmed, no longer than `max`.
 const cleanText = (s: string, max: number): string =>
@@ -134,8 +151,7 @@ function asked(input: unknown): Asked {
     dueAt: dueOf(t['dueAt']),
     position: positionOf(t['position'])
   }
-  // Only the agent's DM, until channels keep their agents here.
-  if (typeof out.conversationId === 'string') refuse('core.postgresTasks.unsupported')
+  if (typeof out.conversationId === 'string' && out.conversationId.length > TASK_LIMITS.id) unavailable()
   return out
 }
 
@@ -182,11 +198,16 @@ export class PostgresTasks {
       const seen = await this.seenAgents(c, actor)
       const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
       if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
+      const conversationId = a.conversationId === KEEP ? (prev?.conversationId ?? null) : a.conversationId
+      // Checked when it or the agent changes: an edit of the words keeps a destination lost since, and the start refuses it.
+      if (conversationId && (conversationId !== prev?.conversationId || agentId !== (prev?.agentId ?? null))) {
+        checkDestination(await conversationAt(c, conversationId), actor, await ownerIdIn(c), agentId)
+      }
       const fields = {
         title: a.title,
         notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
         agentId,
-        conversationId: null,
+        conversationId,
         dueAt: a.dueAt === KEEP ? (prev?.dueAt ?? null) : a.dueAt
       }
       if (prev) {
@@ -253,8 +274,13 @@ function shown(row: Row, seen: ReadonlySet<string>): Task {
 }
 
 // A task starts exactly once, even across two tabs. The space reserves a receipt id that a page
-// cannot pass as a clientId. Only return the DM id on retry, after the chat has checked access again.
-export async function takeTask(c: PoolClient, actor: Person, taskId: string, turn: string | Conversation, now: number, online: boolean) {
+// cannot pass as a clientId. Only return the conversation id on retry, after the chat has checked access again.
+//
+// `turn` is the conversation whose turn and row lock the caller holds, or a new id when it holds none: a to-do bound
+// elsewhere answers `existing` with where it goes, and the chat comes back in that conversation's turn. Only there is a
+// channel checked (checkDestination) and the message made, so a change of who reads it or of its agents waits for the
+// start, and the next start sees it. The chat calls the assigned agent by id, even if the notes mention others.
+export async function takeTask(c: PoolClient, actor: Person, ownerId: string, taskId: string, turn: string | Conversation, now: number, online: boolean) {
   if (!taskId || taskId.length > TASK_LIMITS.id) gone()
   await lockTasks(c, actor.id)
   const db = drizzleOn(c)
@@ -267,13 +293,22 @@ export async function takeTask(c: PoolClient, actor: Person, taskId: string, tur
     return { kind: 'sent' as const, id: sent?.id ?? gone() }
   }
   if (!online) refuse('core.postgresTasks.offline')
-  if (task.conversationId) refuse('core.postgresTasks.unsupported')
   const agentId = task.agentId ?? refuse('core.index.pickWhoDoesItBeforeStarting')
+  const due = task.dueAt ? L('core.index.due') + ': ' + new Date(task.dueAt).toLocaleDateString(locale(), { timeZone: 'UTC', day: 'numeric', month: 'long' }) : undefined
+  const body = [task.title, task.notes, due].filter(Boolean).join('\n\n')
+  if (task.conversationId) {
+    if (typeof turn === 'string') return { kind: 'existing' as const, id: task.conversationId }
+    if (turn.id !== task.conversationId) refuse('core.postgresTasks.changed')
+    const channel = checkDestination(turn, actor, ownerId, agentId)
+    if (!(await permissionsIn(c, actor.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
+    const agent = await activeAgent(c, agentId)
+    if (!agent || !seesAgent(actor, [], agent.id)) refuse('core.index.thatAgentIsNoLongerOnThe')
+    await db.delete(tasks).where(mine)
+    return { kind: 'send' as const, id: channel.id, made: false, text: `@${agent!.handle} ${body}`, clientId, agentId }
+  }
   if (typeof turn !== 'string' && turn.name !== agentId) refuse('core.postgresTasks.changed')
   const dm = await reserveDm(c, actor, agentId, turn, now, 'post')
   if (typeof turn === 'string' && dm.id !== turn) return { kind: 'existing' as const, id: dm.id }
-  const due = task.dueAt ? L('core.index.due') + ': ' + new Date(task.dueAt).toLocaleDateString(locale(), { timeZone: 'UTC', day: 'numeric', month: 'long' }) : undefined
-  const text = [task.title, task.notes, due].filter(Boolean).join('\n\n')
   await db.delete(tasks).where(mine)
-  return { kind: 'send' as const, id: dm.id, made: dm.made, text, clientId }
+  return { kind: 'send' as const, id: dm.id, made: dm.made, text: body, clientId, agentId }
 }

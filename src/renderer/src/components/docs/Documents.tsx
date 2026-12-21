@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
-import { onPostgres, serves } from '../../served'
+import { serves } from '../../served'
 import { amAdmin, navigate, toast, useStore, type View } from '../../store'
 import type { MenuState } from '../Dialogs'
 import { ContextMenu } from '../Dialogs'
@@ -44,7 +44,7 @@ export function DocumentsView(): ReactNode {
 function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessWords; upload: Upload; q?: string; lost: boolean }): ReactNode {
   // On PostgreSQL each person keeps only their personal folder and what they make in it (docs/postgres-documents.md):
   // no folders at the top, and no Chegada where docInboxAdd doesn't answer.
-  const admin = useStore(amAdmin) && !onPostgres()
+  const admin = useStore(amAdmin) && serves('docFolderSave')
   const arriving = serves('docInboxAdd')
   const [query, setQuery] = useState(q ?? '')
   const [menu, setMenu] = useState<MenuState>(null)

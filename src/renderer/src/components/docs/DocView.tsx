@@ -92,14 +92,14 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
       kind={doc.kind}
       name={doc.name}
       title={title}
-      size={doc.size}
+      size={shown?.size ?? doc.size}
       loadText={() => call('docText', { id: doc.id, ...(older ? { version: older } : {}) }).then((r) => r.text)}
       missing={L('ui.docs.docView.iCouldntReadThisFileRight')}
       note={
         word && (
           <>
             <span>{L('ui.docs.docView.thisIsAReadingOfTheFiles')}</span>
-            <button className="btn btn--sm" onClick={() => downloadDoc(doc)}>
+            <button className="btn btn--sm" onClick={() => downloadDoc(doc, older ?? undefined)}>
               <Icon name="down" size={13} /> {L('ui.docs.docView.download')}
             </button>
           </>
@@ -132,7 +132,7 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
           <button ref={fullButton} className="btn btn--sm" onClick={() => setFull(true)}>
             <Icon name="expand" size={13} /> {L('ui.docs.docView.fullScreen')}
           </button>
-          <button className="btn btn--sm" onClick={() => downloadDoc(doc)}>
+          <button className="btn btn--sm" onClick={() => downloadDoc(doc, older ?? undefined)}>
             <Icon name="down" size={13} /> {L('ui.docs.docView.download')}
           </button>
           <button className="icon-btn" title={L('ui.docs.docView.moreOptions')} aria-label={L('ui.docs.docView.moreOptions')} onClick={(e) => setMenu(menuAt(e, actions.items(doc, may)))}>

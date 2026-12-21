@@ -109,7 +109,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('opens on the general channel for two people, who talk live by name, and comes back after a restart', async () => {
+  it('keeps chat across restart and revokes a shared folder during a search', async () => {
     // No explicit installation name. The sidebar follows the brand across a restart with the same registry.
     const brandDir = join(data, 'brand')
     mkdirSync(brandDir)
@@ -175,7 +175,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await owner.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     expect(await owner.locator('.modal').count()).toBe(0)
     expect(await owner.locator(FIELD).isVisible()).toBe(true)
-    for (const path of ['settings', 'wiki', 'connectors', 'vault']) {
+    for (const path of ['settings', 'skills', 'connectors', 'vault']) {
       await owner.evaluate((name) => {
         location.hash = '#/' + name
         return new Promise<void>((done) => window.addEventListener('hashchange', () => requestAnimationFrame(() => done()), { once: true }))
@@ -253,9 +253,48 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     await say(owner, retry)
     await expect.poll(() => member.getByText(retry, { exact: true }).count()).toBe(2)
     expect(await copies()).toBe(2)
+    await checkSharing(owner, member)
 
     expect(ownerWatch.errors).toEqual([])
     expect(memberWatch.errors).toEqual([])
     expect(readdirSync(data).filter((f) => /\.db(-wal|-shm)?$/.test(f))).toEqual([])
   }, 300_000)
 })
+
+// Revoke a grant while the recipient is looking at a search result. No reload or second search.
+async function checkSharing(owner: Page, member: Page): Promise<void> {
+  for (const page of [owner, member]) {
+    await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+    await page.locator('[data-tab=documents]').click()
+    await page.locator('.dc-toolbar').waitFor()
+  }
+  await owner.locator('.dc-toolbar .btn--primary').click()
+  await owner.getByText('Nova pasta', { exact: true }).first().click()
+  await owner.locator('.modal form input').fill('Propostas compartilhadas')
+  await owner.locator('.modal form button[type=submit]').click()
+  await owner.locator('.dc-crumbs b', { hasText: 'Propostas compartilhadas' }).waitFor()
+  await owner.locator('.dc-dropzone input[type=file]').setInputFiles({
+    name: 'contrato.txt', mimeType: 'text/plain', buffer: Buffer.from('palavraficticia de teste')
+  })
+  await owner.locator('.dc-row', { hasText: 'contrato.txt' }).waitFor()
+  const folder = member.locator('.dc-folder', { hasText: 'Propostas compartilhadas' })
+  expect(await folder.count()).toBe(0)
+  const access = async (level: string): Promise<void> => {
+    await owner.locator('.dc-fhead .btn--ghost').first().click()
+    await owner.locator('.dc-acc', { hasText: 'Bruno Ficticio' }).locator('.pill-pick__btn').click()
+    await owner.getByRole('radio', { name: level, exact: true }).click()
+    await owner.locator('.modal__foot .btn--primary').click()
+    await owner.locator('.dc-access__body').waitFor({ state: 'detached' })
+  }
+  await access('Vê')
+  await folder.waitFor()
+  await member.locator('.dc-toolbar input').first().fill('palavraficticia')
+  const hit = member.locator('.dc-row', { hasText: 'contrato.txt' })
+  await hit.waitFor()
+  await access('Não vê')
+  await hit.waitFor({ state: 'detached' })
+  await member.locator('.dc-state__title', { hasText: 'palavraficticia' }).waitFor()
+  await member.locator('.dc-toolbar input').first().fill('')
+  await member.locator('.dc-folder').first().waitFor()
+  expect(await folder.count()).toBe(0)
+}

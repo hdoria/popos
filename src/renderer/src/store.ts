@@ -876,7 +876,8 @@ function apply(e: CoreEvent): void {
           return e.picture ? { ...person, picture: e.picture } : person
         }) }
       case 'people':
-        return withMe({ ...s, people: e.people, ...(e.former ? { former: e.former } : {}) })
+        // A demotion can revoke access to team folders without editing a folder.
+        return withMe({ ...s, docsRev: s.docsRev + 1, people: e.people, ...(e.former ? { former: e.former } : {}) })
       case 'inbox':
         return { ...s, inbox: e.inbox ?? s.inbox }
       case 'delegations':
@@ -897,6 +898,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
   if (view.kind === 'people') return peoplePageServed() ? view : undefined
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
+  if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
   if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
   if (onPostgres() && !(view.kind === 'settings' && serves('updateSettings'))) return undefined

@@ -44,6 +44,7 @@ export interface FolderAccess {
 export const noAccess = (): FolderAccess => ({ people: {}, sectors: {}, agents: {} })
 
 export interface DocFolder {
+  audience?: string // PostgreSQL checks this when publishing a new revision into a team folder.
   id: string
   parentId: string | null
   name: string // also its directory name on disk
