@@ -2,7 +2,7 @@
 // Completo (People › Você) and in Leve (Ajustes › Você). Only my own: no one sets someone else's.
 import { useRef, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { setMyPicture, toast, updateSettings, useStore, youPerson } from '../store'
+import { getState, setMyPicture, toast, updateSettings, useStore, youPerson } from '../store'
 import { squarePicture } from '../picture-file'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
@@ -45,16 +45,24 @@ export function MyAvatar({ initials, size }: { initials: string; size?: number }
   return <MeAvatar initials={initials} size={size} picture={picture} />
 }
 
+// All workspace pickers on this page share the latest choice, even across remounts.
+let pictureChoice = 0
+
 // On a server, the workspace's own picture (its settings): whoever looks after it picks it. A desktop's
 // workspaces keep theirs in Manage workspaces.
 export function useWorkspacePicture(): { field: ReactNode; pick: () => void; clear: () => void; picture: string | undefined } {
   const picture = useStore((s) => s.settings.workspacePicture || undefined)
   const input = useRef<HTMLInputElement>(null)
   const postgres = onPostgres()
-  const save = async (image?: string): Promise<void> => {
+  const actor = useStore(s => s.you)
+  const save = async (choice: number, image?: string): Promise<void> => {
+    if (choice !== pictureChoice) return
     if (postgres) {
-      // A demotion may have removed the picker while the image was being resized.
-      if (input.current && serves('setWorkspacePicture')) await call('setWorkspacePicture', image === undefined ? {} : { picture: image })
+      // A people refresh can replace the field while the image is being resized.
+      const me = youPerson(getState())
+      if (!me || me.id !== actor || (me.role !== 'owner' && me.role !== 'admin')) return
+      if (!onPostgres() || !serves('setWorkspacePicture') || window.tucano.isSignedOut?.()) return
+      await call('setWorkspacePicture', image === undefined ? {} : { picture: image })
       return
     }
     updateSettings({ workspacePicture: image ?? (null as unknown as string) }) // null clears it (settings-patch)
@@ -69,11 +77,12 @@ export function useWorkspacePicture(): { field: ReactNode; pick: () => void; cle
         const file = e.target.files?.[0]
         e.target.value = ''
         if (!file) return
+        const choice = ++pictureChoice
         void squarePicture(file)
-          .then(save)
+          .then(image => save(choice, image))
           .catch((err: unknown) => toast(err instanceof DOMException ? L('ui.personPicture.thatImageDidntOpenTryAnother') : said(err)))
       }}
     />
   )
-  return { field, pick: () => input.current?.click(), clear: () => void save().catch((e: unknown) => toast(said(e))), picture }
+  return { field, pick: () => input.current?.click(), clear: () => void save(++pictureChoice).catch((e: unknown) => toast(said(e))), picture }
 }
