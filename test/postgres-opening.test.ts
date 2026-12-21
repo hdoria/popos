@@ -272,11 +272,16 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       })
 
       it('jumps back more than a page to a message and leaves the cursor alone for one already shown', async () => {
+        const elsewhere = post('other channel', { conversationId: 'ops' })
         const all = roots(208)
+        const reply = post('reply to an earlier root', { author: scribe, threadId: all[3]!.id })
         const first = await open()
         expect(first.since).toEqual({ general: all[108]!.at })
         const before = first.since!['general']!
-        expect(await older(before, all[3]!.id)).toStrictEqual({ messages: all.slice(3, 108), since: all[3]!.at })
+        const jump = { messages: [...all.slice(3, 108), reply], since: all[3]!.at }
+        expect(await older(before, all[3]!.id)).toStrictEqual(jump)
+        expect(await older(before, reply.id)).toStrictEqual(jump)
+        expect(await older(before, elsewhere.id)).toStrictEqual({ messages: all.slice(8, 108), since: all[8]!.at })
         expect(await older(before, all[207]!.id)).toStrictEqual({ messages: [], since: before })
       })
     })

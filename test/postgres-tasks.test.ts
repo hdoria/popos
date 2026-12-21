@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { deviceIdOf } from '../src/core/postgres/devices'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresTasks, TASK_LIMITS } from '../src/core/postgres/tasks'
@@ -27,7 +28,7 @@ import { openingFor } from '../src/core/postgres/opening'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Method, Snapshot } from '../src/shared/rpc'
 import type { Task, TaskInput } from '../src/shared/types'
-import { openPage, type Page } from './helpers/postgres-page'
+import { openPage, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -471,10 +472,10 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
       await pages.start()
       http = createServer((req, res) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        const key = /tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+        const key = /(?:^|;\s*)tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
         void people.authenticate(key).then((person) => {
           if (!person || !pages.handles(url.pathname)) return void res.writeHead(401).end()
-          pages.handle(req, res, url, person)
+          pages.handle(req, res, url, person, deviceIdOf(key))
         })
       })
       await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
@@ -530,7 +531,10 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
     })
 
     it('keeps another person from reading, editing, starting or removing a task', async () => {
+      const before = ana.events().length
       const mine = await save({ title: 'Só da Ana', agentId: lia })
+      await waitFor('the owner’s task update', () => ana.events().slice(before).some(e => e.type === 'tasks' && e.for === FIXTURE.owner))
+      // RPC results arrive on each page's own event stream, after its earlier events.
       expect(await bia.call('tasks')).toEqual([])
       await expect(bia.call('saveTask', { task: { id: mine.id, title: 'da Bia' } })).rejects.toThrow('That task no longer exists.')
       await expect(bia.call('startTask', { id: mine.id })).rejects.toThrow('That task no longer exists.')
