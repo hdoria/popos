@@ -14,6 +14,8 @@ function tool<N extends string>(name: N, description: string, args: Record<strin
 }
 
 export const READ_TOOLS = {
+  list_skills: tool('list_skills', 'Find assigned team recipes by name or description. Use an empty query to list up to 16 recipes.', { query: 'string' }),
+  read_skill: tool('read_skill', 'Read an assigned team recipe using its exact name from list_skills.', { skill: 'string' }),
   wiki_index: tool('wiki_index', 'List team wiki page titles and short summaries.', {}),
   wiki_search: tool('wiki_search', 'Find team wiki pages by words in their titles and text.', { query: 'string' }),
   wiki_read: tool('wiki_read', 'Read a team wiki page by its exact title.', { page: 'string' }),
@@ -24,6 +26,8 @@ export const READ_TOOLS = {
 
 export type ReadTool = keyof typeof READ_TOOLS
 export type ReadCall =
+  | { name: 'list_skills'; query: string }
+  | { name: 'read_skill'; skill: string }
   | { name: 'wiki_index' }
   | { name: 'wiki_search'; query: string }
   | { name: 'wiki_read'; page: string }
@@ -47,6 +51,8 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
   const keys = READ_TOOLS[name].parameters.required
   if (Object.keys(args).length !== keys.length || !keys.every(k => Object.hasOwn(args, k))) return
   switch (name) {
+    case 'list_skills': return args.query === '' || value(args.query, 120) ? { name, query: args.query.trim() } : undefined
+    case 'read_skill': return value(args.skill, 40) && /^[a-z0-9-]+$/.test(args.skill) ? { name, skill: args.skill } : undefined
     case 'wiki_index': return { name }
     case 'wiki_search': return value(args.query, 200) ? { name, query: args.query.trim() } : undefined
     case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined

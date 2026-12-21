@@ -560,6 +560,7 @@ export const PAGES = (admin = !onPostgres() || reportAdmin(getState())): { label
     ...(serves('tasks', 'saveTask', 'removeTask') ? [{ label: L('ui.dialogs.board'), view: { kind: 'board' }, icon: 'board' } as const] : []),
     ...(serves('addMemory') ? [{ label: L('ui.dialogs.memory'), view: { kind: 'memory' }, icon: 'book' } as const] : []),
     ...(serves('wiki') ? [{ label: 'Wiki', view: { kind: 'wiki' }, icon: 'layers' } as const] : []),
+    ...(serves('saveSkill') ? [{ label: 'Skills', view: { kind: 'skills' }, icon: 'layers' } as const] : []),
     ...(serves('docs') ? [{ label: L('ui.dialogs.documents'), view: { kind: 'documents' }, icon: 'folder' } as const] : []),
     ...(serves('listRoutines') ? [{ label: L('ui.dialogs.routines'), view: { kind: 'routines' }, icon: 'clock' } as const] : []),
     ...(admin && serves('report') ? [{ label: L('ui.dialogs.report'), view: { kind: 'report' }, icon: 'report' } as const] : []),

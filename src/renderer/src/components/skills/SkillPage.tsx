@@ -1,10 +1,13 @@
 import { L } from '../../../../shared/lang'
 import { skillOrigin } from '../../../../shared/skill-groups'
-import { useState, type ReactNode } from 'react'
+import { isOutsideLink } from '../../../../shared/links'
+import { useContext, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import { safeUrl } from '../../links'
 import remarkGfm from 'remark-gfm'
-import { archiveSkill, saveSkill, useStore, type Skill, type SkillReport, amAdmin } from '../../store'
+import { archiveSkill, saveSkill, type Skill, type SkillReport } from '../../store'
+import { onPostgres, serves } from '../../served'
+import { InHub } from '../hub-context'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
 import { Sheet } from '../Pages'
 import { ago } from '../ui'
@@ -27,9 +30,10 @@ export const from = (k: Skill): string => {
 }
 
 // One skill as a page: when to use it, who does, how it's going, the recipe and its history.
-export function SkillPage({ skill: k, stat, onBack, onEdit }: { skill: Skill; stat?: SkillReport; onBack: () => void; onEdit: () => void }): ReactNode {
+export function SkillPage({ skill: k, admin, stat, onBack, onEdit }: { skill: Skill; admin: boolean; stat?: SkillReport; onBack: () => void; onEdit: () => void }): ReactNode {
   const [picking, setPicking] = useState(false)
-  const admin = useStore(amAdmin)
+  const pg = onPostgres()
+  const hub = useContext(InHub)
   const setAgents = (agents: string[]): void => void saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents, source: k.source })
   const changed = stat?.changedAt && stat.before && stat.since && stat.before.replies + stat.since.replies > 0
   const pct = (r: { replies: number; ok: number }): string => (r.replies ? `${Math.round((r.ok / r.replies) * 100)}%` : '—')
@@ -44,43 +48,56 @@ export function SkillPage({ skill: k, stat, onBack, onEdit }: { skill: Skill; st
             <button className="text-btn" onClick={onEdit}>
               {L('ui.skills.skillPage.edit')}
             </button>
-            <button className="text-btn" onClick={() => (archiveSkill(k.id, true), onBack())}>
-              {L('ui.skills.skillPage.archive')}
-            </button>
+            {serves('archiveSkill') && (
+              <button className="text-btn" onClick={() => (archiveSkill(k.id, true, pg ? k.updatedAt : undefined), onBack())}>
+                {L('ui.skills.skillPage.archive')}
+              </button>
+            )}
           </>
         )
       }
     >
+      {pg && hub && (
+        <header>
+          <h2>{k.name}</h2>
+          <p className="phead__lede">{k.description}</p>
+        </header>
+      )}
+      {pg && <p className="hint">{L('ui.skills.teamSharing')}</p>}
       <dl className="skill-facts">
         <div>
           <dt>{L('ui.skills.skillPage.assignedAgents')}</dt>
           <dd>
             <Who ids={k.agents} />
             {admin && (
-              <button className="text-btn" onClick={() => setPicking(!picking)}>
+              <button className="text-btn" onClick={pg ? onEdit : () => setPicking(!picking)}>
                 {picking ? L('ui.skills.skillPage.done') : L('ui.skills.skillPage.change')}
               </button>
             )}
           </dd>
         </div>
-        <div>
-          <dt>{L('ui.skills.skillPage.performance')}</dt>
-          <dd>
-            {result(stat)}
-            {changed && (
-              <span className="muted">
-                {' '}
-                · {L('ui.skills.skillPage.sinceTheLastChange')}, {pct(stat.before!)} → {pct(stat.since!)}
-              </span>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>{L('ui.skills.skillPage.source')}</dt>
-          <dd>{k.source ? <span title={k.source}>{L('ui.skills.skillPage.readFromTheFileFromWhatYou', { from: from(k) })}</span> : L('ui.skills.skillPage.writtenHereFrom', { from: from(k) })}</dd>
-        </div>
+        {!pg && (
+          <>
+            <div>
+              <dt>{L('ui.skills.skillPage.performance')}</dt>
+              <dd>
+                {result(stat)}
+                {changed && (
+                  <span className="muted">
+                    {' '}
+                    · {L('ui.skills.skillPage.sinceTheLastChange')}, {pct(stat.before!)} → {pct(stat.since!)}
+                  </span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{L('ui.skills.skillPage.source')}</dt>
+              <dd>{k.source ? <span title={k.source}>{L('ui.skills.skillPage.readFromTheFileFromWhatYou', { from: from(k) })}</span> : L('ui.skills.skillPage.writtenHereFrom', { from: from(k) })}</dd>
+            </div>
+          </>
+        )}
       </dl>
-      {picking && (
+      {picking && !pg && (
         <div className="skill-pick">
           <AgentPicker value={k.agents} onChange={setAgents} />
         </div>
@@ -90,16 +107,20 @@ export function SkillPage({ skill: k, stat, onBack, onEdit }: { skill: Skill; st
         {k.source && k.body.length > RECOMMENDED_SKILL_BODY_LENGTH && <p className="hint hint--warn" role="status">{skillLengthNote(k.body.length)}</p>}
         {k.body.trim() ? (
           <article className="recipe">
-            <Markdown urlTransform={safeUrl} remarkPlugins={[remarkGfm]}>{k.body}</Markdown>
+            <Markdown
+              urlTransform={pg ? (url) => isOutsideLink(url) || url.startsWith('#') ? url : undefined : safeUrl}
+              disallowedElements={pg ? ['img'] : undefined}
+              remarkPlugins={[remarkGfm]}
+            >{k.body}</Markdown>
           </article>
         ) : (
           <p className="read-empty">{L('ui.skills.skillPage.recipeIsReadFromSourceOn', { source: k.source })}</p>
         )}
       </section>
-      {admin && !k.source && (
+      {admin && !k.source && serves('skillVersions') && (
         <section className="read-group">
           <h2>{L('ui.skills.skillPage.history')}</h2>
-          <History skill={k} />
+          <History key={k.updatedAt} skill={k} />
         </section>
       )}
     </Sheet>

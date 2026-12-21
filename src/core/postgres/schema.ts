@@ -381,7 +381,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read'] as const
+const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill'] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -571,3 +571,5 @@ export { wikiPages, wikiVersions } from './wiki-schema'
 export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
+
+export { skills, skillVersions } from './skills-schema'

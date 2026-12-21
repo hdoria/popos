@@ -343,7 +343,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(new URL(member.url()).hash).toBe(dm)
     expect(await fits(member)).toBe(true)
 
-    const served = ['snapshot', 'inbox', 'listRoutines', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads']
+    const served = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads']
     for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

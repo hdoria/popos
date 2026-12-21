@@ -77,6 +77,10 @@ The registry only tracks channel removals. It cannot tell which [agent read gran
 
 This reset preserves people's folder permissions and published replies. It applies only when restoring a disposable proof installation. An ordinary restart preserves the grants.
 
+### Reviewing skills
+
+Restoring a copy archives all active skills. An administrator must check the recipe text and agent assignments before reactivating each one. A deleted recipe can reappear in an older backup. An ordinary restart preserves the library as it was.
+
 ### Resuming routines
 
 The original server may have run or cancelled a routine after the snapshot. A restore pauses all routines and keeps their schedules, past runs and notification preferences. Watching a routine only affects unread counts for people who can still read the channel.
