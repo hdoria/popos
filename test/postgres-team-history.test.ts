@@ -129,6 +129,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('team history on PostgreS
     await expect(call('activity', { personId: owner.id })).rejects.toBeInstanceOf(Refusal)
     await expect(call('removedPeople')).rejects.toBeInstanceOf(Refusal)
     await admin.setBaseRole(owner.id, FIXTURE.member, 'admin', now)
+    await expect(call('removedPeople', { includeUnpurged: true })).rejects.toBeInstanceOf(Refusal)
     expect(await call('activity', { kind: 'person.role' })).toMatchObject([{ target: FIXTURE.member, detail: { from: 'member', to: 'admin' } }])
     expect(await call('removedPeople')).not.toContainEqual(expect.objectContaining({ id: FIXTURE.member }))
     await admin.removePerson(owner.id, FIXTURE.member, now - 31 * 86_400_000)
@@ -144,6 +145,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('team history on PostgreS
         ('past', 'Sol', 'member', '', NULL, NULL, 1, $2), ('future', 'Mar', 'member', '', NULL, NULL, 1, $3)`,
       [since, since - 1, now + 1, now])
     const result = await page(pool)('removedPeople', { now: now + 1 })
+    const all = () => page(pool)('removedPeople', { includeUnpurged: true })
+    expect(await all()).toContainEqual(expect.objectContaining({ id: 'past' }))
+    await pool.query("UPDATE people SET purged_at = $1 WHERE id = 'past'", [now])
+    expect(await all()).not.toContainEqual(expect.objectContaining({ id: 'past' }))
     expect(result).toEqual([
       { id: 'recent', name: 'Estrela', role: 'admin', removedAt: now, about: '' },
       { id: 'edge', name: 'Lua', role: 'member', removedAt: since, about: '' }

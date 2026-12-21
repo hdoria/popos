@@ -1921,7 +1921,7 @@ export function useInvites(on = true): Invite[] | null {
 export const pendingInvites = (list: Invite[] | null, now = Date.now()): Invite[] => (list ?? []).filter((i) => !i.usedAt && i.expiresAt > now).sort((a, b) => a.createdAt - b.createdAt)
 // Whom an invite is for, in a word: the name written on it, else what they do.
 export const inviteFor = (i: Pick<Invite, 'name' | 'about'>): string => i.name?.trim() || i.about.trim()
-export const removedPeople = (): Promise<(Person & { removedAt: number })[]> => call('removedPeople')
+export const removedPeople = (): Promise<(Person & { removedAt: number })[]> => call('removedPeople', {})
 export const removePerson = (id: string): Promise<void> => call('removePerson', { id })
 export const myDevices = (): Promise<Device[]> => call('myDevices')
 export const removeDevice = (id: string): Promise<void> => call('removeDevice', { id })

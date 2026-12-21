@@ -1,4 +1,4 @@
-// The read-only part of People and roles. Names come only from the people this reader sees now and
+// Team history in People and roles. Names come only from the people this reader sees now and
 // the last 30 days of departures. Neither old ids nor raw audit details stand in for a missing name.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIVITY_PAGE_SIZE } from '../../../shared/administration'
@@ -10,6 +10,7 @@ import { productName } from '../brand'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
+import { Modal } from './Modal'
 import { Card } from './Pages'
 
 function When({ at }: { at: number }): ReactNode {
@@ -34,6 +35,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
     case 'person.removed':
       return L('ui.people.removedNamed', { named: who })
+    case 'person.left':
+      return L('ui.teamHistory.left')
+    case 'person.purged':
+      return L('ui.teamHistory.purged', { who })
     case 'person.renamed':
       return L('ui.teamHistory.renamed', { who })
     case 'person.role':
@@ -63,28 +68,73 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   }
 }
 
-export function TeamHistory({ people }: { people: PersonView[] }): ReactNode {
+type ExitAction = { kind: 'leave' } | { kind: 'purge'; person: PersonView; onPurged: () => void; onFailure: () => void }
+
+// Keep this confirmation inside the access check. Losing access also closes the dialog and hides the name.
+export function ExitButton(action: ExitAction): ReactNode {
+  const [phase, setPhase] = useState<'idle' | 'confirm' | 'pending' | 'failed'>('idle')
+  const close = (): void => setPhase('idle')
+  const confirm = (): void => {
+    setPhase('pending')
+    if (action.kind === 'purge') {
+      void call('purgePerson', { id: action.person.id }).then(action.onPurged, action.onFailure)
+    } else {
+      // A successful departure closes this page along with every other sign-in.
+      void call('leave').catch(() => setPhase('failed'))
+    }
+  }
+  return (
+    <>
+      <button className="btn btn--ghost btn--sm" disabled={phase === 'pending'} onClick={() => setPhase('confirm')}>
+        {action.kind === 'leave' ? L('ui.personExit.leave') : L('ui.personExit.purge')}
+      </button>
+      {(phase === 'confirm' || phase === 'failed') && (
+        <Modal title={action.kind === 'leave' ? L('ui.personExit.leaveTitle') : L('ui.personExit.purgeTitle', { name: action.person.name })} onClose={close}>
+          <p className="small modal__lead">{action.kind === 'leave' ? L('ui.personExit.leaveBody') : L('ui.personExit.purgeBody', { name: action.person.name })}</p>
+          <p className="small modal__lead">{L('ui.personExit.deleted')}</p>
+          <p className="small modal__lead">{L('ui.personExit.retained')}</p>
+          {phase === 'failed' && <p role="alert" className="note note--error">{L('ui.personExit.leaveFailed')}</p>}
+          <footer className="modal__foot row--wrap">
+            <span className="grow" />
+            <button className="btn btn--ghost btn--sm" autoFocus onClick={close}>{L('ui.dialogs.cancel')}</button>
+            <button className="btn btn--danger btn--sm" onClick={confirm}>
+              {action.kind === 'leave' ? L('ui.personExit.leaveConfirm') : L('ui.people.deleteNow')}
+            </button>
+          </footer>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+export function TeamHistory({ people, owner }: { people: PersonView[]; owner: boolean }): ReactNode {
   const departures = serves('removedPeople')
+  const canPurge = owner && serves('purgePerson')
   const [removed, setRemoved] = useState<Result<'removedPeople'> | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<'read' | 'purge' | null>(null)
+  const [revision, setRevision] = useState(0)
+  const refresh = (): void => {
+    setRemoved(null)
+    setRevision((n) => n + 1)
+  }
   useEffect(() => {
     if (!departures || failed) return
     let live = true
-    void call('removedPeople').then(
+    void call('removedPeople', canPurge ? { includeUnpurged: true } : undefined).then(
       (list) => live && setRemoved(list),
-      () => live && setFailed(true)
+      () => live && setFailed('read')
     )
     return () => {
       live = false
     }
-  }, [departures, failed])
+  }, [departures, failed, revision, canPurge])
 
-  // Either refusal can mean the reader lost access. Clear both cards, including already loaded pages.
+  // A refusal can mean the reader lost access. Clear both cards, including already loaded pages.
   if (failed)
     return (
       <p role="alert" className="note note--error">
-        {L('ui.peopleRoles.couldntLoad')}{' '}
-        <button className="text-btn" onClick={() => (setRemoved(null), setFailed(false))}>
+        {failed === 'purge' ? L('ui.personExit.purgeFailed') : L('ui.peopleRoles.couldntLoad')}{' '}
+        <button className="text-btn" onClick={() => (setRemoved(null), setFailed(null))}>
           {L('ui.peopleRoles.tryAgain')}
         </button>
       </p>
@@ -95,30 +145,34 @@ export function TeamHistory({ people }: { people: PersonView[] }): ReactNode {
   return (
     <>
       {departures && (
-        <Card title={title} lead={L('ui.teamHistory.recent')}>
+        <Card title={title} lead={canPurge ? L('ui.teamHistory.includingPending') : L('ui.teamHistory.recent')}>
           {!removed?.length ? (
             <Status busy={!removed} />
           ) : (
             <div role="list" aria-label={title} className="table">
               {removed.map((p) => (
-                <div role="listitem" key={p.id} className="table__row people-roles__person">
-                  <div className="grow person-row__who">
+                <div role="listitem" key={p.id} className="table__row people-roles__person" style={{ overflowWrap: 'anywhere' }}>
+                  <div className="grow person-row__who" style={{ flexBasis: '10rem' }}>
                     <strong>{p.name}</strong>
                     <When at={p.removedAt} />
+                    {p.purgedAt != null && <span className="muted small">{L('ui.personExit.erased')}</span>}
                   </div>
                   <span className="tag">{roleLabel(p.role)}</span>
+                  {canPurge && p.purgedAt == null && (
+                    <ExitButton kind="purge" person={p} onPurged={refresh} onFailure={() => setFailed('purge')} />
+                  )}
                 </div>
               ))}
             </div>
           )}
         </Card>
       )}
-      {serves('activity') && <Activity names={names} onFailure={() => setFailed(true)} />}
+      {serves('activity') && <Activity names={names} revision={revision} onFailure={() => setFailed('read')} />}
     </>
   )
 }
 
-function Activity({ names, onFailure }: { names: Map<string, string>; onFailure: () => void }): ReactNode {
+function Activity({ names, revision, onFailure }: { names: Map<string, string>; revision: number; onFailure: () => void }): ReactNode {
   const invites = useStore((s) => s.invitesRev)
   const agents = useStore((s) => s.agents)
   const [personId, setPersonId] = useState('')
@@ -152,7 +206,7 @@ function Activity({ names, onFailure }: { names: Map<string, string>; onFailure:
       // Ignore a late page after a filter change, refresh or demotion.
       request.current++
     }
-  }, [personId, kind, invites, agents])
+  }, [personId, kind, invites, agents, revision])
 
   const title = L('ui.people.activity')
   return (

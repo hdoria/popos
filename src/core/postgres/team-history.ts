@@ -1,5 +1,5 @@
 // The two read-only views in docs/postgres-team-history.md. A page is one snapshot, including who may read it.
-import { and, between, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, between, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { Pool } from 'pg'
 import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS } from '../../shared/administration'
@@ -34,13 +34,13 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
 export class PostgresTeamHistory {
   constructor(private readonly pool: Pool) {}
 
-  private read<T>(reader: string, load: (db: Tx) => Promise<T>): Promise<T> {
+  private read<T>(reader: string, load: (db: Tx, owner: boolean) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       const db = drizzleOn(c)
       const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, reader), isNull(people.removedAt)))
       // Only the base role matters here. Even a member granted manage_members cannot open the team log.
       if (!person || !isAdmin(person)) throw new Refusal(adminError())
-      return load(db)
+      return load(db, person.role === 'owner')
     }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
   }
 
@@ -66,14 +66,17 @@ export class PostgresTeamHistory {
     })
   }
 
-  removedPeople(reader: string, now = Date.now()): Promise<Result<'removedPeople'>> {
-    return this.read(reader, async (db) => {
+  removedPeople(reader: string, now = Date.now(), includeUnpurged = false): Promise<Result<'removedPeople'>> {
+    return this.read(reader, async (db, owner) => {
+      if (includeUnpurged && !owner) throw new Refusal(adminError())
+      const recent = between(people.removedAt, now - REMOVED_WINDOW, now)
+      const pending = and(lt(people.removedAt, now - REMOVED_WINDOW), isNull(people.purgedAt))
       const rows = await db
-        .select({ id: people.id, name: people.name, role: people.role, removedAt: people.removedAt })
+        .select({ id: people.id, name: people.name, role: people.role, removedAt: people.removedAt, purgedAt: people.purgedAt })
         .from(people)
-        .where(between(people.removedAt, now - REMOVED_WINDOW, now))
+        .where(includeUnpurged ? or(recent, pending) : recent)
         .orderBy(desc(people.removedAt), desc(people.id))
-      return rows.map(({ id, name, role, removedAt }) => ({ id, name, role, removedAt: removedAt!, about: '' }))
+      return rows.map(({ id, name, role, removedAt, purgedAt }) => ({ id, name, role, removedAt: removedAt!, ...(purgedAt !== null ? { purgedAt } : {}), about: '' }))
     })
   }
 }

@@ -24,6 +24,6 @@ export function serveTeamHistory(pages: Pick<PostgresChatPages, 'register'>, poo
   pages.register('removedPeople', async ({ person, params, now }) => {
     const wrong = paramsError('removedPeople', params)
     if (wrong) throw new Refusal(wrong)
-    return history.removedPeople(person.id, now)
+    return history.removedPeople(person.id, now, (params as Params<'removedPeople'>)?.includeUnpurged)
   })
 }

@@ -50,15 +50,19 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
       try {
         return await answer(person, (params ?? {}) as Params<M>, now)
       } catch (error) {
-        if (error instanceof AdministrationRefusal) throw new Refusal(REFUSED[error.code]())
+        if (error instanceof AdministrationRefusal) {
+          if (method === 'leave' && error.code === 'owner-target') throw new Refusal(L('core.people.ownerCantLeaveTheirOwnTucano'))
+          if (method === 'purgePerson' && error.code === 'not-found') throw new Refusal(L('core.people.onlyARemovedPersonsDataCan'))
+          throw new Refusal(REFUSED[error.code]())
+        }
         throw error
       }
     })
 
   // After the commit: a removed person's pages end, every page reads its people (and so its access) again, and the
   // invites when any was made, taken back or renewed.
-  const after = (effects: Effects, invites = false): void => {
-    for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id)
+  const after = (effects: Effects, { invites, leaving }: { invites?: boolean; leaving?: boolean } = {}): void => {
+    for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
       // The removal already committed. A failed refresh is recovered by the next opening.
@@ -75,13 +79,13 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
     const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}) }, now)
-    after(effects, true)
+    after(effects, { invites: true })
     return { id, code, expiresAt }
   })
-  on('revokeInvite', async (person, p, now) => after(await admin.revokeInvite(person.id, p.id, now), true))
+  on('revokeInvite', async (person, p, now) => after(await admin.revokeInvite(person.id, p.id, now), { invites: true }))
   on('renewInvite', async (person, p, now) => {
     const { id, code, expiresAt, ...effects } = await admin.renewInvite(person.id, p.id, now)
-    after(effects, true)
+    after(effects, { invites: true })
     return { id, code, expiresAt }
   })
   // A change to a role names the role as the page read it: one changed since is refused, never written over.
@@ -98,6 +102,8 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('setPersonRoles', async (person, p, now) => after(await admin.changePersonRoles(person.id, p.id, { add: p.add, remove: p.remove }, now)))
   on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
+  on('leave', async (person, _p, now) => after(await admin.leave(person.id, now), { leaving: true }))
+  on('purgePerson', async (person, p, now) => after(await admin.purgePerson(person.id, p.id, now)))
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
   // A person's settings, as a write of their row returned them: each write counts up `themeRev` under the row's lock

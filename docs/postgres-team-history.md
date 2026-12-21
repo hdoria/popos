@@ -1,6 +1,6 @@
 # Team history on PostgreSQL
 
-In People and roles, the owner and administrators can review changes to the installation and see who left in the last 30 days. Both views are read-only.
+In People and roles, the owner and administrators can review changes to the installation and see who left in the last 30 days. The owner can also [purge private data](postgres-person-exit.md) after a removal.
 
 The server identifies the reader from the session. For each request, including each new page, it checks the reader’s active base role in the same read-only `REPEATABLE READ` transaction as the results. A member who holds `manage_members` through a [custom role](postgres-administration.md#permissions) cannot open either view. Once a removal or demotion commits, the next request sees that change.
 
@@ -21,7 +21,9 @@ Each page uses its own snapshot. Reload the list to pick up entries that committ
 
 `removedPeople` lists people whose removal time falls between the server’s current time minus 30 days and the current time, inclusive. The most recent departure appears first. Each entry contains the person’s ID, name, base role and removal time. The required `about` field is empty. Pictures, access settings and preferences stay on the server.
 
-The 30 days apply only to this list. Older administrative activity can still appear with a generic label when a name is unavailable. This view offers no account recovery or data retention guarantee.
+The owner’s page sends `includeUnpurged: true` to include older departures until the owner deletes their private data. Only the owner may request that view. The optional `purgedAt` records when a purge completed.
+
+The 30 days apply only to the default list. Older administrative activity can still appear with a generic label when a name is unavailable. This view offers no account recovery or data retention guarantee.
 
 ## Verification
 

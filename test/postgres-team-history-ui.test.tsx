@@ -4,26 +4,28 @@ import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS, type AccessView } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
-import type { Method, Params } from '../src/shared/rpc'
+import type { Method, Params, Result } from '../src/shared/rpc'
 import type { ActivityEntry } from '../src/shared/types'
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
 
 const reader = { id: 'reader', name: 'Ira Fictícia', role: 'admin' }
-const departed = { id: 'left', name: 'Noa Fictício', role: 'member', removedAt: 5_000 }
+const departed = { id: 'left', name: 'Noa Fictício', role: 'member' as const, about: '', removedAt: 5_000 }
 const entry = { id: 'row', at: 5_000, personId: reader.id, kind: 'person.removed', target: departed.id }
 const access: AccessView = { id: reader.id, role: 'admin', permissions: ['manage_members'], roles: [] }
 const state = { people: [reader], settings: {}, invitesRev: 0, agents: [] as string[] }
 const myAccess = vi.fn(async () => access)
-const removedPeople = vi.fn(async () => [departed])
+const removedPeople = vi.fn(async (): Promise<Result<'removedPeople'>> => [departed])
+const purgePerson = vi.fn(async (_params: Params<'purgePerson'>): Promise<void> => {})
 const activity = vi.fn(async (_params: Params<'activity'>): Promise<ActivityEntry[]> => [entry])
 vi.mock('../src/renderer/src/rpc', () => ({
-  call: (method: Method, params: Params<'activity'>) => {
+  call: (method: Method, params: unknown) => {
     if (method === 'myAccess') return myAccess()
     if (method === 'peopleAndRoles') return Promise.resolve({ people: state.people, roles: [], members: [] })
     if (method === 'removedPeople') return removedPeople()
-    if (method === 'activity') return activity(params)
+    if (method === 'activity') return activity(params as Params<'activity'>)
+    if (method === 'purgePerson') return purgePerson(params as Params<'purgePerson'>)
     throw Error(method)
   }
 }))
@@ -52,10 +54,13 @@ const draw = async (...history: Method[]): Promise<void> => {
   await act(async () => root.render(<PeopleRolesPage />))
 }
 const open = (): Promise<void> => draw('activity', 'removedPeople')
+const withPurge = (): Promise<void> => draw('activity', 'removedPeople', 'purgePerson')
 const log = () => document.querySelector(`[data-card="${L('ui.people.activity')}"]`)
 const departures = () => document.querySelector(`[data-card="${L('ui.leve.team.people.whoLeft')}"]`)
 const rows = () => [...log()!.querySelectorAll('[role=listitem]')]
 const older = () => act(async () => log()!.querySelector('button')!.click())
+const dialog = () => document.querySelector('[role=dialog]')
+const click = (label: string) => act(async () => [...departures()!.querySelectorAll('button')].find((b) => b.textContent === label)!.click())
 const filter = async (label: string, value: string): Promise<void> => {
   const select = log()!.querySelector(`select[aria-label="${label}"]`)!
   select.querySelector<HTMLOptionElement>(`option[value="${value}"]`)!.selected = true
@@ -73,7 +78,7 @@ afterEach(async () => {
   setServed({})
 })
 
-it.each(['owner', 'admin'] as const)('shows read-only dated departures and human activity for the %s', async (role) => {
+it.each(['owner', 'admin'] as const)('shows read-only departures for the %s when purge is not served', async (role) => {
   myAccess.mockResolvedValueOnce({ ...access, role })
   await open()
   expect(departures()!.textContent).toContain(L('ui.teamHistory.recent'))
@@ -82,6 +87,66 @@ it.each(['owner', 'admin'] as const)('shows read-only dated departures and human
   expect(departures()!.querySelector('time')!.getAttribute('dateTime')).toBe(new Date(departed.removedAt).toISOString())
   expect(departures()!.querySelector('button')).toBeNull()
   expect(rows()[0]!.textContent).toContain(`${reader.name} ${L('ui.people.removedNamed', { named: departed.name })}`)
+})
+
+it('keeps departures read-only for an admin even when the server offers purge', async () => {
+  await withPurge()
+  expect(departures()!.querySelector('button')).toBeNull()
+})
+
+it('asks the owner about the named person, then refreshes recent names and the current activity filter', async () => {
+  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  const left = { ...departed, id: 'other', name: 'Ari Fictícia', purgedAt: 4_000 }
+  removedPeople.mockResolvedValueOnce([left, departed]).mockResolvedValueOnce([left, { ...departed, purgedAt: 6_000 }])
+  await withPurge()
+  await filter(L('ui.people.kind'), 'person')
+  expect(departures()!.querySelectorAll('button')).toHaveLength(1)
+  await click(L('ui.personExit.purge'))
+  expect(dialog()!.getAttribute('aria-label')).toBe(L('ui.personExit.purgeTitle', { name: departed.name }))
+  expect(dialog()!.textContent).toContain(L('ui.personExit.deleted'))
+  expect(dialog()!.textContent).toContain(L('ui.personExit.retained'))
+  await click(L('ui.dialogs.cancel'))
+  expect(dialog()).toBeNull()
+  expect(purgePerson).not.toHaveBeenCalled()
+  await click(L('ui.personExit.purge'))
+  activity.mockResolvedValueOnce([
+    { ...entry, kind: 'person.purged' },
+    { ...entry, id: 'voluntary', kind: 'person.left', personId: left.id, target: left.id }
+  ])
+  await click(L('ui.people.deleteNow'))
+  expect(purgePerson).toHaveBeenCalledExactlyOnceWith({ id: departed.id })
+  expect(removedPeople).toHaveBeenCalledTimes(2)
+  expect(departures()!.querySelector('button')).toBeNull()
+  expect(departures()!.textContent).toContain(departed.name)
+  expect(departures()!.textContent).toContain(L('ui.personExit.erased'))
+  expect(activity).toHaveBeenLastCalledWith({ kind: 'person' })
+  expect(rows()[0]!.textContent).toContain(`${reader.name} ${L('ui.teamHistory.purged', { who: departed.name })}`)
+  expect(rows()[1]!.textContent).toContain(`${left.name} ${L('ui.teamHistory.left')}`)
+})
+
+it('hides old names if purge is refused and retries reads only', async () => {
+  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  purgePerson.mockRejectedValueOnce(new Error('internal details'))
+  await withPurge()
+  await click(L('ui.personExit.purge'))
+  await click(L('ui.people.deleteNow'))
+  expect(document.body.textContent).not.toContain(departed.name)
+  expect(document.body.textContent).not.toContain('internal details')
+  expect(document.querySelector('[role=alert]')!.textContent).toContain(L('ui.personExit.purgeFailed'))
+  await act(async () => document.querySelector<HTMLButtonElement>('[role=alert] button')!.click())
+  expect(removedPeople).toHaveBeenCalledTimes(2)
+  expect(purgePerson).toHaveBeenCalledTimes(1)
+})
+
+it('closes the purge dialog during an access check and keeps it closed after demotion', async () => {
+  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  await withPurge()
+  await click(L('ui.personExit.purge'))
+  state.people = [reader]
+  await withPurge()
+  expect(dialog()).toBeNull()
+  expect(departures()!.querySelector('button')).toBeNull()
+  expect(purgePerson).not.toHaveBeenCalled()
 })
 
 it('does not ask unless both the base role and the permission allow it', async () => {

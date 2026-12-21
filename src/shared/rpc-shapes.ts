@@ -304,7 +304,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   revokeInvite: { id: 's' },
   renewInvite: { id: 's' },
   listInvites: {},
-  removedPeople: {},
+  removedPeople: { includeUnpurged: 'b?' },
   myDevices: {},
   setPush: { handle: 's|null', tag: 's?' },
   removeDevice: { id: 's' },

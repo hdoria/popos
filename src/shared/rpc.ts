@@ -399,7 +399,7 @@ export interface Api {
   revokeInvite(p: { id: string }): void
   renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number } // a new link for an invite not used yet: the old one stops, the new one says the same
   listInvites(): Invite[]
-  removedPeople(): (Person & { removedAt: number })[] // admins: who left in the last 30 days
+  removedPeople(p?: { includeUnpurged?: boolean }): (Person & { removedAt: number; purgedAt?: number })[] // admins see recent departures. The PostgreSQL owner can include older accounts awaiting erasure.
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
   setPush(p: { handle: string | null; tag?: string }): { on: boolean } // this phone's push handle (the relay's), or none; on: this Tucano sends pushes
   removeDevice(p: { id: string }): void // one of mine signs out now (Device.id)
@@ -411,10 +411,10 @@ export interface Api {
   connectHarness(p: { harness: Connectable; replace?: boolean }): Promise<HarnessConnect> // the desktop: a new key, written into that harness's config
   harnessNoticeSeen(): void // the inbox's "Claude Code criou…" read
   joinedNoticeSeen(p: { personId: string }): void // the inbox's "<Nome> entrou no time" dismissed
-  removePerson(p: { id: string }): void // their access ends at once: keys gone, open connections closed; what they owned goes to the owner
+  removePerson(p: { id: string }): void // access ends immediately and any open connections close
   setRole(p: { id: string; role: Exclude<Role, 'owner'> }): void
   setPersonAccess(p: { id: string; access: PersonAccess }): void // what a member sees; admins and the owner always see everything
-  purgePerson(p: { id: string }): void // the owner, before the 30 days: a removed person's DMs and memories go now
+  purgePerson(p: { id: string }): void // only the owner may erase the private data of a person who is already gone
   // On PostgreSQL (src/server/postgres-people.ts): what I may do, the people and roles as I may read them, invites,
   // custom roles and what every member holds. Each is decided by the server with my permissions as they are now.
   myAccess(): AccessView
