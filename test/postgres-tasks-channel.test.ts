@@ -134,6 +134,38 @@ describe.skipIf(!PROOF)('to-dos sent to a channel on PostgreSQL', () => {
     expect(await s.tasks.save(ana, { id: kept.id, title: 'A', conversationId: '' })).not.toHaveProperty('conversationId')
   })
 
+  it('counts the whole task body once and keeps the generated address out of the input budget', async () => {
+    const s = await server()
+    const id = await newcomer(s, 'Ana Limite')
+    const agentId = await agent('lia-limite')
+    const conversationId = await channel([agentId])
+    const prompts: string[] = []
+    const { chat, replies } = agentChat(s.pool, {
+      revocations: revocationsOf(alpha), deliver: () => {},
+      service: { model: 'fake', reply: async ({ input }) => {
+        prompts.push(input.at(-1)!.text)
+        return { ok: true, text: 'Feito.', cut: false }
+      } }
+    })
+    await replies.start()
+    try {
+      const title = 'Projeto'
+      const notes = 'fim'.padStart(4000 - title.length - 2, 'z')
+      const body = title + '\n\n' + notes
+      const over = await s.tasks.save(id, { title, notes: notes + 'x', agentId, conversationId })
+      await expect(chat.startTask({ id }, over.id)).rejects.toMatchObject({ code: 'too-long' })
+      await expect(chat.sendMessage({ id }, { conversationId, text: '@' + agentId + ' ' + body })).rejects.toMatchObject({ code: 'too-long' })
+      await untouched(id, over.id)
+      const task = await s.tasks.save(id, { title, notes, agentId, conversationId })
+      await chat.startTask({ id }, task.id)
+      await replies.idle()
+      expect(prompts).toEqual(['Ana Limite: ' + body])
+      expect((await sql.query('SELECT text FROM messages WHERE conversation_id = $1 AND author_id = $2', [conversationId, id])).rows).toEqual([{ text: '@' + agentId + ' ' + body }])
+    } finally {
+      await replies.stop()
+    }
+  })
+
   it('starts once in the channel, as her message naming the agent, with its request in the same transaction, even from two tabs or after a restart', async () => {
     const s = await server()
     const bia = await newcomer(s, 'Bia Canal')
