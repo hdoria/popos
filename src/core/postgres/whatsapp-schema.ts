@@ -1,6 +1,6 @@
 // 0044_whatsapp.sql. Checks use the catalog's spelling (see schema.ts).
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, foreignKey, index, jsonb, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, foreignKey, index, jsonb, pgTable, primaryKey, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { WhatsAppSettings } from '../../shared/whatsapp'
 import type { ChatAnchor } from '../whatsapp/store-types'
 import { agents } from './schema'
@@ -12,6 +12,7 @@ export const whatsappNumbers = pgTable(
   'whatsapp_numbers',
   {
     id: text('id').primaryKey(),
+    revision: uuid('revision').defaultRandom().notNull(),
     name: text('name').notNull(),
     description: text('description').notNull(),
     phone: text('phone'),

@@ -3512,6 +3512,7 @@
   "shared.wall.wallThePageWantsASignInWhy": "Barreira: a página pede login ({why}). Se o Cofre tem o login deste site, use browser_login; senão, peça com request_key (site).",
   "shared.wall.wallTheSiteRefusedThisBrowser": "Barreira: o site recusou este navegador, mesmo numa janela de verdade ({why}). Use outra fonte: clicar de novo, esperar ou assumir não muda nada.",
   "shared.wall.wallTheSiteRefusedThisBrowser2": "Barreira: o site recusou este navegador ({why}). Abrir o mesmo endereço de novo não muda nada: tente outra fonte, ou peça pra {who} assumir o navegador.",
+  "shared.whatsapp.changed": "O número ou as permissões mudaram. Confira os dados e tente de novo.",
   "shared.whatsapp.noQrSlot": "Não há vaga para outro número de WhatsApp. Peça ao administrador do servidor para configurar mais um número.",
   "shared.workspacePicture.thatIsNotAnImagePngJpegWebp": "Isso não é uma imagem (PNG, JPEG, WebP, GIF ou SVG) nem um endereço https seguro.",
   "ui.about.basedOn": "{product} é feito sobre o {name}, sob a licença {license}.",

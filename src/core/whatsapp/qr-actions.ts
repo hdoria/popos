@@ -7,7 +7,7 @@ import { UserError } from '../../shared/errors'
 import { MAX_TEXT, POLL_OPTIONS_MAX } from '../../shared/whatsapp'
 import type { LinkCommands } from './link'
 import type { QrDriver } from './qr'
-import type { ChatAnchor } from './store'
+import type { ChatAnchor } from './store-types'
 import { keep } from './wire'
 
 // ---------- what goes out ----------

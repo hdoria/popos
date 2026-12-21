@@ -78,6 +78,7 @@ export interface WhatsAppCloudInfo {
 }
 
 export interface WhatsAppNumber {
+  revision?: string // PostgreSQL checks the account and grants that the administrator reviewed
   id: string
   name: string
   description: string // what the number is for: agents read it to pick one

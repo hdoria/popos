@@ -2,6 +2,7 @@
 -- device sessions live in separate schemas, outside the application tables.
 CREATE TABLE whatsapp_numbers (
   id text PRIMARY KEY CHECK (id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+  revision uuid NOT NULL DEFAULT gen_random_uuid(),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
   description text NOT NULL CHECK (length(description) <= 300),
   phone text,

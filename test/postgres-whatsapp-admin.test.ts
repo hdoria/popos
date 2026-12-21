@@ -68,7 +68,6 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
       await expect(wa.update(actor, { id, name: 'New' })).rejects.toBeInstanceOf(Refusal)
       await expect(wa.chats(actor, { id })).rejects.toBeInstanceOf(Refusal)
       await expect(wa.setAccess(actor, { id, access: [] })).rejects.toBeInstanceOf(Refusal)
-      await expect(wa.disconnect(actor, id)).rejects.toBeInstanceOf(Refusal)
       await expect(wa.remove(actor, id)).rejects.toBeInstanceOf(Refusal)
     }
     expect(await wa.state(owner)).toEqual({ numbers: [n] })
@@ -106,7 +105,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     expect(await wa.remove(owner, id)).toEqual({})
     await expect(wa.authorize(owner, id)).rejects.toThrow(L('core.whatsapp.index.thatWhatsappNumberNoLonger'))
     expect(await wa.add('admin', { ...input, kind: 'qr' })).toEqual({
-      id, name: 'Support', description: 'Help desk', kind: 'qr', status: 'disconnected', settings: defaultSettings(),
+      id, revision: expect.any(String), name: 'Support', description: 'Help desk', kind: 'qr', status: 'disconnected', settings: defaultSettings(),
       access: [], chats: [], sentToday: 0, newToday: 0, createdAt: expect.any(Number)
     })
     expect(changed).toHaveBeenCalledTimes(4)
@@ -140,7 +139,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     expect(assigned.chats).toEqual([{ id: chat, name: '101' }])
     const events = new PostgresChat(pool, { revocations: revocationsOf(loadProof(root)[0]!), deliver: () => {} })
     const agents = new PostgresAgents(pool, events)
-    await wa.setAccess(owner, { id, access: [read, second] })
+    const both = await wa.setAccess(owner, { id, access: [read, second] })
     await agents.archive(owner, 'two', true)
     for (const access of [
       [second], [{ ...read, agentId: 'missing' }], [{ ...read, level: 'reply' }], Array(ACCESS_MAX + 1).fill(read),
@@ -148,7 +147,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     ]) {
       await expect(wa.setAccess(owner, { id, access })).rejects.toBeInstanceOf(Refusal)
     }
-    expect((await wa.state('admin')).numbers.find(n => n.id === id)).toEqual(assigned)
+    const remaining = (await wa.state('admin')).numbers.find(n => n.id === id)
+    expect(remaining).toEqual({ ...assigned, revision: expect.any(String) })
+    expect(remaining?.revision).not.toBe(both.revision)
+    await expect(wa.authorize(owner, id, both.revision)).rejects.toThrow(L('shared.whatsapp.changed'))
     await agents.archive(owner, 'two', false)
     await events.idle()
     expect(await run(s => s.access(id))).toEqual([read])
@@ -173,7 +175,20 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     expect(await new WhatsAppAdmin(pool, [id]).state(owner)).toEqual({ numbers: [n] })
   })
 
-  it.each(['disconnect', 'loggedOut', 'remove'] as const)('clears only the old account on %s, including after restart', async action => {
+  it('rejects a concurrent replacement without invalidating a selection for contact changes', async () => {
+    const { revision } = await wa.add(owner, input)
+    await run(s => s.upsertChat(id, { id: chat }))
+    const writes = await Promise.allSettled([
+      wa.setAccess(owner, { id, revision, access: [read] }),
+      wa.setAccess('admin', { id, revision, access: [second] })
+    ])
+    expect(writes.filter(w => w.status === 'fulfilled')).toHaveLength(1)
+    expect(writes.find(w => w.status === 'rejected')?.reason.message).toBe(L('shared.whatsapp.changed'))
+    await expect(wa.update(owner, { id, revision, name: 'Old' })).rejects.toThrow(L('shared.whatsapp.changed'))
+    expect(await run(s => s.access(id))).toHaveLength(1)
+  })
+
+  it.each(['loggedOut', 'remove'] as const)('clears only the old account on %s, including after restart', async action => {
     const first = await wa.add(owner, input)
     await wa.add(owner, input)
     for (const numberId of [id, other]) {
@@ -185,7 +200,6 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
       await wa.setAccess(owner, { id: numberId, access: [read] })
     }
     if (action === 'loggedOut') await wa.loggedOut(id)
-    else if (action === 'disconnect') await wa.disconnect('admin', id)
     else {
       await wa.remove(owner, id)
       await wa.loggedOut(id)
@@ -193,7 +207,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     }
     const restarted = new WhatsAppAdmin(pool, [id, other])
     const { numbers } = await restarted.state(owner)
-    expect(numbers.find(n => n.id === id)).toEqual({ ...first, createdAt: action === 'remove' ? expect.any(Number) : first.createdAt })
+    expect(numbers.find(n => n.id === id)).toEqual({ ...first, revision: expect.any(String), createdAt: action === 'remove' ? expect.any(Number) : first.createdAt })
+    await expect(restarted.authorize(owner, id, first.revision)).rejects.toThrow(L('shared.whatsapp.changed'))
     expect(numbers.find(n => n.id === other)).toMatchObject({ phone: '5550123', access: [read], sentToday: 1 })
     expect(await restarted.chats(owner, { id })).toEqual([])
     expect(await run(s => s.messages(id, chat, 1))).toEqual([])

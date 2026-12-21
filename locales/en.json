@@ -3512,6 +3512,7 @@
   "shared.wall.wallThePageWantsASignInWhy": "Wall: the page wants a sign-in ({why}). If the Vault has this site's login, use browser_login; otherwise ask for it with request_key (site).",
   "shared.wall.wallTheSiteRefusedThisBrowser": "Wall: the site refused this browser even in a real window ({why}). Use another source: clicking again, waiting or taking over changes nothing.",
   "shared.wall.wallTheSiteRefusedThisBrowser2": "Wall: the site refused this browser ({why}). Opening the same address again changes nothing: try another source, or ask {who} to take the browser over.",
+  "shared.whatsapp.changed": "The number or its permissions changed. Review the details and try again.",
   "shared.whatsapp.noQrSlot": "There’s no room for another WhatsApp number. Ask the server administrator to configure one more.",
   "shared.workspacePicture.thatIsNotAnImagePngJpegWebp": "That is not an image (PNG, JPEG, WebP, GIF or SVG) or a safe https address.",
   "ui.about.basedOn": "{product} is built on {name}, under the {license} license.",

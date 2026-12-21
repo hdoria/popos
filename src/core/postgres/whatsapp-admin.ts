@@ -42,9 +42,10 @@ async function lockedStore(c: PoolClient): Promise<WhatsAppStore> {
   return new WhatsAppStore(c)
 }
 
-async function need(store: WhatsAppStore, id: string): Promise<NumberRow> {
+async function need(store: WhatsAppStore, id: string, revision?: string): Promise<NumberRow> {
   const row = typeof id === 'string' && SLOT.test(id) && await store.lockNumber(id)
   if (!row) throw new Refusal(L('core.whatsapp.index.thatWhatsappNumberNoLonger'))
+  if (revision !== undefined && revision !== await store.revision(id)) throw new Refusal(L('shared.whatsapp.changed'))
   return row
 }
 
@@ -64,7 +65,7 @@ async function view(store: WhatsAppStore, n: NumberRow, now = Date.now()): Promi
   const chats = ids.length ? await store.chats(n.id, ids) : []
   const since = dayStart(now)
   return {
-    id: n.id, name: n.name, description: n.description, kind: 'qr', createdAt: n.createdAt,
+    id: n.id, revision: await store.revision(n.id), name: n.name, description: n.description, kind: 'qr', createdAt: n.createdAt,
     ...(n.phone ? { phone: n.phone } : {}), status: 'disconnected', settings: n.settings,
     access, chats: await withPauses(store, n, chats, now),
     sentToday: await store.sentToday(n.id, since), newToday: await store.newToday(n.id, since)
@@ -106,8 +107,46 @@ export class WhatsAppAdmin {
     return result
   }
 
-  authorize(actorId: string, id: string): Promise<NumberRow> {
-    return this.run(actorId, 'read', store => need(store, id))
+  authorize(actorId: string, id: string, revision?: string): Promise<NumberRow> {
+    return this.run(actorId, 'read', store => need(store, id, revision))
+  }
+
+  async prune(): Promise<void> {
+    await transaction(this.pool, async c => {
+      await shareAdministration(c)
+      const store = await lockedStore(c)
+      await store.prune()
+    })
+  }
+
+  async resume(): Promise<NumberRow[]> {
+    return transaction(this.pool, async c => {
+      await shareAdministration(c)
+      const store = await lockedStore(c)
+      await store.prune()
+      return (await store.numbers()).filter(n => n.phone && this.slots.includes(n.id))
+    })
+  }
+
+  // A phone is bound once. A different phone must start from an empty account.
+  async paired(id: string, phone: string): Promise<void> {
+    await transaction(this.pool, async c => {
+      await shareAdministration(c)
+      const store = await lockedStore(c)
+      const n = await need(store, id)
+      if (!/^\d{5,20}$/.test(phone) || (n.phone && n.phone !== phone)) throw new Refusal(L('core.postgresTasks.invalid'))
+      if (!n.phone) await store.updateNumber(id, { phone })
+    })
+    this.changed?.()
+  }
+
+  historyAnchor(actorId: string, id: string, chat: string, revision?: string) {
+    return this.run(actorId, 'read', async store => {
+      await need(store, id, revision)
+      const anchor = await store.hasReadGrant(id, chat) && await store.anchor(id, chat)
+      if (!anchor) throw new Refusal(L('core.whatsapp.qrActions.thatConversationCantBeAsked'))
+      return { chat, ...anchor }
+    })
   }
 
   state(actorId: string): Promise<WhatsAppState> {
@@ -137,7 +176,7 @@ export class WhatsAppAdmin {
 
   update(actorId: string, p: Params<'whatsappUpdate'>): Promise<WhatsAppNumber> {
     return this.run(actorId, 'write', async store => {
-      const n = await need(store, p?.id)
+      const n = await need(store, p?.id, p?.revision)
       const name = p.name === undefined ? n.name : nameOf(p.name)
       const description = p.description === undefined ? n.description : descriptionOf(p.description)
       const settings = clampSettings({ ...n.settings, ...p.settings })
@@ -148,7 +187,7 @@ export class WhatsAppAdmin {
 
   chats(actorId: string, p: Params<'whatsappChats'>): Promise<WhatsAppChat[]> {
     return this.run(actorId, 'read', async store => {
-      const n = await need(store, p?.id)
+      const n = await need(store, p?.id, p?.revision)
       const query = typeof p.q === 'string' ? fold(p.q) : ''
       const digits = query.replace(/\D/g, '')
       const chats = (await store.chats(n.id))
@@ -160,7 +199,7 @@ export class WhatsAppAdmin {
 
   setAccess(actorId: string, p: Params<'whatsappSetAccess'>): Promise<WhatsAppNumber> {
     return this.run(actorId, 'write', async (store, c) => {
-      const n = await need(store, p?.id)
+      const n = await need(store, p?.id, p?.revision)
       // Both base roles allowed here see every active agent.
       const active = await drizzleOn(c).select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt))
       const rows = selection(p.access, new Set(active.map(a => a.id)))
@@ -179,10 +218,6 @@ export class WhatsAppAdmin {
       await store.removeNumber(id)
       return {}
     })
-  }
-
-  disconnect(actorId: string, id: string): Promise<void> {
-    return this.run(actorId, 'write', async store => clearAccount(store, await need(store, id)))
   }
 
   // Internal only. A phone can revoke its link without a signed-in person.

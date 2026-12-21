@@ -1,6 +1,6 @@
 // QR numbers, contacts and text in one installation. The caller owns the transaction,
 // checks the actor and decides which arrivals may be stored before calling addMessage.
-import { and, countDistinct, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, or, sql } from 'drizzle-orm'
+import { and, countDistinct, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, notInArray, or, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { ACCESS_MAX, ALL_CHATS, CHAT_ID_MAX, clampSettings, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage, type WhatsAppSendMode } from '../../shared/whatsapp'
 import { REACTION_PREFIX, type ChatAnchor, type ChatPatch, type NumberRow, type StoredMessage } from '../whatsapp/store-types'
@@ -73,10 +73,22 @@ export class WhatsAppStore {
     await this.db.insert(numbers).values({ id, name, description, phone, settings: clampSettings(settings), createdAt })
   }
 
+  // Changes to the account or its grants invalidate other open editors.
+  // Incoming contacts and messages leave their revision alone.
+  async revision(id: string): Promise<string> {
+    const [row] = await this.db.select({ revision: numbers.revision }).from(numbers).where(eq(numbers.id, id))
+    if (!row) throw new Error('Unknown WhatsApp number')
+    return row.revision
+  }
+
+  private async changed(ids: string[]): Promise<void> {
+    if (ids.length) await this.db.update(numbers).set({ revision: sql`gen_random_uuid()` }).where(inArray(numbers.id, ids))
+  }
+
   async updateNumber(id: string, patch: Partial<Pick<NumberRow, 'name' | 'description' | 'phone' | 'settings'>>): Promise<void> {
     const { name, description, phone, settings } = patch
     if (name === undefined && description === undefined && phone === undefined && settings === undefined) return
-    await this.db.update(numbers).set({ name, description, phone, settings: settings && clampSettings(settings) }).where(eq(numbers.id, id))
+    await this.db.update(numbers).set({ revision: sql`gen_random_uuid()`, name, description, phone, settings: settings && clampSettings(settings) }).where(eq(numbers.id, id))
   }
 
   async removeNumber(id: string): Promise<void> {
@@ -150,16 +162,19 @@ export class WhatsAppStore {
         .where(and(inArray(agents.id, ids), isNull(agents.archivedAt))).orderBy(agents.id).for('share')
       if (found.length !== ids.length) throw new Error('Unknown or archived agent')
     }
-    await this.db.delete(grants).where(eq(grants.numberId, numberId))
+    const previous = await this.db.delete(grants).where(eq(grants.numberId, numberId)).returning()
     if (rows.length) await this.db.insert(grants).values(rows.map(({ agentId, chat, level, send }) => ({ numberId, agentId, chat, level, send })))
+    await this.eraseRevokedMessages(previous)
+    await this.changed([numberId])
   }
 
   async setSend(numberId: string, agentId: string, chat: string, send: WhatsAppSendMode): Promise<void> {
     await this.lockNumber(numberId)
-    await this.db.update(grants).set({ send }).where(and(
+    const updated = await this.db.update(grants).set({ send }).where(and(
       eq(grants.numberId, numberId), eq(grants.agentId, agentId), eq(grants.chat, chat), eq(grants.level, 'reply'),
       inArray(grants.agentId, this.db.select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt)))
-    ))
+    )).returning({ id: grants.numberId })
+    if (updated.length) await this.changed([numberId])
   }
 
   async hasAgent(agentId: string): Promise<boolean> {
@@ -169,13 +184,36 @@ export class WhatsAppStore {
 
   async dropAgent(agentId: string): Promise<void> {
     await this.db.select({ id: agents.id }).from(agents).where(eq(agents.id, agentId)).for('update')
-    await this.db.delete(grants).where(eq(grants.agentId, agentId))
+    const previous = await this.db.delete(grants).where(eq(grants.agentId, agentId)).returning()
+    await this.eraseRevokedMessages(previous)
+    await this.changed([...new Set(previous.map(r => r.numberId))])
+  }
+
+  private readChats(numberId: string, chat?: string) {
+    return this.db.select({ chat: grants.chat }).from(grants).innerJoin(agents, active)
+      .where(and(eq(grants.numberId, numberId), eq(grants.level, 'read'), chat === undefined ? undefined : eq(grants.chat, chat)))
+  }
+
+  // A replacement holds the number lock, and archiving holds the exclusive
+  // administration lock. Check the final grants before releasing either.
+  private async eraseRevokedMessages(previous: (typeof grants.$inferSelect)[]): Promise<void> {
+    const affected = new Map<string, Set<string>>()
+    for (const { numberId, chat, level } of previous) {
+      if (level !== 'read' || chat === ALL_CHATS) continue
+      const ids = affected.get(numberId) ?? new Set<string>()
+      ids.add(chat)
+      affected.set(numberId, ids)
+    }
+    for (const [numberId, ids] of affected) {
+      await this.db.delete(messages).where(and(
+        eq(messages.numberId, numberId), inArray(messages.chat, [...ids]), notInArray(messages.chat, this.readChats(numberId))
+      ))
+    }
   }
 
   async hasReadGrant(numberId: string, chat: string): Promise<boolean> {
     if (!contact(chat)) return false
-    const rows = await this.db.select({ id: agents.id }).from(grants).innerJoin(agents, active)
-      .where(and(eq(grants.numberId, numberId), eq(grants.chat, chat), eq(grants.level, 'read'))).limit(1)
+    const rows = await this.readChats(numberId, chat).limit(1)
     return rows.length > 0
   }
 

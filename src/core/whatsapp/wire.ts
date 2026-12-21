@@ -5,7 +5,7 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MEDIA_IN_MAX, MEDIA_OUT_MAX } from '../../shared/whatsapp'
 import { LinkError, type LinkContact, type LinkContent, type LinkDisconnectReason } from './link'
-import type { ChatPatch } from './store'
+import type { ChatPatch } from './store-types'
 
 // A conversation with a contact. Groups (@g.us), status updates, channels and broadcasts are not kept.
 export const keep = (jid: string): boolean => /^[^@\s]+@(s\.whatsapp\.net|lid)$/.test(jid)

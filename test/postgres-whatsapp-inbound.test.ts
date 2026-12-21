@@ -18,6 +18,8 @@ const chat = '101@lid'
 const other = '202@s.whatsapp.net'
 const at = 1_800_000_000_000
 const grant: WhatsAppAccess = { agentId: 'one', chat, level: 'read', send: 'ask' }
+const anotherReader = { ...grant, agentId: 'two' }
+const otherChat = { ...grant, chat: other }
 const incoming: LinkMessage = {
   event: 'message', id: 'message-123456', chat, pushName: 'Profile', fromMe: false, ours: false, at, live: true,
   content: { type: 'text', text: 'Hello' }
@@ -50,7 +52,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp arrivals on Pos
     await prepareProof(root)
     pool = await startInstallation(loadProof(root)[0]!)
     wa = new WhatsAppInbound(pool)
-    await pool.query("INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('one', 'One', 'one', 1, 1)")
+    await pool.query(`INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES
+      ('one', 'One', 'one', 1, 1), ('two', 'Two', 'two', 1, 1)`)
   }, 300_000)
 
   beforeEach(async () => {
@@ -139,16 +142,61 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp arrivals on Pos
     }
     expect(await wa.receive(id, edit)).toBe(true)
     await wa.receive(id, { ...incoming, id: 'reply', quoted: { id: incoming.id, fromMe: false, content: edit.content } })
-    await run(s => s.setAccess(id, []))
+    await pool.query("UPDATE agents SET archived_at = 1 WHERE id = 'one'")
     expect(await wa.receive(id, { ...edit, content: incoming.content })).toBe(false)
     expect(await wa.receive(id, remove)).toBe(false)
     expect(await run(s => s.message(id, chat, incoming.id))).toMatchObject({ edited: true, text: 'Correction' })
-    await run(s => s.setAccess(id, [grant]))
+    await pool.query("UPDATE agents SET archived_at = NULL WHERE id = 'one'")
     expect(await wa.receive(id, remove)).toBe(true)
     expect(await wa.receive(id, edit)).toBe(false)
     expect(await wa.receive(id, incoming)).toBe(false)
     expect(await run(s => s.message(id, chat, incoming.id))).toMatchObject({ deleted: true, text: '' })
     expect(await run(s => s.message(id, chat, 'reply'))).toMatchObject({ quoted: { id: incoming.id, text: '' } })
+  })
+
+  it('erases messages and quotes only when the last explicit read grant for the chat is revoked', async () => {
+    await run(s => s.setAccess(id, [grant, anotherReader, otherChat]))
+    await run(s => s.setAccess(second, [grant]))
+    await wa.receive(id, incoming)
+    await wa.receive(id, { ...incoming, id: 'reply', quoted: { id: incoming.id, fromMe: false, content: incoming.content } })
+    await wa.receive(id, { ...incoming, chat: other })
+    await wa.receive(second, incoming)
+
+    await run(s => s.setAccess(id, [anotherReader, otherChat]))
+    expect(await run(s => s.messages(id, chat, 10))).toHaveLength(2)
+    await run(async s => {
+      await s.setAccess(id, [])
+      expect(await s.messages(id, chat, 10)).toEqual([])
+      return 'refused'
+    })
+    expect(await run(s => s.messages(id, chat, 10))).toHaveLength(2)
+    await run(s => s.setAccess(id, [otherChat, { ...grant, chat: ALL_CHATS }, { ...anotherReader, level: 'reply' }]))
+    expect(await run(s => s.messages(id, chat, 10))).toEqual([])
+    expect(await run(s => s.chat(id, chat))).toEqual({ id: chat, name: 'Profile', lastAt: at, inboundAt: at })
+    expect(await run(s => s.anchor(id, chat))).toEqual({ id: incoming.id, fromMe: false, at })
+    expect(await run(s => s.message(id, other, incoming.id))).toMatchObject({ text: 'Hello' })
+    expect(await run(s => s.message(second, chat, incoming.id))).toMatchObject({ text: 'Hello' })
+    await run(s => s.setAccess(id, [grant, otherChat]))
+    expect(await run(s => s.messages(id, chat, 10))).toEqual([])
+  })
+
+  it('archiving a reader clears only the chats left without another active reader across numbers', async () => {
+    await run(s => s.setAccess(id, [grant, anotherReader, otherChat]))
+    await run(s => s.setAccess(second, [grant]))
+    await wa.receive(id, incoming)
+    await wa.receive(id, { ...incoming, chat: other })
+    await wa.receive(second, incoming)
+    await transaction(pool, async c => {
+      await lockAdministration(c)
+      await c.query("UPDATE agents SET archived_at = 1 WHERE id = 'one'")
+      await new WhatsAppStore(c).dropAgent('one')
+    })
+    expect(await run(s => s.access(id))).toEqual([anotherReader])
+    expect(await run(s => s.message(id, chat, incoming.id))).toMatchObject({ text: 'Hello' })
+    expect(await run(s => s.messages(id, other, 10))).toEqual([])
+    expect(await run(s => s.messages(second, chat, 10))).toEqual([])
+    expect(await run(s => s.chat(id, other))).toMatchObject({ id: other, phone: '202', lastAt: at })
+    expect(await run(s => s.anchor(second, chat))).toEqual({ id: incoming.id, fromMe: false, at })
   })
 
   it.each(['revoke', 'archive'])('checks permission again after a pending %s commits', async action => {
