@@ -37,6 +37,15 @@ globalThis.fetch = async (input, init = {}) => {
     if (!names.includes(name)) throw new Error('Missing requested tool')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name, arguments: JSON.stringify(args), call_id }] })
   }
+  if (typeof asked === 'string' && asked.startsWith('{') && asked.includes('lembrete-teste.txt')) {
+    if (body.tools || body.input.length !== 1 || body.input[0].role !== 'user') throw new Error('Unexpected arrival request')
+    const { today, folders, ...file } = JSON.parse(asked)
+    const date = file.text.slice(-10)
+    if (date <= today || !Array.isArray(folders)) throw new Error('Invalid arrival')
+    deepStrictEqual(file, { name: 'lembrete-teste.txt', text: 'Revisar o pedido fictício em ' + date })
+    const text = JSON.stringify({ resumo: 'Revisão do pedido', pasta: null, nome: null, datas: [{ data: date, o_que: 'Revisar o pedido fictício' }] })
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] })
+  }
   const question = 'Em que pasta está o documento teste.txt?'
   if (typeof asked === 'string' && asked.startsWith('{') && asked.includes(question)) {
     if (body.tools || body.input.length !== 1 || body.input[0].role !== 'user') throw new Error('Unexpected document request')
