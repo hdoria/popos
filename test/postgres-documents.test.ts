@@ -158,8 +158,8 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     expect((await find('orçamento outro')).map(h => h.doc.id)).toEqual([other.id])
     expect((await find('REVISAO 50%_a')).map(h => h.doc.id)).toEqual([doc.id])
     expect((await find('orc\u0327amento marc\u0327o')).map(h => h.doc.id)).toEqual([doc.id])
-    expect(await find('50%Xa')).toEqual([])
-    expect(await find('50%_b')).toEqual([])
+    expect(await find('50%a')).toEqual([])
+    expect(await find('50_')).toEqual([])
   })
 
   it('renames, moves, trashes, restores and purges, with a history of each', async () => {
