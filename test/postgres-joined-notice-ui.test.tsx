@@ -156,6 +156,44 @@ it('recovers a new arrival on an idle page after failed reads without restoring 
   }
 })
 
+it('keeps a later question across a dismissed notice deadline and a failed refresh', async () => {
+  vi.useFakeTimers()
+  try {
+    const deadlineAt = 30 + 14 * 86_400_000 + 1 + 4000
+    const questions: Inbox['questions'] = [{
+      id: 'ask', agentId: 'desk', text: 'Still needed?', askedTo: me.id, requestedBy: me.id,
+      createdAt: 30, deadlineAt, state: 'open'
+    }]
+    await show('owner', methods, { ...inbox, questions, refreshInMs: 1000 })
+    await dismiss()
+    expect(card()).toBeNull()
+    read.mockRejectedValueOnce(new Error('Offline')).mockReturnValueOnce(new Promise(() => {}))
+    await act(async () => vi.advanceTimersByTimeAsync(1050))
+    expect(store.getState().inbox.questions).toEqual(questions)
+    await act(async () => vi.advanceTimersByTimeAsync(2500))
+    expect(store.getState().inbox.questions).toEqual(questions)
+    await act(async () => vi.advanceTimersByTimeAsync(1600))
+    expect(store.getState().inbox.questions).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('removes only the arrivals whose deadlines passed while a refresh is slow', async () => {
+  vi.useFakeTimers()
+  try {
+    const recent = { personId: other.id, at: 9030 }
+    await show('owner', methods, { ...inbox, joined: [recent, ...inbox.joined!], refreshInMs: 1000 })
+    read.mockReturnValueOnce(new Promise(() => {}))
+    await act(async () => vi.advanceTimersByTimeAsync(1050))
+    expect(store.getState().inbox.joined).toEqual([recent])
+    await act(async () => vi.advanceTimersByTimeAsync(9050))
+    expect(card()).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('expires old notices even when a read hangs and ignores its late response', async () => {
   vi.useFakeTimers()
   try {
