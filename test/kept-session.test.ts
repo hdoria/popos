@@ -246,7 +246,7 @@ describe('a reply with a kept session', () => {
   const recorded = (e: Engine): Engine => ({ ...e, run: (t) => (turns.push(t), e.run(t)) })
   function runner(opts: { delayMs?: number; reply?: (t: Turn) => string; sessions?: boolean } = {}): Runner {
     const claude = recorded(fakeEngine('claude', { delayMs: opts.delayMs ?? 1, reply: opts.reply, sessions: opts.sessions ?? true, released }))
-    const engines: Record<EngineId, Engine> = { claude, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
+    const engines: Record<EngineId, Engine> = { claude, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot'), dsh: fakeEngine('dsh') }
     return new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ks-work-')) })
   }
   const agentMessages = (): Message[] => db.messages().filter((m) => m.author.kind === 'agent')
@@ -255,7 +255,7 @@ describe('a reply with a kept session', () => {
     db = new Db(join(mkdtempSync(join(tmpdir(), 'ks-db-')), 'test.db'))
     turns = []
     released = []
-    settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: ready, copilot: ready }, routerModel: 'haiku', memoryModel: 'haiku', memoryLearning: 'approve', defaultLimit: 1000, approvalTtlHours: 24, theme: 'system', language: 'pt' }
+    settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: ready, copilot: ready, dsh: ready }, routerModel: 'haiku', memoryModel: 'haiku', memoryLearning: 'approve', defaultLimit: 1000, approvalTtlHours: 24, theme: 'system', language: 'pt' }
     db.saveAgent(agent('a1', 'lia'))
     db.saveAgent(agent('a2', 'theo'))
     db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
@@ -286,7 +286,7 @@ describe('a reply with a kept session', () => {
     }
   }
   const runnerWith = (claude: Engine): Runner => {
-    const engines: Record<EngineId, Engine> = { claude, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
+    const engines: Record<EngineId, Engine> = { claude, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot'), dsh: fakeEngine('dsh') }
     return new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ks-work-')) })
   }
 
@@ -451,7 +451,7 @@ describe('a reply with a kept session', () => {
   it('finishes the reply when letting a session go fails', async () => {
     const claude = recorded(fakeEngine('claude', { delayMs: 1, sessions: true, released }))
     const failing: Engine = { ...claude, release: () => { throw new Error('EBUSY: resource busy or locked') } }
-    const engines: Record<EngineId, Engine> = { claude: failing, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
+    const engines: Record<EngineId, Engine> = { claude: failing, codex: fakeEngine('codex', { delayMs: 1 }), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot'), dsh: fakeEngine('dsh') }
     const r = new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ks-work-')) })
     await r.send('d1', 'oi')
     await r.idle()
@@ -507,6 +507,26 @@ describe('a kept session’s gateway URL', () => {
     gateway.release(token)
     expect((await fetch(b.url, { method: 'POST' })).status).toBe(404)
   })
+
+  it('rejects non-POST requests on /mcp/:token with 405 Allow: POST while keeping plain GET routes working', async () => {
+    gateway.route('/oauth/callback', async () => 'ok')
+    const plain = await fetch(gateway.url('/oauth/callback'))
+    expect(plain.status).toBe(200)
+    expect(await plain.text()).toContain('ok')
+
+    const opened = gateway.open({ tools: [tool], call: async () => textResult('hi') })
+    const getRes = await fetch(opened.url, { method: 'GET', headers: { accept: 'text/event-stream' } })
+    expect(getRes.status).toBe(405)
+    expect(getRes.headers.get('allow')).toBe('POST')
+    const delRes = await fetch(opened.url, { method: 'DELETE' })
+    expect(delRes.status).toBe(405)
+    expect(delRes.headers.get('allow')).toBe('POST')
+
+    const client = await connect(opened.url)
+    expect(await client.callTool({ name: 'ask_user', arguments: {} })).toMatchObject({ content: [{ text: 'hi' }] })
+    await client.close()
+    opened.close()
+  })
 })
 
 // ---------- Claude Code's flags, input and output for a session ----------
@@ -534,6 +554,20 @@ describe('Claude Code with a session', () => {
     p.line(JSON.stringify({ type: 'stream_event', event: { type: 'message_delta', usage: { output_tokens: 40 } } }))
     const [done] = p.line(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok', usage: {} }))
     expect(done).toMatchObject({ type: 'done', context: 20_543 })
+  })
+
+  it("takes a reply's cost past its process's earlier total, and a total it can't trust as it came", () => {
+    const process = { spent: 0 }
+    const cost = (total?: number): number | undefined => {
+      const [done] = claudeParser(process).line(JSON.stringify({ type: 'result', subtype: 'success', result: 'ok', usage: {}, ...(total === undefined ? {} : { total_cost_usd: total }) }))
+      return done?.type === 'done' ? done.usage?.apiCostUsd : undefined
+    }
+    expect(cost(0.25)).toBe(0.25)
+    expect(cost(0.75)).toBe(0.5)
+    expect(cost()).toBeUndefined() // no total: no cost, and the earlier total stays
+    expect(cost(1)).toBe(0.25)
+    expect(cost(0.125)).toBe(0.125) // lower than before: as Claude Code reported it
+    expect(cost(0.5)).toBe(0.375)
   })
 
   it('keeps its file under the config folder, by working folder', () => {
@@ -645,6 +679,64 @@ describe('a Claude Code process kept open', () => {
     engine.dispose!()
   }, 30_000)
 
+  // Claude Code's result reports total_cost_usd for the whole process so far, while its usage is the
+  // turn's own: a reply in a kept process costs that total less what the process had cost before.
+  const costs = (events: EngineEvent[]): (number | undefined)[] => events.flatMap((e) => (e.type === 'done' ? [e.usage?.apiCostUsd] : []))
+
+  it('counts the cost of each reply in a kept process, not what the process cost since it opened', async () => {
+    const engine = claudeEngine(() => bin, async () => ({ env: {} }))
+    const turn = (resume: boolean): Turn => ({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd: dir, account: cfg, signal: new AbortController().signal, session: { id: 's1', resume, keep: true } })
+    const first = await collect(engine.run(turn(false)))
+    const second = await collect(engine.run(turn(true)))
+    expect(textOf(second).split(' ')[0]).toBe(textOf(first).split(' ')[0]) // the same process
+    expect(costs(first)[0]).toBeCloseTo(0.01, 10)
+    expect(costs(second)[0]).toBeCloseTo(0.02, 10) // the process reported 0.03: both replies
+    engine.dispose!()
+  }, 30_000)
+
+  it('counts a kept session resumed in a new process from the total the last one left', async () => {
+    // Claude Code 2.1.321, measured: a process started with --resume reports in its first total
+    // what the session cost before too, also after the last one was killed.
+    const engine = claudeEngine(() => bin, async () => ({ env: {} }))
+    const turn = (resume: boolean, keep: boolean): Turn => ({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd: dir, account: cfg, signal: new AbortController().signal, session: { id: 's1', resume, keep } })
+    expect(costs(await collect(engine.run(turn(false, false))))[0]).toBeCloseTo(0.01, 10) // its process closes
+    const resumed = await collect(engine.run(turn(true, true)))
+    expect(textOf(resumed)).toMatch(/turn=1 resume=true/)
+    expect(costs(resumed)[0]).toBeCloseTo(0.01, 10) // the new process reported 0.02: both replies
+    expect(costs(await collect(engine.run(turn(false, true))))[0]).toBeCloseTo(0.01, 10) // the same id started anew: from zero
+    engine.dispose!()
+  }, 30_000)
+
+  it('counts a kept session resumed after a restart from the total saved with it', async () => {
+    const id = '9b2f6c1e-3d4a-4f5b-8c6d-7e8f9a0b1c2d'
+    const turn = (resume: boolean): Turn => ({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd: dir, account: cfg, signal: new AbortController().signal, session: { id, resume, keep: true } })
+    const before = claudeEngine(() => bin, async () => ({ env: {} }))
+    await collect(before.run(turn(false)))
+    await collect(before.run(turn(true)))
+    const state = JSON.parse(JSON.stringify(before.saved!(id))) // as the store keeps it
+    expect(state.spent).toBeCloseTo(0.03, 10)
+    before.dispose!()
+    mkdirSync(claudeProjectDir(cfg, dir), { recursive: true })
+    writeFileSync(state.file, '{}\n')
+    const after = claudeEngine(() => bin, async () => ({ env: {} }))
+    expect(after.restore!(id, state)).toBe(true)
+    const resumed = await collect(after.run(turn(true)))
+    expect(textOf(resumed)).toMatch(/turn=1 resume=true/)
+    expect(costs(resumed)[0]).toBeCloseTo(0.01, 10) // the new process reported 0.04
+    after.dispose!()
+  }, 30_000)
+
+  it('keeps the cost of a reply with no session, one process each, as Claude Code reports it', async () => {
+    const engine = claudeEngine(() => bin, async () => ({ env: {} }))
+    const turn = (): Turn => ({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd: dir, account: cfg, signal: new AbortController().signal })
+    const first = await collect(engine.run(turn()))
+    const second = await collect(engine.run(turn()))
+    expect(textOf(second).split(' ')[0]).not.toBe(textOf(first).split(' ')[0]) // a process each
+    expect(costs(first)[0]).toBeCloseTo(0.01, 10)
+    expect(costs(second)[0]).toBeCloseTo(0.01, 10)
+    engine.dispose!()
+  }, 30_000)
+
   it('takes a session back after a restart only while its file is there, and its clean leaves that file', async () => {
     const work = join(dir, 'agents')
     const cwd = join(work, 'a1')
@@ -654,7 +746,7 @@ describe('a Claude Code process kept open', () => {
     await collect(before.run({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd, account: cfg, signal: new AbortController().signal, session: { id, resume: false, keep: true } }))
     const state = before.saved!(id)
     const file = join(claudeProjectDir(cfg, cwd), `${id}.jsonl`)
-    expect(state).toEqual({ file })
+    expect(state).toEqual({ file, spent: 0.01 })
     before.dispose!()
 
     const after = claudeEngine(() => bin, async () => ({ env: {} }))
