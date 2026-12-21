@@ -1,74 +1,53 @@
 // npm run build && node scripts/bench-desktop.mjs [launches] [path-to-built-baseline]
-// Run on a visible, idle desktop. No user profile, model, or network response in the workload.
+// Run on a visible, idle desktop. One warm-up pairs the app to a loopback server.
+// Timed launches restore that server and display its latest formatted reply.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { _electron as electron } from 'playwright'
-import { runnerImport } from 'vite'
+import { resolve } from 'node:path'
+import { agent, desktop, person } from './lib/bench-desktop.mjs'
 
 const launches = Number(process.argv[2] ?? 7)
 assert(Number.isInteger(launches) && launches > 0)
 const channels = ['perf-alpha', 'perf-beta', 'perf-gamma']
-const count = 10_000
-const start = Date.now() - count * 60_000
-const temp = mkdtempSync(join(tmpdir(), 'tucano-bench-'))
+const history = Object.fromEntries(channels.map(id => [id, Array.from({ length: 10_000 }, (_, i) => {
+  const reply = i % 2 === 1
+  return {
+    id: id + '-' + i, conversationId: id, at: Date.UTC(2025, 0, 1) + i * 60_000, author: reply ? agent : person,
+    text: reply ? '## Sprint ' + i + '\n\n**Results** of the last run\n\n- All tests passed\n- Updated `report.ts`\n\nSee [the report](https://example.org/report).' : 'How did the tests go in sprint ' + (i + 1) + '?',
+    threadId: i % 10 === 3 ? id + '-' + (i - 1) : undefined,
+    run: reply ? { status: 'done', steps: [{ id: 'test', label: 'Run tests', status: 'done' }] } : undefined,
+  }
+})]))
+
+// A page is 100 timeline messages and their replies. The opening also brings the
+// 100 latest replies and their roots, even those outside the timeline.
+function page({ conversationId, before = Infinity }) {
+  const rows = history[conversationId].filter(m => m.at < before)
+  const roots = rows.filter(m => !m.threadId)
+  const since = roots.length > 100 ? roots.at(-100).at : 0
+  const recent = new Set(before === Infinity ? rows.filter(m => m.threadId).slice(-100).map(m => m.threadId) : [])
+  return { since, messages: rows.filter(m => m.at >= since || recent.has(m.threadId ?? m.id)) }
+}
+
+const opening = channels.map(conversationId => page({ conversationId }))
+const messages = opening.flatMap(p => p.messages)
+assert.equal(messages.length, channels.length * 289)
+const since = Object.fromEntries(channels.map((id, i) => [id, opening[i].since]))
+const calls = {
+  olderMessages: page,
+  threadMessages: ({ rootId }) => messages.filter(m => m.id === rootId || m.threadId === rootId),
+  searchMessages: ({ q }) => messages.filter(m => m.text.toLowerCase().includes(q.toLowerCase())).map(m => ({
+    messageId: m.id, conversationId: m.conversationId, at: m.at, where: '#' + m.conversationId,
+    author: m.author === agent ? 'Lia' : 'Sam', snippet: m.text,
+  })),
+}
 
 async function prepare(name, cwd) {
-  const { module: { Db } } = await runnerImport(resolve(cwd, 'src/core/db.ts'), { root: cwd })
-  const profile = mkdtempSync(join(temp, name))
-  const db = new Db(join(profile, 'tucano.db'))
-  try {
-    const { version } = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
-    db.setSettings({ telemetry: false, seenVersion: version, onboarding: { done: true, workspaceManagerSeen: true } })
-    db.saveAgent({ id: 'lia', name: 'Lia', handle: 'lia', role: '', color: 'sky', modelId: 'sonnet', effort: 'low',
-      instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false })
-    const person = { kind: 'person', id: db.ownerId() }
-    const agent = { kind: 'agent', id: 'lia' }
-    for (const id of channels) {
-      db.createConversation({ id, kind: 'channel', name: id, members: ['lia'], threads: true })
-      db.tx(() => {
-        for (let i = 0; i < count; i++) {
-          const reply = i % 2 === 1
-          db.saveMessage({
-            id: id + '-' + i, conversationId: id, at: start + i * 60_000, author: reply ? agent : person,
-            text: reply ? '## Sprint ' + i + '\n\n**Results** of the last run\n\n- All tests passed\n- Updated `report.ts`\n\nSee [the report](https://example.org/report).' : 'How did the tests go in sprint ' + (i + 1) + '?',
-            threadId: i % 10 === 3 ? id + '-' + (i - 1) : undefined,
-            run: reply ? { status: 'done', steps: [{ id: 'test', label: 'Run tests', status: 'done' }] } : undefined
-          })
-        }
-      })
-      db.markRead(id, person.id)
-    }
-    return { name, cwd, db, profile, samples: { historyMs: [], launchMs: [], switchMs: [], readBackMs: [], mountedRows: [] } }
-  } catch (error) {
-    db.close()
-    throw error
-  }
+  const client = await desktop(cwd, { channels, messages, since, calls })
+  return { name, client, samples: { launchMs: [], switchMs: [], readBackMs: [], mountedRows: [] } }
 }
 
-// The same roots, recent threads and cutoffs must survive the round trip.
-function history({ db, samples }, warmup) {
-  const t = performance.now()
-  const result = db.openingMessages(100)
-  if (!warmup) samples.historyMs.push(performance.now() - t)
-  assert.equal(Object.keys(result.since).length, channels.length)
-  // 100 timeline rows and 100 recent replies, 89 of them to roots outside that timeline.
-  assert.equal(result.messages.length, channels.length * 289)
-  return { ids: result.messages.map(m => m.id).sort(), since: result.since }
-}
-
-async function run({ cwd, profile, samples }, warmup, verify) {
-  const env = { ...process.env, TUCANO_DATA: profile, TUCANO_FAKE_ENGINES: '1', TUCANO_LOCALE: 'en-US' }
-  delete env.ELECTRON_RUN_AS_NODE
-  delete env.ELECTRON_RENDERER_URL
-  const t = performance.now()
-  const app = await electron.launch({ args: ['.'], cwd, env })
-  try {
-    const win = await app.firstWindow()
-    win.setDefaultTimeout(15_000)
-    const errors = []
-    win.on('pageerror', error => errors.push(error.message))
+async function run({ client, samples }, warmup, verify) {
+  await client.run(async (win, t) => {
     // Poll by animation frame so Playwright's selector retry backoff doesn't enter the timing.
     await win.waitForFunction(() => {
       const row = document.querySelector('.messages [data-id$="-9999"]')
@@ -77,9 +56,7 @@ async function run({ cwd, profile, samples }, warmup, verify) {
     })
     await win.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     if (!warmup) samples.launchMs.push(performance.now() - t)
-    assert.equal(realpathSync(await app.evaluate(({ app }) => app.getAppPath())), realpathSync(cwd))
     if (await win.locator('.modal').count()) throw Error(await win.locator('.modal').first().innerText())
-    await win.setViewportSize({ width: 1280, height: 880 })
     const times = await win.evaluate(async (names) => {
       const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
       const times = []
@@ -108,13 +85,10 @@ async function run({ cwd, profile, samples }, warmup, verify) {
       samples.mountedRows.push(history.rows)
     }
     if (verify) await checkHistory(win)
-    assert.deepEqual(errors, [])
-  } finally {
-    await app.close()
-  }
+  })
 }
 
-// Traverse at least one core page. A virtual list removes its tail while moving up.
+// Traverse at least one page from the server. A virtual list removes its tail while moving up.
 async function readBack(win) {
   return win.evaluate(async () => {
     const el = document.querySelector('.messages')
@@ -173,19 +147,10 @@ try {
   versions.push(await prepare('current', process.cwd()))
   // Reverse the order every pair to share CPU load and OS cache effects.
   const order = i => i % 2 ? versions.toReversed() : versions
-  for (let i = 0; i < 23; i++) {
-    const results = order(i).map(v => history(v, i < 2))
-    if (results.length === 2) assert.deepEqual(results[0], results[1])
-  }
-  for (const v of versions) {
-    v.db.close()
-    v.db = null
-  }
   for (let i = 0; i <= launches; i++) {
-    for (const v of order(i)) await run(v, i === 0, i === launches && v.name === 'current')
+    for (const v of order(i)) await run(v, i === 0, i === launches)
   }
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, versions: versions.map(report) }))
 } finally {
-  for (const v of versions) v.db?.close()
-  rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
+  for (const v of versions) v.client.close()
 }
