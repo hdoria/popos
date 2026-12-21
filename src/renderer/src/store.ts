@@ -363,7 +363,9 @@ function upsertMessage(list: Message[], m: Message): Message[] {
   for (let i = list.length - 1; i >= 0; i--)
     if (list[i]!.id === m.id) {
       const next = list.slice()
-      next[i] = m
+      // A delayed full message must not undo a newer summary event, including a clear.
+      const summary = list[i]!.threadSummary
+      next[i] = onPostgres() && summary && summary.at >= (m.threadSummary?.at ?? 0) ? { ...m, threadSummary: summary } : m
       return next
     }
   let i = list.length
@@ -793,6 +795,13 @@ function apply(e: CoreEvent): void {
     switch (e.type) {
       case 'node':
         return { ...s, node: e.info }
+      case 'thread_summary': {
+        const id = e.conversationId
+        const conv = s.conversations.find((c) => c.id === id)
+        const root = messageById(s, e.rootId, id)
+        if (!conv || !root || !canReadThreadSummary(s, conv, root) || e.summary.at <= (root.threadSummary?.at ?? 0)) return s
+        return { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), { ...root, threadSummary: e.summary }) } }
+      }
       case 'message': {
         if (e.attemptStart) thoughts.clear([e.message.id])
         const id = e.message.conversationId
@@ -1134,6 +1143,11 @@ export const keepsChannel = (s: Pick<State, 'people' | 'you'>, c: Pick<Conversat
   c.kind === 'channel' && (c.createdBy ?? s.people.find((p) => p.role === 'owner')?.id) === (s.you || s.people.find((p) => p.role === 'owner')?.id)
 export const canEditChannel = (s: Pick<State, 'people' | 'you'>, c: Pick<Conversation, 'kind' | 'createdBy' | 'people' | 'pair'>): boolean =>
   c.kind === 'channel' && !c.pair && (keepsChannel(s, c) || (!c.people && amAdmin(s)))
+export function canReadThreadSummary(s: State, c: Conversation, root: Message): boolean {
+  if (root.threadId || root.conversationId !== c.id || c.pair || c.archived) return false
+  if (c.kind === 'dm') return dmOf(s, c.id) === 'mine'
+  return !c.people || c.people.some((p) => p.id === s.you)
+}
 // A conversation between two people: the other one.
 export const pairOther = (s: Pick<State, 'people' | 'you'> & { former?: State['former'] }, c: Pick<Conversation, 'people'>): string | undefined => c.people?.find((p) => p.id !== s.you)?.id
 // What a channel is called where people read it: its name as it was typed, or its #name.
@@ -1696,8 +1710,9 @@ export const forgetMemory = (id: string, reason?: string): void => void fire(L('
 export const purgeMemory = (id: string): void => void fire(L('ui.store.iCouldntDeleteTheMemory'), 'purgeMemory', { id })
 export const editSummary = (conversationId: string, text: string): void => void fire(L('ui.store.iCouldntSaveTheSummary'), 'editSummary', { conversationId, text })
 export const summarizeNow = (conversationId: string): void => void fire(L('ui.store.iCouldntSummarizeTheConversation'), 'summarizeNow', { conversationId })
-export const editThreadSummary = (rootId: string, text: string): void => void fire(L('ui.store.iCouldntSaveTheSummary'), 'editThreadSummary', { rootId, text })
-export const summarizeThreadNow = (rootId: string): void => void fire(L('ui.store.iCouldntSummarizeTheThread'), 'summarizeThreadNow', { rootId })
+export const editThreadSummary = (rootId: string, text: string, expectedAt?: number): Promise<void> =>
+  fire(L('ui.store.iCouldntSaveTheSummary'), 'editThreadSummary', { rootId, text, ...(onPostgres() ? { expectedAt: expectedAt ?? 0 } : {}) })
+export const summarizeThreadNow = (rootId: string): Promise<void> => fire(L('ui.store.iCouldntSummarizeTheThread'), 'summarizeThreadNow', { rootId })
 
 // Saves one field of a stored agent without touching the rest of its page.
 export function patchAgent(agentId: string, patch: Partial<Agent>): void {

@@ -132,7 +132,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   purgeMemory: { id: 's' },
   editSummary: { conversationId: 's', text: 's' },
   summarizeNow: { conversationId: 's' },
-  editThreadSummary: { rootId: 's', text: 's' },
+  editThreadSummary: { rootId: 's', text: 's', expectedAt: 'n?' },
   summarizeThreadNow: { rootId: 's' },
   computerAction: { agentId: 's', action: '[start,restart,erase,open_folder,refresh]' },
   stopService: { agentId: 's', name: 's' },

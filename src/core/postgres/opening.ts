@@ -79,7 +79,23 @@ export interface ConversationRow {
   people: ChannelPerson[]
 }
 
+// The surrounding query already requires access to the conversation. A summary can reveal
+// earlier replies, so its reader must also have been here for the root. The arguments are
+// SQL bind positions or a column of the recipient list, never identifiers supplied by a page.
+export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$4' | '$5'): string {
+  return `CASE WHEN m.thread_summary_at IS NOT NULL AND EXISTS (
+    SELECT 1 FROM conversations place
+    LEFT JOIN conversation_people member ON member.conversation_id = place.id AND member.person_id = ${reader}
+    WHERE place.id = m.conversation_id AND (
+      (place.kind = 'dm' AND place.owner = ${reader}) OR
+      (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR
+        (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
+    )
+  ) THEN jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at, 'until', m.thread_summary_until) END AS thread_summary`
+}
+
 export interface MessageRow {
+  thread_summary?: Message['threadSummary'] | null
   id: string
   conversation_id: string
   author_kind: Message['author']['kind']
@@ -274,10 +290,10 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
        UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
@@ -287,7 +303,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN NULL ELSE author_id END AS author_id,
             CASE WHEN hidden THEN '' ELSE text END AS text,
             CASE WHEN hidden THEN 0 ELSE at END AS at,
-            CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id
+            CASE WHEN hidden THEN NULL ELSE thread_id END AS thread_id,
+            CASE WHEN hidden THEN NULL ELSE thread_summary END AS thread_summary
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
@@ -356,5 +373,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}) }
 }

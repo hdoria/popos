@@ -21,7 +21,7 @@ import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
-import { historyLimit, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
+import { historyLimit, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 
@@ -66,7 +66,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     const since = more ? oldest : 0
     if (!ids.length) return { messages: [], since }
     const page = ids.map((m) => m.id)
-    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page])).rows.map(toMessage)
+    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${threadSummaryColumn('$3', '$4')} FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page, r.person.id, r.limit])).rows.map(toMessage)
     const shown = pageFor(r, conv, all)
     // Past the history limit, to a member, there's nothing more to read.
     return { messages: await withAttachments(c, shown), since: shown.length < all.length ? 0 : since }
@@ -81,8 +81,15 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
     const root = await messageAt(c, p.rootId)
     if (!root) return []
     const conv = reach(r, await conversationAt(c, root.conversationId))
-    const replies = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE conversation_id = $1 AND thread_id = $2 ORDER BY at DESC, seq DESC LIMIT $3`, [conv.id, root.id, THREAD])).rows.map(toMessage).reverse()
-    return withAttachments(c, pageFor(r, conv, [root, ...replies]))
+    const result = await c.query<MessageRow>(
+      `SELECT ${MESSAGE}, ${threadSummaryColumn('$3', '$4')} FROM messages m
+       WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2)
+       ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5`,
+      [conv.id, root.id, r.person.id, r.limit, THREAD + 1]
+    )
+    const [start, ...replies] = result.rows.map(toMessage)
+    if (!start) return []
+    return withAttachments(c, pageFor(r, conv, [start, ...replies.reverse()]))
   })
 }
 

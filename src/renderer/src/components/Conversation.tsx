@@ -34,6 +34,7 @@ import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
 import {
   canEditChannel,
+  canReadThreadSummary,
   agentById,
   approvalsIn,
   askerIn,
@@ -2083,6 +2084,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
 // field that answers there.
 function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }: { rootId: string; conv: Conversation; title: string; members: Agent[]; focusId?: string; focusKey?: number; onJump?: (messageId: string, threadId?: string) => void }): ReactNode {
   const root = useStore((s) => messageById(s, rootId, conv.id))
+  const offersSummary = useStore((s) => !!root && (!onPostgres() || (serves('editThreadSummary') && canReadThreadSummary(s, conv, root))))
   const replies = useStore((s) => repliesOf(s, conv.id, rootId))
   // A thread from before what's here comes from the core; only then is it gone if it isn't there.
   const [looked, setLooked] = useState<string | null>(null)
@@ -2134,7 +2136,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
         <strong className="side-panel__title">{L('ui.conversation.thread')}</strong>
         <span className="side-panel__where">{L('ui.conversation.inTitle', { title })}</span>
         <span className="grow" />
-        {root && serves('summarizeThreadNow') && (
+        {offersSummary && (
           <button
             className={`icon-btn ${showSummary ? 'is-active' : ''}`}
             title={L('ui.conversation.whatThisThreadHasCovered')}
@@ -2152,7 +2154,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
       </header>
       {root?.conversationId === conv.id ? (
         <>
-          {showSummary && <ThreadSummaryPanel root={root} replies={replies} onClose={() => setShowSummary(false)} />}
+          {offersSummary && showSummary && <ThreadSummaryPanel key={`summary-${root.id}`} conv={conv} root={root} replies={replies} onClose={() => setShowSummary(false)} />}
           <MessageList rootId={rootId} key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
           <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
         </>
@@ -2364,22 +2366,41 @@ function SummaryPanel({ conv, messages, onClose }: { conv: Conversation; message
   )
 }
 
-// A thread's own summary: made once it's quiet for a while (or grows long), and where the
-// memories about me in it come from.
-function ThreadSummaryPanel({ root, replies, onClose }: { root: Message; replies: Message[]; onClose: () => void }): ReactNode {
+function ThreadSummaryPanel({ conv, root, replies, onClose }: { conv: Conversation; root: Message; replies: Message[]; onClose: () => void }): ReactNode {
+  const editable = useStore((state) => conv.kind === 'dm' || canEditChannel(state, conv))
+  const access = useAgentAccess()
   const s = root.threadSummary
-  const since = [root, ...replies].filter((m) => m.author.kind !== 'system' && m.text.trim() && m.at > (s?.until ?? 0)).length
+  const postgres = onPostgres()
+  const until = postgres && !s?.text ? 0 : s?.until ?? 0
+  const fresh = [root, ...replies].some((m) => m.author.kind !== 'system' && (!postgres || m.author.kind !== 'routine') && m.text.trim() && m.at > until)
+  if (postgres) {
+    return (
+      <SummaryBox
+        versioned
+        title={L('ui.conversation.threadSummary')}
+        summary={s?.text ?? ''}
+        at={s?.at}
+        ready={fresh && access?.service === 'available'}
+        notYet={access?.service === 'available' ? L('ui.conversation.nothingNewSinceTheSummary') : L('ui.postgresAgents.serviceOffMention')}
+        empty=""
+        hint={editable ? L('ui.conversation.threadSummaryHint') : L('ui.conversation.threadSummaryReadOnly')}
+        onSummarize={editable && serves('summarizeThreadNow') ? () => summarizeThreadNow(root.id) : undefined}
+        onSave={editable ? (text, expectedAt) => editThreadSummary(root.id, text, expectedAt) : undefined}
+        onClose={onClose}
+      />
+    )
+  }
   return (
     <SummaryBox
       title={L('ui.conversation.threadSummary')}
       summary={s?.text}
       at={s?.at}
-      ready={since > 0}
+      ready={fresh}
       notYet={L('ui.conversation.nothingNewSinceTheSummary')}
       empty={L('ui.conversation.afterAFewIdleMinutesThis')}
       hint={L('ui.conversation.agentsInOtherThreadsFind', { summaryMaxAfter: SUMMARY_MAX_AFTER })}
-      onSummarize={() => summarizeThreadNow(root.id)}
-      onSave={(text) => editThreadSummary(root.id, text)}
+      onSummarize={() => void summarizeThreadNow(root.id)}
+      onSave={(text) => void editThreadSummary(root.id, text)}
       onClose={onClose}
     />
   )
@@ -2393,20 +2414,27 @@ function SummaryBox(p: {
   notYet: string // why not, when there isn't
   empty: string
   hint: string
-  onSummarize: () => void | Promise<void>
-  onSave?: (text: string) => void // none: read only (a channel someone else manages)
+  versioned?: boolean
+  onSummarize?: () => void | Promise<void>
+  onSave?: (text: string, expectedAt: number) => void | Promise<void> // none: read only (a channel someone else manages)
   onClose: () => void
 }): ReactNode {
-  const [text, setText] = useState(p.summary ?? '')
+  const [draft, setDraft] = useState<{ text: string; at: number } | null>(null)
+  const [saving, setSaving] = useState(false)
   const [asked, setAsked] = useState<number | null>(null)
-  useEffect(() => setText(p.summary ?? ''), [p.summary, p.at])
+  // Keep a draft tied to the version it was written against until its own save arrives or it is discarded.
+  useEffect(() => {
+    setDraft((d) => p.versioned && d && d.text.trim() !== p.summary ? d : null)
+  }, [p.summary, p.at, p.versioned])
   useEffect(() => {
     if (asked === null) return
     const t = setTimeout(() => setAsked(null), 120_000) // give up waiting; the core logs failures
     return () => clearTimeout(t)
   }, [asked])
   const busy = asked !== null && (onPostgres() || (p.at ?? 0) < asked)
+  const text = draft?.text ?? p.summary ?? ''
   const changed = text.trim() !== (p.summary ?? '').trim()
+  const conflict = p.versioned && changed && draft?.at !== (p.at ?? 0)
 
   return (
     <div className="summary">
@@ -2414,27 +2442,46 @@ function SummaryBox(p: {
         <strong>{p.title}</strong>
         <span className="muted small">{p.at ? L('ui.conversation.updatedTime', { time: time(p.at) }) : L('ui.conversation.noneYet')}</span>
         <span className="grow" />
-        <button
-          className="btn btn--sm"
-          disabled={busy || !p.ready || (onPostgres() && changed)}
-          title={p.ready ? undefined : p.notYet}
-          onClick={() => {
-            setAsked(Date.now())
-            const response = p.onSummarize()
-            if (response) void response.catch((e: unknown) => toast(e instanceof Error ? e.message : L('ui.store.iCouldntSummarizeTheConversation'))).finally(() => setAsked(null))
-          }}
-        >
-          {busy ? L('ui.conversation.summarizing') : L('ui.conversation.summarizeNow')}
-        </button>
+        {p.onSummarize && (
+          <button
+            className="btn btn--sm"
+            disabled={busy || saving || !p.ready || (onPostgres() && changed)}
+            title={p.ready ? undefined : p.notYet}
+            onClick={() => {
+              setAsked(Date.now())
+              const response = p.onSummarize?.()
+              if (response) void response.catch((e: unknown) => toast(e instanceof Error ? e.message : L('ui.store.iCouldntSummarizeTheConversation'))).finally(() => setAsked(null))
+            }}
+          >
+            {busy ? L('ui.conversation.summarizing') : L('ui.conversation.summarizeNow')}
+          </button>
+        )}
         <button className="icon-btn" title={L('ui.conversation.close')} onClick={p.onClose}>
           <Icon name="x" size={14} />
         </button>
       </div>
-      {p.summary !== undefined || changed ? <textarea rows={6} maxLength={20_000} aria-label={p.title} value={text} readOnly={!p.onSave || (onPostgres() && busy)} onChange={(e) => setText(e.target.value)} /> : <p className="muted small">{p.empty}</p>}
+      {p.summary !== undefined || changed ? (
+        <textarea
+          rows={6}
+          maxLength={20_000}
+          aria-label={p.title}
+          value={text}
+          readOnly={!p.onSave || saving || conflict || (onPostgres() && busy)}
+          onChange={(e) => setDraft(e.target.value === p.summary ? null : { text: e.target.value, at: draft?.at ?? p.at ?? 0 })}
+        />
+      ) : <p className="muted small">{p.empty}</p>}
       <div className="row row--between">
-        <span className="hint">{p.hint}</span>
-        {changed && p.onSave && (
-          <button className="btn btn--sm btn--primary" onClick={() => p.onSave?.(text)}>
+        <span className="hint">{conflict ? L('ui.conversation.threadSummaryConflict') : p.hint}</span>
+        {conflict ? (
+          <button className="btn btn--sm" onClick={() => setDraft(null)}>{L('ui.conversation.discard')}</button>
+        ) : changed && draft && p.onSave && (
+          <button className="btn btn--sm btn--primary" disabled={saving} onClick={() => {
+            const response = p.onSave?.(text, draft.at)
+            if (response) {
+              setSaving(true)
+              void response.finally(() => setSaving(false))
+            }
+          }}>
             {L('ui.conversation.saveSummary')}
           </button>
         )}

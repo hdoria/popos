@@ -574,6 +574,8 @@ export class PostgresAdministration {
       for (const { id } of rows) await ensureKeeper(c, id, now)
       await drizzleOn(c).update(conversations).set({ summary: null, summaryAt: null })
         .where(and(eq(conversations.owner, personId), eq(conversations.kind, 'dm')))
+      await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL
+        FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [personId])
       await drizzleOn(c).delete(personalMemories).where(eq(personalMemories.owner, personId))
       await drizzleOn(c).delete(tasks).where(eq(tasks.owner, personId))
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
