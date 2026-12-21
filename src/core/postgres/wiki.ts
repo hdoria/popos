@@ -123,7 +123,7 @@ export class PostgresWiki {
   // aside, those with the words in their title first, then the latest; each with the bit of text around them.
   async search(actorId: string, q: unknown): Promise<WikiHit[]> {
     const words = searchWords(q)
-    return this.read(actorId, db => searchWiki(db, words))
+    return this.read(actorId, async db => (await searchWiki(db, words)).map(({ title, kind, snippet }) => ({ title, kind, snippet })))
   }
 
   // Creates or changes a page (contract: wikiSave). `expectedHash`: the copy the change was made on; a page that
@@ -349,21 +349,22 @@ function sameMeta(a: Record<string, string>, b: Record<string, string>): boolean
 }
 
 // The same search for a signed-in person and a tool under the caller's transaction.
-export async function searchWiki(db: Tx, words: string[], limit: number = WIKI_LIMITS.hits): Promise<WikiHit[]> {
+type IndexedHit = WikiHit & { key: string; hash: string }
+export async function searchWiki(db: Tx, words: string[], limit: number = WIKI_LIMITS.hits): Promise<IndexedHit[]> {
   if (!words.length) return []
-  const hits = async (all: boolean): Promise<WikiHit[]> => {
+  const hits = async (all: boolean): Promise<IndexedHit[]> => {
     const each: SQL[] = words.map((w) => like(wikiPages.folded, likeAnywhere(w)))
     // A title never holds a line break, so the folded text's first line is its title.
     const inTitle = words.map((w) => sql`(CASE WHEN split_part(${wikiPages.folded}, chr(10), 1) LIKE ${likeAnywhere(w)} THEN 1 ELSE 0 END)`)
     const rows = await db
-      .select({ key: wikiPages.key, title: wikiPages.title, kind: wikiPages.kind, titled: sql<number>`(${sql.join(inTitle, sql` + `)})` })
+      .select({ key: wikiPages.key, hash: wikiPages.hash, title: wikiPages.title, kind: wikiPages.kind, titled: sql<number>`(${sql.join(inTitle, sql` + `)})` })
       .from(wikiPages)
       .where(all ? and(...each) : or(...each))
       .orderBy(desc(sql`(${sql.join(inTitle, sql` + `)})`), desc(wikiPages.updatedAt), asc(wikiPages.key))
       .limit(limit)
     if (!rows.length) return []
     const bodies = new Map((await db.select({ key: wikiPages.key, body: wikiPages.body }).from(wikiPages).where(inArray(wikiPages.key, rows.map((r) => r.key)))).map((r) => [r.key, r.body]))
-    return rows.map((r) => ({ title: r.title, kind: r.kind, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
+    return rows.map((r) => ({ key: r.key, hash: r.hash, title: r.title, kind: r.kind, snippet: snippetOf(bodies.get(r.key) ?? '', words) }))
   }
   const all = await hits(true)
   return all.length || words.length === 1 ? all : hits(false)

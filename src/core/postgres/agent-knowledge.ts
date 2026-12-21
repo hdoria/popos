@@ -75,10 +75,11 @@ async function wikiResult(db: Tx, call: Extract<ReadCall, { name: 'wiki_index' |
   }
   const rows = call.name === 'wiki_search'
     ? await searchWiki(db, searchWords(call.query), ITEMS)
-    : await db.select({ title: wikiPages.title, summary: sql<string>`left(${wikiPages.summary}, 200)` })
+    : await db.select({ key: wikiPages.key, hash: wikiPages.hash, title: wikiPages.title, summary: sql<string>`left(${wikiPages.summary}, 200)` })
       .from(wikiPages).orderBy(desc(wikiPages.updatedAt), asc(wikiPages.key)).limit(ITEMS)
-  const pages = await pageVersions(db, rows.map(r => pageKey(r.title)))
-  return { call, output: JSON.stringify(rows), pages }
+  const pages = rows.map(({ key, hash }) => ({ key, hash }))
+  const sources = rows.map(({ key, hash, ...source }) => source)
+  return { call, output: JSON.stringify(sources), pages }
 }
 
 // A team file must never expose personal revisions from before it was shared.

@@ -4,12 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { openAiService } from '../src/core/postgres/openai-responses'
+import { PersonalMemories } from '../src/core/postgres/memories'
+import { STALE_DAYS } from '../src/shared/types'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { PostgresWiki } from '../src/core/postgres/wiki'
@@ -233,6 +235,70 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[1]!)).toEqual({ available: false })
     expect(result(bodies[2]!)).toEqual({ documents: [] })
     expect(JSON.stringify(bodies)).not.toContain('private-archive')
+  })
+
+  it('checks the actual key returned by search even when an older page title would generate a different key', async () => {
+    const { ask } = await setup('zoologist', 'read')
+    await wiki.save(owner, { title: 'Alpaca', kind: 'Project', body: 'Highland pasture' })
+    await pool.query("UPDATE wiki_pages SET key='former-title' WHERE title='Alpaca'")
+    steps.push(() => read('wiki_search', { query: 'pasture' }), async () => {
+      await pool.query("DELETE FROM wiki_pages WHERE key='former-title'")
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
+    expect(result(bodies[1]!)).toEqual([expect.objectContaining({ title: 'Alpaca' })])
+    expect(JSON.stringify(bodies)).not.toContain('former-title')
+  })
+
+  it('takes the age of notes at the first dispatch but never replays a forgotten note', async () => {
+    const { ask, actor } = await setup('assistant', 'read')
+    const notes = new PersonalMemories(pool, () => {})
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await notes.save(actor, { op: 'add', scope: 'me', text: 'temporary preference' }, now - STALE_DAYS * 86_400_000)
+      steps.push(() => {
+        clock.mockReturnValue(now + 1)
+        return read('wiki_index')
+      })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(JSON.stringify(bodies[1])).toContain('temporary preference')
+      const { rows } = await pool.query('SELECT id FROM personal_memories WHERE owner=$1', [actor])
+      const id = rows[0].id
+      await notes.save(actor, { op: 'confirm', id }, Date.now())
+      steps.push(async () => {
+        await notes.save(actor, { op: 'forget', id }, Date.now())
+        return read('wiki_index')
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
+      expect(bodies).toHaveLength(3)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('rechecks names and folders without forwarding a stale search result', async () => {
+    const { ask, folder } = await setup('accountant')
+    const f = await folder()
+    const d = await docs.add(owner, { folderId: f.id, name: 'old.txt', data: data('alder wood') })
+    const branch = (await docs.saveFolder(owner, { parentId: f.id, name: 'Original label', rule: '' })).value
+    steps.push(() => read('docs_search', { query: 'alder', folder: f.id }), async () => {
+      await docs.rename(owner, d.id, 'updated.txt')
+      return read('docs_read', { document: d.id })
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
+    expect(bodies).toHaveLength(2)
+    steps.push(() => read('docs_list', { folder: f.id }), async () => {
+      await docs.saveFolder(owner, { id: branch.id, parentId: f.id, name: 'Changed label', rule: '' })
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
+    expect(result(bodies.at(-1)!).folders).toEqual([{ id: branch.id, name: 'Original label' }])
+    steps.push(() => read('docs_read', { document: d.id }), async () => {
+      await docs.trash(owner, d.id)
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
   })
 
   it('aborts a follow-up and discards a late answer', async () => {

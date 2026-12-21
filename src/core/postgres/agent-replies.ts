@@ -97,6 +97,7 @@ export interface AgentRepliesOptions {
 }
 
 interface Reading {
+  contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'>
   next?: { call: ReadCall; continuation: ReadContinuation }
   results: KnowledgeRead[]
@@ -445,7 +446,7 @@ export class AgentReplies implements ChatAgents {
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = this.options.service
       if (!service) return 'offline' as const
-      const request = await this.request(c, row, a)
+      const request = await this.request(c, row, a, state.contextAt)
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
       if (!request || (state.initial && !isDeepStrictEqual(state.initial, request))) return undefined
@@ -477,7 +478,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
-    const state: Reading = { results: [], exchanges: [] }
+    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [] }
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
       if (this.stopped || dispatched === 'ended') return
@@ -561,7 +562,7 @@ export class AgentReplies implements ChatAgents {
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
   // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, contextAt: number): Promise<{ instructions: string; input: ReplyTurn[] } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -608,7 +609,7 @@ export class AgentReplies implements ChatAgents {
       calling.files = files
     }
     if (!channel && !a.requestThreadId) {
-      const background = await privateContext(c, a.person.id, conv.summary, this.limits.context - used)
+      const background = await privateContext(c, a.person.id, conv.summary, this.limits.context - used, contextAt)
       if (background) input.unshift({ role: 'user', text: background })
     }
     const setting = channel
