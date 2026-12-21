@@ -96,11 +96,10 @@ const nextTime = (old: Row) => Math.max(Date.now(), old.updatedAt + 1)
 
 // The caller holds the shared administration and skills locks. Even an
 // all-agent recipe is unavailable to an archived or nonexistent agent.
-export function activeSkillsFor(c: PoolClient, agentId: string): Promise<Skill[]> {
-  const db = drizzleOn(c)
+export function skillScope(db: Tx, agentId: string, allowAssigned: boolean) {
   const available = db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, agentId), isNull(agents.archivedAt)))
-  return db.select().from(skills).where(and(active, exists(available),
-    or(allAgents, sql`${agentId} = ANY(${skills.agents})`))).orderBy(asc(skills.name))
+  return and(active, exists(available),
+    or(allAgents, allowAssigned ? sql`${agentId} = ANY(${skills.agents})` : undefined))
 }
 
 export class PostgresSkills {

@@ -14,7 +14,9 @@ import { PersonalMemories } from '../src/core/postgres/memories'
 import { STALE_DAYS } from '../src/shared/types'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { answerRpc } from '../src/core/postgres/server-messages'
+import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
+import { EVERYTHING } from '../src/shared/access'
 import { noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
@@ -109,6 +111,87 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[3]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
     expect(result(bodies[4]!)).toMatchObject({ text: 'Meet in the amethyst room\n' })
     expect(names(bodies[4]!)).toEqual([])
+  })
+
+  describe('skill reads', () => {
+    let skills: PostgresSkills
+    const global = { name: 'brief', description: 'Write a brief', body: 'Summarize the findings.', agents: [] }
+    beforeAll(() => { skills = new PostgresSkills(pool) })
+    afterEach(async () => {
+      for (const s of await skills.list(owner)) await skills.remove(owner, s.id, s.updatedAt)
+    })
+
+    it('lists only available names and descriptions, then reads bounded recipes without offering actions', async () => {
+      const { agent, ask } = await setup('reviewer')
+      const other = await server.agents.create(owner, { name: 'Planner', handle: 'planner' })
+      await skills.save(owner, { name: 'planning', description: 'Other assignment', body: 'private-plan', agents: [other.id] })
+      const old = await skills.save(owner, { name: 'legacy', description: 'Retired', body: 'obsolete-plan', agents: [] })
+      await skills.archive(owner, old.id, true, old.updatedAt)
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(names(bodies[0]!)).not.toContain('list_skills')
+      expect(names(bodies[0]!)).not.toContain('read_skill')
+
+      const text = 'x'.repeat(12_000)
+      await skills.save(owner, global)
+      await skills.save(owner, { name: 'Revisão Final', description: 'Before release', body: text + 'hidden-tail', agents: [agent.id] })
+      steps.push(() => read('list_skills', { query: '' }), () => read('read_skill', { skill: 'revisao-final' }), () => read('read_skill', { skill: 'brief' }))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      expect(names(bodies[1]!)).toEqual(expect.arrayContaining(['ask_question', 'list_skills', 'read_skill']))
+      expect(result(bodies[2]!)).toEqual({ skills: [
+        { name: 'brief', description: global.description }, { name: 'revisao-final', description: 'Before release' }
+      ] })
+      for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['list_skills', 'read_skill'])
+      expect(result(bodies[3]!)).toEqual({ name: 'revisao-final', text, truncated: true })
+      expect(result(bodies[4]!)).toEqual({ name: 'brief', text: global.body, truncated: false })
+      expect(names(bodies[4]!)).toEqual([])
+      expect(JSON.stringify(bodies.slice(0, 3))).not.toContain(global.body)
+
+      steps.push(() => read('read_skill', { skill: 'planning' }), () => read('read_skill', { skill: 'legacy' }))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      for (const b of bodies.slice(-2)) expect(result(b)).toEqual({ available: false })
+      expect(JSON.stringify(bodies)).not.toMatch(/private-plan|obsolete-plan|hidden-tail/)
+    })
+
+    it('rechecks offline channel readers and keeps global recipes available when a reader loses sight of the agent', async () => {
+      const { agent, ask } = await setup('coach')
+      const admin = new PostgresAdministration(pool)
+      const channel = { conversationId: FIXTURE.general, text: '@coach explain this' }
+      await skills.save(owner, global)
+      await skills.save(owner, { name: 'coaching', description: 'Team only', body: 'limited-advice', agents: [agent.id] })
+      try {
+        steps.push(() => read('read_skill', { skill: 'coaching' }), async () => {
+          await admin.setPersonAccess(owner, FIXTURE.member, { ...EVERYTHING, mode: 'picked', channels: [FIXTURE.general] })
+          return answer
+        })
+        expect(await ask(channel)).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+        expect(result(bodies[1]!)).toMatchObject({ text: 'limited-advice' })
+        steps.push(() => read('list_skills', { query: '' }), () => read('read_skill', { skill: 'coaching' }), () => read('read_skill', { skill: 'brief' }))
+        expect(await ask(channel)).toMatchObject({ status: 'done' })
+        expect(result(bodies[3]!)).toEqual({ skills: [{ name: 'brief', description: global.description }] })
+        expect(result(bodies[4]!)).toEqual({ available: false })
+        expect(result(bodies[5]!)).toEqual({ name: 'brief', text: global.body, truncated: false })
+        expect(JSON.stringify(bodies.slice(2))).not.toMatch(/limited-advice|Team only/)
+      } finally {
+        await admin.setPersonAccess(owner, FIXTURE.member, EVERYTHING)
+      }
+    })
+
+    it.each(['reassigned', 'archived', 'edited'])('refuses publication after a read recipe is %s', async change => {
+      const { agent, ask } = await setup('author-' + change)
+      await skills.save(owner, global)
+      const s = await skills.save(owner, { name: 'proof', description: 'Check a draft', body: 'Original recipe', agents: [agent.id] })
+      steps.push(() => read('read_skill', { skill: s.name }), async () => {
+        if (change === 'archived') await skills.archive(owner, s.id, true, s.updatedAt)
+        else if (change === 'edited') await skills.save(owner, { ...s, body: 'New recipe' }, s.updatedAt)
+        else {
+          const other = await server.agents.create(owner, { name: 'Publisher', handle: 'publisher' })
+          await skills.save(owner, { ...s, agents: [other.id] }, s.updatedAt)
+        }
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(result(bodies[1]!)).toEqual({ name: s.name, text: s.body, truncated: false })
+    })
   })
 
   it('matches, summarizes and reads only the official version, even when a newer draft contains the search term', async () => {

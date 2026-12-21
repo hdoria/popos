@@ -5,7 +5,9 @@ import pg, { type Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { shareAdministration } from '../src/core/postgres/administration'
 import { Refusal } from '../src/core/postgres/refusal'
-import { activeSkillsFor, PostgresSkills, shareSkillsLock, skillName } from '../src/core/postgres/skills'
+import { drizzleOn } from '../src/core/postgres/drizzle'
+import { skills as library } from '../src/core/postgres/skills-schema'
+import { skillScope, PostgresSkills, shareSkillsLock, skillName } from '../src/core/postgres/skills'
 import { transaction } from '../src/core/postgres/transaction'
 import { MAX_SKILL_BODY_LENGTH } from '../src/shared/skills'
 import type { SkillInput } from '../src/shared/types'
@@ -31,7 +33,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('skills on PostgreSQL', (
   const forAgent = (id: string) => transaction(pool, async c => {
     await shareAdministration(c)
     await shareSkillsLock(c)
-    return activeSkillsFor(c, id)
+    const db = drizzleOn(c)
+    return db.select().from(library).where(skillScope(db, id, true)).orderBy(library.name)
   })
 
   beforeAll(async () => {

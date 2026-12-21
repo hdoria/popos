@@ -2,6 +2,7 @@
 // only if every result the provider saw is still available to the same people.
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
+import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
 import type { DocFolder } from '../../shared/docs'
 import type { Person, PersonAccess, Role } from '../../shared/types'
@@ -15,10 +16,13 @@ import { documents as files } from './documents-schema'
 import { drizzleOn, type Tx } from './drizzle'
 import { sees } from './opening'
 import { NAME_LOCK } from './person-names'
+import { shareSkillsLock, skillScope } from './skills'
+import { skills } from './skills-schema'
 import { searchWiki, WIKI_LOCK } from './wiki'
 import { likeAnywhere, pageKey, searchWords } from './wiki-rules'
 import { wikiPages } from './wiki-schema'
 
+const SKILLS: ReadTool[] = ['list_skills', 'read_skill']
 const WIKI: ReadTool[] = ['wiki_index', 'wiki_search', 'wiki_read']
 const DOCS: ReadTool[] = ['docs_list', 'docs_search', 'docs_read']
 export const MAX_READS = 3
@@ -33,6 +37,7 @@ export interface KnowledgeRead {
   call: ReadCall
   output: string
   pages?: Page[]
+  recipes?: { id: string; updatedAt: number }[]
   documents?: File[]
   folders?: Folder[]
 }
@@ -58,6 +63,29 @@ async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<D
 }
 
 const missing = JSON.stringify({ available: false })
+
+// The service receives no recipe until it asks. Store only server-side
+// revision pointers alongside the result so an intervening edit revokes it.
+type RecipeCall = Extract<ReadCall, { name: 'list_skills' | 'read_skill' }>
+async function recipeResult(db: Tx, scope: ReturnType<typeof skillScope>, call: RecipeCall): Promise<KnowledgeRead> {
+  const identity = { id: skills.id, name: skills.name, updatedAt: skills.updatedAt }
+  if (call.name === 'read_skill') {
+    const [row] = await db.select({ ...identity, text: sql<string>`left(${skills.body}, 12000)`,
+      truncated: sql<boolean>`length(${skills.body}) > 12000` })
+      .from(skills).where(and(scope, eq(skills.name, call.skill)))
+    if (!row) return { call, output: missing }
+    const { id, updatedAt, ...value } = row
+    return { call, output: JSON.stringify(value), recipes: [{ id, updatedAt }] }
+  }
+  const q = likeAnywhere(call.query)
+  const rows = await db.select({ ...identity, description: sql<string>`left(${skills.description}, 240)` })
+    .from(skills).where(and(scope, call.query ? or(ilike(skills.name, q), ilike(skills.description, q)) : undefined))
+    .orderBy(asc(skills.name)).limit(ITEMS)
+  return {
+    call, output: JSON.stringify({ skills: rows.map(({ name, description }) => ({ name, description })) }),
+    recipes: rows.map(({ id, updatedAt }) => ({ id, updatedAt }))
+  }
+}
 
 async function pageVersions(db: Tx, keys: string[]): Promise<Page[]> {
   if (!keys.length) return []
@@ -158,17 +186,40 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
   // Roles and the conversation are locked already. Joining by invitation
   // takes the names lock and also changes the audience of an open channel.
   const needsDocs = calls.some(k => DOCS.includes(k.name))
-  if (needsDocs && a.conversation.kind === 'channel' && !a.conversation.people) {
+  const needsRecipes = calls.some(k => SKILLS.includes(k.name))
+  if ((needsDocs || needsRecipes) && a.conversation.kind === 'channel' && !a.conversation.people) {
     await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
   }
   if (calls.some(k => WIKI.includes(k.name))) await c.query('SELECT pg_advisory_xact_lock_shared($1)', [WIKI_LOCK])
   if (needsDocs) await shareDocsLock(c)
+  if (needsRecipes) await shareSkillsLock(c)
   const folders = await foldersFor(c, a, personal)
   const offered = [...(a.agent.wiki === 'read' ? WIKI : []), ...(folders.length ? DOCS : [])]
   const db = drizzleOn(c)
+  // First check assignment without loading texts or the audience in
+  // installations where no agent uses a recipe.
+  let scope = skillScope(db, a.agent.id, true)
+  const available = async () => (await db.select({ id: skills.id }).from(skills).where(scope).limit(1)).length > 0
+  if (await available()) {
+    const who = await audienceOf(c, a, personal)
+    if (who.kind === 'dm') offered.push(...SKILLS)
+    else if (who.readers.some(p => p.id === a.person.id)) {
+      const assigned = who.readers.every(p => seesAgent(p, [], a.agent.id))
+      if (!assigned) scope = skillScope(db, a.agent.id, false)
+      if (assigned || await available()) offered.push(...SKILLS)
+    }
+  }
+  const used = reads.flatMap(r => r.recipes ?? [])
+  if (used.length) {
+    const rows = await db.select({ id: skills.id, updatedAt: skills.updatedAt }).from(skills)
+      .where(and(scope, inArray(skills.id, used.map(r => r.id))))
+    const versions = new Map(rows.map(r => [r.id, r.updatedAt]))
+    if (used.some(r => versions.get(r.id) !== r.updatedAt)) return undefined
+  }
   if (calls.some(call => !offered.includes(call.name)) || !(await stillReadable(db, folders, reads))) return undefined
   if (!next) return { offered, result: undefined }
   switch (next.name) {
+    case 'list_skills': case 'read_skill': return { offered, result: await recipeResult(db, scope, next) }
     case 'wiki_index': case 'wiki_search': case 'wiki_read': return { offered, result: await wikiResult(db, next) }
     default: return { offered, result: await documentResult(db, folders, next) }
   }
