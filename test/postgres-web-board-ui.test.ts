@@ -390,7 +390,7 @@ async function checkDocumentQuestion(page: Page): Promise<void> {
   expect(sent).toHaveLength(0)
   await field.press('Enter')
   await dialog.getByText(question, { exact: true }).waitFor()
-  await dialog.getByText(/nomes de arquivos e trechos de texto/).waitFor()
+  await dialog.getByText(/nomes de arquivos e até seis trechos de 1\.500 caracteres.*6\.000 caracteres/).waitFor()
   const folder = await page.locator('.dc-fhead h3').innerText()
   await dialog.getByText(`na pasta “${folder}” e nas subpastas`).waitFor()
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
