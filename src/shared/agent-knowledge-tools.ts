@@ -2,7 +2,7 @@
 // permissions, audience and the version to read come from the server.
 const ARGUMENTS = {
   string: { type: 'string' },
-  folder: { type: ['string', 'null'], description: 'A folder id returned by docs_list, or null for all available folders.' },
+  folder: { type: ['string', 'null'], description: 'A folder id, a visible path separated by /, a unique folder name or null for all available folders.' },
   thread: { type: 'string', enum: ['1', '2', '3', '4', '5'], description: 'A result key returned by search_threads in this reply.' }
 }
 function tool<N extends string>(name: N, description: string, args: Record<string, keyof typeof ARGUMENTS>) {
@@ -22,8 +22,8 @@ export const READ_TOOLS = {
   wiki_index: tool('wiki_index', 'List team wiki page titles and short summaries.', {}),
   wiki_search: tool('wiki_search', 'Find team wiki pages by words in their titles and text.', { query: 'string' }),
   wiki_read: tool('wiki_read', 'Read a team wiki page by its exact title.', { page: 'string' }),
-  docs_list: tool('docs_list', 'List the folders and files available for this request.', { folder: 'folder' }),
-  docs_search: tool('docs_search', 'Find available documents by words in their name or readable text.', { query: 'string', folder: 'folder' }),
+  docs_list: tool('docs_list', 'List the direct files and subfolders of a folder. With null, list visible roots and files across accessible folders.', { folder: 'folder' }),
+  docs_search: tool('docs_search', 'Search available files by words in their name or readable text, including readable subfolders.', { query: 'string', folder: 'folder' }),
   docs_read: tool('docs_read', 'Read text from a document by id from docs_list or docs_search.', { document: 'string' })
 }
 
@@ -43,7 +43,8 @@ export type ReadCall =
 
 const value = (s: unknown, limit: number): s is string =>
   typeof s === 'string' && s.length <= limit && !!s.trim() && !/[\u0000-\u001f\u007f\u2028-\u202e\u2066-\u2069\p{Surrogate}]/u.test(s)
-const folder = (v: unknown): v is string | null => v === null || value(v, 128)
+// Nine names of up to 120 characters, plus path separators and spaces.
+const folder = (v: unknown): v is string | null => v === null || value(v, 1200)
 
 export function readCall(calls: readonly { name: string; arguments: string }[], offered: readonly ReadTool[]): ReadCall | undefined {
   if (calls.length !== 1) return

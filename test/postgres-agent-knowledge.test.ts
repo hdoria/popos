@@ -211,6 +211,109 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies.at(-1)!).documents).toContainEqual(expect.objectContaining({ id: d.id, excerpt: 'official-birch' }))
   })
 
+  it('lists one folder by id or path and searches its readable descendants by full path or unique suffix', async () => {
+    const { actor, ask, folder } = await setup('pathreader')
+    const top = await folder()
+    const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
+    const area = await child(top.id, 'Operações')
+    const target = await child(area.id, 'Revisões')
+    const month = await child(target.id, 'Março')
+    const week = await child(month.id, 'Semana 1')
+    const other = await child(top.id, 'Revisões')
+    const blocked = (await docs.saveFolder(owner, { parentId: target.id, name: 'Restricted', rule: '',
+      access: { ...noAccess(), people: { [actor]: 'edit' } } })).value
+    const put = (folderId: string, name: string) => docs.add(owner, { folderId, name, data: data('quartz ' + name) })
+    const direct = await put(target.id, 'direct.txt')
+    const nested = await put(month.id, 'nested.txt')
+    const deep = await put(week.id, 'weekly.txt')
+    await put(other.id, 'elsewhere.txt')
+    await put(blocked.id, 'restricted.txt')
+
+    const suffix = 'OPERACOES/revisoes'
+    const path = top.name + '/' + suffix
+    const search = (folder: string) => read('docs_search', { folder, query: 'quartz' })
+    steps.push(() => read('docs_list', { folder: target.id }), () => read('docs_list', { folder: path }), () => search(path))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const listing = result(bodies[1]!)
+    expect(listing).toEqual({
+      folders: [{ id: month.id, name: month.name }],
+      documents: [expect.objectContaining({ id: direct.id, name: direct.name, folder: target.id })]
+    })
+    expect(result(bodies[2]!)).toEqual(listing)
+    const matches = result(bodies[3]!)
+    expect(matches.documents).toHaveLength(3)
+    expect(matches.documents).toEqual(expect.arrayContaining([direct, nested, deep].map(d =>
+      expect.objectContaining({ id: d.id, name: d.name, folder: d.folderId, excerpt: 'quartz ' + d.name }))))
+    for (const value of [blocked.id, blocked.name, 'restricted.txt', 'elsewhere.txt']) expect(JSON.stringify(bodies)).not.toContain(value)
+
+    steps.push(() => search(suffix), () => search('revisoes'), () => search('missing'))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const [bySuffix, ambiguous, missing] = bodies.slice(-3).map(result)
+    expect(bySuffix).toEqual(matches)
+    expect(missing).toEqual({ available: false })
+    expect(ambiguous).toEqual(missing)
+    steps.push(() => read('docs_list', { folder: 'revisoes' }), () => read('docs_list', { folder: 'missing' }), () => read('docs_list', { folder: blocked.id }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    for (const body of bodies.slice(-3)) expect(result(body)).toEqual(missing)
+  })
+
+  it('starts a visible path below a hidden ancestor and refuses to resolve that ancestor', async () => {
+    const { actor, agent, ask } = await setup('curator')
+    const hidden = (await docs.saveFolder(owner, { parentId: null, name: 'Hidden vault', rule: '',
+      access: { ...noAccess(), agents: { [agent.id]: 'read' } } })).value
+    const shared = (await docs.saveFolder(owner, { parentId: hidden.id, name: 'Público', rule: '',
+      access: { ...noAccess(), people: { [actor]: 'view' }, agents: { [agent.id]: 'read' } } })).value
+    const visible = await docs.add(owner, { folderId: shared.id, name: 'note.txt', data: data('amber note') })
+    await docs.add(owner, { folderId: hidden.id, name: 'sealed.txt', data: data('amber secret') })
+    const search = (folder: string) => read('docs_search', { folder, query: 'amber' })
+    steps.push(() => read('docs_list', { folder: null }), () => read('docs_list', { folder: 'publico' }), () => search('publico'))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    expect(result(bodies[1]!).folders).toContainEqual({ id: shared.id, name: shared.name })
+    expect(bodies).toHaveLength(4)
+    for (const body of bodies.slice(2)) expect(result(body).documents).toEqual([expect.objectContaining({ id: visible.id })])
+    const sent = JSON.stringify(bodies)
+    for (const value of [hidden.name, hidden.id, 'sealed.txt', 'amber secret']) expect(sent).not.toContain(value)
+
+    const full = hidden.name + '/' + shared.name
+    steps.push(() => read('docs_list', { folder: full }), () => search(full), () => search(hidden.id))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false })
+  })
+
+  it.each(['docs_list', 'docs_search'])('drops an answer when a requested ancestor is renamed after %s', async tool => {
+    const { ask, folder } = await setup(tool === 'docs_list' ? 'path-list' : 'path-search')
+    const top = await folder()
+    const branch = (await docs.saveFolder(owner, { parentId: top.id, name: 'Projects', rule: '' })).value
+    const doc = await docs.add(owner, { folderId: branch.id, name: 'memo.txt', data: data('indigo memo') })
+    const path = top.name + '/' + branch.name
+    steps.push(() => read(tool, { folder: path, ...(tool === 'docs_search' ? { query: 'indigo' } : {}) }), async () => {
+      await docs.saveFolder(owner, { id: top.id, name: top.name + ' renamed', parentId: null, rule: '' })
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+    expect(bodies).toHaveLength(2)
+    expect(result(bodies[1]!).documents).toEqual([expect.objectContaining({ id: doc.id, version: doc.version })])
+  })
+
+  it.each(['docs_list', 'docs_search'])('rejects a %s result that moves outside the selected folder but stays readable', async tool => {
+    const { ask, folder } = await setup(tool === 'docs_list' ? 'move-list' : 'move-search')
+    const top = await folder()
+    const section = (await docs.saveFolder(owner, { parentId: top.id, name: 'Sources', rule: '' })).value
+    const child = (await docs.saveFolder(owner, { parentId: section.id, name: 'Reports', rule: '' })).value
+    const doc = await docs.add(owner, { folderId: child.id, name: 'annual.txt', data: data('annual report') })
+    steps.push(() => read(tool, { folder: section.id, ...(tool === 'docs_search' ? { query: 'annual' } : {}) }), async () => {
+      await docs.saveFolder(owner, { id: child.id, parentId: top.id, name: child.name, rule: '' })
+      return answer
+    })
+    expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+    const sent = result(bodies[1]!)
+    if (tool === 'docs_list') expect(sent.folders).toEqual([{ id: child.id, name: child.name }])
+    else expect(sent.documents).toEqual([expect.objectContaining({ id: doc.id })])
+    steps.push(() => read('docs_read', { document: doc.id }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    expect(result(bodies.at(-1)!)).toMatchObject({ id: doc.id, text: 'annual report' })
+  })
+
   it('uses personal documents only for this send in the caller’s DM, including on retry', async () => {
     const { actor, ask, send } = await setup('personal')
     const file = async (who: string, text: string) => {

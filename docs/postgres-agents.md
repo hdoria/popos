@@ -94,6 +94,10 @@ The server chooses which read operations to offer according to access, including
 | `docs_list`, `docs_search` | Up to 16 files with names, ids, versions and summaries, plus visible folders for a list or excerpts for a search |
 | `wiki_read`, `docs_read` | Up to 8,000 characters of the page or the file's extracted text |
 
+For `docs_list` and `docs_search`, the service can specify a visible folder ID or path. An ID takes priority, then an exact visible path, then a unique suffix. Path components ignore accents and case. A hidden parent ends the visible path. Ambiguous, unknown and unavailable folders return the same result.
+
+A list for a specific folder returns its direct files and immediate subfolders. A search includes readable descendants. Without a folder the service can list visible roots and files across all allowed folders. Before each follow-up and before publication the server checks the chosen folder and the returned entries again. Moving a result outside that folder can stop the answer even when the agent can still read it elsewhere.
+
 The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and each matching `function_call_output`. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, or withdraws access, the server drops the answer. Adding a different page or file does not invalidate the original results.
 
 Published answers remain in chat history and can become part of later conversation context. Taking access away cannot recall text the provider has received. A [proof restore](postgres-restore.md) clears wiki and folder grants for agents.

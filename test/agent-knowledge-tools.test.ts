@@ -52,6 +52,15 @@ describe('knowledge tools', () => {
     ]) expect(readCall([request], offered)).toBeUndefined()
   })
 
+  it('accepts a multi-level folder path, keeping the same size limit on lists and searches', () => {
+    const folder = Array.from({ length: 9 }, () => 'a'.repeat(120)).join(' / ')
+    for (const name of ['docs_list', 'docs_search']) {
+      const args = name === 'docs_list' ? {} : { query: 'review' }
+      expect(readCall([call(name, { ...args, folder: ' ' + folder + ' ' })], offered)).toEqual({ name, ...args, folder })
+      expect(readCall([call(name, { ...args, folder: 'x'.repeat(1201) })], offered)).toBeUndefined()
+    }
+  })
+
   it('trims folder ids consistently when listing and searching', () => {
     expect(readCall([call('docs_search', { folder: ' f1 ', query: ' txt ' })], offered)).toEqual({ name: 'docs_search', folder: 'f1', query: 'txt' })
   })
