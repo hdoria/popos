@@ -140,6 +140,16 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
     await pages.pictureChanged(person.id)
   })
 
+  let pictureRevision = 0
+  on('setWorkspacePicture', async (person, p) => {
+    const picture = p.picture ?? null
+    if (picture !== null && !isPersonPictureContent(picture)) throw new Refusal(L('core.index.thatImageWontDoUseAPngJpeg'))
+    const revision = await admin.setWorkspacePicture(person.id, picture)
+    if (revision <= pictureRevision) return
+    pictureRevision = revision
+    pages.tell({ type: 'workspace_picture', picture })
+  })
+
   // Derive the change from the locked row, never a tab's copy of the full settings.
   // Setting a mark twice is harmless. Concurrent changes to other sections survive.
   const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'>): Promise<void> => {

@@ -33,6 +33,7 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   const people = new Map<string, Person>()
   let duringRead: (() => Promise<void>) | undefined
   let reading: string[] | undefined
+  let holdAfterCommit: (() => Promise<void>) | undefined
   let holdNextPhoto: (() => Promise<void>) | undefined
   let holdNextSave: (() => Promise<void>) | undefined
 
@@ -60,6 +61,11 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
                   const result = await connection.query(query, params)
                   const sql = typeof query === 'string' ? query : query.text
                   log.push(sql.trim().split(/\s+/)[0]!.toUpperCase())
+                  if (holdAfterCommit && /^COMMIT/.test(sql)) {
+                    const hold = holdAfterCommit
+                    holdAfterCommit = undefined
+                    await hold()
+                  }
                   if (duringRead && /^\s*SELECT/i.test(sql)) {
                     const change = duringRead
                     duringRead = undefined
@@ -123,6 +129,34 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
   const member = (): Person => [...people.values()].find((p) => p.role === 'member')!
   const themeOf = (events: CoreEvent[]): string | undefined => events.flatMap((e) => (e.type === 'settings' ? [e.settings.theme] : [])).at(-1)
   const kept = async (id: string): Promise<string> => (await admin.query<{ theme: string }>("SELECT prefs->>'theme' AS theme FROM people WHERE id = $1", [id])).rows[0]!.theme
+
+  it('keeps the shared picture cleared when an older save returns last', async () => {
+    const who = { 'x-person': [...people.values()].find(p => p.role === 'owner')!.id }
+    const one = await openPage(base, who)
+    const two = await openPage(base, who)
+    const other = await openPage(base, { 'x-person': member().id })
+    pages.push(one, two, other)
+    const picture = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    reading = []
+    holdAfterCommit = () => gate
+    const first = one.call('setWorkspacePicture', { picture })
+    try {
+      await expect.poll(() => holdAfterCommit).toBeUndefined()
+      expect((await other.call<Snapshot>('snapshot')).settings.workspacePicture).toBe(picture)
+      await two.call('setWorkspacePicture', {})
+    } finally {
+      reading = undefined
+      holdAfterCommit = undefined
+      release()
+      await first
+    }
+    for (const page of [one, two, other]) {
+      expect((await page.call<Snapshot>('snapshot')).settings).not.toHaveProperty('workspacePicture')
+      expect(page.events().filter(e => e.type === 'workspace_picture')).toEqual([{ type: 'workspace_picture', picture: null }])
+    }
+  }, 60_000)
 
   it('does not resend an earlier picture when its read finishes after removal', async () => {
     const who = { 'x-person': member().id }

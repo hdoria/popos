@@ -12,7 +12,7 @@
 // No role opens a conversation. A new keeper must already be a reader.
 import { ensureKeeper, keeperLine } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import {
   type AccessView,
@@ -49,7 +49,7 @@ import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
-import { people as peopleTable } from './schema'
+import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
 // Any fixed number, not the migrations' or the names' (src/core/postgres/migrations.ts, person-names.ts).
@@ -606,6 +606,23 @@ export class PostgresAdministration {
       const row = rows[0] ?? refuse('not-allowed')
       if (clean !== actor.name) await audit(c, { actor: actor.id, kind: 'person.renamed', target: actor.id, at: now })
       return { ...row, notices: [{ type: 'person-changed', id: actor.id }], invitesRevoked: [] }
+    })
+  }
+
+  // Keep a revision even for a removal. An earlier commit may return to the server later.
+  setWorkspacePicture(actorId: string, picture: string | null): Promise<number> {
+    if (picture !== null && !isPersonPictureContent(picture)) refuse('invalid', L('core.index.thatImageWontDoUseAPngJpeg'))
+    return this.change(async (c) => {
+      if (!isAdmin(await actorOf(c, actorId))) refuse('not-allowed')
+      const [saved] = await drizzleOn(c)
+        .insert(workspacePicture)
+        .values({ picture, revision: 1 })
+        .onConflictDoUpdate({
+          target: workspacePicture.singleton,
+          set: { picture, revision: sql`${workspacePicture.revision} + 1` }
+        })
+        .returning({ revision: workspacePicture.revision })
+      return saved!.revision
     })
   }
 

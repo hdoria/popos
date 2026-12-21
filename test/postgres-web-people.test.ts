@@ -118,7 +118,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const member = await open(bruno.key)
     const methods = (await owner.call<Snapshot>('snapshot', {})).postgres!.methods
     expect(methods).toEqual(expect.arrayContaining(['myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']))
-    expect(methods).toEqual(expect.arrayContaining(['setMyLanguage', 'setMyFold']))
+    expect(methods).toEqual(expect.arrayContaining(['setMyLanguage', 'setMyFold', 'setWorkspacePicture']))
     // The separate personal preferences do not give access to the general settings editor.
     expect(methods).toEqual(expect.arrayContaining(['activity', 'removedPeople', 'purgePerson', 'leave']))
     expect(methods).not.toContain('updateSettings')
@@ -412,6 +412,73 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await back.call('removeTask', { id: task.id })
     expect(await back.call('tasks')).toEqual([])
   })
+
+  it('shares the workspace picture across pages and restarts, and shows it only on live invites', async () => {
+    const manager = await enroll('Dora Ficticia', 'admin')
+    const member = await enroll('Aline Ficticia', 'member')
+    const owner = await open(ownerKey)
+    const editor = await open(manager.key)
+    const reader = await open(member.key)
+    const tabs = [owner, editor, reader, await open(member.key)]
+    const settings = async (page: Page) => (await page.call<Snapshot>('snapshot', {})).settings
+    const announced = async (targets: Page[], ...expected: (string | null)[]) => {
+      const changes = (page: Page) => page.events().filter(e => e.type === 'workspace_picture')
+      await waitFor('every page to hear the workspace picture change', () => targets.every(page => changes(page).length >= expected.length))
+      for (const page of targets) expect(changes(page)).toEqual(expected.map(picture => ({ type: 'workspace_picture', picture })))
+    }
+    const logo = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
+    // Keep the WebP header and whole base64 groups on both sides of the 40,000-character limit.
+    const large = logo.slice(0, -2).padEnd(39_999, 'A')
+    expect(await settings(reader)).not.toHaveProperty('workspacePicture')
+    await owner.call('setWorkspacePicture', { picture: large })
+    await announced(tabs, large)
+    expect((await settings(reader)).workspacePicture).toBe(large)
+
+    await expect(reader.call('setWorkspacePicture', { picture: logo })).rejects.toThrow()
+    await expect(reader.call('setWorkspacePicture', {})).rejects.toThrow()
+    for (const picture of ['', 'https://example.com/logo.png', 'data:image/png;base64,bm90IGFuIGltYWdl', 'data:image/png;base64,/9j/4AAQSkZJRgABAQ==', large + 'AAAA']) {
+      await expect(editor.call('setWorkspacePicture', { picture })).rejects.toThrow()
+    }
+    expect((await settings(reader)).workspacePicture).toBe(large)
+    await editor.call('setWorkspacePicture', { picture: logo })
+    await announced(tabs, large, logo)
+    expect((await settings(owner)).workspacePicture).toBe(logo)
+
+    for (const page of pages.splice(0)) page.close()
+    await stop()
+    await start()
+    const back = await open(ownerKey)
+    const readers = [back, await open(manager.key), await open(member.key)]
+    for (const page of readers) expect((await settings(page)).workspacePicture).toBe(logo)
+
+    const { code } = await back.call<{ code: string }>('invitePerson', { role: 'member' })
+    const link = (token: string) => `${base()}/?invite=${encodeURIComponent(token)}`
+    const preview = async (token: string) => {
+      const response = await fetch(link(token), { headers: { accept: 'application/json' } })
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    expect(await preview(code)).toMatchObject({ role: 'member', picture: logo })
+    const live = await fetch(link(code))
+    expect(live.status).toBe(200)
+    expect(await live.text()).toContain(`src="${logo}"`)
+    const joined = await fetch(`${base()}/join`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: base() },
+      body: JSON.stringify({ code, name: 'Celia Ficticia', lang: 'pt' })
+    })
+    expect(joined.status).toBe(200)
+    readers.push(await open((await joined.json() as { key: string }).key))
+    for (const token of [code, randomUUID()]) {
+      expect(await preview(token)).not.toHaveProperty('picture')
+      const dead = await fetch(link(token))
+      expect(dead.status).toBe(410)
+      expect(await dead.text()).not.toContain(logo)
+    }
+
+    await back.call('setWorkspacePicture', {})
+    await announced(readers, null)
+    for (const page of readers) expect(await settings(page)).not.toHaveProperty('workspacePicture')
+  }, 90_000)
 
   it('keeps theme, language and sidebar folds on the same person’s pages across a restart', async () => {
     const julia = await enroll('Julia Ficticia', 'member', 'en')

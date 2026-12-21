@@ -14,11 +14,14 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { inLang, isLang, L, type Lang } from '../../shared/lang'
+import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
 import { lockAdministration, PostgresAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
+import { drizzleOn } from './drizzle'
+import { workspacePicture } from './schema'
 import { transaction } from './transaction'
 
 // How many people an invite's page lists, as on SQLite.
@@ -196,6 +199,7 @@ export class PostgresPeople {
     return transaction(this.pool, async (c) => {
       const invite = await openInvite(c, code, now)
       if (!invite) return {}
+      const [workspace] = await drizzleOn(c).select({ picture: workspacePicture.picture }).from(workspacePicture)
       const { rows } = await c.query<{ name: string; role: Role; by: boolean }>(
         'SELECT name, role, id = $1 AS by FROM people WHERE removed_at IS NULL ORDER BY created_at, name',
         [invite.created_by]
@@ -203,6 +207,7 @@ export class PostgresPeople {
       const by = rows.find((r) => r.by)?.name
       const leve = (await this.viewModeOf(c, invite.created_by)) === 'leve'
       return {
+        ...(isPersonPictureContent(workspace?.picture) ? { picture: workspace.picture } : {}),
         ...(by ? { by } : {}),
         ...(invite.name ? { name: invite.name } : {}),
         ...(invite.about ? { about: invite.about } : {}),
