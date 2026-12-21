@@ -23,6 +23,13 @@ Use `postgres://` or `postgresql://` with a login, password, host and database n
 defaults to 5432. The only supported query parameter is `sslmode`, which defaults to
 `verify-full` and also accepts `verify-ca`, `require` or `disable`.
 
+`verify-full` and `verify-ca` use the system trust store. Use `verify-full` to also check
+the hostname. `require` guarantees encryption only. The driver ignores the user's `root.crt`,
+but can still load `postgresql.crt` and `postgresql.key` from `~/.postgresql` (or
+`%APPDATA%\postgresql` on Windows) and present a client certificate if requested. On Unix the
+driver can find the account's home even without `HOME`. Run the helper under an account
+without those files unless you intend to use that certificate.
+
 Before startup, provision the login and schema in the installation database. Both names are
 `wa_` followed by the link UUID without hyphens. The program sets its search path to that schema.
 The login needs `USAGE` and `CREATE` there and read-only access to the operator's
@@ -44,10 +51,12 @@ the connection is free. A failed ping also ends the process with code 1. The par
 restart it to repeat the checks and acquire a new lock.
 
 A successful `logout` removes the device, its LID mappings and its privacy tokens.
-WhatsApp can also remove a device remotely. Before starting a new pairing, the program
-clears any remaining mappings and tokens, including the in-memory LID cache. Cleanup
-requires an empty device table under lock. A failed cleanup blocks pairing and returns
-`failed`.
+On remote logout, whatsmeow may still be deleting the device when the event arrives.
+The helper attempts cleanup and logs a warning if it cannot confirm or clear an empty
+store. It checks again before reporting an unlinked `ready` and on a fresh `connect`
+without a device, including `onlyLinked`. Cleanup verifies the device table is empty
+under lock, deletes residual mappings and tokens, and resets the in-memory LID cache.
+Failure at startup prevents `ready`. Failure during `connect` returns `failed` before pairing.
 
 ## Framing
 
@@ -114,7 +123,7 @@ The TS client adds codes of its own: `no_answer` (no response before its time li
 | reason | loggedOut | reconnecting | meaning |
 | --- | --- | --- | --- |
 | `network` | false | true | A temporary drop. The program tries again on its own, waiting 2 s × the number of failures, up to 60 s. `connected` comes when it's back. |
-| `logged_out` | true | false | WhatsApp ended the link: removed from the phone, or 401/403/406. The keys are already erased. Only a new QR link brings it back. Also sent after a `logout` request (`detail: "requested"`). |
+| `logged_out` | true | false | WhatsApp ended the link (removed from the phone, or 401/403/406). Local deletion may still be in progress. A new pairing is required. Also sent after a successful `logout` request (`detail: "requested"`). |
 | `replaced` | false | false | Another program opened the same link (WhatsApp's stream error 440). The keys stay. |
 | `temp_banned` | false | false | WhatsApp blocked the number for a while (`expiresInSec`). |
 | `client_outdated` | false | false | WhatsApp says this build is too old. Update whatsmeow. |
@@ -188,7 +197,7 @@ conversations (`name`, `lastAt`). Merge them by `chat`. A saved `name` wins over
 | --- | --- | --- |
 | `ping` | — | `{pong: true, version}` |
 | `status` | — | `{state, linked, phone?, lid?, pushName?}`. `state` is `disconnected | connecting | pairing | connected`. |
-| `connect` | `phone?`, `onlyLinked?` | `{linked, started, state}`. With no link yet: `qr` events follow, or one `pairing_code` when `phone` (the full international number) is given. `onlyLinked: true` (the app starting) does nothing when there is no link (`started: false`). Calling it while already connecting or connected also returns `started: false`. |
+| `connect` | `phone?`, `onlyLinked?` | `{linked, started, state}`. With no link yet: `qr` events follow, or one `pairing_code` when `phone` (the full international number) is given. `onlyLinked: true` (the app starting) clears any residue and stays offline when there is no link (`started: false`). Calling it while already connecting or connected also returns `started: false`. |
 | `disconnect` | — | `{}`. Closes the connection and keeps the link. |
 | `logout` | — | `{told}`. Unlinks: tells WhatsApp when connected (`told: true`) and erases the keys either way. |
 | `shutdown` | — | `{}`. Then the process exits with code 0. |

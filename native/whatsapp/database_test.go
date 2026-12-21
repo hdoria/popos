@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 const (
@@ -26,6 +28,7 @@ const (
 func TestDatabaseConfig(t *testing.T) {
 	t.Setenv("PGHOSTADDR", "192.0.2.1")
 	t.Setenv("PGOPTIONS", "-c search_path=public")
+	t.Setenv("PGSSLROOTCERT", "other.crt")
 	cfg, err := databaseConfig(testURL+"?sslmode=disable", testNumber, "Pilot-1")
 	if err != nil {
 		t.Fatal(err)
@@ -42,8 +45,14 @@ func TestDatabaseConfig(t *testing.T) {
 		t.Fatal("identity must come from the verified schema")
 	}
 	cfg, err = databaseConfig("postgres://"+testUser+":fixture@db.example.com/pilot", testNumber, "pilot")
-	if err != nil || cfg.Port != 5432 || cfg.SSLMode != pq.SSLModeVerifyFull {
-		t.Fatal("expected the default port and verified TLS")
+	if err != nil || cfg.Port != 5432 || cfg.SSLMode != pq.SSLModeVerifyFull || cfg.SSLRootCert != "system" {
+		t.Fatal("expected the default port and verified TLS with system roots")
+	}
+	for _, mode := range []string{"verify-full", "verify-ca", "require"} {
+		cfg, err := databaseConfig(testURL+"?sslmode="+mode, testNumber, "pilot")
+		if err != nil || string(cfg.SSLMode) != mode || cfg.SSLRootCert != "system" {
+			t.Errorf("%s must not pick up the user's root.crt", mode)
+		}
 	}
 }
 
@@ -191,16 +200,17 @@ func TestUnlinkedAndLinkedSessions(t *testing.T) {
 	logger, _ := newLogger(io.Discard, "none")
 	db := &testDevices{}
 	s := NewSession(t.Context(), NewWriter(io.Discard), logger, db)
-	if ev, err := s.Ready(t.Context()); err != nil || ev.Event != "ready" || ev.Linked {
-		t.Fatal("a new session must be unlinked")
+	if ev, err := s.Ready(t.Context()); err != nil || ev.Event != "ready" || ev.Linked || db.clears != 1 {
+		t.Fatal("a new session must clear residue before ready")
 	}
-	if res, err := s.Connect("", true); err != nil || res.Started || res.Linked || db.clears != 0 {
-		t.Fatal("onlyLinked must stay offline for an empty database")
+	if res, err := s.Connect("", true); err != nil || res.Started || res.Linked || db.clears != 2 {
+		t.Fatal("onlyLinked must clear residue and stay offline for an empty database")
 	}
 
 	dev := testDevice("100")
+	db.clears = 0
 	db.devices = []*store.Device{dev}
-	if ev, err := s.Ready(t.Context()); err != nil || !ev.Linked || ev.Phone != "100" {
+	if ev, err := s.Ready(t.Context()); err != nil || !ev.Linked || ev.Phone != "100" || db.clears != 0 {
 		t.Fatal("expected the single linked number")
 	}
 	if status, err := s.Status(t.Context()); err != nil || !status.Linked || status.State != stateDisconnected {
@@ -287,18 +297,42 @@ func TestPingBudgetStartsWhenConnectionBecomesFree(t *testing.T) {
 	})
 }
 
-func TestClearBeforePairingAndLogoutFailsClosed(t *testing.T) {
+func TestClearUnlinkedFailsClosed(t *testing.T) {
 	var output bytes.Buffer
 	logger, _ := newLogger(io.Discard, "none")
 	db := &testDevices{clearErr: errors.New(testURL)}
 	s := NewSession(t.Context(), NewWriter(&output), logger, db)
-	if res, err := s.Connect("", false); err == nil || res.Started || strings.Contains(err.Error(), "fixture") {
-		t.Fatal("must clear previous data before creating a new device")
+	if ev, err := s.Ready(t.Context()); err == nil || ev.Event != "" || strings.Contains(err.Error(), "fixture") {
+		t.Fatal("must clear previous data before reporting ready")
+	}
+	for _, onlyLinked := range []bool{true, false} {
+		if res, err := s.Connect("", onlyLinked); err == nil || res.Started || strings.Contains(err.Error(), "fixture") {
+			t.Fatal("must clear previous data before continuing with an empty store")
+		}
 	}
 	if _, err := s.Logout(t.Context()); err == nil || strings.Contains(err.Error(), "fixture") {
 		t.Fatal("must also clear an already unlinked store")
 	}
-	if db.clears != 2 || output.Len() != 0 {
+	if db.clears != 4 || output.Len() != 0 {
 		t.Fatal("must not emit a successful event when cleanup failed")
+	}
+}
+
+func TestRemoteLogoutCleanup(t *testing.T) {
+	for _, clearErr := range []error{nil, errors.New(testURL)} {
+		var output, logs bytes.Buffer
+		logger, _ := newLogger(&logs, "debug")
+		db := &testDevices{clearErr: clearErr}
+		s := NewSession(t.Context(), NewWriter(&output), logger, db)
+		cli := whatsmeow.NewClient(testDevice("100"), nil)
+		s.cli = cli
+		s.onEvent(cli, &events.LoggedOut{})
+		s.onEvent(cli, &events.LoggedOut{}) // stale event
+		if db.clears != 1 || cli.Store.Deleted || s.cli != nil || !strings.Contains(output.String(), `"loggedOut":true`) {
+			t.Fatal("only the current logout may try cleanup, leaving device deletion to whatsmeow")
+		}
+		if (logs.Len() > 0) != (clearErr != nil) || strings.Contains(logs.String()+output.String(), "fixture") {
+			t.Fatal("cleanup failure must warn without exposing credentials")
+		}
 	}
 }

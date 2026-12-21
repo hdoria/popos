@@ -68,7 +68,8 @@ func databaseConfig(raw, number, installation string) (pq.Config, error) {
 	}
 	return pq.Config{
 		User: u.User.Username(), Password: password, Host: u.Hostname(), Port: uint16(port), Database: u.Path[1:],
-		SSLMode: mode, SSLSNI: true, ClientEncoding: "UTF8", Datestyle: "ISO, MDY", ConnectTimeout: 5 * time.Second,
+		SSLMode: mode, SSLSNI: true, SSLRootCert: "system", // lib/pq can find ~/.postgresql/root.crt even without HOME.
+		ClientEncoding: "UTF8", Datestyle: "ISO, MDY", ConnectTimeout: 5 * time.Second,
 		Runtime: map[string]string{"search_path": schema},
 	}, nil
 }

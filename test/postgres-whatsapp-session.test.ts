@@ -133,6 +133,20 @@ describe.skipIf(!proof)('WhatsApp linked device isolation on PostgreSQL', () => 
     expect(states.some(s => !!s.qr || !!s.pairingCode)).toBe(false)
   }, 45_000)
 
+  it('clears contact identifiers left by a missing device before offline inspection', async () => {
+    const session = await makeSession()
+    const schema = linkSchema(session.numberId)
+    await run(session, async link => { expect((await link.status()).linked).toBe(false) })
+    await admin.query(`INSERT INTO ${schema}.whatsmeow_lid_map (lid, pn) VALUES ('501','10002')`)
+    await admin.query(`INSERT INTO ${schema}.whatsmeow_privacy_tokens (our_jid, their_jid, token, timestamp)
+      VALUES ('10002@s.whatsapp.net', '501@s.whatsapp.net', decode('01','hex'), 1)`)
+    await run(session, async () => {
+      for (const table of ['whatsmeow_privacy_tokens', 'whatsmeow_lid_map']) {
+        expect((await admin.query(`SELECT 1 FROM ${schema}.${table}`)).rowCount).toBe(0)
+      }
+    })
+  }, 45_000)
+
   it('exits on losing the backend and lets a fresh process claim the session', async () => {
     const session = await makeSession()
     let code: number | null | undefined

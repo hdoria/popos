@@ -74,7 +74,7 @@ type ConnectedEvent struct {
 type DisconnectedEvent struct {
 	Event        string `json:"event"` // "disconnected"
 	Reason       string `json:"reason"`
-	LoggedOut    bool   `json:"loggedOut"`    // the link is over and its keys are gone: only a new QR brings it back
+	LoggedOut    bool   `json:"loggedOut"`    // the link is over: only a new QR brings it back
 	Reconnecting bool   `json:"reconnecting"` // a temporary drop: this program is already trying again
 	Detail       string `json:"detail,omitempty"`
 	ExpiresInSec int64  `json:"expiresInSec,omitempty"` // temp_banned: how long WhatsApp said it lasts
@@ -165,6 +165,13 @@ func (s *Session) readDevice(ctx context.Context) (*store.Device, error) {
 	return devices[0], nil
 }
 
+func (s *Session) clearUnlinked(ctx context.Context) error {
+	if err := s.db.ClearUnlinked(ctx); err != nil {
+		return perr(codeFailed, "could not clear the previous link")
+	}
+	return nil
+}
+
 // Ready reports what the session database holds, right after start.
 func (s *Session) Ready(ctx context.Context) (ReadyEvent, error) {
 	dev, err := s.readDevice(ctx)
@@ -174,6 +181,8 @@ func (s *Session) Ready(ctx context.Context) (ReadyEvent, error) {
 	ev := ReadyEvent{Event: "ready", Version: version, Whatsmeow: whatsmeowVersion()}
 	if dev != nil {
 		ev.Linked, ev.Phone = true, dev.ID.User
+	} else if err := s.clearUnlinked(ctx); err != nil {
+		return ReadyEvent{}, err
 	}
 	return ev, nil
 }
@@ -202,12 +211,12 @@ func (s *Session) Connect(phone string, onlyLinked bool) (ConnectResult, error) 
 		return ConnectResult{Linked: linked, Started: false, State: s.state}, nil
 	}
 	if !linked {
+		// WhatsApp may have removed the previous device since Ready.
+		if err := s.clearUnlinked(s.root); err != nil {
+			return ConnectResult{}, err
+		}
 		if onlyLinked {
 			return ConnectResult{Linked: false, Started: false, State: stateDisconnected}, nil
-		}
-		// WhatsApp may have removed the previous device without a local logout.
-		if err := s.db.ClearUnlinked(s.root); err != nil {
-			return ConnectResult{}, perr(codeFailed, "could not clear the previous link")
 		}
 		dev = s.db.NewDevice()
 	}
@@ -297,6 +306,15 @@ func (s *Session) ended(cli *whatsmeow.Client, ev DisconnectedEvent) {
 		s.mu.Unlock()
 		return
 	}
+	if ev.LoggedOut {
+		// whatsmeow dispatches this event concurrently with Store.Delete. Only
+		// clear a verified empty store. Ready and Connect retry if deletion is pending.
+		ctx, cancel := context.WithTimeout(s.root, 5*time.Second)
+		defer cancel()
+		if err := s.clearUnlinked(ctx); err != nil {
+			s.log.Warnf("could not clear the previous link after remote logout")
+		}
+	}
 	s.dropLocked()
 	s.mu.Unlock()
 	ev.Event = "disconnected"
@@ -352,8 +370,8 @@ func (s *Session) Logout(ctx context.Context) (LogoutResult, error) {
 			return LogoutResult{}, perr(codeFailed, "could not erase the link")
 		}
 	}
-	if err := s.db.ClearUnlinked(ctx); err != nil {
-		return LogoutResult{}, perr(codeFailed, "could not clear the previous link")
+	if err := s.clearUnlinked(ctx); err != nil {
+		return LogoutResult{}, err
 	}
 	s.emit(DisconnectedEvent{Event: "disconnected", Reason: "logged_out", LoggedOut: true, Detail: "requested"})
 	return LogoutResult{Told: told}, nil
@@ -540,7 +558,6 @@ func (s *Session) onEvent(cli *whatsmeow.Client, evt any) {
 			s.emit(DisconnectedEvent{Event: "disconnected", Reason: "network", Reconnecting: true})
 		}
 	case *events.LoggedOut:
-		// whatsmeow deletes the device concurrently with this event.
 		s.ended(cli, DisconnectedEvent{Reason: "logged_out", LoggedOut: true, Detail: e.Reason.String()})
 	case *events.StreamReplaced:
 		s.ended(cli, DisconnectedEvent{Reason: "replaced", Detail: "the number was opened by another program with the same link"})

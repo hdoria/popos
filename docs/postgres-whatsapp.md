@@ -1,6 +1,6 @@
 # WhatsApp device sessions
 
-The optional Go program links one number over the linked-device protocol. It uses PostgreSQL in the installation and runs on the server host. Desktop packages omit it. Each number needs a separate login, a schema and one persistent PostgreSQL connection. This is an unofficial integration. Use a test number. The session layer alone does not enable the chat controls.
+The optional Go program links one number over the linked-device protocol. It uses PostgreSQL in the installation and runs on the server host. Desktop packages omit it. Each number needs a separate login, a schema and one persistent PostgreSQL connection. This is an unofficial integration. Use a test number. This revision prepares the helper and configuration reader. The running server will read those settings when the server integration and panel land.
 
 ## Provision one link
 
@@ -13,7 +13,7 @@ The server configuration reader takes an absolute executable path in `TUCANO_WHA
 
 ## Lifecycle
 
-A new installation needs a fresh pairing. A normal restart keeps the device. When signing out, the helper erases the local device keys and clears contact mappings and privacy tokens that lack a cascading foreign key. If the phone could not be notified, unlink the device on the phone too. To retire a link permanently, stop its process, disable the login and remove its secret file. Have the operator verify the installation and identity before removing that one schema and its login.
+A new installation needs a fresh pairing. A normal restart keeps the device. When signing out, the helper erases the local device keys and clears LID mappings and privacy tokens. If a remote logout leaves either behind, the next startup clears them before reporting an empty device. If the phone could not be notified, unlink the device on the phone too. To retire a link permanently, stop its process, disable the login and remove its secret file. Have the operator verify the installation and identity before removing that one schema and its login.
 
 The [disposable restore proof](postgres-restore.md) excludes `wa_*` schemas from the dump. Provision fresh links after restoration. The repository has no production recovery procedure for device credentials. Keep them out of application exports, diagnostic logs and support bundles.
 
