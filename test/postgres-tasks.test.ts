@@ -3,27 +3,32 @@
 // against the table's own limits; only agents the person sees, and a channel only where they read it and the agent is in it
 // (test/postgres-tasks-channel.test.ts starts them there); writes of one person
 // taking turns; refusals that tell nothing; each installation apart; and the person's own pages told only after the
-// commit. No AI service is involved. These tests start real PostgreSQL servers in Docker, so they run only with
-// POSTGRES_PROOF=1.
+// commit. The HTTP tests use a local reply in place of an external AI service. These tests start real PostgreSQL
+// servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { deviceIdOf } from '../src/core/postgres/devices'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresTasks, TASK_LIMITS } from '../src/core/postgres/tasks'
-import type { PostgresMethod } from '../src/server/postgres-chat'
+import { PostgresChatPages, type PostgresMethod } from '../src/server/postgres-chat'
+import { servePeople } from '../src/server/postgres-people'
 import { serveTasks } from '../src/server/postgres-tasks'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { openingFor } from '../src/core/postgres/opening'
 import { setLang } from '../src/shared/lang'
-import type { CoreEvent, Method } from '../src/shared/rpc'
-import type { Task } from '../src/shared/types'
+import type { CoreEvent, Method, Snapshot } from '../src/shared/rpc'
+import type { Task, TaskInput } from '../src/shared/types'
+import { openPage, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -445,5 +450,147 @@ describe.skipIf(!PROOF)('the board to-dos on PostgreSQL', () => {
     await call(gil, 'removeTask', { id: saved.id })
     await settle()
     expect(told).toEqual([{ event: { type: 'tasks', for: gil }, to: gil, rows: 0 }])
+  })
+
+  describe('the board over /rpc and /events for the owner and an invited member', { timeout: 60_000 }, () => {
+    let pages: PostgresChatPages
+    let http: ReturnType<typeof createServer>
+    let ana: Page
+    let bia: Page
+    let lia: string
+    const save = (task: TaskInput) => ana.call<Task>('saveTask', { task })
+    const list = () => ana.call<Task[]>('tasks')
+
+    beforeAll(async () => {
+      const { pool, people } = await server(alpha)
+      pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+        installation: { name: alpha.identity.name },
+        agents: { service: { model: 'fake', reply: async () => ({ ok: true, text: 'Noted.', cut: false }) } }
+      })
+      servePeople(pages, pool)
+      serveTasks(pages, pool)
+      await pages.start()
+      http = createServer((req, res) => {
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const key = /(?:^|;\s*)tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+        void people.authenticate(key).then((person) => {
+          if (!person || !pages.handles(url.pathname)) return void res.writeHead(401).end()
+          pages.handle(req, res, url, person, deviceIdOf(key))
+        })
+      })
+      await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+      const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
+      const owner = await people.deviceKey(FIXTURE.owner, 'Board')
+      ana = await openPage(base, { cookie: `tucano=${owner!.key}` })
+      await ana.call('setMyName', { name: 'Ana' })
+      await ana.call('createAgent', { name: 'Lia', handle: 'lia' })
+      const snap = await ana.call<Snapshot>('snapshot')
+      expect(snap.postgres?.methods).toEqual(expect.arrayContaining(['tasks', 'saveTask', 'startTask', 'removeTask']))
+      lia = snap.agents.find((a) => a.handle === 'lia')!.id
+      const { code } = await ana.call<{ code: string }>('invitePerson', { role: 'member' })
+      const joined = await people.join(code, 'Bia')
+      if ('error' in joined) throw new Error(joined.error)
+      bia = await openPage(base, { cookie: `tucano=${joined.key}` })
+      expect((await bia.call<Snapshot>('snapshot')).you).toBe(joined.person.id)
+    }, 60_000)
+
+    afterEach(async () => {
+      for (const task of await list()) await ana.call('removeTask', { id: task.id })
+    })
+
+    afterAll(async () => {
+      ana?.close()
+      bia?.close()
+      await pages?.stop()
+      if (http) {
+        http.closeAllConnections()
+        await new Promise((resolve) => http.close(resolve))
+      }
+    }, 60_000)
+
+    it('puts new tasks first, keeps omitted fields and trims and caps titles', async () => {
+      const a = await save({ title: '  Revisar   o contrato ' })
+      const b = await save({ title: 'Levantar os clientes', agentId: lia, notes: 'dos últimos 30 dias' })
+      expect(a.title).toBe('Revisar o contrato')
+      expect(await list()).toEqual([b, a])
+      const edited = await save({ id: b.id, title: 'Levantar os clientes parados' })
+      expect(edited).toEqual({ ...b, title: 'Levantar os clientes parados', agentId: lia, notes: 'dos últimos 30 dias' })
+      const cleared = await save({ id: b.id, title: edited.title, agentId: '' })
+      expect(cleared.agentId).toBeUndefined()
+      expect(cleared.notes).toBe('dos últimos 30 dias')
+      expect((await save({ title: 'x'.repeat(1000) })).title).toBe('x'.repeat(300))
+      await expect(save({ title: '   ' })).rejects.toThrow('Write what is to be done.')
+    })
+
+    it('moves a task below another by position', async () => {
+      const a = await save({ title: 'Primeira' })
+      const b = await save({ title: 'Segunda' })
+      expect(await list()).toEqual([b, a])
+      await save({ id: b.id, title: b.title, position: a.position + 1 })
+      expect(await list()).toEqual([a, { ...b, position: a.position + 1 }])
+    })
+
+    it('keeps another person from reading, editing, starting or removing a task', async () => {
+      const before = ana.events().length
+      const mine = await save({ title: 'Só da Ana', agentId: lia })
+      await waitFor('the owner’s task update', () => ana.events().slice(before).some(e => e.type === 'tasks' && e.for === FIXTURE.owner))
+      expect(await bia.call('tasks')).toEqual([])
+      await expect(bia.call('saveTask', { task: { id: mine.id, title: 'da Bia' } })).rejects.toThrow('That task no longer exists.')
+      await expect(bia.call('startTask', { id: mine.id })).rejects.toThrow('That task no longer exists.')
+      await bia.call('removeTask', { id: mine.id })
+      expect(await list()).toEqual([mine])
+      // Neither tab has an opening in flight. A real edit by Bia checks that
+      // her stream receives her own updates and didn't receive Ana's.
+      const herId = (await bia.call<Snapshot>('snapshot')).you
+      const hers = await bia.call<Task>('saveTask', { task: { title: 'Só da Bia' } })
+      try {
+        await waitFor('the member’s task update', () => bia.events().some(e => e.type === 'tasks' && e.for === herId))
+        expect(bia.events().filter(e => e.type === 'tasks')).toEqual([{ type: 'tasks', for: herId }])
+        expect(ana.events().filter(e => e.type === 'tasks' && e.for === herId)).toEqual([])
+        expect(await list()).toEqual([mine])
+      } finally {
+        await bia.call('removeTask', { id: hers.id })
+      }
+    })
+
+    it('refuses an explicit DM and a channel without the assigned agent', async () => {
+      const dm = await ana.call<string>('openDm', { agentId: lia })
+      const snap = await ana.call<Snapshot>('snapshot')
+      expect(snap.conversations.find((c) => c.id === dm)).toMatchObject({ kind: 'dm', name: lia })
+      const channel = snap.conversations.find((c) => c.id === FIXTURE.general)!
+      expect(channel.kind).toBe('channel')
+      expect(channel.members).not.toContain(lia)
+      await expect(save({ title: 'na DM', conversationId: dm })).rejects.toThrow('Pick a channel, or leave it in the agent’s DM.')
+      await expect(save({ title: 'fora', agentId: lia, conversationId: channel.id })).rejects.toThrow('That agent isn’t in that channel.')
+      expect(await list()).toEqual([])
+    })
+
+    it('requires an agent and starts the task as its owner’s own message in the private DM', async () => {
+      const task = await save({ title: 'Escrever o post 4242', notes: 'Tom leve.' })
+      await expect(ana.call('startTask', { id: task.id })).rejects.toThrow('Pick who does it before starting.')
+      expect(await list()).toEqual([task])
+      await save({ id: task.id, title: task.title, agentId: lia })
+      const { conversationId } = await ana.call<{ conversationId: string }>('startTask', { id: task.id })
+      expect(await list()).toEqual([])
+      await pages.replies.idle()
+      await pages.chat.idle()
+      const snap = await ana.call<Snapshot>('snapshot')
+      expect(snap.conversations.find((c) => c.id === conversationId)).toMatchObject({ kind: 'dm', name: lia })
+      expect(snap.messages.filter((m) => m.conversationId === conversationId)).toMatchObject([
+        { author: { kind: 'person', id: FIXTURE.owner }, text: 'Escrever o post 4242\n\nTom leve.' },
+        { author: { kind: 'agent', id: lia }, text: 'Noted.' }
+      ])
+      const other = await bia.call<Snapshot>('snapshot')
+      expect(other.messages.some((m) => m.text.includes('4242'))).toBe(false)
+      expect(other.conversations.map((c) => c.id)).not.toContain(conversationId)
+      expect(JSON.stringify(bia.events())).not.toContain(conversationId)
+    })
+
+    it('removes a task from the list', async () => {
+      const task = await save({ title: 'Apagar' })
+      expect(await list()).toEqual([task])
+      await ana.call('removeTask', { id: task.id })
+      expect(await list()).toEqual([])
+    })
   })
 })

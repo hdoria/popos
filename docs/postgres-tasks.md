@@ -91,3 +91,5 @@ POSTGRES_PROOF=1 npx --no-install vitest run test/postgres-tasks.test.ts test/po
 ```
 
 The browser test requires Playwright Chromium. It starts a task with a simulated service, reloads the board and stops the reply from the DM. The database tests cover concurrent starts, rollback, a retry after restart and isolation between people and installations. `test/postgres-tasks-channel.test.ts` covers channel destinations: what may be picked, a start in the channel from two tabs and after a restart, each way of losing the channel, a start whose agent request is not queued, a start racing a change of the channel's people or agents, and the DM default. `test/postgres-board-ui.test.tsx` runs without Docker and covers the board's destination picker and the unavailable state.
+
+Six board cases in `test/postgres-tasks.test.ts` use two authenticated pages on a loopback HTTP server. They check saving, ordering, isolation between people, destinations, starting a task in a DM and removal through the server's RPC and event handlers. A fake service answers the task. These cases moved from the general test run to the PostgreSQL job, where SQLite is disabled.
