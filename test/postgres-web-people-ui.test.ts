@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -221,7 +221,13 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // The member's page: their own access, the people, and nothing to administer.
     await openPeople(member)
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
-    expect(await card(member, 'Convites').count()).toBe(0)
+    await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
+    await card(owner, 'Quem saiu').waitFor()
+    for (const title of ['Atividade', 'Quem saiu', 'Convites']) expect(await card(member, title).count()).toBe(0)
+    for (const method of ['activity', 'removedPeople']) {
+      expect(ownerWatch.methods.has(method)).toBe(true)
+      expect(memberWatch.methods.has(method)).toBe(false)
+    }
     expect(await member.getByRole('button', { name: 'Remover' }).count()).toBe(0)
     expect(await card(member, 'Pessoas').innerText()).not.toContain('Gerenciar')
 
@@ -351,6 +357,9 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()
     for (const page of [member, second]) await page.getByText(/^Este aparelho foi desconectado de /).waitFor()
     await expect.poll(() => card(owner, 'Pessoas').innerText()).not.toContain('Bruno Ficticio')
+    for (const title of ['Quem saiu', 'Atividade']) {
+      await card(owner, title).getByRole('listitem').filter({ hasText: 'Bruno Ficticio' }).first().waitFor()
+    }
     const gone = await member.context().request.get(`${url()}/session`)
     expect(gone.status()).toBe(401)
     // Only the phone loses its key. The same person can still work on the wide screen.

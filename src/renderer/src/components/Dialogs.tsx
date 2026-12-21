@@ -11,6 +11,7 @@ import { AgentEditor, talkTo } from './PostgresAgents'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
+import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
 import { call } from '../rpc'
 import type { MessageHit } from '../../../shared/types'
@@ -716,6 +717,7 @@ function Shortcuts({ onClose }: { onClose: () => void }): ReactNode {
 
 function Search({ onClose, conversationId }: { onClose: () => void; conversationId?: string }): ReactNode {
   const all = useStore(hits)
+  const desktop = useDesktopLayout()
   const state = useStore((s) => s)
   const [scopeId, setScopeId] = useState(conversationId)
   const [q, setQ] = useState('')
@@ -726,7 +728,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const active = state.view?.kind === 'conversation' ? state.view.id : undefined
   const quick: Hit[] = [
     ...(active ? [{ key: 'find', label: L('ui.desktop.find'), detail: shortcut(state.platform, 'F'), icon: 'search' as IconName, go: () => openDialog({ kind: 'search', conversationId: active }) }] : []),
-    ...(serves('activity') ? [{ key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) }] : []),
+    ...(desktop ? [{ key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) }] : []),
     { key: 'keys', label: L('ui.desktop.keys'), detail: shortcut(state.platform, '/'), icon: 'keyboard', go: () => openDialog({ kind: 'shortcuts' }) }
   ]
   const recent = state.recents.flatMap((id): Hit[] => {
