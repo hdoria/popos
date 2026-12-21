@@ -32,10 +32,10 @@ const KEPT: Record<string, string[]> = {
   // Names other systems show: the GitHub App, the iPhone app, the system's permission and firewall
   // entries, the skill's command, the link scheme, the wiki's file suffix
   'technical names': [
-    'ui.gitHubSignIn.signedInTheRepositoriesAre', 'ui.gitHubSignIn.waitingForYouToAllowTucano', 'ui.homePhone.openTheTucanoAppTapTheQr', 'ui.homePhone.useTucanoOnYourIphoneWith',
+    'ui.gitHubSignIn.signedInTheRepositoriesAre', 'ui.gitHubSignIn.waitingForYouToAllowTucano',
     'ui.people.onTheIphoneOpenTheCamera', 'ui.people.openInTheTucanoApp', 'ui.people.openingInTheTucanoAppIfIt', 'ui.people.tapOpenInTucanoAndConfirm', 'ui.people.useTucanoOnAnIphoneWithYour',
-    'ui.apps.accessibilityPermissionIs', 'ui.conversation.microphoneIsBlockedAllow', 'ui.conversation.microphoneIsBlockedAllow2', 'ui.homePhone.ifTheMacAsksWhetherTucano',
-    'ui.homePhone.ifWindowsAsksWhetherTucano', 'ui.pages.notificationSentIfItDidNot', 'ui.pages.notificationSentIfItDidNot2', 'ui.pages.experimentalTheSkillThat',
+    'ui.apps.accessibilityPermissionIs', 'ui.conversation.microphoneIsBlockedAllow', 'ui.conversation.microphoneIsBlockedAllow2',
+    'ui.pages.notificationSentIfItDidNot', 'ui.pages.notificationSentIfItDidNot2', 'ui.pages.experimentalTheSkillThat',
     'ui.pages.iDownloadedSkillMdInGrok', 'ui.pages.openbotServerSettingsTransfer', 'shared.servers.thatsNotATucanoConnection', 'ui.wiki.addLocalPagesWithoutOverwriting',
     'ui.wiki.tucanosKeyCanOnlyReadThis'
   ],

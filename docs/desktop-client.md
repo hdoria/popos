@@ -93,7 +93,9 @@ Use the [opening proof](postgres-opening.md) to measure queries against PostgreS
 - The scripts in `scripts/` that launch `electron .` to drive the local core (`qa-background.mjs`, `screens-*.mjs`,
   `e2e-*.mjs`) now get the client. The core's own behaviour stays covered by the vitest suites that
   import `src/core` from source.
-- The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-phone.ts`, `home-link.ts`,
+- The modules of the former local desktop (`workspaces.ts`, `browser.ts`, `home-link.ts`,
   `migrate.ts`, `omarchy.ts`, `image-bytes.ts`, `local-file.ts`, `background-qa.ts`, `notification-batch.ts`) and
   `src/preload/index.ts` stay as source for their tests. The entry no longer imports them.
+- The old desktop no longer issues device keys. The PostgreSQL server handles phone and desktop pairing at
+  `POST /pair`. The HTTPS transport tests use a fake core. The server tests check key revocation and open streams.
 - There is no sign-out call to the server. Forgetting is local, as the dialog says.

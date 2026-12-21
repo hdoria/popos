@@ -136,7 +136,6 @@ import { openFeedback } from './Feedback'
 import { STORE_SERVICES, type StoreService } from '../../../shared/store'
 import type { NotifyState } from '../rpc'
 import { hasServers, NodeCard, ServersCard } from './Servers'
-import { HomePhoneCard } from './HomePhone'
 import { useWorkspaceList } from './Workspaces'
 import { AccountCard } from './Account'
 import { SettingsGroups, SettingsJumps, SettingsResults, SettingsSubject, SettingsSubjectTitle, glideTo } from './SettingsLayout'
@@ -4733,9 +4732,8 @@ export function SettingsPage(): ReactNode {
         {on('conexoes') && owner && (
           <SectionAnchor id="connections-phone" sections={structure}>
             {work && !numberOpen && <OutsideGateway what={L('ui.pages.approvalsTheAgentsQuestions')} />}
-            {!numberOpen && window.tucano.phone && <HomePhoneCard />}
             {!numberOpen && (defaultWorkspace ? <PhoneCard info={settings.telegram} /> : <WorkspaceTelegramNotice />)}
-            {/* One number's screen takes the whole group: the owner's own phone cards step aside while it is open. */}
+            {/* One number's screen takes the whole group: the Telegram settings step aside while it is open. */}
             {!onPostgres() && <WhatsAppPane onOpen={setNumberOpen} />}
           </SectionAnchor>
         )}
