@@ -2,8 +2,21 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { RevocationLog } from '../src/core/postgres/revocations'
+
+// Windows runs the format tests for the desktop client, but cannot fsync a
+// directory. Keep real file flushes everywhere and both flushes on server hosts.
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  if (process.platform !== 'win32') return fs
+  return {
+    ...fs,
+    fsyncSync(fd: number) {
+      if (!fs.fstatSync(fd).isDirectory()) fs.fsyncSync(fd)
+    }
+  }
+})
 
 it('upgrades the registry with the first deletion and keeps earlier membership entries', () => {
   const dir = mkdtempSync(join(tmpdir(), 'conversation-registry-'))
