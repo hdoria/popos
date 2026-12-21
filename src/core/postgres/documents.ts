@@ -425,7 +425,7 @@ export class PostgresDocuments {
         .where(eq(documents.id, d.id))
         .returning(META)
       const privateTo = team ? null : me
-      if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', byPerson: me, privateTo, folderId: into })
+      if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', byPerson: me, privateTo, folderId: into, revision: team && !d.team ? d.version : null })
       if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept, byPerson: me, privateTo })
       return { value: docFromRow(row!), touched: [d.folderId, into] }
     })
@@ -512,7 +512,10 @@ export class PostgresDocuments {
       }))
       const revisions = new Map<number, DocEvent>()
       rows.forEach((row, i) => {
-        if (row.revision !== null) revisions.set(row.revision, events[i]!)
+        // The first visible event for a revision is its origin for this reader. Someone who cannot
+        // see the private upload sees when it was shared, even after a rename or a later revision.
+        const n = row.action === 'created' ? 1 : row.revision
+        if (n !== null && !revisions.has(n)) revisions.set(n, events[i]!)
       })
       const versions = await versionHistory(db, docFromRow(d), revisions, me)
       const visible = new Set(versions.map((v) => v.n))

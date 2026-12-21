@@ -96,20 +96,24 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
   it('shares only the current file when moving a personal draft, including on stale retries', async () => {
     const folderId = (await docs.tree(member)).folders.find((f) => f.privateTo === member)!.id
     const team = (await docs.saveFolder(owner, { parentId: null, name: 'Team review', rule: '', access: { ...noAccess(), people: { [member]: 'edit' } } })).value
-    const first = await docs.add(member, { folderId, name: 'budget.txt', data: data('private') })
-    const next = await docs.addVersion(member, replacement(first, 'shared'))
+    const first = await docs.add(member, { folderId, name: 'budget.txt', data: data('private') }, 100)
+    const next = await docs.addVersion(member, replacement(first, 'shared'), 200)
     const current = await pool.query(
       'SELECT (SELECT coalesce(sum(size),0) FROM documents WHERE team) + (SELECT coalesce(sum(size),0) FROM document_versions WHERE private_to IS NULL) AS n'
     )
     const teamBytes = Number(current.rows[0].n) + 6
     const small = new PostgresDocuments(pool, { limits: { teamBytes, totalBytes: 7 } })
     // Only the six shared bytes move. The seven private bytes continue to count against the person.
-    await small.move(member, next.id, team.id)
+    await small.move(member, next.id, team.id, undefined, 300)
+    await docs.rename(owner, next.id, 'renamed.txt', 400)
     await expect(small.add(member, { folderId, name: 'extra.txt', data: data('x') })).rejects.toBeInstanceOf(Refusal)
     await expect(small.add(owner, { folderId: team.id, name: 'extra.txt', data: data('x') })).rejects.toBeInstanceOf(Refusal)
     await expect(docs.addVersion(member, replacement(next, 'stale'))).rejects.toBeInstanceOf(Refusal)
     await expect(docs.restoreVersion(member, { id: next.id, n: 1, expectedVersion: 2, folderId: folderId })).rejects.toBeInstanceOf(Refusal)
-    expect((await docs.history(owner, next.id)).versions.map((v) => v.n)).toEqual([2])
+    const shared = await docs.history(owner, next.id)
+    expect(shared.versions).toMatchObject([{ n: 2, by: 'person:' + member, at: 300 }])
+    expect(shared.events.map((e) => e.action)).toEqual(['moved', 'renamed'])
+    expect((await docs.history(member, next.id)).versions.at(-1)?.at).toBe(200)
     expect((await docs.history(member, next.id)).versions.map((v) => v.n)).toEqual([1, 2])
     expect(await docs.text(owner, next.id)).toEqual({ text: 'shared' })
     expect(await docs.file(owner, next.id, 1)).toBeUndefined()
@@ -118,6 +122,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
     expect(await docs.text(member, next.id, 1)).toEqual({ text: 'private' })
     await docs.restoreVersion(member, { id: next.id, n: 1, expectedVersion: 2, folderId: team.id })
     const publicHistory = await docs.history(owner, next.id)
+    expect(publicHistory.versions[0]).toMatchObject({ n: 2, at: 300, by: 'person:' + member })
     expect(publicHistory.versions.at(-1)?.note).toBe('')
     expect(publicHistory.events.at(-1)?.detail).toBe('')
     expect((await docs.history(member, next.id)).events.at(-1)?.detail).toBe('1')
