@@ -1,5 +1,6 @@
 import { L, locale } from './lang'
 
+export const MAX_SERVER_SKILL_BYTES = 256 * 1024
 export const RECOMMENDED_SKILL_BODY_LENGTH = 10_000
 // Past the recommendation a recipe is kept whole; this is only the ceiling for one that isn't a
 // recipe at all (a file pasted by mistake, an agent writing on and on), far above any real one.

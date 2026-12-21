@@ -238,6 +238,7 @@ export interface Api {
   folderAction(p: { agentId: string; name: string; action: 'read_only' | 'read_write' | 'return' }): void
   openExternal(p: { url: string }): void
   listRoutines(): Routine[]
+  listSkills(): Skill[]
   saveRoutine(p: { routine: RoutineInput }): Routine // throws a message for the form
   setJevKey(p: { key: string | null }): Promise<void> // checks the key with TypeSafe; throws why it's refused
   probeEndpoint(p: { baseUrl: string; key?: string }): Promise<{ models: string[]; error?: string }> // an OpenAI-format address tried: what it lists, or why not
@@ -250,14 +251,14 @@ export interface Api {
   setClassifierKey(p: { id: string; key: string | null }): Promise<void> // checks the key with that classifier's provider before saving; null removes it
   engineModels(p: { engine: EngineId }): Promise<{ models: string[]; labels?: Record<string, { label: string; hint?: string }>; error?: string }> // a harness's own list (OpenCode, Pi, a gateway)
   testEngine(p: { model: string }): Promise<{ ok: boolean; message: string; seconds?: number }> // one real reply through that model
-  saveSkill(p: { skill: SkillInput }): Skill // throws a message for the form
+  saveSkill(p: { skill: SkillInput; expectedAt?: number }): Skill // throws a message for the form
   localSkills(): LocalSkill[] // the skills of the user's Claude Code, its plugins and Codex
   linkSkill(p: { source: string; agents: string[] }): Skill
   importSkill(p: { name: string; data: string }): Skill // a .skill (zip with a SKILL.md) or a SKILL.md, data: base64
   decideSkill(p: { id: string; approve: boolean }): void
-  restoreSkill(p: { skillId: string; versionId: number }): void
-  archiveSkill(p: { id: string; archived: boolean }): void
-  removeSkill(p: { id: string }): void
+  restoreSkill(p: { skillId: string; versionId: number; expectedAt?: number }): void
+  archiveSkill(p: { id: string; archived: boolean; expectedAt?: number }): void
+  removeSkill(p: { id: string; expectedAt?: number }): void
   skillVersions(p: { skillId: string }): SkillVersion[]
   checkTrigger(p: { trigger: Trigger }): Promise<string> // what a connector check finds now, for the form
   setTelegramToken(p: { token: string | null }): Promise<void> // checks it with Telegram; throws why it's refused
@@ -496,6 +497,7 @@ export type CoreEvent =
   | { type: 'mini_app_data'; appId: string; change: MiniAppDataChange } // one of an app's records set or taken out: open pages get it
   | { type: 'routine'; routine: Routine }
   | { type: 'routines_changed' }
+  | { type: 'skills_changed' }
   | { type: 'routine_removed'; id: string; for?: string } // for: a DM's person, the only one who saw it
   | { type: 'conversation_removed'; id: string; for?: string }
   | { type: 'skill'; skill: Skill }
@@ -511,7 +513,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

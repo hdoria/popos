@@ -54,6 +54,7 @@ import { peopleFor } from '../core/people-rules'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
+import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
@@ -104,6 +105,7 @@ const OPENING_TRIES = 5
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
   readonly extractDocument = documentReader()
+  private readonly skills: ReturnType<typeof serveSkills>
   private readonly routines: ReturnType<typeof serveRoutines>
   private readonly clock: RoutineClock
   private readonly documents: ReturnType<typeof serveDocuments>
@@ -149,6 +151,7 @@ export class PostgresChatPages {
     })
     this.chat = built.chat
     serveReports(this, pool)
+    this.skills = serveSkills(this, pool)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
@@ -510,6 +513,7 @@ export class PostgresChatPages {
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
     const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
+    snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
     snap.inbox = await inboxFor(this.pool, this.documents, person.id)
     return snap

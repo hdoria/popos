@@ -417,6 +417,7 @@ export class People {
       // PostgreSQL's own page events.
       case 'person_picture':
       case 'routines_changed':
+      case 'skills_changed':
       case 'thread_summary':
       case 'agent_replies':
       case 'agent_access':
