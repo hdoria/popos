@@ -362,8 +362,8 @@ export interface Api {
   docSearch(p: { q: string; folderId?: string }): DocHit[]
   searchMessages(p: { q: string; conversationId?: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
-  docDecide(p: { id: string; ok: boolean; note?: string; version?: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
-  docMakeOfficial(p: { id: string }): Doc // a draft (or one waiting) that counts as it is
+  docDecide(p: { id: string; ok: boolean; note?: string; version: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
+  docMakeOfficial(p: { id: string; version: number }): Doc // a draft (or one waiting) that counts as it is
   docInboxAdd(p: { name: string; data: string }): Promise<Doc> // a file dropped for the cataloguer to put away; data: base64
   docUnfile(p: { id: string }): Doc // takes back what was put away: back to my personal folder
   docDateDismiss(p: { id: string }): void // a date found in a document that I don't want to hear about

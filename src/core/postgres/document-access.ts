@@ -5,8 +5,8 @@
 // A person's world is the team's folders and their own personal ones, never anyone else's: someone else's personal
 // folder is not read at all, so no answer built from a world can name it, count it or tell it exists. A team folder's
 // access is its own `everyone` and its rows in document_folder_access, or else the nearest folder above that says one;
-// only people still here count, and nothing is ever said for an agent or a sector, nor asks for approval (the server
-// has neither).
+// only people still here count, and nothing is ever said for an agent or a sector (the server has neither). Whether a
+// team folder asks for approval is its own `needs_approval`, followed by every folder under it (document-approvals.ts).
 import { createHash } from 'node:crypto'
 import { asc, eq, inArray, or } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
@@ -40,7 +40,7 @@ export function folderOf(row: FolderRow, grants: { personId: string; level: DocL
     rule: row.rule,
     access,
     privateTo: row.team ? null : row.owner,
-    needsApproval: false,
+    needsApproval: row.team && row.needsApproval,
     createdBy: row.createdBy ? actorOfPerson(row.createdBy) : OUTSIDE,
     createdAt: row.createdAt
   }

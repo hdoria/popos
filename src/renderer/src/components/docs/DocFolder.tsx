@@ -5,7 +5,7 @@ import { L } from '../../../../shared/lang'
 import { approvalNeeded, effectiveAccess } from '../../../../shared/doc-access'
 import type { DocFolder, DocsTree } from '../../../../shared/docs'
 import { call } from '../../rpc'
-import { serves } from '../../served'
+import { onPostgres, serves } from '../../served'
 import { amAdmin, navigate, toast, useStore } from '../../store'
 import { message } from '../Invite'
 import { confirmDialog, ContextMenu, type MenuItem, type MenuState } from '../Dialogs'
@@ -90,7 +90,9 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
         icon: 'check' as const,
         onClick: () =>
           void call('docFolderSave', { id: folder.id, parentId: folder.parentId, name: folder.name, rule: folder.rule, needsApproval: !on }).then(
-            () => toast(on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNo') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNow')),
+            () => toast(onPostgres()
+              ? (on ? L('ui.docs.docFolder.approvalOff') : L('ui.docs.docFolder.approvalOn'))
+              : on ? L('ui.docs.docFolder.doneWhatAgentsSaveHereNo') : L('ui.docs.docFolder.doneWhatAgentsSaveHereNow')),
             (e: unknown) => toast(`${L('ui.docs.docFolder.iCouldntChangeThat')} ${message(e)}`.trim())
           )
       }
@@ -141,7 +143,7 @@ export function DocFolderView({ tree, folder, words, upload }: { tree: DocsTree;
         <RuleLine folder={folder} may={may} />
         {asks && (
           <p className="dc-approval-line">
-            <Icon name="check" size={13} /> {L('ui.docs.docFolder.whatAgentsSaveHereWaitsFor')}
+            <Icon name="check" size={13} /> {onPostgres() ? L('ui.docs.docFolder.approvalByAdmin') : L('ui.docs.docFolder.whatAgentsSaveHereWaitsFor')}
             {!folder.needsApproval && <em> {L('ui.docs.docFolder.comesFromTheFolderAbove')}</em>}
           </p>
         )}

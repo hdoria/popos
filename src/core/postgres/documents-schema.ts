@@ -1,5 +1,6 @@
-// 0018 and 0020: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts). The migrations
-// db/migrations/0018_documents.sql and 0020_shared_documents.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
+// 0018, 0020 and 0025: Documentos on PostgreSQL, typed for Drizzle (documents.ts, document-access.ts,
+// document-approvals.ts). The migrations db/migrations/0018_documents.sql, 0020_shared_documents.sql and
+// 0025_document_approvals.sql are the authority; this describes what they build, in the form schema.ts keeps (checks and predicates as PostgreSQL prints
 // them back), so test/postgres-drizzle-schema.test.ts compares it once schema.ts lists these tables.
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, foreignKey, index, integer, pgTable, primaryKey, text, unique, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core'
@@ -10,7 +11,8 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
 
 export const DOCUMENT_KINDS = ['pdf', 'docx', 'xlsx', 'csv', 'markdown', 'text', 'html', 'image'] as const
-export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted'] as const
+export const DOCUMENT_ACTIONS = ['created', 'moved', 'renamed', 'trashed', 'restored', 'version', 'reverted', 'approved', 'changes-asked', 'made-official'] as const
+export const DOCUMENT_STATUSES = ['draft', 'review', 'official'] as const
 export const DOCUMENT_LEVELS = ['view', 'edit'] as const
 
 // A person's folder (their personal one, with no parent, or one inside it, always theirs: `owner` set) or the team's
@@ -27,7 +29,8 @@ export const documentFolders = pgTable(
     team: boolean('team').notNull().default(false),
     ownAccess: boolean('own_access').notNull().default(false),
     everyone: text('everyone', { enum: DOCUMENT_LEVELS }),
-    createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' })
+    createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' }),
+    needsApproval: boolean('needs_approval').notNull().default(false)
   },
   (t) => [
     unique('document_folders_owner_id_key').on(t.owner, t.id),
@@ -35,6 +38,7 @@ export const documentFolders = pgTable(
     foreignKey({ columns: [t.owner, t.parentId], foreignColumns: [t.owner, t.id] as [AnyPgColumn, AnyPgColumn] }),
     foreignKey({ columns: [t.team, t.parentId], foreignColumns: [t.team, t.id] as [AnyPgColumn, AnyPgColumn] }),
     check('document_folders_access', sql.raw('((team OR (NOT own_access)) AND (own_access OR (everyone IS NULL)))')),
+    check('document_folders_approval', sql.raw('(team OR (NOT needs_approval))')),
     check('document_folders_check', sql.raw('(parent_id <> id)')),
     check('document_folders_everyone_check', sql.raw(`(everyone = ANY (${textArray(DOCUMENT_LEVELS)}))`)),
     check('document_folders_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 120))')),
@@ -89,7 +93,12 @@ export const documents = pgTable(
     trashedAt: int8('trashed_at'),
     team: boolean('team').notNull().default(false),
     createdBy: text('created_by').references(() => people.id, { onDelete: 'set null' }),
-    updatedBy: text('updated_by').references(() => people.id, { onDelete: 'set null' })
+    updatedBy: text('updated_by').references(() => people.id, { onDelete: 'set null' }),
+    status: text('status', { enum: DOCUMENT_STATUSES }),
+    officialVersion: integer('official_version'),
+    statusBy: text('status_by').references(() => people.id, { onDelete: 'set null' }),
+    statusAt: int8('status_at'),
+    statusNote: text('status_note').notNull().default('')
   },
   (t) => [
     foreignKey({ columns: [t.owner, t.folderId], foreignColumns: [documentFolders.owner, documentFolders.id] }),
@@ -103,6 +112,11 @@ export const documents = pgTable(
     check('documents_scope', sql.raw('(team = (owner IS NULL))')),
     check('documents_size_check', sql.raw('((size >= 1) AND (size <= 10485760))')),
     check('documents_summary_check', sql.raw('(length(summary) <= 2000)')),
+    check('documents_status_check', sql.raw(`(status = ANY (${textArray(DOCUMENT_STATUSES)}))`)),
+    check('documents_status_note_check', sql.raw('(length(status_note) <= 2000)')),
+    check('documents_official_version', sql.raw('((official_version >= 1) AND (official_version <= version))')),
+    check('documents_status_scope', sql.raw("(team OR (status IS NULL) OR (status = 'draft'::text))")),
+    check('documents_status_stamp', sql.raw('((status IS NULL) = (status_at IS NULL))')),
     uniqueIndex('documents_by_name').on(t.folderId, sql.raw('lower(name)')).where(sql.raw('(trashed_at IS NULL)')),
     index('documents_by_owner').on(t.owner, t.updatedAt),
     index('documents_by_folder').on(t.folderId, t.updatedAt)

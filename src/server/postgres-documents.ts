@@ -1,7 +1,8 @@
 // Documentos as a signed-in page calls them on PostgreSQL (src/core/postgres/documents.ts, docs/postgres-documents.md):
 // each person's personal folder and the folders they make in it, the team's folders, and the files in all of them.
-// Registered on the chat's pages: docs, docFolderSave, docFolderRemove, docAdd, docMove, docRename, docTrash,
-// docRestore, docPurge, docText, docHistory, docSearch. The params are checked at the door as on SQLite; what the
+// Registered on the chat's pages: docs, docFolderSave, docFolderRemove, docAdd, docAddVersion, docRestoreVersion,
+// docMove, docRename, docTrash, docRestore, docPurge, docText, docHistory, docSearch, and approval in the team's folders:
+// docDecide and docMakeOfficial. The params are checked at the door as on SQLite; what the
 // signed-in person may see or change is decided in the database, from their id alone. After a change commits, the pages
 // of everyone who saw what changed or sees it now hear `docs` and read again (someone who just lost a folder too); the
 // event names nothing, so it tells no one what changed or where. A refusal, or a call that changed nothing, tells no page
@@ -22,7 +23,7 @@ import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch'] as const satisfies readonly Method[]
+export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial'] as const satisfies readonly Method[]
 
 export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, o: DocumentsOptions = {}): PostgresDocuments {
   // The store calls this once a write committed, with everyone whose view of Documentos changed.
@@ -58,6 +59,8 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
     const p = checked('docSearch', params)
     return docs.search(person.id, p.q, p.folderId)
   })
+  pages.register('docDecide', async ({ person, params, now }) => docs.decide(person.id, checked('docDecide', params), now))
+  pages.register('docMakeOfficial', async ({ person, params, now }) => docs.makeOfficial(person.id, checked('docMakeOfficial', params), now))
   return docs
 }
 
