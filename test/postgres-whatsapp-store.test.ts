@@ -210,6 +210,24 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp on PostgreSQL',
     })
   })
 
+  it('reads quotes only from a retained message of that chat and never keeps a second copy', async () => {
+    await run(async s => {
+      const now = Date.now()
+      const id = 'original'
+      const quoted = { id, text: 'Unverified words from a phone' }
+      await s.addMessage(b, msg(id, { text: 'Different account', at: now }))
+      await s.addMessage(a, msg(id, { chat: other, text: 'Different chat', at: now }))
+      await s.addMessage(a, msg('response', { quoted, at: now }))
+      expect((await s.message(a, chat, 'response'))?.quoted).toEqual({ id, text: '' })
+      await s.addMessage(a, msg(id, { at: now - day, text: 'Read   locally' }))
+      expect((await s.messageById(a, 'response'))?.quoted).toEqual({ id, text: 'Read locally' })
+      await s.setText(a, chat, id, 'Edited text', true)
+      expect((await s.messages(a, chat, 1))[0]?.quoted).toEqual({ id, text: 'Edited text' })
+      await s.prune(now + 90 * day)
+      expect((await s.message(a, chat, 'response'))?.quoted).toEqual({ id, text: '' })
+    })
+  })
+
   it('keeps independent counts across replies, edits, reactions, human handoffs and retention cutoffs', async () => {
     const sent = { agentId: 'one', first: true, fromMe: true }
     await run(async s => {

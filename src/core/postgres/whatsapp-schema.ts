@@ -78,7 +78,6 @@ export const whatsappMessages = pgTable(
     first: boolean('first_contact').notNull().default(false),
     media: text('media', { enum: ['image', 'audio', 'video', 'document', 'sticker'] }),
     quotedId: text('quoted_id'),
-    quotedText: text('quoted_text'),
     edited: boolean('edited').notNull().default(false),
     deleted: boolean('deleted').notNull().default(false)
   },

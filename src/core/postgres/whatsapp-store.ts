@@ -1,6 +1,7 @@
 // QR numbers, contacts and text in one installation. The caller owns the transaction,
 // checks the actor and decides which arrivals may be stored before calling addMessage.
-import { and, countDistinct, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, notInArray, or, sql } from 'drizzle-orm'
+import { and, countDistinct, desc, eq, getTableColumns, gte, ilike, inArray, isNotNull, isNull, lt, max, notInArray, or, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { PoolClient } from 'pg'
 import { ACCESS_MAX, ALL_CHATS, CHAT_ID_MAX, clampSettings, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage, type WhatsAppSendMode } from '../../shared/whatsapp'
 import { REACTION_PREFIX, type ChatAnchor, type ChatPatch, type NumberRow, type StoredMessage } from '../whatsapp/store-types'
@@ -9,6 +10,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { agents, whatsappAccess as grants, whatsappChats as chats, whatsappEvents as events, whatsappMessages as messages, whatsappNumbers as numbers } from './schema'
 
 const DAY = 86_400_000
+export const WHATSAPP_RETENTION_MS = 90 * DAY
 const contact = (id: string) => id.length <= CHAT_ID_MAX && keep(id)
 const inChat = (numberId: string, chat: string) => and(eq(messages.numberId, numberId), eq(messages.chat, chat))
 const active = and(eq(agents.id, grants.agentId), isNull(agents.archivedAt))
@@ -29,18 +31,20 @@ function chatOf(r: typeof chats.$inferSelect): WhatsAppChat {
   }
 }
 
-function messageOf(r: typeof messages.$inferSelect): WhatsAppMessage {
+type MessageRow = typeof messages.$inferSelect & { quotedText: string | null }
+
+function messageOf(r: MessageRow): WhatsAppMessage {
   return {
     id: r.id, chat: r.chat, fromMe: r.fromMe, text: r.text, at: r.at,
     ...(r.agentId ? { agentId: r.agentId } : {}),
     ...(r.media ? { media: r.media } : {}),
-    ...(r.quotedId ? { quoted: { id: r.quotedId, text: r.quotedText ?? '' } } : {}),
+    ...(r.quotedId ? { quoted: { id: r.quotedId, text: (r.quotedText ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) } } : {}),
     ...(r.edited ? { edited: true } : {}),
     ...(r.deleted ? { deleted: true } : {})
   }
 }
 
-function stored(r: typeof messages.$inferSelect): StoredMessage {
+function stored(r: MessageRow): StoredMessage {
   return { ...messageOf(r), ...(r.first ? { first: true } : {}) }
 }
 
@@ -96,7 +100,7 @@ export class WhatsAppStore {
   }
 
   async prune(now = Date.now()): Promise<void> {
-    await this.db.delete(messages).where(lt(messages.at, now - 90 * DAY))
+    await this.db.delete(messages).where(lt(messages.at, now - WHATSAPP_RETENTION_MS))
     await this.db.delete(events).where(lt(events.at, now - 7 * DAY))
   }
 
@@ -227,28 +231,34 @@ export class WhatsAppStore {
   async addMessage(numberId: string, m: StoredMessage): Promise<boolean> {
     if (!contact(m.chat) || !m.id) return false
     await this.db.insert(chats).values({ numberId, id: m.chat }).onConflictDoNothing()
-    // A quote arriving during or after a retraction must not restore the words.
-    // Reactions contain them in their own text, so drop the entire reaction.
-    const reaction = m.id.startsWith(REACTION_PREFIX)
-    const target = m.quoted?.id ?? (reaction ? m.id.slice(REACTION_PREFIX.length).split(':')[0] : undefined)
-    let quotedText = m.deleted ? undefined : m.quoted?.text
-    if (target) {
+    // Reactions include words from the target, so reject a late reaction after a retraction.
+    if (m.id.startsWith(REACTION_PREFIX)) {
+      const target = m.quoted?.id ?? m.id.slice(REACTION_PREFIX.length).split(':')[0]
+      if (!target) return false
       const [parent] = await this.db.select({ deleted: messages.deleted }).from(messages)
         .where(and(inChat(numberId, m.chat), eq(messages.id, target))).for('share')
-      if (parent?.deleted) {
-        if (reaction) return false
-        quotedText = undefined
-      }
+      if (parent?.deleted) return false
     }
     const added = await this.db.insert(messages).values({
       numberId, chat: m.chat, id: m.id, fromMe: m.fromMe, text: m.deleted ? '' : m.text, at: m.at,
-      agentId: m.agentId, first: m.first, media: m.media, quotedId: m.quoted?.id, quotedText, edited: m.edited, deleted: m.deleted
+      agentId: m.agentId, first: m.first, media: m.media, quotedId: m.quoted?.id, edited: m.edited, deleted: m.deleted
     }).onConflictDoNothing().returning({ id: messages.id })
     return added.length > 0
   }
 
+  // Store only the reference. A late reply cannot bring back the words of a
+  // retracted, expired or inaccessible message, even before the next sweep.
+  private withQuote() {
+    const source = alias(messages, 'source')
+    return this.db.select({ ...getTableColumns(messages), quotedText: source.text }).from(messages)
+      .leftJoin(source, and(
+        eq(source.numberId, messages.numberId), eq(source.chat, messages.chat), eq(source.id, messages.quotedId),
+        eq(messages.deleted, false), eq(source.deleted, false), gte(source.at, Date.now() - WHATSAPP_RETENTION_MS)
+      ))
+  }
+
   async messages(numberId: string, chat: string, limit: number): Promise<WhatsAppMessage[]> {
-    const rows = await this.db.select().from(messages).where(inChat(numberId, chat)).orderBy(desc(messages.at), desc(messages.seq)).limit(limit)
+    const rows = await this.withQuote().where(inChat(numberId, chat)).orderBy(desc(messages.at), desc(messages.seq)).limit(limit)
     return rows.reverse().map(messageOf)
   }
 
@@ -256,11 +266,11 @@ export class WhatsAppStore {
     const key = idOrShort.trim().replace(/^\(?#?/, '').replace(/\)$/, '')
     if (!key || key.length > 200) return undefined
     const scope = inChat(numberId, chat)
-    const [exact] = await this.db.select().from(messages).where(and(scope, eq(messages.id, key)))
+    const [exact] = await this.withQuote().where(and(scope, eq(messages.id, key)))
     if (exact) return stored(exact)
     if (key.length < 6) return undefined
     const literal = key.replace(/[\\%_]/g, c => `\\${c}`)
-    const matches = await this.db.select().from(messages)
+    const matches = await this.withQuote()
       .where(and(scope, or(ilike(messages.id, literal + '%'), ilike(messages.id, '%' + literal)))).limit(2)
     return matches.length === 1 ? stored(matches[0]!) : undefined
   }
@@ -273,7 +283,7 @@ export class WhatsAppStore {
   }
 
   async messageById(numberId: string, id: string): Promise<StoredMessage | undefined> {
-    const [row] = await this.db.select().from(messages).where(and(eq(messages.numberId, numberId), eq(messages.id, id))).orderBy(messages.seq).limit(1)
+    const [row] = await this.withQuote().where(and(eq(messages.numberId, numberId), eq(messages.id, id))).orderBy(messages.seq).limit(1)
     return row && stored(row)
   }
 
@@ -285,10 +295,9 @@ export class WhatsAppStore {
 
   async setDeleted(numberId: string, chat: string, id: string): Promise<{ found: boolean }> {
     const scope = inChat(numberId, chat)
-    const updated = await this.db.update(messages).set({ deleted: true, text: '', quotedText: null })
+    const updated = await this.db.update(messages).set({ deleted: true, text: '' })
       .where(and(scope, eq(messages.id, id))).returning({ id: messages.id })
     if (!updated.length) return { found: false }
-    await this.db.update(messages).set({ quotedText: null }).where(and(scope, eq(messages.quotedId, id)))
     await this.db.delete(messages).where(and(scope, sql`starts_with(${messages.id}, ${REACTION_PREFIX + id + ':'})`))
     return { found: true }
   }

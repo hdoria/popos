@@ -50,7 +50,6 @@ CREATE TABLE whatsapp_messages (
   first_contact boolean NOT NULL DEFAULT false,
   media text CHECK (media IN ('image', 'audio', 'video', 'document', 'sticker')),
   quoted_id text,
-  quoted_text text,
   edited boolean NOT NULL DEFAULT false,
   deleted boolean NOT NULL DEFAULT false,
   PRIMARY KEY (number_id, chat, id),

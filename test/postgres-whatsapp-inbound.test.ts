@@ -2,11 +2,11 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { lockAdministration } from '../src/core/postgres/administration'
 import { transaction } from '../src/core/postgres/transaction'
 import { WhatsAppInbound } from '../src/core/postgres/whatsapp-inbound'
-import { WhatsAppStore } from '../src/core/postgres/whatsapp-store'
+import { WHATSAPP_RETENTION_MS, WhatsAppStore } from '../src/core/postgres/whatsapp-store'
 import type { LinkChange, LinkContent, LinkMessage } from '../src/core/whatsapp/link'
 import { placeholder } from '../src/core/whatsapp/wire'
 import { ALL_CHATS, CHAT_ID_MAX, defaultSettings, type WhatsAppAccess } from '../src/shared/whatsapp'
@@ -16,7 +16,7 @@ const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const chat = '101@lid'
 const other = '202@s.whatsapp.net'
-const at = 1_800_000_000_000
+const at = Date.now() - 60_000
 const grant: WhatsAppAccess = { agentId: 'one', chat, level: 'read', send: 'ask' }
 const anotherReader = { ...grant, agentId: 'two' }
 const otherChat = { ...grant, chat: other }
@@ -38,6 +38,13 @@ it('ignores connection events, history counters, invalid chats and echoes before
     expect(await wa.receive(id, { ...incoming, chat: invalid })).toBe(false)
     expect(await wa.receive(id, { ...edit, chat: invalid })).toBe(false)
     expect(await wa.receive(id, { event: 'contact', chat: invalid })).toBe(false)
+  }
+})
+
+it('never substitutes the current time for invalid history timestamps', async () => {
+  const wa = new WhatsAppInbound({} as Pool)
+  for (const invalid of [0, -1, NaN, Infinity, 1.5]) {
+    expect(await wa.receive(id, { ...incoming, at: invalid, live: false })).toBe(false)
   }
 })
 
@@ -108,9 +115,54 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp arrivals on Pos
     expect(await run(s => s.messages(second, chat, 10))).toEqual([])
   })
 
+  it('keeps the oldest history anchor but never reads expired text or quotes, including on live replay', async () => {
+    const now = Date.now()
+    const cutoff = now - WHATSAPP_RETENTION_MS
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await run(s => s.setAccess(id, [grant]))
+      for (const live of [false, true]) {
+        await wa.receive(id, {
+          ...incoming, live, id: 'old', at: cutoff - 1,
+          get content(): LinkContent { throw new Error('expired text read') },
+          get quoted(): LinkMessage['quoted'] { throw new Error('expired quote read') }
+        })
+      }
+      await wa.receive(id, { ...incoming, live: false, id: 'edge', at: cutoff })
+      expect(await run(s => s.anchor(id, chat))).toEqual({ id: 'old', fromMe: false, at: cutoff - 1 })
+      expect(await run(s => s.messages(id, chat, 10))).toEqual([{ id: 'edge', chat, fromMe: false, at: cutoff, text: 'Hello' }])
+
+      // Between daily sweeps an expired original can still exist in the database.
+      clock.mockReturnValue(now + 1)
+      expect(await wa.receive(id, { ...edit, target: 'edge' })).toBe(false)
+      await wa.receive(id, { ...incoming, quoted: { id: 'edge', fromMe: false, content: incoming.content } })
+      expect(await run(s => s.message(id, chat, incoming.id))).toMatchObject({ quoted: { id: 'edge', text: '' } })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('caps future contact, chat, anchor and message times at receipt', async () => {
+    const now = Date.now()
+    const future = now + WHATSAPP_RETENTION_MS
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      await run(s => s.setAccess(id, [grant]))
+      await wa.receive(id, { event: 'contact', chat: other, lastAt: future })
+      await wa.receive(id, { ...incoming, at: future })
+      expect(await run(s => s.chat(id, other))).toMatchObject({ lastAt: now })
+      expect(await run(s => s.chat(id, chat))).toMatchObject({ lastAt: now, inboundAt: now })
+      expect(await run(s => s.anchor(id, chat))).toEqual({ id: incoming.id, fromMe: false, at: now })
+      expect(await run(s => s.message(id, chat, incoming.id))).toMatchObject({ at: now })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('bounds text and quotes and strips file details from messages, quotes and edits', async () => {
     await run(s => s.setAccess(id, [grant]))
     const file: LinkContent = { type: 'document', media: { kind: 'document', fileName: 'private-name.pdf', mime: 'private-mime', ref: 'private-ref' } }
+    await wa.receive(id, { ...incoming, id: 'previous', fromMe: true, content: file })
     expect(await wa.receive(id, { ...incoming, content: file, quoted: { id: 'previous', fromMe: true, content: file } })).toBe(true)
     expect(await run(s => s.message(id, chat, incoming.id))).toEqual({
       id: incoming.id, chat, at, fromMe: false, text: placeholder('document'), quoted: { id: 'previous', text: placeholder('document') }
@@ -119,8 +171,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp arrivals on Pos
     expect(await wa.receive(id, { ...edit, content: file })).toBe(true)
     expect(JSON.stringify((await pool.query('SELECT * FROM whatsapp_messages')).rows)).not.toContain('private-')
     const long: LinkContent = { type: 'text', text: 'x'.repeat(9_000) }
-    await wa.receive(id, { ...incoming, id: 'long', content: long, quoted: { id: 'quote', fromMe: true, content: long } })
+    await wa.receive(id, { ...incoming, id: 'quote', fromMe: true, content: long })
+    await wa.receive(id, { ...incoming, id: 'long', content: long, quoted: { id: 'quote', fromMe: true, content: incoming.content } })
     expect(await run(s => s.message(id, chat, 'long'))).toMatchObject({ text: 'x'.repeat(8_000), quoted: { id: 'quote', text: 'x'.repeat(200) } })
+    await wa.receive(id, { ...incoming, id: 'orphan', quoted: { id: 'unknown', fromMe: false, content: incoming.content } })
+    expect(await run(s => s.message(id, chat, 'orphan'))).toMatchObject({ quoted: { id: 'unknown', text: '' } })
   })
 
   it('rolls back metadata and hides query parameters when the message write fails', async () => {

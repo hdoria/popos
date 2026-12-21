@@ -42,9 +42,11 @@ export class PostgresWhatsApp {
   private cleanupTimer?: NodeJS.Timeout
   private cleaning?: Promise<void>
 
-  constructor(private readonly pages: Pages, private readonly pool: Pool, private readonly config: Config) {
-    this.admin = new WhatsAppAdmin(pool, config.sessions.map(s => s.numberId), () => this.changed())
+  constructor(private readonly pages: Pages, private readonly pool: Pool, private readonly config?: Config) {
+    this.admin = new WhatsAppAdmin(pool, config?.sessions.map(s => s.numberId) ?? [], () => this.changed())
     this.inbound = new WhatsAppInbound(pool)
+    // Retention continues even if the operator turns pairing off.
+    if (!config) return
     pages.register('whatsappState', async ({ person, params }) => {
       checked('whatsappState', params)
       const state = await this.admin.state(person.id)
@@ -126,6 +128,7 @@ export class PostgresWhatsApp {
   }
 
   private options(id: string) {
+    if (!this.config) throw unavailable()
     const session = this.config.sessions.find(s => s.numberId === id)
     if (!session) throw unavailable()
     return { session, bin: this.config.bin, logLevel: 'none' as const }

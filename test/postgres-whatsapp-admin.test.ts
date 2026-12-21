@@ -175,6 +175,32 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('WhatsApp administration 
     expect(await new WhatsAppAdmin(pool, [id]).state(owner)).toEqual({ numbers: [n] })
   })
 
+  it('still clears old text when no slots are configured, without resuming a link', async () => {
+    const now = Date.now()
+    await wa.add(owner, input)
+    await wa.paired(id, '10000000001')
+    await run(async s => {
+      await s.addMessage(id, { id: 'old', chat, text: 'Old', fromMe: false, at: now - 91 * 86_400_000 })
+      await s.addMessage(id, { id: 'new', chat, text: 'New', fromMe: false, at: now })
+    })
+    expect(await new WhatsAppAdmin(pool, []).resume()).toEqual([])
+    expect((await run(s => s.messages(id, chat, 5))).map(m => m.id)).toEqual(['new'])
+    expect(await wa.resume()).toMatchObject([{ id, phone: '10000000001' }])
+  })
+
+  it('refuses another phone until logout and invalidates the previous pairing on reuse', async () => {
+    const { revision } = await wa.add(owner, input)
+    await wa.paired(id, '10000000001')
+    await expect(wa.authorize(owner, id, revision)).rejects.toThrow(L('shared.whatsapp.changed'))
+    const first = (await wa.state(owner)).numbers[0]!
+    await expect(wa.paired(id, '10000000002')).rejects.toBeInstanceOf(Refusal)
+    expect((await wa.state(owner)).numbers).toEqual([first])
+    await wa.loggedOut(id)
+    await wa.paired(id, '10000000002')
+    await expect(wa.authorize(owner, id, first.revision)).rejects.toThrow(L('shared.whatsapp.changed'))
+    expect((await wa.state(owner)).numbers[0]?.phone).toBe('10000000002')
+  })
+
   it('rejects a concurrent replacement without invalidating a selection for contact changes', async () => {
     const { revision } = await wa.add(owner, input)
     await run(s => s.upsertChat(id, { id: chat }))

@@ -706,8 +706,8 @@ try {
   serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
-  const whatsapp = links && new PostgresWhatsApp(postgresChat, pool, links)
-  await whatsapp?.start()
+  const whatsapp = new PostgresWhatsApp(postgresChat, pool, links)
+  await whatsapp.start()
 
   // Stop accepting work first. Keep the lock until all writers have stopped,
   // including RPCs whose HTTP response already went out over the event stream.
@@ -718,7 +718,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop()]).then(() => whatsapp?.stop())
+    void Promise.all([closed, postgresChat!.stop()]).finally(() => whatsapp.stop())
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

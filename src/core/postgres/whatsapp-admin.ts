@@ -124,6 +124,7 @@ export class WhatsAppAdmin {
       await shareAdministration(c)
       const store = await lockedStore(c)
       await store.prune()
+      if (!this.slots.length) return []
       return (await store.numbers()).filter(n => n.phone && this.slots.includes(n.id))
     })
   }

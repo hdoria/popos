@@ -36,7 +36,7 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
   const state = async () => (await owner.call<WhatsAppState>('whatsappState')).numbers
   const messages = async () => (await sql.query('SELECT id, text FROM whatsapp_messages WHERE number_id = $1', [id])).rows
   const commands = () => readFileSync(join(dir, 'commands'), 'utf8').trim().split('\n')
-  const scan = () => writeFileSync(join(dir, 'scan'), '', { flag: 'wx' })
+  const scan = (phone = '10000000000') => writeFileSync(join(dir, 'scan'), phone, { flag: 'wx' })
 
   beforeAll(async () => {
     if (!existsSync(built)) throw new Error('Run npm run build before testing the web server')
@@ -156,9 +156,15 @@ describe.skipIf(!enabled)('WhatsApp on the PostgreSQL web server', () => {
 
     await owner.call('whatsappConnect', empty)
     await expect.poll(state, { timeout: 15_000 }).toMatchObject([{ status: 'pairing', qr: 'fixture-' + installation }])
-    await owner.call('whatsappRemove', empty)
-    expect(await admin.call('whatsappAdd', { number })).toMatchObject({ id, ...number })
+    scan('10000000002')
+    await expect.poll(state, { timeout: 15_000 }).toMatchObject([{ id, status: 'connected', phone: '10000000002', access: [] }])
+    const replacement = await current()
     await expect(owner.call('whatsappRemove', empty)).rejects.toThrow()
+    await expect(owner.call('whatsappSetAccess', { ...reviewed, access })).rejects.toThrow()
+    expect(await messages()).toEqual([])
+    await owner.call('whatsappRemove', replacement)
+    expect(await admin.call('whatsappAdd', { number })).toMatchObject({ id, ...number })
+    await expect(owner.call('whatsappRemove', replacement)).rejects.toThrow()
     expect(await state()).toHaveLength(1)
     await admin.call('whatsappRemove', await current())
     expect(await state()).toEqual([])

@@ -1,6 +1,6 @@
 // The test copies this file next to a private "scan" marker and prepends Node's
 // absolute shebang. Only stdin/stdout speak the link protocol. No network or SQL.
-import { appendFileSync, existsSync, unlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -14,7 +14,7 @@ if (process.env.TUCANO_WHATSAPP_DATABASE_URL !== expected || process.env.TUCANO_
 
 const send = event => process.stdout.write(JSON.stringify(event) + '\n')
 const scan = join(import.meta.dirname, 'scan')
-const phone = '10000000000'
+let phone
 const contact = { chat: '101@lid', name: 'Contato de teste' }
 const incoming = { event: 'message', chat: contact.chat, fromMe: false, ours: false }
 let state = 'disconnected'
@@ -22,6 +22,7 @@ let at
 // Let the test observe pairing first, regardless of how long rendering takes.
 setInterval(() => {
   if (state !== 'pairing' || !existsSync(scan)) return
+  phone = readFileSync(scan, 'utf8')
   unlinkSync(scan)
   state = 'connected'
   at = Date.now()
