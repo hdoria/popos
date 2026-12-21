@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ExcelJS from 'exceljs'
 import pg from 'pg'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type Page, type Request } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
@@ -289,6 +289,7 @@ async function privateChat(page: Page): Promise<void> {
   await page.reload()
   await file.waitFor()
   await checkVersions(page)
+  await checkDocumentQuestion(page)
   await checkTeamWiki(page)
   await checkProposedEdit(page)
   await page.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
@@ -365,6 +366,48 @@ async function checkVersions(page: Page): Promise<void> {
   await versions.getByText('Versão 3 · atual').waitFor()
   await page.reload()
   await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
+}
+
+async function checkDocumentQuestion(page: Page): Promise<void> {
+  await page.locator('.dc-doc__bar .dc-back').click()
+  const question = 'Em que pasta está o documento teste.txt?'
+  const field = page.getByRole('textbox', { name: 'Procurar ou perguntar nesta pasta' })
+  const dialog = page.getByRole('dialog', { name: 'Enviar esta pergunta à IA?' })
+  const sent: unknown[] = []
+  const record = (r: Request): void => {
+    if (new URL(r.url()).pathname !== '/rpc') return
+    const rpc = r.postDataJSON()
+    if (rpc?.method === 'docAsk') sent.push(rpc.params)
+  }
+  page.on('request', record)
+  // Let the ordinary search finish before asking. Neither typing nor cancelling sends a question.
+  const [search] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/rpc' && r.request().postDataJSON()?.method === 'docSearch'),
+    field.fill(question)
+  ])
+  const { folderId } = search.request().postDataJSON().params
+  expect(folderId).toBeTruthy()
+  expect(sent).toHaveLength(0)
+  await field.press('Enter')
+  await dialog.getByText(question, { exact: true }).waitFor()
+  await dialog.getByText(/nomes de arquivos e trechos de texto/).waitFor()
+  const folder = await page.locator('.dc-fhead h3').innerText()
+  await dialog.getByText(`na pasta “${folder}” e nas subpastas`).waitFor()
+  await dialog.getByRole('button', { name: 'Cancelar' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  expect(sent).toHaveLength(0)
+  await page.getByRole('button', { name: 'Perguntar aos documentos' }).click()
+  await dialog.getByText(question, { exact: true }).waitFor()
+  expect(sent).toHaveLength(0)
+  await dialog.getByRole('button', { name: 'Enviar à IA' }).click()
+  const answer = page.locator('.dc-answer', { hasText: 'O documento está na pasta pessoal.' })
+  await answer.getByRole('button', { name: 'Ver o arquivo 1' }).click()
+  const source = page.locator('.dc-src', { hasText: 'teste.txt' })
+  await source.getByText('documento fictício em pasta pessoal', { exact: true }).waitFor()
+  await source.locator('.dc-row__main').click()
+  await page.locator('.dc-paper', { hasText: 'documento fictício em pasta pessoal' }).waitFor()
+  page.off('request', record)
+  expect(sent).toEqual([{ q: question, folderId, consent: true }])
 }
 
 async function checkTeamWiki(page: Page): Promise<void> {

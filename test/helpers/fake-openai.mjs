@@ -2,6 +2,7 @@
 // one: the server's own OpenAI client (src/core/postgres/openai-responses.ts) goes out through fetch, and here fetch
 // answers the Responses API itself, so nothing reaches OpenAI. It answers only a request made with the fixture key,
 // and refuses any other address that isn't this machine's. The test releases a slow reply after reloading.
+import { deepStrictEqual } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -35,6 +36,13 @@ globalThis.fetch = async (input, init = {}) => {
   const call = (name, args, call_id) => {
     if (!names.includes(name)) throw new Error('Missing requested tool')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name, arguments: JSON.stringify(args), call_id }] })
+  }
+  const question = 'Em que pasta está o documento teste.txt?'
+  if (typeof asked === 'string' && asked.startsWith('{') && asked.includes(question)) {
+    if (body.tools || body.input.length !== 1 || body.input[0].role !== 'user') throw new Error('Unexpected document request')
+    deepStrictEqual(JSON.parse(asked), { question, excerpts: [{ n: 1, name: 'teste.txt', text: 'documento fictício em pasta pessoal' }] })
+    const text = JSON.stringify({ achou: true, resposta: 'O documento está na pasta pessoal. [1]' })
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }] })
   }
   if (asked === 'Encontro fictício na quinta') {
     if (body.tools || body.input.length !== 1 || !body.instructions.includes('wiki entry')) throw new Error('Unexpected wiki request')

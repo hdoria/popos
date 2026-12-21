@@ -52,7 +52,7 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
   const [picked, setPicked] = useState<File[] | null>(null)
   const [dropping, setDropping] = useState(0)
   const arrivals = useInboxUpload()
-  const asking = useAsk()
+  const asking = useAsk('all')
   const input = useRef<HTMLInputElement>(null)
   const roots = childFolders(tree, null)
   const empty = liveDocs(tree).length === 0
@@ -93,8 +93,7 @@ function Home({ tree, words, upload, q, lost }: { tree: DocsTree; words: AccessW
           <SearchBox
             value={query}
             onChange={(v) => (setQuery(v), asking.clear())}
-            onAsk={() => asking.ask(query)}
-            busy={asking.state.status === 'busy'}
+            asking={asking}
             placeholder={L('ui.docs.documents.findAFileOrAskYourDocuments')}
             label={L('ui.docs.documents.findAFileOrAsk')}
           />
