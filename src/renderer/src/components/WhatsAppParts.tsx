@@ -14,9 +14,12 @@ import { AgentAvatar, Icon, UsageBar } from './ui'
 
 // The team page scopes every request to the verified reader.
 export const TeamSession = createContext<typeof call | null>(null)
+type NumberRef = Pick<WhatsAppNumber, 'id' | 'revision'>
+const reviewed = ({ id, revision }: NumberRef) => ({ id, revision })
+const byId = ({ id }: NumberRef) => ({ id })
 export function useWhatsApp() {
   const session = useContext(TeamSession)
-  return { call: session ?? call, readOnly: !!session }
+  return { call: session ?? call, readOnly: !!session, target: session ? reviewed : byId }
 }
 
 // What a person reads when a call failed: the core's sentence, without the transport's prefix.
@@ -191,7 +194,7 @@ type HistoryNote = { ok: boolean; text: string }
 // Asks the phone for the conversation's earlier messages. Only a connected number can, and only
 // for one specific conversation. The answer (or the reason it failed) goes up to the row, which shows it under itself.
 function HistoryButton({ n, chat, onNote }: { n: WhatsAppNumber; chat: string; onNote: (note: HistoryNote | null) => void }): ReactNode {
-  const { call, readOnly } = useWhatsApp()
+  const { call, readOnly, target } = useWhatsApp()
   const [busy, setBusy] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
@@ -205,7 +208,7 @@ function HistoryButton({ n, chat, onNote }: { n: WhatsAppNumber; chat: string; o
     setBusy(true)
     onNote(null)
     try {
-      await call('whatsappHistory', { id: n.id, chat })
+      await call('whatsappHistory', { ...target(n), chat })
       if (alive.current) onNote({ ok: true, text: readOnly ? L('ui.whatsApp.historyRequested') : L('ui.whatsAppParts.askedThePhoneIfItIsOnThe') })
     } catch (e) {
       if (alive.current) onNote({ ok: false, text: errText(e) })

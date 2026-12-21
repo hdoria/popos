@@ -139,7 +139,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   // Saves the new rows (and the conversations' names, for the screen to show at once); throws a sentence.
   onSubmit: (rows: WhatsAppAccess[], chats: WhatsAppChat[]) => Promise<void>
 }): ReactNode {
-  const { call, readOnly } = useWhatsApp()
+  const { call, readOnly, target } = useWhatsApp()
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   const [chats, setChats] = useState<WhatsAppChat[] | null>(null)
@@ -151,6 +151,9 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   const [attempt, setAttempt] = useState(0)
   // The phone's conversations arrive over time: each change to the numbers reads the list again.
   const rev = useStore((s) => s.whatsappRev)
+  // Wait for the parent to verify the number before asking for contacts on an event.
+  const refresh = readOnly ? n : rev
+  const saving = readOnly && busy
   const known = useRef(new Map<string, WhatsAppChat>())
   const seq = useRef(0)
   const agents = useStore((s) => s.agents)
@@ -169,9 +172,10 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
   }, [q])
 
   useEffect(() => {
+    if (saving) return
     const mine = ++seq.current
     setLoadError('')
-    call('whatsappChats', { id: n.id, ...(query ? { q: query } : {}) })
+    call('whatsappChats', { ...target(n), ...(query ? { q: query } : {}) })
       .then((list) => {
         if (mine !== seq.current) return
         const contacts = readOnly ? list.filter((c) => c.id !== ALL_CHATS && !isGroupChat(c.id)) : list
@@ -181,7 +185,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
       .catch((e: unknown) => {
         if (mine === seq.current) setLoadError(errText(e))
       })
-  }, [n.id, n.status, query, attempt, rev, call, readOnly])
+  }, [n.id, n.status, query, attempt, refresh, call, readOnly, target, saving])
 
   // A cloud number has no contacts list: someone is added by their phone number.
   const [phone, setPhone] = useState('')

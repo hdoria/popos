@@ -18,17 +18,17 @@ import { AgentAvatar, Icon } from './ui'
 // People and roles mounts this only while the server confirms the reader is an admin.
 // A possible loss of access anywhere (even in the picker) discards the entire panel. Retry only reads.
 export function TeamWhatsApp(): ReactNode {
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
   if (!failed) return <VerifiedNumbers fail={setFailed} />
   return (
     <Card title={L('ui.whatsApp.whatsappNumbers')}>
-      <p className="note note--error" role="alert">{L('ui.peopleRoles.couldntLoad')}</p>
-      <button className="btn" onClick={() => setFailed(false)}>{L('ui.whatsApp.tryAgain')}</button>
+      <p className="note note--error" role="alert">{failed}</p>
+      <button className="btn" onClick={() => setFailed('')}>{L('ui.whatsApp.tryAgain')}</button>
     </Card>
   )
 }
 
-function VerifiedNumbers({ fail }: { fail: (failed: boolean) => void }): ReactNode {
+function VerifiedNumbers({ fail }: { fail: (message: string) => void }): ReactNode {
   const live = useRef(true)
   useLayoutEffect(() => {
     live.current = true
@@ -38,13 +38,16 @@ function VerifiedNumbers({ fail }: { fail: (failed: boolean) => void }): ReactNo
   const call = useCallback(async <M extends Method,>(method: M, ...params: Params<M> extends undefined ? [] : [Params<M>]): Promise<Result<M>> => {
     if (!live.current) throw new Error()
     try {
+      const p = params[0]
+      if (method !== 'whatsappAdd' && method !== 'whatsappState' && (!p || typeof p !== 'object' || !('revision' in p) || !p.revision))
+        throw new Error(L('shared.whatsapp.changed'))
       const result = await rpc(method, ...params)
       if (!live.current) throw new Error()
       return result
     } catch (error) {
       // A full installation can say so in the add form without discarding the draft.
       if (method === 'whatsappAdd' && error instanceof Error && error.message === L('shared.whatsapp.noQrSlot')) throw error
-      if (live.current) fail(true)
+      if (live.current) fail(error instanceof Error && error.message === L('shared.whatsapp.changed') ? error.message : L('ui.peopleRoles.couldntLoad'))
       live.current = false
       throw new Error(L('ui.peopleRoles.couldntLoad'))
     }
@@ -55,8 +58,9 @@ function VerifiedNumbers({ fail }: { fail: (failed: boolean) => void }): ReactNo
 // Keep confirmations with this number. Revocation or reuse of its slot hides the name too.
 type Question = Parameters<typeof confirmDialog>[0] & { answer: (ok: boolean) => void }
 
-function useNumberConfirmation(readOnly: boolean) {
+function useNumberConfirmation(readOnly: boolean, revision?: string) {
   const [question, setQuestion] = useState<Question | null>(null)
+  useLayoutEffect(() => { setQuestion(null) }, [revision])
   const ask: typeof confirmDialog = (options) => new Promise((answer) => setQuestion({ ...options, answer }))
   const close = (ok: boolean): void => {
     question?.answer(ok)
@@ -75,6 +79,8 @@ function useNumberConfirmation(readOnly: boolean) {
 }
 
 const numberKey = (n: WhatsAppNumber) => `${n.id}:${n.createdAt}`
+const accountKey = (n: WhatsAppNumber) => `${numberKey(n)}:${n.phone}:${n.status}`
+const writeBatch = (revision?: string) => ({ last: revision, revisions: new Set([revision]), pending: 0 })
 
 // `onOpen`: told when one number's screen opens or closes, so the tab can show it alone.
 export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): ReactNode {
@@ -133,7 +139,7 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
 
   if (open) {
     // A new account on the same slot starts with no draft or contact selection.
-    const account = readOnly ? `${openKey}:${open.phone}` : openKey
+    const account = readOnly ? accountKey(open) : openKey
     return <NumberScreen key={account} n={open} agents={agents} replace={replace} reload={load} loadError={error} onBack={() => setOpenKey(null)} />
   }
 
@@ -162,7 +168,7 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
         ) : (
           <div className="table">
             {state.numbers.map((n) => (
-              <NumberRow key={numberKey(n)} n={n} agents={agents} onOpen={() => setOpenKey(numberKey(n))} onChanged={() => void load()} />
+              <NumberRow key={numberKey(n)} n={n} agents={agents} onOpen={() => setOpenKey(numberKey(n))} onChanged={load} />
             ))}
           </div>
         )}
@@ -188,8 +194,8 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
 
 // ---------- the list ----------
 
-function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents: Agent[]; onOpen: () => void; onChanged: () => void }): ReactNode {
-  const { call } = useWhatsApp()
+function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents: Agent[]; onOpen: () => void; onChanged: () => Promise<void> }): ReactNode {
+  const { call, readOnly, target } = useWhatsApp()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const off = n.status === 'disconnected'
@@ -205,8 +211,9 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
     setBusy(true)
     setError('')
     try {
-      await call('whatsappConnect', { id: n.id })
-      onChanged()
+      await call('whatsappConnect', target(n))
+      if (readOnly) await onChanged()
+      else void onChanged()
       // A number shows its code only inside its own screen, so the person lands there.
       onOpen()
     } catch (e) {
@@ -254,7 +261,7 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
 
 // ---------- one number ----------
 
-function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
+function NumberScreen({ n: snapshot, agents, replace, reload, loadError, onBack }: {
   n: WhatsAppNumber
   agents: Agent[]
   replace: (n: WhatsAppNumber) => void
@@ -262,33 +269,65 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   loadError: string
   onBack: () => void
 }): ReactNode {
-  const { call, readOnly } = useWhatsApp()
-  const { confirm, modal } = useNumberConfirmation(readOnly)
+  const { call, readOnly, target } = useWhatsApp()
+  const revision = readOnly ? snapshot.revision : undefined
+  const { confirm, modal } = useNumberConfirmation(readOnly, revision)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [saved, setSaved] = useState(false)
-  const [pickFor, setPickFor] = useState<string | null>(null)
+  const [pickFor, setPickFor] = useState<{ id: string; revision?: string } | null>(null)
   const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(savedTimer.current), [])
+  const live = useRef(true)
+  useLayoutEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+      clearTimeout(savedTimer.current)
+    }
+  }, [])
 
-  // The newest copy of the number. Every change starts from it, never from a copy captured earlier.
-  const latest = useRef(n)
-  latest.current = n
   // Saves go one after another, so a second change is always built on what the first one left.
   const queue = useRef<Promise<void>>(Promise.resolve())
-  const pending = useRef(0)
+  // A batch may advance only through revisions returned by its own saves, never
+  // through a newer snapshot sent because another administrator changed access.
+  const batch = useRef(writeBatch(revision))
+  const draftKey = useRef(revision)
+  if (!batch.current.revisions.has(revision)) draftKey.current = revision
+
+  // Contact arrivals refresh the snapshot too. Keep pending edits (especially
+  // revocations) over that refresh while the account and grants are unchanged.
+  const latest = useRef(snapshot)
+  const n = readOnly && batch.current.pending && batch.current.revisions.has(revision)
+    ? { ...snapshot, name: latest.current.name, description: latest.current.description, access: latest.current.access, chats: latest.current.chats }
+    : snapshot
+  latest.current = n
 
   // Shows the change at once and sends it in line. If the core refuses, the number is read again from
   // the server and the reason is said.
-  const save = (optimistic: WhatsAppNumber, run: () => Promise<WhatsAppNumber>): Promise<void> => {
+  const save = (optimistic: WhatsAppNumber, run: (ref: Pick<WhatsAppNumber, 'id' | 'revision'>) => Promise<WhatsAppNumber>): Promise<void> => {
+    if (!batch.current.pending) batch.current = writeBatch(revision)
+    const writes = batch.current
+    const active = () => live.current && batch.current === writes
     latest.current = optimistic
     replace(optimistic)
-    pending.current++
+    writes.pending++
     const step = async (): Promise<void> => {
       try {
-        const kept = await run()
+        if (readOnly && !active()) return
+        if (readOnly && !writes.revisions.has(latest.current.revision)) throw new Error(L('shared.whatsapp.changed'))
+        const kept = await run(target({ id: n.id, revision: writes.last }))
+        if (readOnly) {
+          if (!active()) return
+          if (!kept.revision || accountKey(kept) !== accountKey(n)) {
+            await reload()
+            throw new Error(L('shared.whatsapp.changed'))
+          }
+          writes.last = kept.revision
+          writes.revisions.add(kept.revision)
+          if (!writes.revisions.has(latest.current.revision)) throw new Error(L('shared.whatsapp.changed'))
+        }
         // Only the last save in line shows the server's copy; an earlier one would hide the changes still waiting.
-        if (pending.current === 1) {
+        if (writes.pending === 1) {
           // The server returns the saved configuration. Only a fresh read has the current pairing code.
           if (readOnly) await reload()
           else {
@@ -296,14 +335,16 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
             replace(kept)
           }
         }
+        if (readOnly && !active()) return
         setSaved(true)
         clearTimeout(savedTimer.current)
         savedTimer.current = setTimeout(() => setSaved(false), 1800)
       } catch (e) {
-        if (!readOnly) void reload()
+        if (readOnly) writes.revisions.clear()
+        else void reload()
         throw e
       } finally {
-        pending.current--
+        writes.pending--
       }
     }
     queue.current = queue.current.then(step, step)
@@ -314,6 +355,8 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
     p.catch((e: unknown) => setError(errText(e)))
   }
   const act = async (key: string, fn: () => Promise<unknown>): Promise<void> => {
+    // Even if the next link reports the same phone and status, an edit to the old one must stop here.
+    if (readOnly) batch.current = writeBatch()
     setBusy(key)
     setError('')
     try {
@@ -326,21 +369,21 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
     }
   }
 
-  const rename = (name: string): void => go(save({ ...latest.current, name }, () => call('whatsappUpdate', { id: n.id, name })))
-  const describe = (description: string): void => go(save({ ...latest.current, description }, () => call('whatsappUpdate', { id: n.id, description })))
+  const rename = (name: string): void => go(save({ ...latest.current, name }, (ref) => call('whatsappUpdate', { ...ref, name })))
+  const describe = (description: string): void => go(save({ ...latest.current, description }, (ref) => call('whatsappUpdate', { ...ref, description })))
   // Merged and clamped from the newest copy. A change that leaves the settings as they were is not sent.
   const settings = (patch: Partial<WhatsAppSettings>): WhatsAppSettings => {
     const base = latest.current
     const next = clampSettings({ ...base.settings, ...patch }, base.kind)
     const same = (Object.keys(next) as (keyof WhatsAppSettings)[]).every((k) => next[k] === base.settings[k])
-    if (!same) go(save({ ...base, settings: next }, () => call('whatsappUpdate', { id: n.id, settings: next })))
+    if (!same) go(save({ ...base, settings: next }, (ref) => call('whatsappUpdate', { ...ref, settings: next })))
     return next
   }
   // The access list is one whole list on the core, so each change is applied to its newest copy.
   const setAccess = (edit: (rows: WhatsAppAccess[]) => WhatsAppAccess[], names: WhatsAppChat[] = []): Promise<void> => {
     const base = latest.current
     const next = edit(base.access)
-    return save({ ...base, access: next, chats: [...base.chats.filter((c) => !names.some((x) => x.id === c.id)), ...names] }, () => call('whatsappSetAccess', { id: n.id, access: next }))
+    return save({ ...base, access: next, chats: [...base.chats.filter((c) => !names.some((x) => x.id === c.id)), ...names] }, (ref) => call('whatsappSetAccess', { ...ref, access: next }))
   }
   // Takes an agent off this number: all its conversations, or only the one row given. Reads the newest copy.
   const revoke = (agentId: string, row?: WhatsAppAccess): void => {
@@ -356,7 +399,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
     })
     if (ok)
       await act('remove', async () => {
-        const out = await call('whatsappRemove', { id: n.id })
+        const out = await call('whatsappRemove', target(n))
         // What couldn't be undone at Meta (its webhook address): the number is gone, and the person is told.
         if (!readOnly && out?.warning) toast(out.warning)
         onBack()
@@ -373,10 +416,15 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       })
       if (!ok) return
     }
-    await act('disconnect', () => call('whatsappDisconnect', { id: n.id }))
+    await act('disconnect', () => call('whatsappDisconnect', target(n)))
   }
 
-  const pickAgent = pickFor ? agents.find((a) => a.id === pickFor) : undefined
+  const pickAgent = pickFor && pickFor.revision === revision ? agents.find((a) => a.id === pickFor.id) : undefined
+  if (readOnly && busy) return (
+    <Card title={L('ui.whatsApp.connection')}>
+      <p role="status">{busy === 'connect' ? L('ui.whatsApp.connecting') : busy === 'remove' ? L('ui.whatsApp.removing') : L('ui.whatsApp.disconnecting')}</p>
+    </Card>
+  )
   return (
     <>
       <div className="wa-top">
@@ -397,7 +445,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       {n.kind !== 'cloud' && <BanRisk />}
 
       {serves('whatsappUpdate') && (
-        <Card title={L('ui.whatsApp.aboutTheNumber')}>
+        <Card key={draftKey.current && 'about:' + draftKey.current} title={L('ui.whatsApp.aboutTheNumber')}>
           <label className="field">
             <span className="field__label">{L('ui.whatsApp.name')}</span>
             <DraftText label={L('ui.whatsApp.name')} value={n.name} maxLength={60} required onCommit={rename} />
@@ -412,10 +460,10 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       {n.kind === 'cloud' ? (
         <CloudCard n={n} busy={busy} onCheck={() => void act('connect', () => call('whatsappConnect', { id: n.id }))} onSubscribe={() => void act('subscribe', () => call('whatsappSubscribe', { id: n.id }))} onChanged={() => void reload()} />
       ) : (
-        <ConnectionCard n={n} busy={busy} onConnect={(phone) => void act('connect', () => call('whatsappConnect', { id: n.id, ...(phone ? { phone } : {}) }))} onDisconnect={(ask) => void disconnect(ask)} />
+        <ConnectionCard key={revision && 'link:' + revision} n={n} busy={busy} onConnect={(phone) => void act('connect', () => call('whatsappConnect', { ...target(n), ...(phone ? { phone } : {}) }))} onDisconnect={(ask) => void disconnect(ask)} />
       )}
 
-      {serves('whatsappChats', 'whatsappSetAccess') && <AccessCard n={n} agents={agents} confirm={confirm} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />}
+      {serves('whatsappChats', 'whatsappSetAccess') && <AccessCard key={revision && 'access:' + revision} n={n} agents={agents} confirm={confirm} onAccess={(edit) => go(setAccess(edit))} onPick={(id) => setPickFor({ id, revision })} onRevoke={revoke} />}
       {!readOnly && <InboundCard n={n} onSettings={settings} />}
       {!readOnly && <LimitsCard n={n} onSettings={settings} />}
 
