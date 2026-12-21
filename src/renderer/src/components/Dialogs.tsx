@@ -596,7 +596,6 @@ function hits(s: State): Hit[] {
     ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => talkTo(a.id) })),
     ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
     ...PAGES(reportAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
-    ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(getState().platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),
     // Making agents is the admins'.
     ...(amAdmin(s) && serves('ensureTuca', 'saveAgent')
       ? [
@@ -731,6 +730,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const scopedName = scopedConv ? conversationTitle(state, scopedConv) : undefined
   const active = state.view?.kind === 'conversation' ? state.view.id : undefined
   const quick: Hit[] = [
+    ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(state.platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),
     ...(active ? [{ key: 'find', label: L('ui.desktop.find'), detail: shortcut(state.platform, 'F'), icon: 'search' as IconName, go: () => openDialog({ kind: 'search', conversationId: active }) }] : []),
     ...(desktop ? [{ key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) }] : []),
     { key: 'keys', label: L('ui.desktop.keys'), detail: shortcut(state.platform, '/'), icon: 'keyboard', go: () => openDialog({ kind: 'shortcuts' }) }

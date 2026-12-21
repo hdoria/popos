@@ -3,7 +3,7 @@
 import { L, locale } from '../../../shared/lang'
 import { resetsIn, windowNow } from '../../../shared/quota-window'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { amAdmin, ENGINES, isTeam, loadUsage, modelInfo, navigate, receipts, reportAccess, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
+import { amAdmin, ENGINES, getState, isTeam, loadUsage, modelInfo, navigate, receipts, reportAccess, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { Executions, toExecutions } from './Executions'
 import { Sheet } from './Pages'
@@ -48,11 +48,11 @@ function useBilling(u: UsageReport | null): { id: EngineId; label: string; statu
 export function UsagePage(): ReactNode {
   const access = useStore((s) => reportAccess(s, 'usage'))
   if (access === null) return null
-  return onPostgres() ? <ReceiptUsage key={access} /> : <UsageAndLimits />
+  return onPostgres() ? <ReceiptUsage key={access} access={access} /> : <UsageAndLimits />
 }
 
 // Only the receipts this person may read. The agent's own counters, subscription and settings have no part here.
-function ReceiptUsage(): ReactNode {
+function ReceiptUsage({ access }: { access: number }): ReactNode {
   const [u, setUsage] = useState<UsageReport | null>(null)
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -60,6 +60,9 @@ function ReceiptUsage(): ReactNode {
   const agents = useStore((s) => s.agents)
   const executions = serves('executions')
   useEffect(() => {
+    // An access change may have arrived after the render that scheduled this effect.
+    const admin = reportAccess(getState(), 'usage')
+    if (admin === null || admin !== access) return
     let live = true
     setUsage(null)
     setFailed(false)
@@ -68,7 +71,7 @@ function ReceiptUsage(): ReactNode {
       () => live && setFailed(true)
     )
     return () => { live = false }
-  }, [revision])
+  }, [revision, access])
 
   return (
     <Sheet wide title={L('ui.usage.usage')} actions={
