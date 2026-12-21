@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { SHAPES } from '../src/shared/rpc-shapes'
 import inventory from './fixtures/tucano-rpc.json'
@@ -20,4 +21,13 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
     expect(methods.length).toBeGreaterThan(0)
     for (const name of methods) expect(inventory.forkOnly).toContain(name)
   }
+})
+
+it('keeps the published counts in sync with the RPC inventory', () => {
+  const guide = readFileSync(new URL('../docs/plans/tucano-parity.md', import.meta.url), 'utf8')
+  const counts = [...guide.matchAll(/^\| [^|]+ \| (\d+) \|/gm)].map((match) => Number(match[1]))
+  const same = inventory.sameName.length
+  const alternatives = Object.keys(inventory.alternative).length
+  const inherited = Object.values(inventory.areas).flat().length
+  expect(counts).toEqual([same, alternatives, inherited - same - alternatives, inventory.forkOnly.length])
 })

@@ -51,7 +51,7 @@ Current limits:
 - No result goes back to the model. The worker never sends a `function_call_output`, and the conversation shows the outcome only on the requester's card.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - Expiry is checked on read and on decision. No job sweeps stale proposals.
-- The SQLite approval cards, inbox and history do not list these proposals. They appear only over the composer of the conversation where they were asked.
+- The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
 
 ## Questions in a DM
 
@@ -66,7 +66,7 @@ Migration 0026 adds the decisions and their draft answers. The reply message and
 
 ## Inbox
 
-The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. Decisions still go through the same handlers as in the conversation.
+The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. The server sends the time remaining until the first deadline so a fast client clock cannot trigger repeated inbox requests. Decisions still go through the same handlers as in the conversation.
 
 ## Stopping a reply
 
