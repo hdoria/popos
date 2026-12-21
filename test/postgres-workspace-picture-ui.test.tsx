@@ -104,6 +104,42 @@ it('reports a refusal and keeps the last confirmed picture', async () => {
   expect(mark().querySelector('img')?.getAttribute('src')).toBe(pic)
 })
 
+it.each(['refresh', 'leave'])('saves a pending resize for the same admin after a page change: %s', async action => {
+  await changeRole('admin')
+  await draw()
+  const original = row()
+  let finish!: (picture: string) => void
+  resize.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+  await pick()
+  if (action === 'refresh') await changeRole('admin')
+  else await act(async () => root.render(null))
+  expect(row()).not.toBe(original)
+  await act(async () => finish(pic))
+  expect(write).toHaveBeenCalledExactlyOnceWith('setWorkspacePicture', { picture: pic })
+})
+
+it('keeps a newer removal when a resize from the previous picker finishes last', async () => {
+  await draw()
+  let finish!: (picture: string) => void
+  resize.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+  await pick()
+  await changeRole('owner')
+  await remove()
+  await act(async () => finish(pic))
+  expect(write).toHaveBeenCalledExactlyOnceWith('setWorkspacePicture', {})
+})
+
+it('never carries a pending resize to another administrator', async () => {
+  await draw()
+  let finish!: (picture: string) => void
+  resize.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve }))
+  await pick()
+  me = { ...owner, id: 'b', role: 'admin' }
+  await act(async () => store.start())
+  await act(async () => finish(pic))
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('removes the picker on demotion, even with manage_members, and discards a pending resize', async () => {
   await draw()
   let finish!: (picture: string) => void
