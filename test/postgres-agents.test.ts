@@ -13,6 +13,7 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
+import { ChannelSummaries } from '../src/core/postgres/channel-summaries'
 import type { ChatDelivery } from '../src/core/postgres/chat'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
@@ -512,6 +513,39 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(s.heard.has(owner.id)).toBe(false)
   })
 
+  it('keeps both replies in a manually opened DM thread, including a reply to the agent without a mention', async () => {
+    const fake = fakeService(call => 'Answer to ' + lastAsk(call))
+    const s = await server(alpha, { service: fake.service })
+    const member = { id: await newcomer(s) }
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Editor', handle: 'editor' })
+    const dm = await s.agents.openDm(member.id, agent.id)
+    const root = await s.chat.sendMessage(member, { conversationId: dm.id, text: 'Launch on Friday?' })
+    await s.settle()
+    s.heard.clear()
+    const first = await s.chat.sendMessage(member, { conversationId: dm.id, text: 'Draft the post', threadId: root!.id })
+    await s.settle()
+    const [answer] = agentMessages(s.heard, member.id, dm.id)
+    expect(answer).toMatchObject({ author: { id: agent.id }, threadId: root!.id, text: 'Answer to Draft the post' })
+    expect(await s.replies.replies(member.id, dm.id)).toContainEqual(expect.objectContaining({
+      requestId: first!.id, answerId: answer!.id, conversationId: dm.id, threadId: root!.id, status: 'done'
+    }))
+    await s.chat.sendMessage(member, { conversationId: dm.id, text: 'Another version', threadId: answer!.id })
+    await s.settle()
+    expect(fake.calls).toHaveLength(3)
+    expect(fake.calls[2]!.body.input).toEqual([
+      { role: 'user', content: 'Launch on Friday?' },
+      { role: 'user', content: 'Draft the post' },
+      { role: 'assistant', content: 'Answer to Draft the post' },
+      { role: 'user', content: 'Another version' }
+    ])
+    expect((await messagesIn(dm.id)).slice(2)).toEqual([
+      { author_kind: 'person', author_id: member.id, text: 'Draft the post', thread_id: root!.id },
+      { author_kind: 'agent', author_id: agent.id, text: 'Answer to Draft the post', thread_id: root!.id },
+      { author_kind: 'person', author_id: member.id, text: 'Another version', thread_id: root!.id },
+      { author_kind: 'agent', author_id: agent.id, text: 'Answer to Another version', thread_id: root!.id }
+    ])
+  })
+
   it('keeps a team conversation in a single thread across a reply to a reply', async () => {
     const fake = fakeService(() => 'resposta do agente')
     const s = await server(alpha, { service: fake.service })
@@ -531,6 +565,52 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(allSent(fake.calls[1]!)).not.toContain('texto com')
     expect(allSent(fake.calls[1]!)).toContain('resposta do agente')
   })
+
+  it('isolates an older thread and its continuation while the same agent answers a newer thread', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service, limits: { running: 2 } })
+    const owner = { id: FIXTURE.owner }
+    const agent = await s.agents.create(owner.id, { name: 'Reviewer', handle: 'reviewer' })
+    const id = await new PostgresChannels(s.pool, s.chat).createChannel(owner, { name: 'reviews', agentIds: [agent.id] })
+    const send = (text: string, threadId?: string) => s.chat.sendMessage(owner, { conversationId: id, text, threadId })
+    const context = (call: Call) => call.body.input.map(t => t.content.replace(/^[^:]+: /, ''))
+
+    const old = (await send('Review ENG-105'))!.id
+    await send('@reviewer first pass', old)
+    const start = await fake.next(1)
+    start.reply(200, { status: 'incomplete', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Half of ENG-105' }] }] })
+    await s.settle()
+    const [partial] = await s.replies.replies(owner.id, id)
+    expect(partial).toMatchObject({ status: 'done', truncated: true, threadId: old })
+    await new ChannelSummaries(s.pool, undefined).edit(owner.id, id, 'Channel overview', null)
+    for (let i = 0; i <= AGENT_LIMITS.contextMessages; i++) await send('Unrelated update ' + i)
+
+    const recent = (await send('Implement ENG-200'))!.id
+    await send('@reviewer plan', recent)
+    const plan = await fake.next(2)
+    plan.answer('Plan for ENG-200')
+    await s.settle()
+    await s.replies.continue(owner.id, partial!.id)
+    const resumed = await fake.next(3)
+    await send('@reviewer estimate', recent)
+    const estimate = await fake.next(4)
+    estimate.answer('Estimate for ENG-200')
+    resumed.answer('Rest of ENG-105')
+    await s.settle()
+    expect(context(resumed).slice(0, 3)).toEqual(['Review ENG-105', '@reviewer first pass', 'Half of ENG-105'])
+    expect(context(estimate)).toEqual(['Implement ENG-200', '@reviewer plan', 'Plan for ENG-200', '@reviewer estimate'])
+
+    await send('@reviewer release date?', old)
+    const back = await fake.next(5)
+    back.answer('Friday')
+    await s.settle()
+    expect(context(back)).toEqual(['Review ENG-105', '@reviewer first pass', 'Half of ENG-105', 'Rest of ENG-105', '@reviewer release date?'])
+    for (const call of [resumed, back]) expect(allSent(call)).not.toMatch(/ENG-200|Channel overview|Unrelated update/)
+    expect(allSent(estimate)).not.toMatch(/ENG-105|Channel overview|Unrelated update/)
+    const answers = (thread: string) => agentMessages(s.heard, owner.id, id).filter(m => m.threadId === thread).map(m => m.text)
+    expect(answers(old)).toEqual(['Half of ENG-105', 'Rest of ENG-105', 'Friday'])
+    expect(answers(recent)).toEqual(['Plan for ENG-200', 'Estimate for ENG-200'])
+  }, 60_000)
 
   it('calls an agent in a channel only by explicit mention, with context from that conversation alone and nothing only some read', async () => {
     const fake = fakeService((call) => (lastAsk(call).includes('loop') ? 'Sure @scribe and @desk2, over to you' : 'noted'))
@@ -963,32 +1043,51 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const lua = await s.agents.create(owner.id, { name: 'Lua', handle: 'lua' })
       const lua2 = await s.agents.create(owner.id, { name: 'Luz', handle: 'luz' })
       const id = await new PostgresChannels(pool, s.chat).createChannel(owner, { name: 'ideias', agentIds: [lua2.id, lua.id] })
-      const ask = async (text: string, threaded: boolean) => {
-        const sent = await s.chat.sendMessage(owner, { conversationId: id, text })
+      const ask = async (text: string, threaded: boolean, threadId?: string) => {
+        const before = fake.calls.length
+        const sent = await s.chat.sendMessage(owner, { conversationId: id, text, threadId })
         await s.replies.idle()
+        expect(fake.calls).toHaveLength(before + 1)
+        expect(sent!.threadId).toBeUndefined()
         const answers = (await s.chat.snapshot(owner)).messages.filter((m) => m.conversationId === id && m.author.kind === 'agent')
         expect(answers).toHaveLength(fake.calls.length)
-        expect(answers.at(-1)).toMatchObject({ text: 'reply' })
+        expect(answers.at(-1)).toMatchObject({ text: 'reply', author: { id: lua.id } })
         expect(answers.at(-1)?.threadId).toBe(threaded ? sent!.id : undefined)
       }
       await s.agents.archive(owner.id, lua2.id, true)
       await ask('Only Lua is active', false)
       expect(fake.calls).toHaveLength(1)
       await s.agents.archive(owner.id, lua2.id, false)
-      await s.chat.sendMessage(owner, { conversationId: id, text: 'Both active again' })
+      const root = await s.chat.sendMessage(owner, { conversationId: id, text: 'Both active again' })
       await s.replies.idle()
       expect(fake.calls).toHaveLength(1)
       await ask('@lua first', false)
+      expect(allSent(fake.calls[1]!)).toContain('Both active again')
+      expect(allSent(fake.calls[1]!)).not.toContain('search_threads')
+      // A manually opened thread works while automatic threading is still off.
+      await s.chat.sendMessage(owner, { conversationId: id, text: '@lua follow up', threadId: root!.id })
+      await s.replies.idle()
+      expect(await s.chat.threadMessages(owner, { rootId: root!.id })).toMatchObject([
+        { id: root!.id }, { text: '@lua follow up', threadId: root!.id }, { text: 'reply', author: { id: lua.id }, threadId: root!.id }
+      ])
       await new PostgresChannels(pool, s.chat).setThreads(owner, { conversationId: id, on: true })
       await s.replies.stop()
       s = start()
       await s.replies.start()
       await ask('@lua second', true)
-      await new PostgresChannels(pool, s.chat).setThreads(owner, { conversationId: id, on: false })
+      const channels = new PostgresChannels(pool, s.chat)
+      const other = await channels.createChannel(owner, { name: 'other' })
+      const elsewhere = await s.chat.sendMessage(owner, { conversationId: other, text: 'A different conversation' })
+      await channels.setChannelMembers(owner, { id, agentIds: [lua.id] })
+      await ask('New topic', true)
+      await ask('Another topic', true, elsewhere!.id)
+      expect(allSent(fake.calls.at(-1)!)).not.toContain('A different conversation')
+      await channels.setChannelMembers(owner, { id, agentIds: [lua2.id, lua.id] })
+      await channels.setThreads(owner, { conversationId: id, on: false })
       const invitation = await people.createInvite(owner, { role: 'member' })
       expect(await people.join(invitation.code, 'Nina')).toHaveProperty('person')
       await ask('@lua team', true)
-      expect(fake.calls).toHaveLength(4)
+      expect(fake.calls).toHaveLength(7)
     } finally {
       await s.replies.stop()
       await drop()
