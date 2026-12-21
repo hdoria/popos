@@ -11,7 +11,7 @@ import { answerLabel, draftAnswer, firstUnanswered, isAnswered, isNextSteps, MAX
 import { covers } from '../../../shared/access'
 import { amAdmin, answerDecision, cancelQuestion, personById, submitDecisions, teamMode, useStore, type Message } from '../store'
 import { Icon } from './ui'
-import { RecordingClock, useDictation, VoiceButton } from './Conversation'
+import { RecordingClock, useDictation, VoiceButton } from './Dictation'
 import { canRecord } from '../voice'
 import { decisionKey } from './decision-keys'
 
