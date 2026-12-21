@@ -4,8 +4,7 @@
 // The wiki is the team's, so after a change commits every open page hears `wiki` and reads again; a refusal, or a
 // call that changed nothing (saving the same text, deleting a page that isn't there), tells no page anything.
 //
-// The SQLite wiki's curator, sources, review, schema, held pages, import and git are not registered: the opening's
-// `postgres.methods` leaves them out and the screen doesn't offer them (`serves` in src/renderer/src/served.ts).
+// Separate handlers register team sources, message copies, change proposals and local review.
 import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresWiki } from '../core/postgres/wiki'

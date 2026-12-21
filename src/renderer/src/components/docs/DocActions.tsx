@@ -4,10 +4,10 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { docUrl, type Doc } from '../../../../shared/docs'
 import { call } from '../../rpc'
-import { serves } from '../../served'
+import { onPostgres, serves } from '../../served'
 import { navigate, toast } from '../../store'
 import { message } from '../Invite'
-import type { MenuItem } from '../Dialogs'
+import { confirmDialog, type MenuItem } from '../Dialogs'
 import { FolderPicker, NameDialog } from './doc-ui'
 import { pathText, useDocs } from './useDocs'
 
@@ -20,14 +20,24 @@ export function downloadDoc(doc: Pick<Doc, 'id' | 'name'>, version?: number): vo
   toast(L('ui.docs.docActions.downloadingName', { name: doc.name }))
 }
 
-// A document sent on to the wiki, from where it already is: the curator reads it and writes it into the
-// pages, as with a file dropped there. Only from a folder everyone sees (the server checks; `forAll` is
-// the same answer, known here, so the reason is said without a round trip).
-export function sendToWiki(doc: Pick<Doc, 'id' | 'name' | 'status'>, forAll: boolean): void {
+type WikiFile = Pick<Doc, 'id' | 'name' | 'status' | 'version'>
+
+// PostgreSQL makes an independent team copy. A folder move or revocation will not recall it.
+export async function sendToWiki(files: WikiFile[], forAll: boolean): Promise<void> {
   if (!forAll) return toast(L('ui.docs.docActions.onlyADocumentTheWholeTeam'))
-  if (doc.status === 'review' || doc.status === 'draft') return toast(L('ui.docs.docActions.thisDocumentIsStillWaiting'))
-  call('docToWiki', { id: doc.id }).then(
-    () => toast(L('ui.docs.docActions.curatorIsReadingNameAndWill', { name: doc.name }), { label: L('ui.docs.docActions.openTheWiki'), run: () => navigate({ kind: 'wiki' }) }),
+  const ready = files.filter((file) => file.status !== 'review' && file.status !== 'draft')
+  if (ready.length < files.length) toast(L('ui.docs.docActions.thisDocumentIsStillWaiting'))
+  if (!ready.length) return
+  if (onPostgres()) {
+    const label = L('ui.docs.docActions.sendToTheWiki')
+    if (!await confirmDialog({ title: label, body: L('ui.docs.docActions.wikiCopy'), confirm: label })) return
+  }
+  for (const file of ready) await sendFile(file)
+}
+
+function sendFile(doc: WikiFile): Promise<void> {
+  return call('docToWiki', { id: doc.id, ...(onPostgres() ? { version: doc.version } : {}) }).then(
+    () => toast(onPostgres() ? L('ui.docs.docActions.wikiSourceAdded', { name: doc.name }) : L('ui.docs.docActions.curatorIsReadingNameAndWill', { name: doc.name }), { label: L('ui.docs.docActions.openTheWiki'), run: () => navigate({ kind: 'wiki' }) }),
     (e: unknown) => toast(`${L('ui.docs.docActions.iCouldntSendItToTheWiki')} ${message(e)}`.trim())
   )
 }
@@ -59,7 +69,7 @@ export function useDocActions(onGone?: (doc: Doc) => void): { items: (doc: Doc, 
   const items = (doc: Doc, may: boolean, open?: () => void): MenuItem[] => [
     ...(open ? ([{ label: L('ui.docs.docActions.open'), icon: 'eye', onClick: open }] as MenuItem[]) : []),
     { label: L('ui.docs.docActions.download'), icon: 'down', onClick: () => downloadDoc(doc) },
-    ...(doc.trashedAt || !serves('docToWiki') ? [] : ([{ label: L('ui.docs.docActions.sendToTheWiki'), icon: 'book', onClick: () => sendToWiki(doc, !!tree?.forAll.includes(doc.folderId)) }] as MenuItem[])),
+    ...(doc.trashedAt || !serves('docToWiki') || (onPostgres() && (!may || !tree?.forAll.includes(doc.folderId))) ? [] : ([{ label: L('ui.docs.docActions.sendToTheWiki'), icon: 'book', onClick: () => void sendToWiki([doc], !!tree?.forAll.includes(doc.folderId)) }] as MenuItem[])),
     ...(may
       ? ([
           { label: L('ui.docs.docActions.rename'), icon: 'edit', onClick: () => setRenaming(doc) },

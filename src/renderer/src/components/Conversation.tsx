@@ -941,7 +941,12 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id
   }))
   const attached = useStore((s) => (message.author.kind === 'person' ? attachedTo(s, message.id) : NO_ATTACHED))
-  const inDm = useStore((s) => s.conversations.find((c) => c.id === message.conversationId)?.kind === 'dm')
+  const where = useStore((s) => {
+    const c = s.conversations.find((c) => c.id === message.conversationId)
+    if (c?.kind === 'dm') return 'dm'
+    return c && !c.people && !c.pair && !c.archived ? 'open' : 'restricted'
+  })
+  const inDm = where === 'dm'
   const askedHere = useStore((s) =>
     !message.threadId && message.author.kind === 'person'
       ? s.delegations.filter((d) => d.originConversationId === message.conversationId && d.originThreadId === message.id)
@@ -976,7 +981,10 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   const quiet = handing && stillOut.some((d) => !d.private)
   const copyable = canCopyMarkdown(message)
   const stoppedAnswer = message.author.kind === 'agent' && message.run?.status === 'stopped' && !!message.text.trim() && answered(message.run)
-  const hasFooter = stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
+  // A shared source copies only a final message's text. The server checks access again at save time.
+  const keepText = onPostgres() && serves('wikiKeepMessage') && where === 'open' && !!message.text.trim() &&
+    (message.author.kind === 'person' || (message.author.kind === 'agent' && (!message.run || message.run.status === 'done')))
+  const hasFooter = keepText || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
   const resumable = !!message.run && (message.run.status === 'paused' || (CUT.includes(message.run.status) && canContinue(message.run)))
   const retryable = !!message.run && (['failed', 'stopped', 'interrupted'].includes(message.run.status) || (message.run.status === 'limit_reached' && (!agent || !overMonthlyLimit(agent.used, agent.limit))))
 
@@ -1279,7 +1287,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               // Copy, the receipt and keeping it in the wiki show when the reply is pointed at (always on the last one).
               <span className="msg__tools">
                 {copyable && <CopyMarkdown text={message.text} />}
-                {message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt) && <KeepInWiki messageId={message.id} icon />}
+                {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}

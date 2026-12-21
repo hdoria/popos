@@ -85,7 +85,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     if (revocations) discardRevocations(revocations)
   }, 120_000)
 
-  it('starts and stops a private task, restores a document and a wiki page, saves a note, then resumes a question after reload', async () => {
+  it('starts and stops a private task, restores a document and a wiki page, approves a proposed edit, saves a note, then resumes a question after reload', async () => {
     cli('owner', 'Ana Ficticia')
     server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
@@ -257,6 +257,7 @@ async function privateChat(page: Page): Promise<void> {
   await file.waitFor()
   await checkVersions(page)
   await checkTeamWiki(page)
+  await checkProposedEdit(page)
   await page.locator('.agent-row', { hasText: 'Lia' }).locator('.nav-item').first().click()
   // Search the restored personal version with consent, then read the restored
   // wiki page without it. The provider returns the actual text it received.
@@ -352,4 +353,26 @@ async function checkTeamWiki(page: Page): Promise<void> {
   await article.getByRole('button', { name: 'Histórico', exact: true }).click()
   await article.locator('.wk-history button').first().click()
   await article.getByText('Prazo original em maio', { exact: true }).waitFor()
+}
+
+async function checkProposedEdit(page: Page): Promise<void> {
+  await page.locator('.wk-foot button', { hasText: /fontes/i }).first().click()
+  const add = page.locator('.wk-add')
+  expect(await add.locator('input[placeholder^="https"]').count()).toBe(0)
+  await add.locator('input:not([type=file])').fill('Encontro fictício na quinta')
+  await add.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await page.locator('.wk-source', { hasText: 'Encontro fictício na quinta' }).click()
+  const ask = page.getByRole('button', { name: 'Pedir uma proposta à IA', exact: true })
+  await ask.click()
+  await page.locator('.modal__lead', { hasText: 'Enviar o texto da fonte' }).waitFor()
+  await ask.last().click()
+  const proposal = page.locator('.wiki-change--pending', { hasText: 'A reunião ficou para quinta-feira.' })
+  await proposal.waitFor()
+  await page.reload()
+  await proposal.getByRole('button', { name: 'Aprovar', exact: true }).click()
+  await proposal.waitFor({ state: 'detached' })
+  await page.locator('.wk-search-btn').click()
+  await page.locator('.wk-palette input').fill('Encontro fictício')
+  await page.locator('.wk-palette').getByText('Encontro fictício na quinta', { exact: true }).click()
+  await page.locator('.wk-page', { hasText: 'A reunião ficou para quinta-feira.' }).waitFor()
 }

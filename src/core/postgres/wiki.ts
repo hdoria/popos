@@ -1,8 +1,8 @@
 // The team wiki on PostgreSQL (docs/postgres-wiki.md): the pages everyone signed in to an installation reads and
 // writes, with the contract of the SQLite core (wiki, wikiPage, wikiSearch, wikiSave, wikiRemove, wikiHistory and
 // wikiRestore in src/shared/rpc.ts; WikiPage, WikiHit and WikiVersion in src/shared/types.ts), made asynchronous and
-// kept to what is explicitly shared: a page is written only by a person's own save, deletion or restoration. No
-// conversation, document, file, link, model or other app feeds it, so no page holds anything only some may read.
+// shared with everyone. Members can edit pages directly. A suggestion from a source changes a page only
+// when an owner or administrator approves it.
 //
 // Whoever acts is read again from the database by the id the server's sign-in found, in the same transaction: a
 // person removed is refused from the commit of their removal on. Every present person (the owner, an admin, a
@@ -45,6 +45,9 @@ import {
   WIKI_LIMITS
 } from './wiki-rules'
 import { wikiPages, wikiVersions } from './wiki-schema'
+import { wikiSources } from './wiki-sources-schema'
+import { wikiChanges } from './wiki-changes-schema'
+import { countWikiFindings } from './wiki-review-schema'
 
 // The one wiki's writes take turns under this lock.
 export const WIKI_LOCK = 731_804_322
@@ -80,8 +83,7 @@ interface Put {
 export class PostgresWiki {
   constructor(private readonly pool: Pool) {}
 
-  // The wiki as the screen opens it: its pages, kinds, log, map and latest changes. None of the SQLite core's
-  // curator, review, sources, held pages or git: those answer nothing here, so their counts are zero.
+  // Read counts in the same snapshot as the pages and history.
   async overview(actorId: string): Promise<WikiOverview> {
     return this.read(actorId, async (db) => {
       const pages = await db.select(LISTED).from(wikiPages).orderBy(asc(sql`lower(${wikiPages.title})`), asc(wikiPages.title))
@@ -97,15 +99,15 @@ export class PostgresWiki {
         pages: list,
         kinds: kindsOf(list),
         log: log.map(logLine),
-        pending: 0,
-        findings: 0,
+        pending: await db.$count(wikiChanges, inArray(wikiChanges.state, ['pending', 'conflict'])),
+        findings: await countWikiFindings(db),
         server: true,
         graph: graphOf(pages),
         recent: recent.map((v): Recent => {
           const { before: _b, after: _a, ...rest } = versionOf(v)
           return rest
         }),
-        sources: 0
+        sources: await db.$count(wikiSources)
       }
     })
   }
@@ -189,7 +191,7 @@ export class PostgresWiki {
 
   // ---------- inside ----------
 
-  private async put(db: Tx, person: Person, p: Put, now: number): Promise<Changed<WikiPage>> {
+  protected async put(db: Tx, person: Person, p: Put, now: number): Promise<Changed<WikiPage>> {
     const title = p.title
     const [old] = await db.select().from(wikiPages).where(eq(wikiPages.key, pageKey(p.rename ?? title)))
     if (old && p.expectedHash === '') return refuse(L('core.wiki.theresAlreadyAPageCalled', { title }))
@@ -231,7 +233,7 @@ export class PostgresWiki {
     return (await presentPerson(c, actorId)) ?? notAllowed()
   }
 
-  private read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
+  protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
     return transaction(
       this.pool,
       async (c) => {
@@ -243,7 +245,7 @@ export class PostgresWiki {
   }
 
   // One write, in its own transaction, after the ones that came before.
-  private write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
+  protected write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const person = await this.actor(c, actorId)

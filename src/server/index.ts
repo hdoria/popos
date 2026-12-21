@@ -23,6 +23,10 @@ import { PostgresChatPages } from './postgres-chat'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { serveWiki } from './postgres-wiki'
+import { serveWikiMessages } from './postgres-wiki-messages'
+import { serveWikiSources } from './postgres-wiki-sources'
+import { serveWikiReview } from './postgres-wiki-review'
+import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
@@ -692,6 +696,10 @@ try {
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
+  serveWikiMessages(postgresChat, pool)
+  serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
+  serveWikiChanges(postgresChat, pool)
+  serveWikiReview(postgresChat, pool)
 
   // Stop accepting work first. Keep the lock until all writers have stopped,
   // including RPCs whose HTTP response already went out over the event stream.

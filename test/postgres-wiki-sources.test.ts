@@ -1,0 +1,193 @@
+// Two disposable installations, with only fabricated content. Run with POSTGRES_PROOF=1.
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg, { type Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration, shareAdministration } from '../src/core/postgres/administration'
+import { presentPerson } from '../src/core/postgres/agents'
+import { DOC_LIMITS } from '../src/core/postgres/documents-rules'
+import { drizzleOn } from '../src/core/postgres/drizzle'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { Refusal } from '../src/core/postgres/refusal'
+import { transaction } from '../src/core/postgres/transaction'
+import { addWikiFile, addWikiNote, PostgresWikiSources } from '../src/core/postgres/wiki-sources'
+import type { PostgresMethod } from '../src/server/postgres-chat'
+import { serveWikiSources } from '../src/server/postgres-wiki-sources'
+import { L, setLang } from '../src/shared/lang'
+import type { Method } from '../src/shared/rpc'
+import type { WikiSource } from '../src/shared/types'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+
+const { owner, member } = FIXTURE
+const file = { name: 'Ata.txt', data: Buffer.from('Reunião fictícia.\n').toString('base64') }
+
+describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on PostgreSQL', () => {
+  let root = ''
+  let alpha: ProofInstallation
+  let pool: Pool
+  let sql: Pool
+  let wiki: PostgresWikiSources
+  let other: Pool
+  let admin: PostgresAdministration
+
+  async function joinTeam(name: string) {
+    const { code } = await admin.createInvite(owner, { role: 'member' })
+    const made = await new PostgresPeople(pool).join(code, name)
+    if ('error' in made) throw new Error(made.error)
+    return made.person.id
+  }
+
+  beforeAll(async () => {
+    setLang('en')
+    root = mkdtempSync(join(tmpdir(), 'pg-wiki-sources-'))
+    await prepareProof(root)
+    const [a, b] = loadProof(root) as [ProofInstallation, ProofInstallation]
+    alpha = a
+    pool = await startInstallation(a)
+    other = await startInstallation(b)
+    sql = new pg.Pool(connection(a, 'admin'))
+    sql.on('error', () => undefined)
+    wiki = new PostgresWikiSources(pool)
+    admin = new PostgresAdministration(pool)
+  }, 300_000)
+
+  afterAll(async () => {
+    await Promise.all([pool?.end(), sql?.end(), other?.end()])
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (root) discardRevocations(defaultRevocations(root))
+  }, 120_000)
+
+  it('shares sources with every present member, keeps bytes separate, and resolves stable links after reopening', async () => {
+    const picked = await joinTeam('Conta Fictícia')
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [picked, { mode: 'picked', sectors: [], agents: [], channels: [] }])
+    const note = await wiki.addNote(picked, { text: 'Acordos\n\nVersão 1.' }, 1)
+    const original = await wiki.addFile(member, file, 2)
+    expect(note).toMatchObject({ title: 'Acordos', kind: 'note', status: 'done', changes: 0, origin: {}, addedBy: picked, addedAt: 1 })
+    expect(original).toMatchObject({ title: file.name, kind: 'file', status: 'done', changes: 0, origin: { original: expect.stringMatching(/Ata\.txt$/) }, addedBy: member })
+    expect(original).not.toHaveProperty('data')
+    expect(note).not.toHaveProperty('body')
+    const reopened = await startInstallation(alpha)
+    try {
+      const again = new PostgresWikiSources(reopened)
+      for (const who of [owner, picked, member]) {
+        expect(await again.list(who)).toEqual([original, note])
+        expect(await again.source(who, note.file)).toEqual({ ...note, text: '# Acordos\n\nAcordos\n\nVersão 1.\n' })
+        expect(await again.source(who, original.id)).toEqual({ ...original, text: '# Ata.txt\n\nReunião fictícia.\n' })
+        expect(await again.original(who, original.file)).toEqual(file)
+        expect(await again.original(who, note.id)).toBeNull()
+      }
+      expect((await again.overview(owner)).sources).toBe(2)
+      expect((await again.overview(owner)).pages).toEqual([])
+    } finally {
+      await reopened.end()
+    }
+    const beta = new PostgresWikiSources(other)
+    expect(await beta.list(owner)).toEqual([])
+    expect(await beta.original(member, original.id)).toBeNull()
+  })
+
+  it('rechecks roles when saving the instructions and removing a file, keeping pages and their history', async () => {
+    const manager = await joinTeam('Gestão Fictícia')
+    await admin.setBaseRole(owner, manager, 'admin')
+    const baseline = await wiki.schema(member)
+    expect(baseline).toBe(L('core.postgresWiki.instructions'))
+    expect(baseline).not.toBe('core.postgresWiki.instructions')
+    expect(await wiki.saveSchema(manager, 'Regras.\n')).toBe(true)
+    expect(await wiki.schema(member)).toBe('Regras.\n')
+    expect(await new PostgresWikiSources(other).schema(owner)).toBe(baseline)
+    const source = await wiki.addFile(manager, file)
+    await wiki.save(member, { title: 'Com fonte', body: `[[${source.file}]]` })
+    await admin.setBaseRole(owner, manager, 'member')
+    await expect(wiki.saveSchema(manager, 'Substituir')).rejects.toBeInstanceOf(Refusal)
+    await expect(wiki.removeSource(manager, source.id)).rejects.toBeInstanceOf(Refusal)
+    expect(await wiki.original(owner, source.id)).toEqual(file)
+    expect(await wiki.saveSchema(owner, '')).toBe(true)
+    expect(await wiki.schema(member)).toBe('')
+    expect(await wiki.removeSource(owner, source.file)).toBe(true)
+    expect(await wiki.source(member, source.file)).toBeNull()
+    expect(await wiki.original(member, source.id)).toBeNull()
+    expect((await wiki.page(member, 'Com fonte'))?.body).toContain(source.file)
+    expect(await wiki.history(member, 'Com fonte')).toHaveLength(1)
+  })
+
+  it('rechecks presence after extraction, even if the uploader was removed while the reader ran', async () => {
+    const gone = await joinTeam('Pessoa Removida')
+    const note = await wiki.addNote(gone, { text: 'Antes da saída.' })
+    const before = await wiki.list(owner)
+    const delayed = new PostgresWikiSources(pool, { extract: async () => {
+      await admin.removePerson(owner, gone)
+      return 'Nunca gravar.'
+    } })
+    await expect(delayed.addFile(gone, { name: 'ata.pdf', data: Buffer.from('%PDF-').toString('base64') })).rejects.toBeInstanceOf(Refusal)
+    for (const read of [() => wiki.list(gone), () => wiki.source(gone, note.id), () => wiki.original(gone, note.id), () => wiki.schema(gone)]) {
+      await expect(read()).rejects.toBeInstanceOf(Refusal)
+    }
+    expect(await wiki.list(owner)).toEqual(before)
+  })
+
+  it('rolls back the note and file shared by another operation along with that operation', async () => {
+    const before = await wiki.list(member)
+    await expect(transaction(pool, async (c) => {
+      await shareAdministration(c)
+      const person = (await presentPerson(c, member))!
+      const db = drizzleOn(c)
+      await addWikiNote(db, person, { text: 'Nota provisória.' }, 4)
+      await addWikiFile(db, person, { name: 'Exemplo.txt', data: Buffer.from('Texto'), text: 'Texto' }, 5)
+      throw new Error('cancel this write')
+    })).rejects.toThrow('cancel this write')
+    expect(await wiki.list(member)).toEqual(before)
+  })
+
+  it('broadcasts only committed mutations, including no event on a failed deletion or repeated save', async () => {
+    const methods = new Map<Method, PostgresMethod>()
+    const events: unknown[] = []
+    const committed: Promise<number>[] = []
+    serveWikiSources({
+      register: (m, action) => void methods.set(m, action),
+      tell(event, to) {
+        events.push([event, to])
+        committed.push(sql.query('SELECT count(*)::int AS n FROM wiki_sources').then((q) => q.rows[0].n))
+      }
+    }, pool)
+    // A stale role on the page cannot grant access.
+    const call = (id: string, method: Method, params: unknown) => methods.get(method)!({ person: { id, role: 'owner', name: id, about: '' }, params, now: 500 })
+    const before = (await wiki.list(member)).length
+    const source = await call(member, 'wikiAddFile', file) as WikiSource
+    expect(await committed[0]).toBe(before + 1)
+    await expect(call(member, 'wikiRemoveSource', { id: source.id })).rejects.toBeInstanceOf(Refusal)
+    await expect(call(member, 'wikiSaveSchema', { text: 'Inválido.' })).rejects.toBeInstanceOf(Refusal)
+    await sql.query("ALTER TABLE activity ADD CONSTRAINT fail_deletion CHECK (kind <> 'wiki.source_removed') NOT VALID")
+    try {
+      await expect(call(owner, 'wikiRemoveSource', { id: source.id })).rejects.toThrow()
+      expect(await call(member, 'wikiOpenOriginal', { id: source.id })).toEqual(file)
+    } finally {
+      await sql.query('ALTER TABLE activity DROP CONSTRAINT fail_deletion')
+    }
+    expect(events).toHaveLength(1)
+    await call(owner, 'wikiRemoveSource', { id: source.id })
+    expect(await committed[1]).toBe(before)
+    await call(owner, 'wikiRemoveSource', { id: source.id })
+    await call(owner, 'wikiSaveSchema', { text: 'Orientações.' })
+    await call(owner, 'wikiSaveSchema', { text: 'Orientações.' })
+    expect(await call(member, 'wikiSchema', {})).toBe('Orientações.')
+    expect(events).toEqual(Array(3).fill([{ type: 'wiki' }, undefined]))
+    await Promise.all(committed)
+  })
+
+  it('serializes concurrent uploads at the source limit and never reuses a deleted link', async () => {
+    const beta = new PostgresWikiSources(other)
+    await other.query(`INSERT INTO wiki_sources (id, file, title, kind, body, added_at, added_by)
+      SELECT 'source-' || n, 'fontes/' || n, 'Título', 'note', 'Corpo', n, $1 FROM generate_series(1, $2::int) n`, [owner, DOC_LIMITS.teamFiles - 1])
+    const add = (actor: string) => beta.addNote(actor, { text: 'Mesma contribuição.' }, 20_000)
+    const results = await Promise.allSettled([add(member), add(owner)])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find((r) => r.status === 'rejected')?.reason).toBeInstanceOf(Refusal)
+    const rows = await beta.list(owner)
+    expect(rows).toHaveLength(100)
+    const first = rows[0]!
+    expect(await beta.removeSource(owner, first.id)).toBe(true)
+    expect((await add(owner)).file).not.toBe(first.file)
+    expect(await beta.source(member, first.file)).toBeNull()
+  })
+})

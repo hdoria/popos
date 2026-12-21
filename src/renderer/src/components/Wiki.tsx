@@ -3,6 +3,8 @@
 // them and cite them as [[Title]]. Here: one place with a rail (the home, what waits for you,
 // the sources, what needs care, and the pages by kind) and, beside it, the map of the pages,
 // a page with what links to it, the sources, the review; the editor takes the whole screen.
+import { MAX_SERVER_DOC_BYTES } from '../../../shared/docs'
+import { useAgentAccess } from '../postgres-agents'
 import { L, locale } from '../../../shared/lang'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { repelGrouped } from './wiki-quadtree'
@@ -11,13 +13,13 @@ import Markdown from 'react-markdown'
 import { safeUrl } from '../links'
 import remarkGfm from 'remark-gfm'
 import { call } from '../rpc'
-import { agentById, amAdmin, navigate, openExternal, personName, setTab, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
+import { agentById, amAdmin, navigate, openExternal, personName, setTab, toast, updateSettings, useStore, type State, type View, type WikiChange, type WikiFinding, type WikiGitStatus, type WikiGitTest, type WikiHit, type WikiImport, type WikiPage, type WikiPageInfo, type WikiReview, type WikiSource, type WikiVersion } from '../store'
 import { Sheet, Toggle } from './Pages'
 import { AdminOnly } from './People'
 import { confirmDialog } from './Dialogs'
 import { AgentAvatar, Icon, type IconName } from './ui'
 import { screenOf } from '../../../shared/screens'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 
 const DEFAULT_KINDS = (): string[] => [L('ui.wiki.person'), L('ui.wiki.project'), L('ui.wiki.topic'), L('ui.wiki.decision')]
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g
@@ -78,11 +80,9 @@ function rel(t: number): string {
 }
 const when = (t: number): string => new Date(t).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
 
-// What of the wiki this server answers (served.ts): everything on SQLite; on PostgreSQL the pages, their search
-// and their history, with no curator, sources, review, folder, schema, import or git, so none of those is offered.
-const curates = (): boolean => serves('wikiChanges', 'wikiReview')
+// Each part of the wiki can be served independently (served.ts).
 const takesSources = (): boolean => serves('wikiSources', 'wikiAddFile')
-const configures = (): boolean => serves('setWikiDir', 'wikiSchema')
+const configures = (): boolean => serves('wikiSchema', 'wikiSaveSchema')
 const imports = (): boolean => serves('wikiImport', 'wikiImportZip')
 
 // Who changed something: a person (by their id; "me" from before people is whoever this is), an
@@ -813,8 +813,9 @@ function WikiCanvas({ graph: whole, selected, pending, only, panel }: { graph: G
 
 export function WikiView(): ReactNode {
   const view = useStore((s) => s.view)
+  const admin = useStore(amAdmin)
   if (view?.kind !== 'wiki') return null
-  if (view.edit) return <WikiEditor key={`edit:${view.title ?? ''}`} title={view.title} />
+  if (view.edit && (view.title !== undefined || (admin && configures()))) return <WikiEditor key={view.title === undefined ? 'schema' : `edit:${view.title}`} title={view.title} />
   return <WikiShell view={view} />
 }
 
@@ -831,10 +832,32 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
   const [dropError, setDropError] = useState<string[]>([])
   const [only, setOnly] = useState<string | null>(null)
   const [pending, setPending] = useState<WikiChange[]>([])
+  const [pendingError, setPendingError] = useState('')
+  const [pendingLoaded, setPendingLoaded] = useState(false)
   const [reading, setReading] = useState<WikiSource[]>([])
-  const [curated, sourced, configured, importing] = [curates(), takesSources(), configures(), imports()]
-  useEffect(() => void (curated && Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(([a, b]) => setPending([...a, ...b].filter((c) => c.by !== 'review')))), [rev])
-  useEffect(() => void (sourced && call('wikiSources').then((l) => setReading(l.filter((s) => s.status === 'reading')))), [rev])
+  const [curated, sourced, configured, importing] = [serves('wikiChanges'), takesSources(), configures(), imports()]
+  const reviewable = serves('wikiReview') && (admin || onPostgres())
+  useEffect(() => {
+    if (!curated) return
+    let current = true
+    void Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(
+      ([a, b]) => {
+        if (!current) return
+        setPending([...a, ...b].filter((c) => c.by !== 'review'))
+        setPendingLoaded(true)
+        setPendingError('')
+      },
+      (e: Error) => { if (current) setPendingError(e.message) }
+    )
+    return () => { current = false }
+  }, [rev, curated])
+  // Only the desktop curator processes sources in the background.
+  useEffect(() => {
+    if (sourced && !onPostgres()) void call('wikiSources').then(
+      (list) => setReading(list.filter((s) => s.status === 'reading')),
+      () => setReading([])
+    )
+  }, [rev, sourced])
   const panel = !!(view.title || view.source || view.tab)
   // The panel over the whole map, to read a long page; it stays wide from page to page until it's shrunk or closed.
   const [wide, setWide] = useState(false)
@@ -908,8 +931,14 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
     setKinds(list)
     return list
   }, [data])
-  // The curator's decisions, the review and the wiki's place are the admins'; anyone reads and writes pages.
-  const curating = !curated ? null : admin ? (view.tab === 'pending' ? <WikiPending /> : view.tab === 'review' ? <WikiReviewPane /> : null) : view.tab === 'pending' || view.tab === 'review' ? <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly> : null
+  // On PostgreSQL all members can read findings. Only administrators run a review and decide proposals.
+  let curating: ReactNode = null
+  if (view.tab === 'review' && reviewable) curating = <WikiReviewPane />
+  if (view.tab === 'pending' && curated) {
+    if (!admin) curating = <AdminOnly>{L('ui.wiki.onlyAnAdminDecidesTheCurators')}</AdminOnly>
+    else if (pendingError) curating = <p className="field__error" role="alert">{pendingError}</p>
+    else if (pendingLoaded) curating = <WikiPending list={pending} />
+  }
   const content = view.source && sourced ? <WikiSourceView key={view.source} id={view.source} /> : view.title ? <WikiPageView key={view.title} title={view.title} data={data} /> : view.tab === 'sources' && sourced ? <WikiSources errors={dropError} /> : curating
 
   return (
@@ -953,7 +982,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
         </>
       }
     >
-      {admin && (pending.length > 0 || reading.length > 0 || (data?.findings ?? 0) > 0) && (
+      {admin && (pending.length > 0 || reading.length > 0 || (reviewable && (data?.findings ?? 0) > 0)) && (
         <div className="cal-watch wk-watch">
           {pending.length > 0 && <span className="cal-watch__label">{L('ui.wiki.waitingForYou')}</span>}
           {pending.slice(0, 3).map((c) => (
@@ -973,7 +1002,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
               <span>{L('ui.wiki.readingTitle', { title: s.title })}</span>
             </button>
           ))}
-          {(data?.findings ?? 0) > 0 && (
+          {reviewable && (data?.findings ?? 0) > 0 && (
             <button className="cal-watch__chip wk-watch__chip wk-watch__chip--care" onClick={() => navigate({ kind: 'wiki', tab: 'review' })}>
               <i />
               {data!.findings === 1 ? L('ui.wiki.n1ThingToLookAfter') : L('ui.wiki.findingsThingsToLookAfter', { findings: data!.findings })}
@@ -1015,7 +1044,7 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
         )}
       </div>
 
-      {(sourced || (admin && curated)) && (
+      {(sourced || (admin && curated) || reviewable) && (
         <footer className="cal-foot wk-foot">
           {sourced && (
             <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'sources' })}>
@@ -1023,21 +1052,21 @@ function WikiShell({ view }: { view: WikiViewState }): ReactNode {
             </button>
           )}
           {admin && curated && (
-            <>
-              <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
-                <Icon name="hand" size={13} /> {L('ui.wiki.curatorsChanges')}
-              </button>
-              <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'review' })}>
-                <Icon name="shield" size={13} /> {L('ui.wiki.reviewTheWiki')}
-              </button>
-            </>
+            <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'pending' })}>
+              <Icon name="hand" size={13} /> {L('ui.wiki.curatorsChanges')}
+            </button>
+          )}
+          {reviewable && (
+            <button className="text-btn" onClick={() => navigate({ kind: 'wiki', tab: 'review' })}>
+              <Icon name="shield" size={13} /> {L('ui.wiki.reviewTheWiki')}
+            </button>
           )}
           <span className="grow" />
           {sourced && <span>{L('ui.wiki.dragAFileHereToBringItIn')}</span>}
         </footer>
       )}
       {searching && <WikiSearch pages={data?.pages ?? []} onClose={() => setSearching(false)} />}
-      {settings && <WikiSettingsDialog data={data} onClose={() => setSettings(false)} onImport={startImport} />}
+      {admin && configured && settings && <WikiSettingsDialog data={data} onClose={() => setSettings(false)} onImport={startImport} />}
       {imported && <ImportResult result={imported} onClose={() => setImported(null)} />}
     </Sheet>
   )
@@ -1266,7 +1295,7 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
           </button>
         </header>
 
-        <section>
+        {serves('updateSettings', 'wikiApplyWaiting') && <section>
           <h4>{L('ui.wiki.curator2')}</h4>
           <div className="wk-setting">
             <span>
@@ -1284,7 +1313,7 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
               <button className={edits === 'approve' ? 'is-active' : ''} onClick={() => updateSettings({ wikiEdits: 'approve' })}>
                 {L('ui.wiki.askForApproval')}
               </button>
-              <button className={edits === 'auto' ? 'is-active' : ''} onClick={() => (updateSettings({ wikiEdits: 'auto' }), void call('wikiApplyWaiting').catch((e: Error) => setError(e.message)))}>
+              <button className={edits === 'auto' ? 'is-active' : ''} onClick={() => (updateSettings({ wikiEdits: 'auto' }), void call('wikiApplyWaiting', {}).catch((e: Error) => setError(e.message)))}>
                 {L('ui.wiki.automatic')}
               </button>
             </div>
@@ -1296,9 +1325,9 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
             </span>
             <Toggle on={s.wikiReview === 'weekly'} onChange={(v) => updateSettings({ wikiReview: v ? 'weekly' : 'off' })} />
           </div>
-        </section>
+        </section>}
 
-        <section>
+        {serves('setWikiDir') && <section>
           <h4>{L('ui.wiki.storageFolder')}</h4>
           <code className="wk-folder" title={dir}>
             <Icon name="folder" size={14} />
@@ -1306,7 +1335,7 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
           </code>
           <small className="muted">{L('ui.wiki.markdownFilesCompatibleWith')}</small>
           <div className="wk-row">
-            {data && !data.server && (
+            {data && !data.server && serves('openWikiFolder') && (
               <button className="btn btn--sm" onClick={() => void call('openWikiFolder')}>
                 {L('ui.wiki.openFolder')}
               </button>
@@ -1336,11 +1365,10 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
               </button>
             )}
           </div>
-          {error && <small className="field__error">{error}</small>}
-          <GitSync dir={dir} onDir={setDir} />
-        </section>
+          {serves('wikiGitStatus', 'wikiGitSetup', 'wikiGitTest', 'wikiGitConnect', 'wikiGitSync', 'wikiGitDisconnect') && <GitSync dir={dir} onDir={setDir} />}
+        </section>}
 
-        <section>
+        {imports() && <section>
           <h4>{L('ui.wiki.import')}</h4>
           <div className="wk-setting">
             <span>
@@ -1355,14 +1383,15 @@ function WikiSettingsDialog({ data, onClose, onImport }: { data: WikiData | null
               {L('ui.wiki.import2')}
             </button>
           </div>
-        </section>
+        </section>}
 
+        {error && <small className="field__error">{error}</small>}
         <section>
           <h4>{L('ui.wiki.pageRules')}</h4>
           <div className="wk-setting">
             <span>
               <b>{L('ui.wiki.wikiSchema')}</b>
-              <small>{L('ui.wiki.pageTypesAndWritingRules')}</small>
+              <small>{onPostgres() ? L('ui.wiki.schemaInstructions') : L('ui.wiki.pageTypesAndWritingRules')}</small>
             </span>
             <button className="btn btn--sm" onClick={() => (onClose(), navigate({ kind: 'wiki', edit: true }))}>
               {L('ui.wiki.edit')}
@@ -1667,7 +1696,7 @@ export function ChangeCard({ change, compact, bare }: { change: WikiChange; comp
           {change.reason && <b className="wiki-change__why">{change.reason}</b>}
           <small className="muted">
             {who(change.by)} · {rel(change.at)}
-            {change.source && (
+            {change.source && serves('wikiSource') && (
               <>
                 {' · '}
                 <button className="text-btn" onClick={() => navigate({ kind: 'wiki', source: change.source!.file })}>
@@ -1682,25 +1711,31 @@ export function ChangeCard({ change, compact, bare }: { change: WikiChange; comp
       {error && <p className="field__error">{error}</p>}
       {(change.state === 'pending' || change.state === 'conflict') && (
         <div className="wiki-change__actions">
-          {change.state === 'conflict' && (
+          {change.state === 'conflict' && serves('wikiRedoChange') && (
             <>
               <small className="muted">{L('ui.wiki.thisPageHasChangedRegenerate')}</small>
-              <button className="btn btn--primary btn--sm" onClick={() => act(call('wikiRedoChange', { id: change.id }))}>
-                {L('ui.wiki.regenerateChange')}
-              </button>
+              {onPostgres() ? (
+                change.source && <SuggestEdit redo request={() => call('wikiRedoChange', { id: change.id })} failed={setError} />
+              ) : (
+                <button className="btn btn--primary btn--sm" onClick={() => act(call('wikiRedoChange', { id: change.id }))}>
+                  {L('ui.wiki.regenerateChange')}
+                </button>
+              )}
             </>
           )}
-          {change.state === 'pending' && (
+          {change.state === 'pending' && serves('wikiApplyChange') && (
             <button className="btn btn--primary btn--sm" onClick={() => act(call('wikiApplyChange', { id: change.id }))}>
               <Icon name="check" size={13} /> {L('ui.wiki.approve')}
             </button>
           )}
-          <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiRefuseChange', { id: change.id }))}>
-            {L('ui.wiki.reject')}
-          </button>
+          {serves('wikiRefuseChange') && (
+            <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiRefuseChange', { id: change.id }))}>
+              {L('ui.wiki.reject')}
+            </button>
+          )}
         </div>
       )}
-      {change.state === 'applied' && !compact && (
+      {change.state === 'applied' && !compact && serves('wikiUndoChange') && (
         <div className="wiki-change__actions">
           <button className="btn btn--ghost btn--sm" onClick={() => act(call('wikiUndoChange', { id: change.id }))}>
             {L('ui.wiki.undo')}
@@ -1726,22 +1761,33 @@ function PaneHead({ icon, title, lede, children }: { icon: IconName; title: stri
   )
 }
 
-function WikiPending(): ReactNode {
+function WikiPending({ list }: { list: WikiChange[] }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
-  const [list, setList] = useState<WikiChange[] | null>(null)
   const [recent, setRecent] = useState<WikiChange[]>([])
   const [showRecent, setShowRecent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => void Promise.all([call('wikiChanges', { state: 'pending' }), call('wikiChanges', { state: 'conflict' })]).then(([a, b]) => setList([...a, ...b].filter((c) => c.by !== 'review'))), [rev])
-  useEffect(() => void call('wikiChanges', {}).then((all) => setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').slice(0, 12))), [rev])
-  if (!list) return null
+  useEffect(() => void call('wikiChanges', {}).then(
+    (all) => setRecent(all.filter((c) => c.state !== 'pending' && c.state !== 'conflict' && c.by !== 'review').slice(0, 12)),
+    (e: Error) => setError(e.message)
+  ), [rev])
+  // A conflict is shown for a decision, but is never silently retried by a PostgreSQL batch.
+  const batch = onPostgres() ? list.filter((c) => c.state === 'pending') : list
+  const approveAll = (): void => {
+    setBusy(true)
+    setError('')
+    const params = onPostgres() ? { ids: batch.map((c) => c.id) } : {}
+    void call('wikiApplyWaiting', params).then(
+      ({ left }) => { if (left) setError(L('ui.wiki.leftCouldntBeApprovedOnTheir', { left })) },
+      (e: Error) => setError(e.message)
+    ).finally(() => setBusy(false))
+  }
   return (
     <div className="wk-pane">
-      <PaneHead icon="hand" title={L('ui.wiki.waitingForYou')} lede={L('ui.wiki.reviewProposedEditsToExisting')}>
-        {list.length > 1 && (
-          <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => (setBusy(true), setError(''), void call('wikiApplyWaiting').then((r) => r.left && setError(L('ui.wiki.leftCouldntBeApprovedOnTheir', { left: r.left })), (e: Error) => setError(e.message)).finally(() => setBusy(false)))}>
-            <Icon name="check" size={13} /> {L('ui.wiki.approveAllListcount', { listCount: list.length })}
+      <PaneHead icon="hand" title={L('ui.wiki.waitingForYou')} lede={onPostgres() ? L('ui.wiki.reviewProposals') : L('ui.wiki.reviewProposedEditsToExisting')}>
+        {batch.length > 1 && (!onPostgres() || batch.length <= 200) && serves('wikiApplyWaiting') && (
+          <button className="btn btn--primary btn--sm" disabled={busy} onClick={approveAll}>
+            <Icon name="check" size={13} /> {L('ui.wiki.approveAllListcount', { listCount: batch.length })}
           </button>
         )}
       </PaneHead>
@@ -1785,8 +1831,28 @@ const FINDING_ORDER: WikiFinding['kind'][] = ['git', 'contradiction', 'stale', '
 function WikiReviewPane(): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [r, setR] = useState<WikiReview | null>(null)
-  useEffect(() => void call('wikiReview').then(setR), [rev])
-  if (!r) return null
+  const admin = useStore(amAdmin)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let current = true
+    void call('wikiReview').then(
+      (result) => { if (current) { setR(result); setError('') } },
+      (e: Error) => { if (current) setError(e.message) }
+    )
+    return () => { current = false }
+  }, [rev])
+  if (!r) return error ? <p className="field__error" role="alert">{error}</p> : null
+  const running = busy || r.running
+  const run = (): void => {
+    setBusy(true)
+    setError('')
+    void call('wikiRunReview').catch((e: Error) => setError(e.message)).finally(() => setBusy(false))
+  }
+  const dismiss = (id: string): void => {
+    setError('')
+    void call('wikiDismissFinding', { id }).catch((e: Error) => setError(e.message))
+  }
   const sorted = [...r.findings].sort((a, b) => FINDING_ORDER.indexOf(a.kind) - FINDING_ORDER.indexOf(b.kind))
   const md = (t: string): ReactNode => (
     <Markdown urlTransform={safeUrl} components={{ ...mdLinks(), p: (p) => <span>{p.children}</span> }}>{wikiLinks(t)}</Markdown>
@@ -1797,19 +1863,24 @@ function WikiReviewPane(): ReactNode {
         icon="shield"
         title={L('ui.wiki.care')}
         lede={
-          r.running
+          onPostgres()
+            ? [r.at && L('ui.wiki.lastReview', { rel: rel(r.at) }), L('ui.wiki.localReview')].filter(Boolean).join(' ')
+            : running
             ? L('ui.wiki.readingThePagesItTakesAMinute')
             : r.at
               ? L('ui.wiki.reviewedRelTheNextOneReads', { rel: rel(r.at) })
               : L('ui.wiki.readOfTheWholeWikiWhatDisagrees')
         }
       >
-        <button className={`btn btn--primary btn--sm ${r.running ? 'is-busy' : ''}`} disabled={r.running} onClick={() => (setR({ ...r, running: true }), void call('wikiRunReview'))}>
-          {r.running ? <span className="wk-spin" /> : <Icon name="spark" size={13} />} {r.running ? L('ui.wiki.reviewing') : L('ui.wiki.reviewNow')}
-        </button>
+        {admin && serves('wikiRunReview') && (
+          <button className={`btn btn--primary btn--sm ${running ? 'is-busy' : ''}`} disabled={running} onClick={run}>
+            {running ? <span className="wk-spin" /> : <Icon name="shield" size={13} />} {running ? L('ui.wiki.reviewing') : L('ui.wiki.reviewNow')}
+          </button>
+        )}
       </PaneHead>
+      {error && <p className="field__error" role="alert">{error}</p>}
       {r.error && <p className="field__error">{L('ui.wiki.lastReviewCouldntReadThe', { error: r.error })}</p>}
-      {!r.at && !r.running && sorted.length === 0 && (
+      {!onPostgres() && !r.at && !running && sorted.length === 0 && (
         <div className="wk-checks">
           {(
             [
@@ -1830,7 +1901,7 @@ function WikiReviewPane(): ReactNode {
           ))}
         </div>
       )}
-      {r.at && !r.running && sorted.length === 0 && (
+      {r.at && !running && sorted.length === 0 && (
         <div className="wk-calm">
           <Icon name="check" size={18} />
           <span>{L('ui.wiki.nothingNeedsAttention')}</span>
@@ -1851,9 +1922,11 @@ function WikiReviewPane(): ReactNode {
                   <Icon name="edit" size={13} /> {L('ui.wiki.writeThePage')}
                 </button>
               )}
-              <button className="btn btn--ghost btn--sm" onClick={() => void call('wikiDismissFinding', { id: f.id })}>
-                {L('ui.wiki.dismiss')}
-              </button>
+              {admin && serves('wikiDismissFinding') && (
+                <button className="btn btn--ghost btn--sm" disabled={running} onClick={() => dismiss(f.id)}>
+                  {L('ui.wiki.dismiss')}
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -1870,6 +1943,10 @@ const ACCEPT = '.pdf,.docx,.xlsx,.csv,.txt,.md,.markdown,.json'
 export async function addWikiFiles(files: File[]): Promise<string[]> {
   const errors: string[] = []
   for (const f of files) {
+    if (onPostgres() && f.size > MAX_SERVER_DOC_BYTES) {
+      errors.push(L('ui.docs.upload.nameTheFileIsLargerThanMaxmb', { name: f.name, maxMb: MAX_SERVER_DOC_BYTES / 1024 / 1024 }))
+      continue
+    }
     try {
       const data = await new Promise<string>((res, rej) => {
         const r = new FileReader()
@@ -1918,7 +1995,7 @@ function SourceStatus({ s }: { s: WikiSource }): ReactNode {
         {L('ui.wiki.couldntReadIt')}
       </span>
     )
-  if (s.status === 'done') return <span className="wk-status wk-status--done">{s.changes ? (s.changes === 1 ? L('ui.wiki.became1Change') : L('ui.wiki.becameChangesChanges', { changes: s.changes })) : L('ui.wiki.nothingNew')}</span>
+  if (s.status === 'done') return <span className="wk-status wk-status--done">{s.changes ? (s.changes === 1 ? L('ui.wiki.became1Change') : L('ui.wiki.becameChangesChanges', { changes: s.changes })) : onPostgres() ? L('ui.wiki.sourceSaved') : L('ui.wiki.nothingNew')}</span>
   return null
 }
 
@@ -1929,12 +2006,12 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
   const [errors, setErrors] = useState<string[]>(dropped)
   useEffect(() => setErrors(dropped), [dropped])
   const files = (list: FileList | null): void => {
-    if (!list?.length) return
+    if (!list?.length || busy) return
     setBusy(L('ui.wiki.readingTheFiles'))
     void addWikiFiles([...list]).then((errs) => (setErrors(errs), setBusy('')))
   }
   const addLink = (): void => {
-    if (!link.trim()) return
+    if (busy || !link.trim()) return
     setBusy(L('ui.wiki.fetchingThePage'))
     void call('wikiAddLink', { url: link }).then(
       () => (setLink(''), setBusy(''), setErrors([])),
@@ -1942,8 +2019,12 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
     )
   }
   const addNote = (): void => {
-    if (!note.trim()) return
-    void call('wikiAddNote', { text: note }).then(() => setNote(''))
+    if (busy || !note.trim()) return
+    setBusy(L('ui.wiki.saving'))
+    void call('wikiAddNote', { text: note }).then(
+      () => (setNote(''), setBusy(''), setErrors([])),
+      (e: Error) => (setBusy(''), setErrors([e.message]))
+    )
   }
   return (
     <div className="wk-add">
@@ -1955,36 +2036,40 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
         </span>
         <b>{L('ui.wiki.file2')}</b>
         <small>{L('ui.wiki.chooseOneOrDragItAnywhere')}</small>
-        <input type="file" multiple accept={ACCEPT} hidden onChange={(e) => (files(e.target.files), (e.target.value = ''))} />
+        <input type="file" multiple accept={ACCEPT} hidden disabled={!!busy} onChange={(e) => (files(e.target.files), (e.target.value = ''))} />
       </label>
-      <div className="wk-add__tile">
-        <span className="wk-add__icons">
-          <span className="wk-badge-file wk-badge-file--icon">
-            <Icon name="globe" size={14} />
+      {serves('wikiAddLink') && (
+        <div className="wk-add__tile">
+          <span className="wk-add__icons">
+            <span className="wk-badge-file wk-badge-file--icon">
+              <Icon name="globe" size={14} />
+            </span>
           </span>
-        </span>
-        <b>{L('ui.wiki.link2')}</b>
-        <div className="wk-add__line">
-          <input placeholder="https://…" value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLink()} />
-          <button className="btn btn--sm" disabled={!link.trim()} onClick={addLink}>
-            {L('ui.wiki.import3')}
-          </button>
+          <b>{L('ui.wiki.link2')}</b>
+          <div className="wk-add__line">
+            <input placeholder="https://…" value={link} disabled={!!busy} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLink()} />
+            <button className="btn btn--sm" disabled={!!busy || !link.trim()} onClick={addLink}>
+              {L('ui.wiki.import3')}
+            </button>
+          </div>
         </div>
-      </div>
-      <div className="wk-add__tile">
-        <span className="wk-add__icons">
-          <span className="wk-badge-file wk-badge-file--icon">
-            <Icon name="edit" size={14} />
+      )}
+      {serves('wikiAddNote') && (
+        <div className="wk-add__tile">
+          <span className="wk-add__icons">
+            <span className="wk-badge-file wk-badge-file--icon">
+              <Icon name="edit" size={14} />
+            </span>
           </span>
-        </span>
-        <b>{L('ui.wiki.note3')}</b>
-        <div className="wk-add__line">
-          <input placeholder={L('ui.wiki.helenPrefersTexting')} value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addNote()} />
-          <button className="btn btn--sm" disabled={!note.trim()} onClick={addNote}>
-            {L('ui.wiki.save')}
-          </button>
+          <b>{L('ui.wiki.note3')}</b>
+          <div className="wk-add__line">
+            <input placeholder={L('ui.wiki.helenPrefersTexting')} value={note} disabled={!!busy} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addNote()} />
+            <button className="btn btn--sm" disabled={!!busy || !note.trim()} onClick={addNote}>
+              {L('ui.wiki.save')}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {(busy || errors.length > 0) && (
         <div className="wk-add__msg">
           {busy && <small className="muted">{busy}</small>}
@@ -2002,10 +2087,19 @@ function AddSources({ errors: dropped }: { errors: string[] }): ReactNode {
 function WikiSources({ errors }: { errors: string[] }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [list, setList] = useState<WikiSource[] | null>(null)
-  useEffect(() => void call('wikiSources').then(setList), [rev])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    void call('wikiSources').then(
+      (rows) => { if (active) { setList(rows); setError('') } },
+      (e: Error) => { if (active) setError(e.message) }
+    )
+    return () => { active = false }
+  }, [rev])
   return (
     <div className="wk-pane">
-      <PaneHead icon="book" title={L('ui.wiki.sources')} lede={L('ui.wiki.curatorUsesTheseSourcesTo')} />
+      <PaneHead icon="book" title={L('ui.wiki.sources')} lede={onPostgres() ? L('ui.wiki.teamSources') : L('ui.wiki.curatorUsesTheseSourcesTo')} />
+      {error && <p className="field__error" role="alert">{error}</p>}
       <AddSources errors={errors} />
       {list && list.length > 0 && (
         <div className="wk-sources">
@@ -2037,14 +2131,48 @@ function download(file: { name: string; data: string } | null): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
 }
 
+// The provider receives only the selected source and the team's writing instructions.
+function SuggestEdit({ request, failed, redo = false }: { request: () => Promise<unknown>; failed: (text: string) => void; redo?: boolean }): ReactNode {
+  const [working, setWorking] = useState(false)
+  const admin = useStore(amAdmin)
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const service = useAgentAccess()?.service
+  if (!admin || service !== 'available') return null
+  const label = redo ? L('ui.wiki.regenerateChange') : L('ui.wiki.suggestPage')
+  const suggest = async (): Promise<void> => {
+    if (working) return
+    setWorking(true)
+    try {
+      if (!await confirmDialog({ title: label, body: L('ui.wiki.sendSource'), confirm: label })) return
+      failed('')
+      await request()
+      if (mounted.current && !redo) navigate({ kind: 'wiki', tab: 'pending' })
+    } catch (e) {
+      failed((e as Error).message)
+    } finally {
+      setWorking(false)
+    }
+  }
+  return <button className="btn btn--primary btn--sm" disabled={working} onClick={() => void suggest()}>{working ? L('ui.wiki.sendingSource') : label}</button>
+}
+
 function WikiSourceView({ id }: { id: string }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [src, setSrc] = useState<(WikiSource & { text: string }) | null | undefined>(undefined)
-  // Admins of a team may delete a source for good (the pages made from it stay); one person alone sees it as always.
-  const canRemove = useStore((s) => amAdmin(s) && s.people.length > 1)
+  const canRemove = useStore((s) => amAdmin(s) && (onPostgres() || s.people.length > 1)) && serves('wikiRemoveSource')
+  const [error, setError] = useState('')
+  const failed = (e: Error): void => setError(e.message)
   const [removing, setRemoving] = useState(false)
-  useEffect(() => void call('wikiSource', { id }).then(setSrc), [id, rev])
-  if (src === undefined) return null
+  useEffect(() => {
+    let active = true
+    void call('wikiSource', { id }).then(
+      (row) => { if (active) setSrc(row) },
+      (e: Error) => { if (active) failed(e) }
+    )
+    return () => { active = false }
+  }, [id, rev])
+  if (src === undefined) return error ? <p className="field__error" role="alert">{error}</p> : null
   if (!src)
     return (
       <div className="wk-read">
@@ -2071,24 +2199,27 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
             {L('ui.wiki.openTheConversation')}
           </button>
         )}
-        {src.origin.original && (
-          <button className="btn btn--sm" onClick={() => void call('wikiOpenOriginal', { id: src.id }).then(download)}>
+        {src.origin.original && serves('wikiOpenOriginal') && (
+          <button className="btn btn--sm" onClick={() => void call('wikiOpenOriginal', { id: src.id }).then(download, failed)}>
             {L('ui.wiki.openTheOriginalFile')}
           </button>
         )}
-        {src.origin.url && (
+        {src.origin.url && serves('openExternal') && (
           <button className="btn btn--sm" onClick={() => void call('openExternal', { url: src.origin.url! })}>
             {L('ui.wiki.openTheLink')}
           </button>
         )}
-        {src.status === 'failed' && (
+        {onPostgres() && serves('wikiIngestAgain', 'wikiChanges') && (
+          <SuggestEdit request={() => call('wikiIngestAgain', { id: src.id })} failed={setError} />
+        )}
+        {!onPostgres() && src.status === 'failed' && serves('wikiIngestAgain') && (
           <button className="btn btn--sm" onClick={() => void call('wikiIngestAgain', { id: src.id })}>
             {L('ui.wiki.tryAgain')}
           </button>
         )}
         {canRemove &&
           (removing ? (
-            <button className="btn btn--sm btn--danger" onClick={() => void call('wikiRemoveSource', { id: src.id }).then(() => navigate({ kind: 'wiki', tab: 'sources' }))}>
+            <button className="btn btn--sm btn--danger" onClick={() => void call('wikiRemoveSource', { id: src.id }).then(() => navigate({ kind: 'wiki', tab: 'sources' }), failed)}>
               {L('ui.wiki.deletePermanentlyKeepPages')}
             </button>
           ) : (
@@ -2097,6 +2228,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
             </button>
           ))}
       </div>
+      {error && <p className="field__error" role="alert">{error}</p>}
       {src.error && <p className="field__error">{src.error}</p>}
       {!src.private && (
         <article className="wk-doc md wk-doc--source">
@@ -2113,7 +2245,7 @@ function WikiSourceView({ id }: { id: string }): ReactNode {
 export function WikiChip({ id }: { id: string }): ReactNode {
   const rev = useStore((s) => s.wikiRev)
   const [c, setC] = useState<WikiChange | null>(null)
-  useEffect(() => void (curates() && call('wikiChange', { id }).then(setC)), [id, rev])
+  useEffect(() => void (serves('wikiChange') && call('wikiChange', { id }).then(setC, () => setC(null))), [id, rev])
   if (!c || c.state === 'refused') return null
   const pages = [...new Set(c.ops.map((o) => o.page))]
   const label = c.state === 'applied' ? L('ui.wiki.savedToWiki') : c.state === 'undone' ? L('ui.wiki.undoneInTheWiki') : c.state === 'conflict' ? L('ui.wiki.wikiChangeWithAConflict') : L('ui.wiki.proposedWikiChange')
@@ -2147,14 +2279,31 @@ export function WikiChip({ id }: { id: string }): ReactNode {
   )
 }
 
-// "Keep in the wiki", on a message: the curator reads it now and keeps it.
+// On PostgreSQL the person explicitly shares a copy of the text. The original curator reports page edits.
 // `icon`: under a reply, among its tools, a glyph with the words in its tooltip.
 export function KeepInWiki({ messageId, icon = false }: { messageId: string; icon?: boolean }): ReactNode {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'none'>('idle')
   const [error, setError] = useState('')
-  // Only where the curator keeps messages: on PostgreSQL the wiki takes nothing from a conversation.
-  if (state === 'done' || !serves('wikiKeepMessage')) return null // the chip above says what was kept
-  const words = state === 'busy' ? L('ui.wiki.saving') : state === 'none' ? L('ui.wiki.nothingToSave') : L('ui.wiki.saveToWiki')
+  if (state === 'done' || !serves('wikiKeepMessage')) return null
+  const copy = onPostgres()
+  const label = copy ? L('ui.wiki.keepText') : L('ui.wiki.saveToWiki')
+  const words = state === 'busy' ? L('ui.wiki.saving') : state === 'none' ? L('ui.wiki.nothingToSave') : label
+  const save = async (): Promise<void> => {
+    setState('busy')
+    setError('')
+    try {
+      if (copy && !(await confirmDialog({ title: label, body: L('ui.wiki.confirmKeepText'), confirm: label }))) return setState('idle')
+      const edits = await call('wikiKeepMessage', { messageId })
+      // A source saved without making page edits returns zero.
+      if (copy) toast(L('ui.wiki.textKept'))
+      setState(copy || edits ? 'done' : 'none')
+    } catch (e) {
+      const message = (e as Error).message
+      if (copy) toast(message)
+      setState('idle')
+      setError(message)
+    }
+  }
   return (
     <span className="wiki-keep">
       <button
@@ -2162,13 +2311,7 @@ export function KeepInWiki({ messageId, icon = false }: { messageId: string; ico
         title={icon ? words : undefined}
         aria-label={icon ? words : undefined}
         disabled={state === 'busy'}
-        onClick={() => {
-          setState('busy')
-          void call('wikiKeepMessage', { messageId }).then(
-            (n) => setState(n ? 'done' : 'none'),
-            (e: Error) => (setState('idle'), setError(e.message))
-          )
-        }}
+        onClick={() => void save()}
       >
         {icon ? <Icon name="book" size={16} /> : words}
       </button>
@@ -2198,7 +2341,7 @@ function WikiPageView({ title, data }: { title: string; data: WikiData | null })
   const [sources, setSources] = useState<WikiSource[]>([])
   const [error, setError] = useState('')
   useEffect(() => void call('wikiPage', { title }).then(setPage), [title, rev])
-  useEffect(() => void (takesSources() && call('wikiSources').then(setSources)), [rev])
+  useEffect(() => void (takesSources() && call('wikiSources').then(setSources, () => setSources([]))), [rev])
   useEffect(() => {
     if (history) void call('wikiHistory', { title }).then(setHistory)
   }, [rev])
@@ -2325,7 +2468,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
   const [error, setError] = useState('')
   useEffect(() => {
     if (schemaMode) {
-      void call('wikiSchema').then((t) => (setBody(t), setLoaded(true)))
+      void call('wikiSchema').then((t) => (setBody(t), setLoaded(true)), (e: Error) => setError(e.message))
       return
     }
     void call('wiki').then((w) => setKinds([...new Set([...DEFAULT_KINDS(), ...w.kinds])]))
@@ -2337,10 +2480,10 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
       setLoaded(true)
     })
   }, [])
-  if (!loaded) return null
+  if (!loaded && !error) return null
   const save = (): void => {
     setError('')
-    if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => navigate({ kind: 'wiki' }))
+    if (schemaMode) return void call('wikiSaveSchema', { text: body }).then(() => navigate({ kind: 'wiki' }), (e: Error) => setError(e.message))
     void call('wikiSave', { title: name, body, kind: kind || DEFAULT_KINDS()[2]!, expectedHash: page?.hash ?? '', ...(page ? { rename: page.title } : {}) }).then(
       (p) => navigate({ kind: 'wiki', title: p.title }),
       (e: Error) => setError(e.message)
@@ -2351,14 +2494,14 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
     <Sheet
       fill
       title={schemaMode ? L('ui.wiki.wikiSchema') : page ? L('ui.wiki.editing') : L('ui.wiki.newPage')}
-      lede={schemaMode ? L('ui.wiki.pageTypesAndWritingRules2') : L('ui.wiki.useMarkdownAndPageTitleLinks')}
+      lede={schemaMode ? (onPostgres() ? L('ui.wiki.schemaInstructions') : L('ui.wiki.pageTypesAndWritingRules2')) : L('ui.wiki.useMarkdownAndPageTitleLinks')}
       back={{ label: L('ui.wiki.back'), onClick: back }}
       actions={
         <>
           <button className="btn btn--ghost btn--sm" onClick={back}>
             {L('ui.wiki.cancel')}
           </button>
-          <button className="btn btn--primary btn--sm" disabled={!schemaMode && !name.trim()} onClick={save}>
+          <button className="btn btn--primary btn--sm" disabled={!loaded || (!schemaMode && !name.trim())} onClick={save}>
             {L('ui.wiki.save2')}
           </button>
         </>
@@ -2381,7 +2524,7 @@ function WikiEditor({ title }: { title?: string }): ReactNode {
         )}
         {error && <p className="field__error">{error}</p>}
         <div className="wiki-editor__panes">
-          <textarea className="wiki-editor__text" value={body} onChange={(e) => setBody(e.target.value)} spellCheck placeholder={L('ui.wiki.startWithAOneSentenceSummary')} />
+          <textarea className="wiki-editor__text" disabled={!loaded} value={body} onChange={(e) => setBody(e.target.value)} spellCheck placeholder={L('ui.wiki.startWithAOneSentenceSummary')} />
           <div className="wiki-editor__preview wk-doc md">
             {body.trim() ? (
               <Markdown urlTransform={safeUrl} remarkPlugins={[remarkGfm]} components={mdLinks()}>

@@ -29,6 +29,10 @@ globalThis.fetch = async (input, init = {}) => {
     if (!names.includes(name)) throw new Error('Missing requested tool')
     return Response.json({ status: 'completed', output: [{ type: 'function_call', name, arguments: JSON.stringify(args), call_id }] })
   }
+  if (asked === 'Encontro fictício na quinta') {
+    if (body.tools || body.input.length !== 1 || !body.instructions.includes('wiki entry')) throw new Error('Unexpected wiki request')
+    return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'A reunião ficou para quinta-feira.' }] }] })
+  }
   if (asked === 'Consulte o calendário da equipe') {
     if (names.includes('docs_read')) throw new Error('Unexpected personal access')
     return call('wiki_read', { page: 'Calendário da equipe' }, 'call_calendar')

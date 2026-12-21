@@ -23,14 +23,14 @@ import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 import type { PostgresChatPages } from './postgres-chat'
 
-export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial'] as const satisfies readonly Method[]
+export const DOCUMENT_METHODS = ['docs', 'docFolderSave', 'docFolderRemove', 'docAdd', 'docAddVersion', 'docRestoreVersion', 'docMove', 'docRename', 'docTrash', 'docRestore', 'docPurge', 'docText', 'docHistory', 'docSearch', 'docDecide', 'docMakeOfficial', 'docToWiki'] as const satisfies readonly Method[]
 
 export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, o: DocumentsOptions = {}): PostgresDocuments {
   // The store calls this once a write committed, with everyone whose view of Documentos changed.
   const told = (personIds: string[]): void => {
     for (const id of personIds) pages.tell({ type: 'docs' }, id)
   }
-  const docs = new PostgresDocuments(pool, { extract: documentReader(), ...o, told: (ids) => (told(ids), o.told?.(ids)) })
+  const docs = new PostgresDocuments(pool, { ...o, extract: o.extract ?? documentReader(), told: (ids) => (told(ids), o.told?.(ids)) })
   pages.register('docs', async ({ person, now }) => docs.tree(person.id, now))
   pages.register('docFolderSave', async ({ person, params, now }) => (await docs.saveFolder(person.id, checked('docFolderSave', params), now)).value)
   pages.register('docFolderRemove', async ({ person, params }) => void (await docs.removeFolder(person.id, checked('docFolderRemove', params).id)))
@@ -38,6 +38,11 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   pages.register('docAddVersion', async ({ person, params, now }) => docs.addVersion(person.id, checked('docAddVersion', params), now))
   pages.register('docRestoreVersion', async ({ person, params, now }) => {
     return docs.restoreVersion(person.id, checked('docRestoreVersion', params), now)
+  })
+  pages.register('docToWiki', async ({ person, params, now }) => {
+    const result = await docs.toWiki(person.id, checked('docToWiki', params), now)
+    if (result.changed) pages.tell({ type: 'wiki' })
+    return result.value
   })
   pages.register('docMove', async ({ person, params, now }) => {
     const p = checked('docMove', params)
