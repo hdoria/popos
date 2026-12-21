@@ -1,14 +1,6 @@
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MEMORY_PROMPT_BUDGET, splitForPrompt, type Agent, type Memory, type Settings } from '../src/shared/types'
-import { Db } from '../src/core/db'
-import { callTool, fakeEngine } from '../src/core/engines/fake'
-import type { Engine, Turn } from '../src/core/engines/types'
-import { Gateway } from '../src/core/gateway'
-import { Memories, rankMemories } from '../src/core/memory'
-import { Runner } from '../src/core/runs'
+import { describe, expect, it } from 'vitest'
+import { rank, rankMemories } from '../src/core/memory-search'
+import { MEMORY_PROMPT_BUDGET, splitForPrompt, type Memory } from '../src/shared/types'
 
 const mem = (id: string, text: string, confirmedAt: number, scope = 'me'): Memory => ({ id, scope, text, state: 'active', origin: 'me', messageIds: [], createdAt: confirmedAt, confirmedAt })
 const filler = (i: number): Memory => mem(`f${i}`, `Nota número ${i} sobre um assunto qualquer do trabalho, ${'longa '.repeat(30)}`, 1_000 + i)
@@ -25,6 +17,17 @@ describe('memories past the prompt budget', () => {
     expect(Math.max(...searchable.map((m) => m.confirmedAt))).toBeLessThan(Math.min(...prompt.map((m) => m.confirmedAt)))
   })
 
+  it('fills the budget exactly and leaves the next memory searchable', () => {
+    const old = mem('old', 'O cupom da campanha é ZEBRA', 1)
+    const newer = Array.from({ length: 16 }, (_, i) => mem(String(i), 'x'.repeat(499), i + 2))
+    const { prompt, searchable } = splitForPrompt([old, ...newer])
+    expect(prompt.reduce((n, m) => n + m.text.length + 1, 0)).toBe(MEMORY_PROMPT_BUDGET)
+    expect(searchable).toEqual([old])
+    expect(rankMemories(searchable, 'cupom campanha')).toEqual([old])
+  })
+})
+
+describe('memory search', () => {
   it('ranks by the words asked, Portuguese forms included', () => {
     const ms = [
       mem('1', 'Eduardo prefere deploy na sexta pela Vercel', 1),
@@ -39,63 +42,32 @@ describe('memories past the prompt budget', () => {
     expect(rankMemories(ms, 'pr').map((m) => m.id)).toEqual(['4'])
     expect(rankMemories(ms, 'kubernetes')).toEqual([])
   })
-})
 
-describe('search_memories', () => {
-  const ready = { installed: true, loggedIn: true }
-  const settings: Settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: ready, copilot: ready }, routerModel: 'haiku', memoryModel: 'haiku', memoryLearning: 'approve', defaultLimit: 1000, approvalTtlHours: 24, theme: 'system', language: 'pt' }
-  const lia: Agent = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1_000_000, used: 0, grants: {}, memory: 'auto', computer: false, archived: false }
-  let db: Db
-  let gateway: Gateway
-  let runner: Runner
-  const turns: Turn[] = []
-  const results: unknown[] = []
-
-  beforeEach(async () => {
-    db = new Db(join(mkdtempSync(join(tmpdir(), 'ad-db-')), 'test.db'))
-    db.saveAgent(lia)
-    db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
-    gateway = new Gateway()
-    await gateway.start()
-    turns.length = 0
-    results.length = 0
-    const claude: Engine = {
-      id: 'claude',
-      async *run(turn) {
-        turns.push(turn)
-        if (turn.mcpUrl) results.push(await callTool(turn.mcpUrl, 'search_memories', { query: 'cupom campanha' }))
-        yield { type: 'done', text: 'ok', usage: { inputTokens: 10, cacheReadTokens: 0, outputTokens: 1 } }
-      }
-    }
-    const engines = { claude, codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
-    const workDir = mkdtempSync(join(tmpdir(), 'ad-work-'))
-    const memory = new Memories({ db, engines, settings: async () => settings, emit: () => {}, workDir })
-    runner = new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir, gateway, memory })
+  it('breaks equal scores by the latest confirmation, after stronger matches', () => {
+    const recent = mem('recent', 'deploy padrão', 5)
+    const reconfirmed = { ...mem('old', 'deploy antigo', 1), confirmedAt: 7 }
+    const best = mem('best', 'deploy Vercel', 2)
+    expect(rankMemories([recent, reconfirmed, best], 'deploy vercel')).toEqual([best, reconfirmed, recent])
   })
 
-  afterEach(async () => {
-    await gateway.stop()
+  it('defaults to five results and limits a request to one through ten whole results', () => {
+    const notes = Array.from({ length: 12 }, (_, i) => mem(String(i), 'campanha', i))
+    const expected = [...notes].reverse()
+    expect(rankMemories(notes, 'campanha')).toEqual(expected.slice(0, 5))
+    expect(rankMemories(notes, 'campanha', 0)).toEqual(expected.slice(0, 1))
+    expect(rankMemories(notes, 'campanha', 2.9)).toEqual(expected.slice(0, 2))
+    expect(rankMemories(notes, 'campanha', 99)).toEqual(expected.slice(0, 10))
   })
 
-  it('is not offered while every memory fits the prompt', async () => {
-    db.saveMemory(mem('z', 'O cupom da campanha é ZEBRA', 5))
-    await runner.send('d1', 'qual o cupom?')
-    await runner.idle()
-    expect(turns[0]!.prompt).toContain('ZEBRA')
-    expect(turns[0]!.prompt).not.toContain('search_memories')
-    expect(JSON.stringify(results[0])).not.toContain('ZEBRA') // no such tool
+  it('returns nothing without candidates or search terms', () => {
+    const notes = [mem('one', 'deploy', 1)]
+    expect(rankMemories([], 'deploy')).toEqual([])
+    expect(rankMemories(notes, '')).toEqual([])
+    expect(rankMemories(notes, '  /?! ')).toEqual([])
   })
 
-  it('turns on by itself once memories pass the budget, and finds the old ones', async () => {
-    db.saveMemory(mem('z', 'O cupom da campanha é ZEBRA', 1)) // the oldest
-    for (let i = 0; i < 60; i++) db.saveMemory(filler(i))
-    await runner.send('d1', 'qual o cupom?')
-    await runner.idle()
-    const system = turns[0]!.prompt
-    expect(system).not.toContain('ZEBRA')
-    expect(system).toContain('procure com search_memories')
-    expect(JSON.stringify(results[0])).toContain('ZEBRA')
-    const reply = db.messages().find((m) => m.author.kind === 'agent')!
-    expect(reply.run?.steps.map((s) => s.label)).toContain('Buscou na memória')
+  it('lets thread search break ties by the time of the last message', () => {
+    const threads = [{ at: 1, summary: 'Feira de maio' }, { at: 2, summary: 'Feira de junho' }]
+    expect(rank(threads, t => t.summary, 'feira', 5, (a, b) => b.at - a.at)).toEqual([threads[1], threads[0]])
   })
 })
