@@ -789,26 +789,35 @@ function withSettings(s: State, settings: Settings): State {
 
 let inboxRead = 0
 let expires: ReturnType<typeof setTimeout> | undefined
+let inboxRetry: ReturnType<typeof setTimeout> | undefined
+const inboxClosed = () => state.coreDown || window.tucano.isSignedOut?.()
 function refreshInbox(keepJoined = false, retryIn = 2000): void {
-  clearTimeout(expires)
+  clearTimeout(inboxRetry)
+  if (inboxClosed()) return
   const read = ++inboxRead
   void call('inbox').then((inbox) => {
-    if (read !== inboxRead) return
+    if (read !== inboxRead || inboxClosed()) return
     set((s) => ({ ...s, inbox }))
     trackExpiry(inbox)
   }, () => {
     // A failed dismissal is retryable even if the follow-up read also fails.
     // Revocation events clear the inbox before reading, so never restore old grants here.
-    if (read !== inboxRead) return
+    if (read !== inboxRead || inboxClosed()) return
     set((s) => ({ ...s, inbox: { approvals: [], questions: [], ...(keepJoined && s.inbox.joined ? { joined: s.inbox.joined } : {}) } }))
     // An arrival can be the last event on an idle page. A fresh read, push or snapshot cancels the retry.
-    expires = setTimeout(() => refreshInbox(keepJoined, Math.min(60_000, retryIn * 2)), retryIn)
+    inboxRetry = setTimeout(() => refreshInbox(keepJoined, Math.min(60_000, retryIn * 2)), retryIn)
   })
 }
 
 function trackExpiry(inbox: Inbox): void {
+  clearTimeout(inboxRetry)
   clearTimeout(expires)
-  if (inbox.refreshInMs !== undefined) expires = setTimeout(refreshInbox, Math.max(1000, inbox.refreshInMs + 50))
+  if (inbox.refreshInMs !== undefined) expires = setTimeout(() => {
+    // A pending refresh cannot extend the lifetime of a notice or decision.
+    if (inboxClosed()) return
+    set(s => ({ ...s, inbox: { approvals: [], questions: [] } }))
+    refreshInbox()
+  }, Math.max(1000, inbox.refreshInMs + 50))
 }
 
 // A conversation also arrives after every message and markRead. Only changes to its
@@ -1202,6 +1211,7 @@ export async function start(): Promise<void> {
   const snap = await call('snapshot')
   setServed(snap)
   inboxRead++
+  clearTimeout(inboxRetry)
   clearTimeout(expires)
   if (snap.postgres && snap.inbox && serves('inbox')) trackExpiry(snap.inbox)
   taskRead++
