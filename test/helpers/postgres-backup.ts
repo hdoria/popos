@@ -29,6 +29,7 @@ import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people-rules'
+import { retireAgent } from '../../src/core/postgres/agent-deletion'
 import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
 import { eraseConversation } from '../../src/core/postgres/conversation-removal'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
@@ -349,14 +350,27 @@ function registryFor(dir: string, manifest: BackupManifest, copy: string, target
 async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<{ reapplied: string[]; keysRevoked: number; invitesRevoked: number }> {
   const recorded = log.read()
   return transaction(admin, async (c) => {
-    const held = (await c.query<{ id: string }>('SELECT id FROM channel_revocations')).rows.map((r) => r.id)
-    const known = new Set(recorded.map((r) => r.id))
-    const missing = held.filter((id) => !known.has(id))
+    const held = (await c.query<{ id: string; conversation_id: string | null; agent_id: string | null }>(
+      `SELECT id, conversation_id, NULL::text AS agent_id FROM channel_revocations
+       UNION ALL SELECT id, NULL, agent_id FROM agent_revocations`
+    )).rows
+    const known = new Map(recorded.map((r) => [r.id, r]))
+    const missing = held.filter((row) => {
+      const entry = known.get(row.id)
+      return !entry || ('agentId' in entry ? entry.agentId !== row.agent_id : entry.conversationId !== row.conversation_id)
+    }).map((row) => row.id)
     if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
-    const done = new Set(held)
+    const done = new Set(held.map((row) => row.id))
     const reapplied: string[] = []
     for (const r of recorded) {
       if (done.has(r.id)) continue
+      if ('agentId' in r) {
+        // Even an agent created after this snapshot counts as reconciled. Never recreate it.
+        await retireAgent(c, r.agentId, r.at)
+        await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [r.id, r.agentId, r.at])
+        reapplied.push(r.id)
+        continue
+      }
       const conv = (await c.query<{ kind: string; closed: boolean; pair: boolean }>('SELECT kind, closed, pair FROM conversations WHERE id = $1 FOR UPDATE', [r.conversationId])).rows[0]
       if (r.deleted && conv) {
         if (conv.pair) throw new Error('The revocation registry cannot delete a conversation between two people')
@@ -383,7 +397,7 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
       reapplied.push(r.id)
     }
     const db = drizzleOn(c)
-    // The registry only tracks conversation removals. Any agent's read grant may have been revoked
+    // The registry omits changes to read grants. Any agent's access may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
     await db.delete(documentFolderAgentAccess)

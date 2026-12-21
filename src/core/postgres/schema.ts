@@ -263,6 +263,13 @@ export const channelRevocations = pgTable('channel_revocations', {
   at: int8('at').notNull()
 })
 
+// 0046: the deletion also counts when the agent did not exist in the restored snapshot.
+export const agentRevocations = pgTable('agent_revocations', {
+  id: text('id').primaryKey(),
+  agentId: text('agent_id').notNull(),
+  at: int8('at').notNull()
+})
+
 // A list of text values as PostgreSQL prints it back.
 const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
 const ROLE_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
@@ -317,20 +324,23 @@ export const agents = pgTable(
   {
     id: text('id').primaryKey(),
     name: text('name').notNull(),
-    handle: text('handle').notNull(),
+    handle: text('handle'),
     instructions: text('instructions').notNull().default(''),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
     archivedAt: int8('archived_at'),
     // 0027: whether it reads the team wiki; none unless whoever manages agents turns it on.
-    wiki: text('wiki').notNull().default('none')
+    wiki: text('wiki').notNull().default('none'),
+    // 0046: a deleted agent keeps its identity for history and releases its handle.
+    deletedAt: int8('deleted_at')
   },
   (t) => [
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
     check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
+    check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
     uniqueIndex('agents_by_handle').on(t.handle)
   ]
 )

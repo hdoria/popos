@@ -516,6 +516,70 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
     }
   }, 180_000)
 
+  it('keeps deleted agents retired across a restore, including one active in the copy and one absent from it', async () => {
+    const source = await server(beta)
+    const work = scratch('pg-restore-agents-')
+    const snapshot = join(work, 'copy')
+    const target = join(work, 'restored')
+    try {
+      const owner = FIXTURE.owner
+      const agents = new PostgresAgents(source.pool, source.chat)
+      const log = revocationsOf(beta)
+      const details = { name: 'Digest writer', handle: 'digest', instructions: 'Summarize the day', wiki: 'read' }
+      const previous = await agents.create(owner, details)
+      await agents.archive(owner, previous.id, true)
+      await agents.delete(owner, previous.id)
+      const active = await agents.create(owner, details)
+      const archived = await agents.create(owner, { name: 'Former editor' })
+      await agents.archive(owner, archived.id, true)
+      const { id: dm } = await agents.openDm(owner, active.id)
+      const channel = await new PostgresChannels(source.pool, source.chat).createChannel({ id: owner }, { name: 'digests', agentIds: [active.id] })
+      const message = randomUUID()
+      await source.pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
+        VALUES ($1, $2, 'agent', $3, 'Original digest', $4)`, [message, dm, active.id, Date.now()])
+      const prior = log.read()
+      expect(prior.at(-1)).toMatchObject({ agentId: previous.id })
+      await backupInstallation(root, 'beta', snapshot)
+
+      await agents.archive(owner, active.id, true)
+      await agents.delete(owner, active.id)
+      await agents.delete(owner, archived.id)
+      const late = await agents.create(owner, details)
+      await agents.archive(owner, late.id, true)
+      await agents.delete(owner, late.id)
+      const losses = log.read().slice(prior.length)
+      expect(losses).toMatchObject([{ agentId: active.id }, { agentId: archived.id }, { agentId: late.id }])
+      const { installation, reapplied } = await restoreBackup(snapshot, target, defaultRevocations(root))
+      expect(reapplied).toEqual(losses.map((r) => r.id))
+      const back = await server(installation, revocationsOf(installation, defaultRevocations(root)))
+      try {
+        const retired = [previous.id, active.id, archived.id]
+        const all = [...retired, late.id]
+        const rows = (await back.pool.query('SELECT id, agent_id, at FROM agent_revocations WHERE agent_id = ANY($1)', [all])).rows
+        expect(rows).toHaveLength(4)
+        for (const r of [prior.at(-1)!, ...losses]) {
+          expect(rows).toContainEqual({ id: r.id, agent_id: 'agentId' in r && r.agentId, at: String(r.at) })
+        }
+        const opening = await back.opening(owner)
+        expect(opening.agents.find((a) => a.id === late.id)).toBeUndefined()
+        for (const id of retired) expect(opening.agents.find((a) => a.id === id)).toMatchObject({ archived: true, deleted: true, handle: '', instructions: '', wiki: 'none' })
+        expect(opening.conversations.find((c) => c.id === channel)?.members).toEqual([])
+        expect(opening.conversations.find((c) => c.id === dm)).toMatchObject({ kind: 'dm', name: active.id })
+        expect(opening.messages.find((m) => m.id === message)).toMatchObject({ text: 'Original digest', author: { kind: 'agent', id: active.id } })
+        const recovered = new PostgresAgents(back.pool, back.chat)
+        await expect(recovered.archive(owner, active.id, false)).rejects.toMatchObject({ code: 'not-found' })
+        expect((await recovered.create(owner, details)).id).not.toBe(active.id)
+        expect(log.read()).toEqual([...prior, ...losses])
+      } finally {
+        await ends(back.pool)
+      }
+    } finally {
+      await ends(source.pool)
+      if (existsSync(join(target, 'proof.json'))) await cleanProof(target)
+      discardBackup(snapshot)
+    }
+  }, 180_000)
+
   it('never makes an incomplete copy usable, and undoes what it started', async () => {
     expect(copy).not.toBe('')
     const variant = (change: (dir: string) => void): string => {

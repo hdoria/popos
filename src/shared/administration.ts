@@ -134,6 +134,7 @@ export const AUDIT_KINDS = [
   'agent.updated',
   'agent.archived',
   'agent.restored',
+  'agent.deleted',
   'person.joined',
   'person.removed',
   'person.left',

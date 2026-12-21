@@ -18,6 +18,16 @@ Archiving pauses its routines, ends pending and running replies as `refused` wit
 
 Open pages receive the agent’s new state only if their person can see it. Only managers receive instructions. Changes to a private reply go to the requester’s pages under the usual conversation access checks. Mentions of archived agents in a channel stay plain text. The channel keeps existing assignments for restoration, even if someone edits the active agent list in the meantime.
 
+## Deleting an archived agent
+
+An owner or administrator can open the archived agent’s settings and choose **Delete for good**. The page asks for the agent’s name before enabling **Delete permanently**. The server checks the current role and archive state again. A member with `manage_agents` can still reactivate the agent but cannot delete it.
+
+Deletion removes instructions, wiki and folder access, channel pins and routines, including reminders and their linked dates. Board cards keep their destinations and lose their assignee. The agent’s ID stays on restricted skill assignments. Removing the last ID would share the skill with every agent. Administrators can edit those assignments.
+
+Existing readers keep their own DM history, messages and receipts under the original author’s name. A new agent can take the same name and handle. It gets a different ID and a separate DM. Old mentions are text and can match the current holder of a handle.
+
+The server records the deletion in the audit history and the installation’s revocation registry. The first agent deletion upgrades that registry to format 3. Keep it outside the backup. The [disposable restore procedure](postgres-restore.md) applies later deletions before reopening a copy.
+
 ## Where the answer goes
 
 The [routing rules](../src/core/message-routing.ts) run without a database. The server stores the answer's destination in `agent_replies.thread_id` when it writes the person's message. A call inside a thread stays there, including a reply to a reply. A new call in a team channel starts a thread under the message that called the agent. A solo channel or a private conversation with an agent uses its [reply preference](postgres-channels.md#where-agents-answer). A mention between two people stays plain text on this server.
@@ -136,6 +146,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, instructions?, wiki? })` | Makes an agent | `manage_agents` |
 | `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
+| `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |

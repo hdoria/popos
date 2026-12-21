@@ -21,8 +21,8 @@
 // were queued, without waiting for the listener: a slow listener delays only the later events of the same
 // conversation. `idle` waits for everything queued.
 //
-// Each change that takes someone out of a channel is written to the installation's revocation registry
-// (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations, before it commits: a
+// Each change that takes someone out of a channel or deletes an agent goes to the installation's registry
+// (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations or agent_revocations before it commits. A
 // registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
 // away again what the registry holds and the copy doesn't (docs/postgres-restore.md).
 //
@@ -71,7 +71,7 @@ import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
 import { historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
-import type { ChannelRevocation, RevocationLog } from './revocations'
+import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 import { destination, takeRoutine } from './routine-dispatch'
@@ -121,8 +121,7 @@ export interface AgentGate {
 }
 
 export interface PostgresChatOptions {
-  // The installation's revocation registry: each change that takes someone out of a channel is recorded there
-  // before it commits. There is no default, so no chat takes anyone out without one.
+  // The registry must record removals from conversations and agent deletions before they commit.
   revocations: RevocationLog
   // A committed change's events, once, after its commit; never for a change that did not commit. No connection
   // or transaction is held while it runs. The next batch of the same conversation waits for it to return (or
@@ -262,6 +261,11 @@ export class PostgresChat {
       if (removed.length) await revoke({ conversationId: conv.id, removed, members: next, at: now })
       return events
     })
+  }
+
+  // Last operation before the agent deletion commits, in that same transaction.
+  recordAgentDeletion(c: PoolClient, id: string, now: number): Promise<void> {
+    return revoke(c, this.options.revocations, { id: randomUUID(), agentId: id, at: now })
   }
 
   // A change of who reads a conversation, in its turn and one transaction: `change` returns its events, a
@@ -639,16 +643,20 @@ export class PostgresChat {
   }
 }
 
-// A change that takes people out of a channel, in its transaction: by its id in channel_revocations, then in the
+// Record the change in its transaction by id in the corresponding table, then in the
 // registry, forced to disk. Refused, and so rolled back, when the registry isn't the one this installation's
 // database names, or can't be written. If the commit fails after this, the registry holds a revocation the
 // database doesn't: a restore takes it away, which leaves less access, never more.
-async function revoke(c: PoolClient, log: RevocationLog, revocation: ChannelRevocation): Promise<void> {
+async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation): Promise<void> {
   const own = (await c.query<{ id: string; key_fingerprint: string; registry: string | null }>('SELECT i.id, i.key_fingerprint, r.registry FROM meta.installation i LEFT JOIN meta.revocation_registry r ON true')).rows[0]
   if (own?.id !== log.identity.id || own.key_fingerprint !== log.identity.keyFingerprint || own.registry !== log.registry) {
-    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel`)
+    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel or delete an agent`)
   }
-  await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.conversationId, revocation.at])
+  if ('agentId' in revocation) {
+    await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.agentId, revocation.at])
+  } else {
+    await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.conversationId, revocation.at])
+  }
   log.record(revocation)
 }
 
