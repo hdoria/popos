@@ -26,7 +26,7 @@ const sameFile = (doc: Doc, w: World) => and(
   eq(documents.name, doc.name), eq(documents.version, doc.version), isNull(documents.trashedAt)
 )
 
-// A private upload always succeeds independently of any model call. The caller
+// The upload has already committed when analysis begins. The caller
 // releases the transaction before waiting, then checks the same file again.
 export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, service: AgentService, signal: AbortSignal, now: number) {
   if (!(await permissionsIn(c, w.actor.id)).includes('talk_to_agents')) return

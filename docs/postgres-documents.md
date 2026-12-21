@@ -26,7 +26,7 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 
 ## Private arrivals and reminders
 
-Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. The upload commits first. The page waits for the suggestion before offering the next file. After a lost response, check the personal folder before retrying.
+Chegada stores each upload in the sender’s personal folder (`docInboxAdd`). The default choice sends nothing to AI. Opting in for that file lets the configured service receive its name, up to 12,000 characters and up to 40 visible paths of editable team folders. The service can suggest a name, folder, summary and up to six future dates. If the sender has a review in progress or the installation has two, the server refuses the request for analysis before saving. The sender can save without analysis or try later. Once accepted, the upload commits before the service call. The page waits for the suggestion before offering the next file. After a lost response, check the personal folder before retrying.
 
 Only the uploader sees suggestions. A move requires the reviewed version and, for a team destination, its current audience. `docUnfile` can return a filed document to the uploader’s personal folder only if nobody else can see it. New versions discard the earlier suggestions and dates.
 
