@@ -318,7 +318,7 @@ describe('the pages, under two brands one after the other', () => {
     }
     expect(pairPage({ owner: 'Ana', code: 'x', brand: acme.page })).toContain('Entrar no Acme Works de Ana · Sign in to Ana&#39;s Acme Works')
     expect(usedPage(globex.page)).toContain('<title>Globex Lab</title>')
-    expect(noAccessPage(acme.page)).toContain('Você não tem mais acesso a este Acme Works')
+    expect(noAccessPage(acme.page)).toContain('Este aparelho foi desconectado de Acme Works')
     expect(noAccessPage(acme.page)).toContain('<link rel="icon" href="data:image/png;base64,')
   })
 

@@ -108,7 +108,7 @@ export class PostgresPeople {
   // Whether a key was a person's who was removed since (their browser is signed out, not guessing).
   async removedKey(key: unknown): Promise<boolean> {
     if (typeof key !== 'string' || !KEY.test(key)) return false
-    const { rows } = await this.pool.query('SELECT 1 FROM person_keys k JOIN people p ON p.id = k.person_id WHERE k.hash = $1 AND p.removed_at IS NOT NULL', [hashSecret(key)])
+    const { rows } = await this.pool.query('SELECT 1 FROM person_keys k JOIN people p ON p.id = k.person_id WHERE k.hash = $1 AND p.removed_at IS NOT NULL UNION ALL SELECT 1 FROM revoked_keys WHERE hash = $1', [hashSecret(key)])
     return rows.length > 0
   }
 

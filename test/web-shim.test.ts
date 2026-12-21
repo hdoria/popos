@@ -88,28 +88,28 @@ function page(lang: string, answer: () => Promise<{ status: number }>, brandData
 const text = (n: Node): string => [n.textContent, ...n.children.map(text)].join(' ')
 
 describe('the page when its access ends', () => {
-  it('a 401 replaces the page with "you no longer have access", in the app’s language', () => {
+  it('a 401 replaces the page with pairing instructions, in the app’s language', () => {
     const pt = page('pt-BR', async () => ({ status: 200 }))
     expect(pt.access.answer(200)).toBe(false)
     expect(pt.body).toEqual([])
     expect(pt.access.answer(401)).toBe(true)
     expect(pt.access.gone).toBe(true)
-    expect(text(pt.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+    expect(text(pt.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
     expect(pt.title()).toBe(PRODUCT.displayName)
     const en = page('en', async () => ({ status: 200 }))
     en.access.answer(401)
-    expect(text(en.body[0]!)).toContain(`You no longer have access to this ${PRODUCT.displayName}.`)
+    expect(text(en.body[0]!)).toContain(`This device has been signed out of ${PRODUCT.displayName}.`)
   })
 
   it("names the server's brand from the page, as text, and only a name that passes the server's check", () => {
     const acme = page('en', async () => ({ status: 200 }), JSON.stringify({ name: 'Acme Works', shortName: 'Acme' }))
     acme.access.answer(401)
-    expect(text(acme.body[0]!)).toContain('You no longer have access to this Acme Works.')
+    expect(text(acme.body[0]!)).toContain('This device has been signed out of Acme Works.')
     expect(acme.title()).toBe('Acme Works')
     for (const bad of [JSON.stringify({ name: '<img src=x onerror=alert(1)>' }), JSON.stringify({ name: 'Acme\u202eWorks' }), JSON.stringify({ name: 'x'.repeat(41) }), '{not json', JSON.stringify({ name: 42 })]) {
       const p = page('pt', async () => ({ status: 200 }), bad)
       p.access.answer(401)
-      expect(text(p.body[0]!)).toContain(`Você não tem mais acesso a este ${PRODUCT.displayName}.`)
+      expect(text(p.body[0]!)).toContain(`Este aparelho foi desconectado de ${PRODUCT.displayName}.`)
       expect(text(p.body[0]!)).not.toContain('<img')
       expect(p.title()).toBe(PRODUCT.displayName)
     }

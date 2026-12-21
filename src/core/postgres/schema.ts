@@ -79,6 +79,13 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
+// 0024: a key its person disconnected (removeDevice), by its hash: its browser reads "signed out" at sign-in.
+export const revokedKeys = pgTable('revoked_keys', {
+  hash: text('hash').primaryKey(),
+  personId: text('person_id').notNull().references(() => people.id),
+  revokedAt: int8('revoked_at').notNull()
+})
+
 export const invites = pgTable(
   'invites',
   {

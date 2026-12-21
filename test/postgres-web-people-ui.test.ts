@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED = ['snapshot', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyName', 'setMyPicture']
 
 interface Watch {
   methods: Set<string>
@@ -349,10 +349,20 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await openPeople(owner)
     await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()
-    for (const page of [member, second]) await page.getByText(/^Você não tem mais acesso a este /).waitFor()
+    for (const page of [member, second]) await page.getByText(/^Este aparelho foi desconectado de /).waitFor()
     await expect.poll(() => card(owner, 'Pessoas').innerText()).not.toContain('Bruno Ficticio')
     const gone = await member.context().request.get(`${url()}/session`)
     expect(gone.status()).toBe(401)
+    // Only the phone loses its key. The same person can still work on the wide screen.
+    await phone.reload()
+    const current = card(phone, 'Seus aparelhos').locator('.table__row', { hasText: '(este)' })
+    await current.getByRole('button', { name: 'Desconectar' }).click()
+    await phone.locator('.modal').getByRole('button', { name: 'Desconectar', exact: true }).click()
+    await phone.getByText(/gere um código em outro aparelho/).waitFor()
+    expect((await phone.context().request.get(url() + '/session')).status()).toBe(401)
+    expect((await owner.context().request.get(url() + '/session')).status()).toBe(200)
+    expect(phoneWatch.methods.has('removeDevice')).toBe(true)
+    expect(phoneWatch.errors).toEqual([])
     for (const ctx of contexts) await ctx.close()
   }, 300_000)
 

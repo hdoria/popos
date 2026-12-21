@@ -314,7 +314,7 @@ export function signinOf(answer: { person?: Person; removed?: boolean }): Person
 
 // What a removed person's browser reads, instead of everything: nothing about the server itself but its brand.
 export const noAccessPage = (b: PageBrand): string =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${pageMark(b)}<h2>Você não tem mais acesso a este ${esc(b.name)}. · You no longer have access to this ${esc(b.name)}.</h2><p>Se foi engano, peça um novo convite a quem cuida dele. · If that's a mistake, ask whoever runs it for a new invite.</p></main>`
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(b.name)}</title><style>${PAGE_STYLE}</style>${pageHead(b)}<main>${pageMark(b)}<h2>Este aparelho foi desconectado de ${esc(b.name)}. · This device has been signed out of ${esc(b.name)}.</h2><p>Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite. · To sign in again, get a code on another connected device or ask for a new invite.</p></main>`
 export const NO_ACCESS_PAGE = noAccessPage(DEFAULT_PAGE_BRAND)
 
 // What a browser that isn't signed in reads.

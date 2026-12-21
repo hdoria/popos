@@ -1,4 +1,4 @@
-// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, what I may do now, who is here with
+// People and roles on PostgreSQL (#34): my picture, my name and what I do, my theme, my devices, what I may do now, who is here with
 // their base and custom roles, invites, custom roles and what every member holds. The whole settings screen stays off there:
 // this page asks only for what the server serves on PostgreSQL (src/server/postgres-people.ts), and offers each action
 // only while the reader's own permissions, as the server last said them, allow it. Their base role alone decides
@@ -19,6 +19,7 @@ import { inviteDates } from './InviteFlow'
 import { Modal } from './Modal'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
+import { MyDevices } from './People'
 import { Card, Page } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { Icon } from './ui'
@@ -77,6 +78,7 @@ export function PeopleRolesPage(): ReactNode {
       <div className="people-roles">
         <ProfileCard />
         <AppearanceCard />
+        <DevicesCard />
         {error && !access && (
           <p className="note note--error">
             {L('ui.peopleRoles.couldntLoad')}{' '}
@@ -135,6 +137,20 @@ function AppearanceCard(): ReactNode {
           ))}
         </div>
       </div>
+    </Card>
+  )
+}
+
+// ---------- my devices ----------
+
+// Where I am signed in (docs/postgres-devices.md), each one disconnectable, as Settings lists them on SQLite
+// (MyDevices): only while this server answers both, and read again when the people change.
+function DevicesCard(): ReactNode {
+  const people = useStore((s) => s.people)
+  if (!serves('myDevices', 'removeDevice')) return null
+  return (
+    <Card title={L('ui.leve.team.sharedDevices.yourDevices')}>
+      <MyDevices count={0} lead={L('ui.leve.team.sharedDevices.whereYouAreSignedInADevice')} refresh={people} />
     </Card>
   )
 }

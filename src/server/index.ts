@@ -16,7 +16,9 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, clientIp, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn } from './guard'
 import { codeMinutes, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { deviceIdOf } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
+import { holdInstanceLock } from './instance-lock'
 import { PostgresChatPages } from './postgres-chat'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
@@ -364,7 +366,7 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
     return json(res, 200, { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt })
   }
   if (url.pathname === '/session' && req.method === 'GET') return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
-  if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person)
+  if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))
   if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url)
   notOnPostgresYet(req, res)
 }
@@ -645,6 +647,15 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
 `
 
 try {
+  // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
+  // starts, and held for as long as the server runs. Lost, the server stops at once (code 1), since another
+  // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server.
+  const lock = await holdInstanceLock(database.connection, {
+    onLost: (error) => {
+      console.error(`Tucano server stopped: ${error.message}`)
+      process.exit(1)
+    }
+  })
   const pool = await startPostgres(database, { dataDir, key, migrations })
   checkDatabase = () => pool.query('SELECT 1')
   // Before anyone can be taken out of a channel: no registry, no chat.
@@ -664,6 +675,23 @@ try {
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
+
+  // Stop accepting work first. Keep the lock until all writers have stopped,
+  // including RPCs whose HTTP response already went out over the event stream.
+  let stopping = false
+  const shutdown = (): void => {
+    if (stopping) return
+    stopping = true
+    const timeout = setTimeout(() => process.exit(1), 20_000)
+    timeout.unref()
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+    void Promise.all([closed, postgresChat!.stop()])
+      .then(() => pool.end())
+      .then(() => lock.release())
+      .then(() => process.exit(0), () => process.exit(1))
+  }
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
 } catch (error) {
   refuseToStart(error)
 }

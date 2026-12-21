@@ -550,26 +550,28 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     }
   }, 600_000)
 
-  it('answers 503 while its database is down, stays up, and signs in again once it is back', async () => {
+  it('stops on database loss and accepts the same device after a supervised restart', async () => {
     const admin = new pg.Pool(connection(alpha, 'admin'))
     admin.on('error', () => undefined)
     const key = `p_${randomBytes(32).toString('base64url')}`
     await admin.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), FIXTURE.member, 'test', Date.now()])
-    const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    const dir = dataDir(alpha.secrets.serverKey)
+    let server = await listening(dir, settingsOf(alpha))
     const ready = async () => (await fetch(at(server, '/readyz'), { method: 'HEAD' })).status
     try {
       expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
       await stopServer(alpha)
       try {
-        expect((await session(server, key)).status).toBe(503)
-        expect((await fetch(at(server, `/?invite=${'x'.repeat(30)}`))).status).toBe(503)
-        // The process is still up but cannot serve the installation.
-        expect(await ready()).toBe(503)
-        expect((await fetch(at(server, '/'))).status).toBe(401)
+        await expect(server.exited).resolves.toBe(1)
+        expect(server.output()).toContain('Lost the lock')
+        expect(server.output()).not.toContain(key)
+        expect(server.output()).not.toContain(alpha.secrets.appPassword)
+        await expect(ready()).rejects.toThrow()
       } finally {
         await startServer(alpha)
       }
+      server = await listening(dir, settingsOf(alpha))
       expect(await ready()).toBe(204)
       expect((await session(server, key)).person?.role).toBe('member')
     } finally {

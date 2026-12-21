@@ -64,10 +64,15 @@ const BEAT_MS = 25_000
 const OPENING_WAIT_MS = 20_000
 
 // One method a page may call: its answer for this person (signed in, as the database has them now), or a Refusal.
-export type PostgresMethod = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
+// `device`: the device the page signed in with (src/core/postgres/devices.ts deviceIdOf), when the server said it.
+export type PostgresMethod = (call: { person: Person; params: unknown; now: number; device?: string }) => Promise<unknown>
 
 interface Line {
   person: string
+  // The device it signed in with, when the server said it, and whether that device was disconnected since: a
+  // disconnected device's line hears nothing more, and ends once the answer on its way went out (closeDevice).
+  device?: string
+  muted: boolean
   session: ChatSession
   send: (wire: Wire) => void
   end: () => void
@@ -95,11 +100,16 @@ export class PostgresChatPages {
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
   private readonly agentPages: PostgresAgentPages
+  private stopping = false
+  private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
   // People removed while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
+  // Devices their person disconnected while this server ran (closeDevice), the same way: their keys are refused at
+  // sign-in from the commit on.
+  private readonly goneDevices = new Set<string>()
   private accessRevision = 0
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
@@ -159,8 +169,10 @@ export class PostgresChatPages {
   }
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
-  stop(): Promise<void> {
-    return this.replies.stop()
+  async stop(): Promise<void> {
+    this.stopping = true
+    for (const line of this.lines.values()) line.end()
+    await Promise.all([this.replies.stop(), Promise.allSettled(this.active)])
   }
 
   // The methods that answer, in a fixed order.
@@ -172,14 +184,16 @@ export class PostgresChatPages {
     return path === '/events' || path === '/rpc' || path === '/viewing' || isAttachmentPath(path) || isDocumentPath(path)
   }
 
-  // A signed-in person's request to one of the paths `handles` says yes to.
-  handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
+  // A signed-in person's request to one of the paths `handles` says yes to. `device`: the device its key is
+  // (deviceIdOf), so a line knows it and ends when that device is disconnected.
+  handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
+    if (this.stopping) return void res.writeHead(503, BASE_HEADERS).end()
     // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
-    if (this.gone.has(person.id)) return void res.writeHead(401, BASE_HEADERS).end()
-    if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person)
-    if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person)
-    if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person)
+    if (this.gone.has(person.id) || (device !== undefined && this.goneDevices.has(device))) return void res.writeHead(401, BASE_HEADERS).end()
+    if (url.pathname === '/events' && req.method === 'GET') return this.events(req, res, person, device)
+    if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
+    if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
     if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, (error) => this.log('document', error))
     if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
@@ -260,7 +274,19 @@ export class PostgresChatPages {
     for (const line of [...this.lines.values()]) if (line.person === personId) line.end()
   }
 
-  private events(req: IncomingMessage, res: ServerResponse, person: Person): void {
+  // One device of this person was disconnected (its key's removal committed): its lines hear nothing more from now
+  // on and end right after, once an answer already on its way down them went out (the removal's own, when the page
+  // disconnected the device it is on). Its requests are refused from now on, like a removed person's.
+  closeDevice(personId: string, device: string): void {
+    this.goneDevices.add(device)
+    for (const line of [...this.lines.values()]) {
+      if (line.person !== personId || line.device !== device) continue
+      line.muted = true
+      setImmediate(line.end)
+    }
+  }
+
+  private events(req: IncomingMessage, res: ServerResponse, person: Person, device?: string): void {
     // Gone while signing in was being checked: its close has passed, so nothing below would ever be undone.
     if (req.destroyed || res.destroyed || res.closed) return
     const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' })
@@ -280,7 +306,7 @@ export class PostgresChatPages {
       // What it had open stops counting as read; its person looks at what their latest page left has open.
       this.sessions.close(session).catch((e: unknown) => this.log('viewing', e))
     }
-    const line: Line = { person: person.id, session, send, end: close, access: 0, waiting: true, holding: 1, held: [] }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, end: close, access: 0, waiting: true, holding: 1, held: [] }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -294,14 +320,14 @@ export class PostgresChatPages {
     req.on('close', close)
   }
 
-  // Only the person's own line: another's id opens nothing.
-  private lineOf(url: URL, person: Person): Line | undefined {
+  // Only the person's own line, of the device asking: another's id opens nothing.
+  private lineOf(url: URL, person: Person, device?: string): Line | undefined {
     const line = this.lines.get(url.searchParams.get('c') ?? '')
-    return line?.person === person.id ? line : undefined
+    return line?.person === person.id && line.device === device && !line.muted ? line : undefined
   }
 
-  private rpc(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
-    const line = this.lineOf(url, person)
+  private rpc(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
+    const line = this.lineOf(url, person, device)
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, RPC_MAX_BODY).then(
       (text) => {
@@ -321,7 +347,7 @@ export class PostgresChatPages {
           line.waiting = false
           return void this.sendOpening(line, person, id, call.params)
         }
-        void this.answer(person, method, call.params).then(
+        void this.answer(person, method, call.params, line.device).then(
           (result) => line.send({ id, result }),
           (error: unknown) => line.send({ id, error: this.said(method, error) })
         )
@@ -334,8 +360,8 @@ export class PostgresChatPages {
     )
   }
 
-  private viewing(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
-    const line = this.lineOf(url, person)
+  private viewing(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
+    const line = this.lineOf(url, person, device)
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, VIEWING_MAX_BODY).then(
       async (text) => {
@@ -383,11 +409,18 @@ export class PostgresChatPages {
     }
   }
 
-  private answer(person: Person, method: string, params: unknown): Promise<unknown> {
+  private async answer(person: Person, method: string, params: unknown, device?: string): Promise<unknown> {
+    if (this.stopping) throw new Error('Server shutting down')
     const answer = this.methods.get(method as Method)
     if (!answer) return Promise.reject(new Refusal(`${method} is not available on PostgreSQL yet`))
-    // A method that throws before its first await still answers the page.
-    return Promise.resolve().then(() => answer({ person, params, now: Date.now() }))
+    // The HTTP call has already returned 204. Drain its work before releasing the database.
+    const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), ...(device !== undefined ? { device } : {}) }))
+    this.active.add(pending)
+    try {
+      return await pending
+    } finally {
+      this.active.delete(pending)
+    }
   }
 
   // What a page hears of a call that failed: a refusal's own words; anything else, logged, as a plain "try again".
@@ -425,6 +458,8 @@ const about = (e: CoreEvent, conversationId: string): boolean =>
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
 function tell(line: Line, event: CoreEvent): void {
+  // Its device was disconnected: the line ends in a moment and hears nothing more.
+  if (line.muted) return
   // The first snapshot reads both fields together. Older details could reveal or erase instructions.
   if (line.waiting && (event.type === 'agent' || event.type === 'agent_access')) return
   if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
@@ -443,6 +478,7 @@ function release(line: Line): void {
   if (--line.holding > 0) return
   line.holding = 0
   const held = line.held.splice(0)
+  if (line.muted) return
   for (const event of held) line.send({ event })
 }
 

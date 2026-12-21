@@ -23,7 +23,7 @@ The PostgreSQL roles and their permissions are yours to create. [postgres-proof.
 
 ## With Docker Compose
 
-Use Compose for this pilot. The inherited Helm chart targets the upstream SQLite image and cannot run this fork.
+Use Compose for this pilot. For Kubernetes, see the [Helm chart](../charts/tucano/README.md). Use an image built from this fork and separate persistent volumes for state and revocations.
 
 The image in this repository runs only the server. Build it from a clone with Docker Compose. The database is outside the container, and the container must be able to reach it before you start.
 
@@ -74,16 +74,38 @@ At each start, the server checks its settings before it writes anything or liste
 
 Then, before it listens, the server does the following:
 
-1. It refuses a confirmed SQLite restore waiting in `restore/` in the data directory, and leaves it where it is: move that folder out of the data directory to start.
-2. It connects with `TUCANO_DATABASE_MIGRATION_URL`, or with `TUCANO_DATABASE_URL` when that is not set.
-3. It applies the migrations in `db/migrations/` that the database does not have yet.
-4. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
-5. It opens the database with `TUCANO_DATABASE_URL`.
-6. It claims the installation's revocation registry with a separate connection using the migration credentials.
+1. It takes the installation's lock on the database with `TUCANO_DATABASE_URL`, on a connection of its own ([below](#one-server-per-installation)).
+2. It refuses a confirmed SQLite restore waiting in `restore/` in the data directory, and leaves it where it is: move that folder out of the data directory to start.
+3. It connects with `TUCANO_DATABASE_MIGRATION_URL`, or with `TUCANO_DATABASE_URL` when that is not set.
+4. It applies the migrations in `db/migrations/` that the database does not have yet.
+5. It records the installation's id and the fingerprint of its `server.key` in a new database, or checks them in one that has them.
+6. It opens the database with `TUCANO_DATABASE_URL`.
+7. It claims the installation's revocation registry with a separate connection using the migration credentials.
 
-The server does not start, and exits with code 1, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. Backups of PostgreSQL are not available yet.
+The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. Backups of PostgreSQL are not available yet.
 
 Keep `server.key` with the data directory: the database accepts only the key it was set up with.
+
+## One server per installation
+
+Run one server per installation's database. Two servers on one database would both take back what a stopped server left, run the same agents twice and migrate under each other. The server makes sure of it with a PostgreSQL advisory lock (`src/server/instance-lock.ts`):
+
+- Before it migrates, recovers or starts anything, the server opens one more connection with `TUCANO_DATABASE_URL` (the application credentials), named `tucano-server instance lock` in `pg_stat_activity`, and takes a session lock there. It keeps that connection for as long as it runs.
+- A second server on the same database finds the lock taken. It exits with code 1 and says which PostgreSQL process holds it and since when, before it migrates, claims the registry or writes anything to the database. Another installation's database is another lock.
+- PostgreSQL lets the lock go when that session ends. A server that stops, crashes or loses its connection frees the database for the next start. With `restart: unless-stopped` (Compose) or `Restart=on-failure` (systemd), a refused server is started again until the lock is free.
+- On SIGTERM or SIGINT the server stops accepting work, closes event streams and drains active RPCs. It releases its lock after closing the application pool. If shutdown takes 20 seconds, it exits with code 1. Allow a longer grace period in the supervisor.
+- The server checks the lock on its connection every 5 seconds. When the connection fails or ends, a check gets no answer within 10 seconds, or the session no longer holds the lock, the server logs `Tucano server stopped: Lost the lock…` and exits at once with code 1. It doesn't finish what it was doing: another server may already hold the lock. What was not committed is rolled back by PostgreSQL.
+- `server.js owner` and `server.js pair` don't take the lock, so they run beside a running server. `owner` migrates under the migration lock and makes the owner in one transaction.
+
+Connect `TUCANO_DATABASE_URL` straight to PostgreSQL, or through a pooler in session mode. Do not use transaction pooling. A pooler in transaction mode (PgBouncer's `pool_mode = transaction`) can't keep a session lock. The server checks that its own session holds the lock it took, at start and at every check, and refuses to start or stops when it doesn't, but a pooler may hand both to the same session by chance, so don't count on that check. After a misconfigured pooler, close the pool sessions holding the lock before retrying. The messages name the database by host and port only, never its URL or a password.
+
+The lock is an operational guard for one instance. A network partition can delay loss detection for up to one check interval plus the timeout. Stop the previous process before replacing it. The lock does not fence each write.
+
+To find the server holding an installation, run this as the migration role:
+
+```sql
+SELECT pid, backend_start, client_addr FROM pg_stat_activity WHERE application_name = 'tucano-server instance lock';
+```
 
 ## The revocation registry
 
@@ -141,7 +163,7 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
   }
   ```
 
-Never expose port 7337 on a public address without HTTPS. Without a key, `GET /` answers `401` even during a database outage. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
+Never expose port 7337 on a public address without HTTPS. While the process is listening, an anonymous `GET /` answers `401` even if the pool cannot reach the database. Losing the lock connection stops the process. Configure the supervisor to restart it. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
 
 ## Keeping it running
 

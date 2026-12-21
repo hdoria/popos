@@ -8,7 +8,8 @@
 // permissions only for whoever oversees people or roles. A theme is the person's own, merged into their preferences
 // without touching the rest, and so are their name and what they do (setMyName): everyone's list hears the name, their
 // own pages their settings, which carry it. The installation's name stays the brand's, whoever renames themselves.
-// A picture is the person's own too (setMyPicture). Other pages hear only the updated picture.
+// A picture is the person's own too (setMyPicture). Other pages hear only the updated picture. So are their devices
+// (myDevices, removeDevice: src/server/postgres-devices.ts), whose lines end when one is disconnected.
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import { Refusal } from '../core/postgres/refusal'
@@ -20,6 +21,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
 import type { Person } from '../shared/types'
 import type { PostgresChatPages } from './postgres-chat'
+import { serveDevices } from './postgres-devices'
 
 // What a page reads when the store turned a change down, in the installation's language.
 const REFUSED: Record<RefusalCode, () => string> = {
@@ -39,6 +41,7 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 
 export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   const admin = new PostgresAdministration(pool)
+  serveDevices(pages, pool)
 
   const on = <M extends Method>(method: M, answer: Answer<M>): void =>
     pages.register(method, async ({ person, params, now }) => {
