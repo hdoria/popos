@@ -1,0 +1,284 @@
+{
+  "steps": {
+    "ana writes before being added": "refused: That conversation belongs to someone else.",
+    "ana marks it read before being added": "refused: That conversation belongs to someone else.",
+    "ana adds herself": "refused: Only whoever created the channel or an admin changes its name, topic, agents and settings.",
+    "ana watches it before being added": "ok",
+    "owner adds ana": "ok",
+    "owner writes": "ok",
+    "ana answers": "ok",
+    "owner writes again": "ok",
+    "owner writes only spaces": "ok",
+    "ana marks it read": "ok",
+    "ana marks it read again": "ok",
+    "tito writes": "refused: That conversation belongs to someone else.",
+    "tito marks it read": "refused: That conversation belongs to someone else.",
+    "tito adds himself": "refused: Only whoever created the channel or an admin changes its name, topic, agents and settings.",
+    "ana adds tito": "refused: Only whoever created the channel or an admin changes its name, topic, agents and settings.",
+    "tito watches it": "ok",
+    "owner opens the channel": "ok",
+    "ana writes while the owner watches": "ok",
+    "owner looks elsewhere": "ok",
+    "ana writes after the owner left": "ok"
+  },
+  "before": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner"
+      ],
+      "unread": 0,
+      "messages": [
+        "owner: Alpha board notes"
+      ]
+    },
+    "ana": {
+      "shown": false,
+      "mentioned": false
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  },
+  "talked": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 1,
+      "messages": [
+        "owner: Alpha board notes",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "ana": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 2,
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  },
+  "readOnce": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 1,
+      "messages": [
+        "owner: Alpha board notes",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "ana": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 0,
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  },
+  "readTwice": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 1,
+      "messages": [
+        "owner: Alpha board notes",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "ana": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 0,
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana"
+      ]
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  },
+  "watched": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 0,
+      "messages": [
+        "owner: Alpha board notes",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana",
+        "ana: while you watch"
+      ]
+    },
+    "ana": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 0,
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana",
+        "ana: while you watch"
+      ]
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  },
+  "events": {
+    "owner": [
+      "conversation unread=0 people=owner,ana",
+      "message owner: hello ana",
+      "conversation unread=0 people=owner,ana",
+      "message ana: hello owner",
+      "conversation unread=1 people=owner,ana",
+      "message owner: one more for ana",
+      "conversation unread=1 people=owner,ana",
+      "conversation unread=1 people=owner,ana",
+      "conversation unread=1 people=owner,ana",
+      "conversation unread=0 people=owner,ana",
+      "message ana: while you watch",
+      "message ana: after you looked away",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 1",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 2",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 3",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 4",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 5",
+      "conversation unread=1 people=owner,ana"
+    ],
+    "ana": [
+      "conversation unread=0 people=owner,ana",
+      "message owner: hello ana",
+      "conversation unread=1 people=owner,ana",
+      "message ana: hello owner",
+      "conversation unread=1 people=owner,ana",
+      "message owner: one more for ana",
+      "conversation unread=2 people=owner,ana",
+      "conversation unread=0 people=owner,ana",
+      "conversation unread=0 people=owner,ana",
+      "conversation unread=0 people=owner,ana",
+      "message ana: while you watch",
+      "message ana: after you looked away",
+      "conversation unread=0 people=owner,ana",
+      "message owner: tie 1",
+      "conversation unread=1 people=owner,ana",
+      "message owner: tie 2",
+      "conversation unread=2 people=owner,ana",
+      "message owner: tie 3",
+      "conversation unread=3 people=owner,ana",
+      "message owner: tie 4",
+      "conversation unread=4 people=owner,ana",
+      "message owner: tie 5",
+      "conversation unread=5 people=owner,ana"
+    ],
+    "tito": []
+  },
+  "titoHeard": [],
+  "after": {
+    "owner": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 1,
+      "messages": [
+        "owner: Alpha board notes",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana",
+        "ana: while you watch",
+        "ana: after you looked away",
+        "owner: tie 1",
+        "owner: tie 2",
+        "owner: tie 3",
+        "owner: tie 4",
+        "owner: tie 5"
+      ]
+    },
+    "ana": {
+      "shown": true,
+      "people": [
+        "owner",
+        "ana"
+      ],
+      "unread": 5,
+      "messages": [
+        "system: Earlier history visible to the owner only",
+        "owner: hello ana",
+        "ana: hello owner",
+        "owner: one more for ana",
+        "ana: while you watch",
+        "ana: after you looked away",
+        "owner: tie 1",
+        "owner: tie 2",
+        "owner: tie 3",
+        "owner: tie 4",
+        "owner: tie 5"
+      ]
+    },
+    "tito": {
+      "shown": false,
+      "mentioned": false
+    }
+  }
+}

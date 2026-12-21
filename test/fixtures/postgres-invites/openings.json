@@ -1,0 +1,31 @@
+{
+  "source": "test/postgres-invites.test.ts at 74f631e6f791293b74fad14611af882433e947a7, SQLite guest snapshots before and after setChannelPeople",
+  "joinedView": {
+    "role": "member",
+    "conversations": ["channel alpha-general"],
+    "messages": {
+      "alpha-general": [
+        "system: Earlier history visible to the owner only",
+        "owner: glad you are here",
+        "owner (reply): a late reply to the welcome",
+        "guest: hello from the new member"
+      ]
+    }
+  },
+  "addedView": {
+    "role": "member",
+    "conversations": ["channel alpha-board (closed)", "channel alpha-general"],
+    "messages": {
+      "alpha-general": [
+        "system: Earlier history visible to the owner only",
+        "owner: glad you are here",
+        "owner (reply): a late reply to the welcome",
+        "guest: hello from the new member"
+      ],
+      "alpha-board": [
+        "system: Earlier history visible to the owner only",
+        "owner: board: after the invite"
+      ]
+    }
+  }
+}

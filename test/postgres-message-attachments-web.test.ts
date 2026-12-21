@@ -13,7 +13,7 @@ import { crc32, deflateSync } from 'node:zlib'
 import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { hashSecret } from '../src/core/people'
+import { hashSecret } from '../src/core/people-rules'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 

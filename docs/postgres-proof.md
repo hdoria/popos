@@ -1,6 +1,6 @@
 # PostgreSQL proof: two isolated installations
 
-This proof prepares two installations, `alpha` and `beta`, on disposable PostgreSQL servers. Each installation reads only its own data. The proof checks that before and after both servers restart. It is the base for moving an installation's storage from SQLite to PostgreSQL. Nothing in the app uses it yet: SQLite installations work as before, and normal use needs no PostgreSQL server.
+This proof prepares two installations, `alpha` and `beta`, on disposable PostgreSQL servers. Each installation reads only its own data. The proof checks that before and after both servers restart. The server requires a PostgreSQL database per installation. The proof uses disposable installations only. CI disables Node's SQLite module throughout this job.
 
 ## Version
 
@@ -39,10 +39,16 @@ Running `prepare` again resumes the proof. It starts stopped servers and applies
 The integration tests start their own proof in a temporary directory:
 
 ```sh
-POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts
+NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts --maxWorkers=2
 ```
 
-Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The core test suite runs them that way.
+Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The general test suite runs them that way. Add `POSTGRES_WEB_OPENING=1` to run the optional [browser measurements](postgres-opening.md).
+
+### Reference behavior
+
+The channel, invite and web chat scenarios use the normalized results of the original core at `74f631e6`. Only PostgreSQL runs during these tests. The fixtures in `test/fixtures/postgres-channels/` keep the events and refusals for each client, including reconnection. The invite scenarios use `test/fixtures/postgres-invites/openings.json` for the two views of the invitation. The remaining short expectations, including the unread counts over HTTP and SSE, live beside the assertions. All scenarios use fictional data.
+
+[Compare the recorded views with the historical core](postgres-reference.md) to verify their origin. When a behavior changes, review the expected events and access checks alongside the code. Never refresh the reference by copying the output of the implementation under test.
 
 ## What each installation has
 
@@ -143,10 +149,10 @@ Not supported yet: an invite that brings a removed person back, or one that limi
 - revoked and expired invites and another installation's invite are refused, and nothing is written;
 - a simulated failure in the middle of a join leaves the invite good, with no person, key, activity entry or event, and a new try works;
 - after the PostgreSQL server restarts, the key signs the person in again on new connections, through a new `Signins`, as a web server started again would. No HTTP server runs in the tests;
-- the new person's role, conversations and messages match what the SQLite core shows for the same scenario, and the closed channel stays out of reach until they are added to it;
+- the new person's role, conversations and messages match the reference views, and the closed channel stays out of reach until they are added to it;
 - an opening that waits on the messages table while the person is taken out of a closed channel, and something is said there, brings none of it, and the next opening leaves the channel out;
 - an opening takes the role from the database, not from the caller, and a removed person gets no data;
-- the invite's page and the new person's preferences carry the Leve view of an owner and of an admin removed before the join, and name only an inviter still here, as the SQLite core does. The owner's setting, when passed, wins over the owner's preferences.
+- the invite's page and the new person's preferences carry the Leve view of an owner and of an admin removed before the join, and name only an inviter still here. The owner's setting, when passed, wins over the owner's preferences.
 
 ## Talking in a closed channel
 
@@ -177,7 +183,7 @@ One server runs each installation. Its `PostgresChat` instance keeps track of op
 
 A listener may call the chat again. The server queues the resulting events behind the current batch. If the listener fails, the server continues with the next batch without retrying the failed one. Tests can await `idle()` to let all pending changes and deliveries finish. A listener must never await `idle()` because it would wait for itself.
 
-`test/postgres-closed-channel.test.ts` runs the same scenario on the SQLite core and on PostgreSQL. It connects with the application's credentials and uses the migration credentials only for fixtures and checks. Both stores must give the same:
+`test/postgres-closed-channel.test.ts` runs the reference scenario on PostgreSQL. It connects with the application's credentials and uses the migration credentials only for fixtures and checks. The test compares the following results with the reference fixture.
 
 - answer to each call. Before being added, a member can't write there, mark it read or join it. A third person who was never added can't either, and the member can't add them. The channel's id, name and messages stay out of their openings.
 - events for each person. The third person gets nothing about the channel.
@@ -221,4 +227,4 @@ If the directory has other files, `clean` keeps them and keeps the directory. `c
 
 ## Continuous integration
 
-The **PostgreSQL proof** workflow runs this proof on `ubuntu-latest` when the proof, its schema or the dependencies change. It also runs on demand. The workflow prepares the proof, verifies it, prepares and verifies it again, and restarts it. It then runs the integration tests, including the closed channel compared with the SQLite core, and cleans the proof, even after a failure.
+The **PostgreSQL proof** workflow runs this proof on `ubuntu-latest` when the proof, its schema or the dependencies change. It also runs on demand. The workflow prepares the proof, verifies it, prepares and verifies it again, and restarts it. It then runs the integration tests, including the closed channel contract, and cleans the proof, even after a failure.

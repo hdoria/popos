@@ -12,7 +12,7 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes wha
 - The opening (`snapshot`) does not include the channel: not its id, name, people, messages or unread count.
 - Other conversations are not affected. A channel open to everyone stays available, and so do its pages and search.
 
-The SQLite core gives the same answers and events for the same calls. `test/postgres-channel-revocation.test.ts` runs one scenario on both stores and compares the results.
+`test/postgres-channel-revocation.test.ts` compares PostgreSQL with the answers and events captured from the original core at `74f631e6` in `test/fixtures/postgres-channels/channel-revocation.json`.
 
 ## Reading back
 
@@ -43,10 +43,10 @@ Behavior that differs from SQLite:
 
 `test/postgres-channel-revocation.test.ts` uses a proof of its own with two installations. People join with invites, sign in with their keys, and change data through the chat's calls.
 
-Compared with the SQLite core, with two pages for the member and one for another person in the channel:
+The reference scenario opens two pages for the member and one for another person in the channel.
 
 - with access, the member and the other person page back, page back to a thread, read the thread, search and mark the channel read;
-- after the member is taken out, the member gets the same refusals and search results as on SQLite, the same events on both pages and an opening without the channel, while the other person goes on;
+- after the member is taken out, the member gets the refusals and search results in the contract, the same events on both pages and an opening without the channel, while the other person goes on;
 - after reconnecting (on PostgreSQL, after the database server restarts), the refusals and openings are the same again.
 
 On PostgreSQL alone:

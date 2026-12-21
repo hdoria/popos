@@ -74,7 +74,7 @@ it.skipIf(!enabled)('measures a web opening with warm and empty PostgreSQL pools
     const people = [FIXTURE.owner, FIXTURE.member]
     const keys = people.map(() => 'p_' + randomBytes(32).toString('base64url'))
     writeFileSync(join(data, 'server.key'), db.secrets.serverKey, { mode: 0o600 })
-    const server = spawn(process.execPath, ['out/main/server.js'], {
+    const server = spawn(process.execPath, ['--no-experimental-sqlite', 'out/main/server.js'], {
       stdio: 'ignore',
       env: {
         PATH: process.env.PATH, TUCANO_HOST: '127.0.0.1', TUCANO_PORT: String(port), TUCANO_DATA: data,
