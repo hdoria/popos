@@ -149,7 +149,10 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     expect(nowAna.docs.some((d) => d.id === hidden.id)).toBe(false)
     expect(await why(s.docs.text(ana, hidden.id))).toBe(GONE_DOC)
     expect(await s.docs.file(ana, hidden.id)).toBeUndefined()
-    expect(await s.docs.search(ana, 'ficticio')).toEqual([])
+    // Both files match, with and without the accent. Each reader gets only their own hit.
+    expect((await s.docs.search(ana, 'ficticio')).map(h => h.doc.id)).toEqual([doc.id])
+    expect((await s.docs.search(caio, 'fictício')).map(h => h.doc.id)).toEqual([hidden.id])
+    expect(await s.docs.search(ana, 'Ficticio,1')).toEqual([])
     expect(await why(s.docs.search(ana, 'x', closed.id))).toBe(GONE_FOLDER)
     const nowCaio = await s.docs.tree(caio)
     expect(nowCaio.folders.map((f) => [f.id, f.parentId])).toContainEqual([closed.id, null])
