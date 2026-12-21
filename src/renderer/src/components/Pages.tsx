@@ -953,7 +953,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
           {!isNew && pane('canais') && <AgentSkills agentId={draft.id} name={draft.name} />}
 
           {/* Where it answers on WhatsApp: read and saved through admin-only calls, so only an admin sees it. */}
-          {!isNew && admin && pane('canais') && existing && !existing.deleted && isTeam(existing) && <AgentWhatsApp agent={existing} />}
+          {!onPostgres() && !isNew && admin && pane('canais') && existing && !existing.deleted && isTeam(existing) && <AgentWhatsApp agent={existing} />}
 
           {pane('ferramentas') && (
             <Section
@@ -4736,7 +4736,7 @@ export function SettingsPage(): ReactNode {
             {!numberOpen && window.tucano.phone && <HomePhoneCard />}
             {!numberOpen && (defaultWorkspace ? <PhoneCard info={settings.telegram} /> : <WorkspaceTelegramNotice />)}
             {/* One number's screen takes the whole group: the owner's own phone cards step aside while it is open. */}
-            <WhatsAppPane onOpen={setNumberOpen} />
+            {!onPostgres() && <WhatsAppPane onOpen={setNumberOpen} />}
           </SectionAnchor>
         )}
         {on('conexoes') && admin && hasServers() && (

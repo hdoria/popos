@@ -20,6 +20,8 @@ import { deviceIdOf } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
 import { PostgresChatPages } from './postgres-chat'
+import { PostgresWhatsApp } from './postgres-whatsapp'
+import { whatsappConfig } from './whatsapp-config'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { serveWiki } from './postgres-wiki'
@@ -673,6 +675,7 @@ try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
   // starts, and held for as long as the server runs. Lost, the server stops at once (code 1), since another
   // server may take it: never two at once. `owner` and `pair` don't take it, so they run beside a server.
+  const links = whatsappConfig(database.installation.id)
   const lock = await holdInstanceLock(database.connection, {
     onLost: (error) => {
       console.error(`Tucano server stopped: ${error.message}`)
@@ -703,6 +706,8 @@ try {
   serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
+  const whatsapp = new PostgresWhatsApp(postgresChat, pool, links)
+  await whatsapp.start()
 
   // Stop accepting work first. Keep the lock until all writers have stopped,
   // including RPCs whose HTTP response already went out over the event stream.
@@ -713,7 +718,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop()])
+    void Promise.all([closed, postgresChat!.stop()]).finally(() => whatsapp.stop())
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

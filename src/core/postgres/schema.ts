@@ -574,3 +574,4 @@ export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
+export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

@@ -23,6 +23,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { matchesPerson, NAME_LOCK } from './person-names'
 import { agentQuestions, agentReplies, agents, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
+import { WhatsAppStore } from './whatsapp-store'
 
 // Someone here now, with what they see; undefined for someone removed or never here.
 export async function presentPerson(c: Pool | PoolClient, id: unknown): Promise<Person | undefined> {
@@ -201,6 +202,7 @@ export class PostgresAgents {
       if (!archived) await checkIdentity(c, old.name, old.handle, 'restore', id)
       const db = drizzleOn(c)
       await db.update(agents).set({ archivedAt: archived ? now : null, updatedAt: now }).where(eq(agents.id, id))
+      if (archived) await new WhatsAppStore(c).dropAgent(id)
       const ended = archived ? await pauseAgent(db, id, now) : []
       await this.audit(c, actorId, archived ? 'agent.archived' : 'agent.restored', id, now, ['archived'])
       const out = await this.agentEvents(c, { ...old, archived, updatedAt: now })

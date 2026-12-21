@@ -14,7 +14,7 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
   const local = inherited.filter((name) => name !== 'setPersonEmail')
   expect([...local, ...inventory.forkOnly].sort()).toEqual(Object.keys(SHAPES).sort())
 
-  const mapped = [...inventory.sameName, ...Object.keys(inventory.alternative)]
+  const mapped = [...inventory.sameName, ...Object.values(inventory.optional).flat(), ...Object.keys(inventory.alternative)]
   expect(new Set(mapped).size).toBe(mapped.length)
   for (const name of mapped) expect(inherited).toContain(name)
   for (const methods of Object.values(inventory.alternative)) {
@@ -23,11 +23,20 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
   }
 })
 
+it('keeps WhatsApp out of the default methods and Cloud API out of the optional ones', () => {
+  const defaults = [...inventory.sameName, ...inventory.forkOnly]
+  expect(defaults.filter((name) => name.startsWith('whatsapp'))).toEqual([])
+  const cloud = ['whatsappTemplates', 'whatsappSubscribe', 'whatsappReplaceKeys']
+  const linkedDevice = inventory.areas.messengers.filter((name) => name.startsWith('whatsapp') && !cloud.includes(name))
+  expect([...inventory.optional.whatsapp].sort()).toEqual(linkedDevice.sort())
+})
+
 it('keeps the published counts in sync with the RPC inventory', () => {
   const guide = readFileSync(new URL('../docs/plans/tucano-parity.md', import.meta.url), 'utf8')
   const counts = [...guide.matchAll(/^\| [^|]+ \| (\d+) \|/gm)].map((match) => Number(match[1]))
   const same = inventory.sameName.length
+  const optional = Object.values(inventory.optional).flat().length
   const alternatives = Object.keys(inventory.alternative).length
   const inherited = Object.values(inventory.areas).flat().length
-  expect(counts).toEqual([same, alternatives, inherited - same - alternatives, inventory.forkOnly.length])
+  expect(counts).toEqual([same, optional, alternatives, inherited - same - optional - alternatives, inventory.forkOnly.length])
 })

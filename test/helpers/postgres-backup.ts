@@ -31,7 +31,7 @@ import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people-rules'
 import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
 import { drizzleOn } from '../../src/core/postgres/drizzle'
-import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals } from '../../src/core/postgres/schema'
+import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from '../../src/core/postgres/schema'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { RevocationLog } from '../../src/core/postgres/revocations'
@@ -384,6 +384,8 @@ async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
     await db.delete(documentFolderAgentAccess)
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
+    // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
+    await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.
     await db.update(skills).set({ state: 'archived', updatedAt: sql`greatest(${skills.updatedAt} + 1, ${now})` })
       .where(eq(skills.state, 'active'))

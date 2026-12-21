@@ -13,7 +13,7 @@ import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, ty
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyTheme, toast, useStore, youPerson } from '../store'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
@@ -26,6 +26,7 @@ import { MyDevices } from './People'
 import { Card, Page } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { ExitButton, TeamHistory } from './TeamHistory'
+import { TeamWhatsApp } from './WhatsApp'
 import { Icon } from './ui'
 import '../people-roles.css'
 
@@ -66,8 +67,10 @@ export function PeopleRolesPage(): ReactNode {
   }, [people, tries])
 
   const me = useStore(youPerson)
+  const down = useStore((s) => s.coreDown)
   const verified = loaded?.people === people && !!me && me.id === access?.id && me.role === access.role
-  const mayScope = verified && (me.role === 'owner' || me.role === 'admin') && serves('setPersonAccess')
+  const admin = verified && (me.role === 'owner' || me.role === 'admin')
+  const mayScope = admin && serves('setPersonAccess')
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
     if (!mayInvite) return void setInvites(null)
@@ -87,6 +90,7 @@ export function PeopleRolesPage(): ReactNode {
         <ProfileCard />
         <AppearanceCard />
         <DevicesCard />
+        {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">
             {L('ui.peopleRoles.couldntLoad')}{' '}

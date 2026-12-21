@@ -10,7 +10,7 @@ import { UserError } from '../../shared/errors'
 import { SEND_GAP_MS, type WhatsAppMediaKind, type WhatsAppStatus } from '../../shared/whatsapp'
 import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkHooks, type LinkMessage, type LinkOptions, type PostgresLinkOptions } from './link'
 import { requestOf, typedLength, type Outgoing } from './qr-actions'
-import type { ChatPatch } from './store'
+import type { ChatPatch } from './store-types'
 import { cleanName, contactPatchOf, describe, downloadError, endText, keep, log, noop, quotedOf, sentenceOf, Unconfirmed } from './wire'
 
 export { describe, jidPhone, Unconfirmed } from './wire'
