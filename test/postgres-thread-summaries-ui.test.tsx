@@ -219,3 +219,19 @@ it('drops earlier channel summaries at the first invite, including stale message
   await show({ kind: 'dm', owner: 'me' }, { threadSummary: recap })
   expect(store.getState().messages[channel.id]![0]!.threadSummary).toEqual(recap)
 })
+
+it('offers another summary when two replies arrive in the same millisecond', async () => {
+  await show({ kind: 'dm', owner: 'me' })
+  await click(toggle())
+  const reply = (id: string) => emit({ type: 'message', message: { ...first, id, threadId: first.id, at: 8 } })
+  const covered = (throughId: string, at: number) => emit({
+    type: 'thread_summary', rootId: first.id, conversationId: channel.id,
+    summary: { text: 'Decision', at, until: 8, throughId }
+  })
+  act(() => { reply('included'); covered('included', 9) })
+  expect(generate()?.disabled).toBe(true)
+  act(() => reply('later'))
+  expect(generate()?.disabled).toBe(false)
+  act(() => covered('later', 10))
+  expect(generate()?.disabled).toBe(true)
+})

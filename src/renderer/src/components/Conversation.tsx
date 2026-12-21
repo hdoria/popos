@@ -2372,7 +2372,10 @@ function ThreadSummaryPanel({ conv, root, replies, onClose }: { conv: Conversati
   const s = root.threadSummary
   const postgres = onPostgres()
   const until = postgres && !s?.text ? 0 : s?.until ?? 0
-  const fresh = [root, ...replies].some((m) => m.author.kind !== 'system' && (!postgres || m.author.kind !== 'routine') && m.text.trim() && m.at > until)
+  const lines = [root, ...replies]
+  const through = postgres && s?.text && s.throughId ? lines.findIndex(m => m.id === s.throughId) : -1
+  const fresh = lines.some((m, i) => m.author.kind !== 'system' && (!postgres || m.author.kind !== 'routine') &&
+    m.text.trim() && (through >= 0 ? i > through : m.at > until))
   if (postgres) {
     return (
       <SummaryBox

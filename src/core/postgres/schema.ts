@@ -183,6 +183,7 @@ export const messages = pgTable(
     threadSummary: text('thread_summary'),
     threadSummaryAt: int8('thread_summary_at'),
     threadSummaryUntil: int8('thread_summary_until'),
+    threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
     seq: int8('seq').notNull().generatedAlwaysAsIdentity()
   },

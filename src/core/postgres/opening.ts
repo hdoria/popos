@@ -92,7 +92,8 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
       (place.kind = 'channel' AND NOT place.pair AND m.at >= ${floor} AND (NOT place.closed OR member.kept_access OR
         (m.at >= member.joined_at AND CASE WHEN member.joined_after_seq IS NULL THEN m.at > member.joined_at ELSE m.seq > member.joined_after_seq END)))
     )
-  ) THEN jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at, 'until', m.thread_summary_until) END AS thread_summary`
+  ) THEN jsonb_strip_nulls(jsonb_build_object('text', m.thread_summary, 'at', m.thread_summary_at,
+    'until', m.thread_summary_until, 'throughId', m.thread_summary_through)) END AS thread_summary`
 }
 
 export interface MessageRow {

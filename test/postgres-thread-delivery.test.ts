@@ -59,12 +59,12 @@ async function site(installation: ProofInstallation) {
   const call = rpc(chat, pool)
   const edit = (id: string, root: Root, text: string, expectedAt = 0) => call(id, 'editThreadSummary', { rootId: root.id, text, expectedAt })
   const generate = (id: string, root: Root) => call(id, 'summarizeThreadNow', { rootId: root.id })
-  async function delivered(root: Root, recipients: string[], text: string, until = 0) {
+  async function delivered(root: Root, recipients: string[], text: string, until = 0, throughId?: string) {
     await chat.idle()
     const events = heard.splice(0)
     expect(events.map(d => d.to).sort()).toEqual([...recipients].sort())
     const summary = events[0]!.event.summary
-    expect(summary).toEqual({ text, at: expect.any(Number), until })
+    expect(summary).toEqual({ text, at: expect.any(Number), until, ...(throughId ? { throughId } : {}) })
     for (const d of events) {
       expect(d.committed).toBe(true)
       expect(d.event).toEqual({ type: 'thread_summary', conversationId: root.conversationId, rootId: root.id, summary })
@@ -119,10 +119,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summary delivery 
     await expect(a.edit(member, root, 'Forged')).rejects.toBeInstanceOf(Refusal)
     await expect(a.generate(member, root)).rejects.toBeInstanceOf(Refusal)
     await a.generate(owner, root)
-    const first = await a.delivered(root, both, 'Generated recap', at + 1)
+    const first = await a.delivered(root, both, 'Generated recap', at + 1, reply!.id)
     await projected(a.chat, member, root, first, reply!.id)
     await a.edit(owner, root, '', first.at)
-    const cleared = await a.delivered(root, both, '', first.until)
+    const cleared = await a.delivered(root, both, '', first.until, reply!.id)
     expect(cleared.at).toBeGreaterThan(first.at)
     await expect(a.edit(owner, root, 'Stale draft', first.at)).rejects.toBeInstanceOf(Refusal)
     await a.chat.idle()
@@ -152,7 +152,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summary delivery 
     await expect(a.edit(owner, root, 'Mine')).rejects.toBeInstanceOf(Refusal)
     await expect(a.generate(owner, root)).rejects.toBeInstanceOf(Refusal)
     await a.generate(member, root)
-    await projected(a.chat, member, root, await a.delivered(root, [member], 'Generated recap', at + 1))
+    await projected(a.chat, member, root, await a.delivered(root, [member], 'Generated recap', at + 1, root.id))
     await denied(a.chat, owner, root)
   })
 
