@@ -89,7 +89,8 @@ export interface Agent {
   avatar?: AvatarDefinition // a drawn character (open-bot-avatar), over the face; a picture wins over it
   avatarFinish?: AvatarFinish // the drawn character's finish: fur or glass; unset: flat, as it always was
   wiki?: WikiAccess // what it can do with the wiki; 'read' when unset
-  ai?: AiChoice // on PostgreSQL, the AI provider and model it was given; only for whoever manages agents
+  // On PostgreSQL, the AI provider and model it was given. Only for whoever manages agents.
+  ai?: AiChoice
   instructions: string
   modelId: string
   // Where a reply goes when modelId's subscription is out (its 5-hour or weekly limit, a 429): tried

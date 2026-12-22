@@ -91,8 +91,10 @@ export type ReplyFailure =
   | 'network' // the service could not be reached
   | 'interrupted' // the server could not finish the request; never asked again, it may have been billed
   | 'revoked' // whoever asked lost the conversation, a permission or the agent before the answer
-  | 'provider-unavailable' // the AI provider or model the agent uses is not connected here, or waits for a check
-  | 'files-unsupported' // the agent's model doesn't take the files sent
+  // The AI provider or model the agent uses is not connected here, or waits for a check.
+  | 'provider-unavailable'
+  // The agent's model doesn't take the files sent.
+  | 'files-unsupported'
 
 export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported']
 
@@ -163,7 +165,8 @@ export interface AgentRecord {
   handle: string
   instructions: string
   wiki: AgentWiki
-  ai?: AiChoice // unset: the installation's default
+  // Unset: the installation's default.
+  ai?: AiChoice
   archived?: boolean
   deleted?: boolean
   createdAt: number
@@ -202,7 +205,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),
-    ...(withInstructions && !r.deleted && r.ai ? { ai: r.ai } : {}),
+    ...(withInstructions && r.deleted !== true && r.ai !== undefined ? { ai: r.ai } : {}),
     ...(r.deleted ? { deleted: true } : {})
   }
 }

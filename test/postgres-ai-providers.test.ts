@@ -257,6 +257,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows;
     };
 
+    // What is kept, and how many changes the history tells.
+    const kept = async (): Promise<unknown[]> => {
+      const { rows } = await sql.query<Record<string, unknown>>(
+        "SELECT *, (SELECT count(*) FROM activity WHERE kind LIKE 'ai.%') AS told FROM ai_connections ORDER BY provider"
+      );
+      return rows;
+    };
+
     // Whether a change waits for whoever reads the keys, as every call does.
     const waits = async (change: () => Promise<void>): Promise<boolean> => {
       const reader = await sql.connect();
@@ -816,12 +824,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("keeps nothing for an administrator suspended while the provider was checking, even if already back", async () => {
       const s = await server();
       await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
-      const kept = async (): Promise<unknown[]> => {
-        const { rows } = await sql.query<Record<string, unknown>>(
-          "SELECT *, (SELECT count(*) FROM activity WHERE kind LIKE 'ai.%') AS told FROM ai_connections ORDER BY provider"
-        );
-        return rows;
-      };
       const before = await kept();
       const changes = [
         async (by: string) => {
@@ -844,9 +846,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             }
             return { json: async () => ({}), status: 200 };
           };
-          await expect(refusal(change(admin))).resolves.toBe(
-            "not-allowed"
-          );
+          await expect(refusal(change(admin))).resolves.toBe("not-allowed");
           await expect(kept()).resolves.toStrictEqual(before);
         }
       }

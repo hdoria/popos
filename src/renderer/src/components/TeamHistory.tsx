@@ -106,16 +106,21 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.changedTeamManagers')
     case 'team.grants':
       return L('ui.teamHistory.changedTeamGrants')
-    case 'ai.connected':
+    case 'ai.connected': {
       return L('ui.teamHistory.connectedAi', { provider: aiProvider })
-    case 'ai.replaced':
+    }
+    case 'ai.replaced': {
       return L('ui.teamHistory.replacedAiKey', { provider: aiProvider })
-    case 'ai.checked':
+    }
+    case 'ai.checked': {
       return L('ui.teamHistory.checkedAiKey', { provider: aiProvider })
-    case 'ai.removed':
+    }
+    case 'ai.removed': {
       return L('ui.teamHistory.removedAi', { provider: aiProvider })
-    case 'ai.default':
+    }
+    case 'ai.default': {
       return L('ui.teamHistory.changedDefaultAi')
+    }
     default:
       return L('ui.teamHistory.updated')
   }

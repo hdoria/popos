@@ -34,7 +34,9 @@ export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, 
   if (!current?.text) return
   // Without an answer the file stays where it is, like one that got no suggestion.
   const service = await services.resolve(db, null)
-  if (typeof service === 'string') return
+  if (typeof service === 'string') {
+    return
+  }
   const visible = seen(w)
   const folders = w.folders.filter(f => isTeam(w, f.id) && may(w, f.id, 'edit')).slice(0, 40)
     .map(f => ({ id: f.id, path: folderPathWithin(w.folders, f.id, visible).join('/') }))

@@ -80,7 +80,8 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
-import { aiServices, type AiServices, type AiSource } from './ai-services'
+import type { AiServices, AiSource } from './ai-services'
+import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -154,9 +155,13 @@ export const refuseAgentFiles = (reason: AgentFilesRefusal): never => {
 // through get here.
 function refuseUntaken(service: AgentService, files: readonly Artifact[], name: string): void {
   const refusal = filesRefusal(service.takes, files.map((f) => ({ kind: f.kind === 'pdf' ? 'pdf' : 'image', mime: mimeOfPicture(f.name), size: f.size })))
-  if (!refusal) return
+  if (refusal === undefined) {
+    return
+  }
   const { formats = [], below = 0 } = service.takes?.pictures ?? {}
-  if (refusal === 'format') throw new Refusal(L('core.ai.pictureFormat', { name, formats: formats.map((f) => f.replace('image/', '').toUpperCase()).join(', ') }))
+  if (refusal === 'format') {
+    throw new Refusal(L('core.ai.pictureFormat', { name, formats: formats.map((f) => f.replace('image/', '').toUpperCase()).join(', ') }))
+  }
   throw new Refusal(refusal === 'size' ? L('core.ai.pictureSize', { name, mb: below / 1_000_000 }) : L('core.ai.filesUnsupported', { name }))
 }
 
@@ -226,8 +231,10 @@ export class AgentReplies implements ChatAgents {
       if (!s.message.text) refuseAgentFiles('needs-text')
       const files = agentFiles(s.message.attachments ?? [])
       if (!files.ok) return refuseAgentFiles(files.reason)
-      const service = await this.services.resolve(drizzleOn(c), agents[0]!.ai ?? null)
-      if (typeof service !== 'string') refuseUntaken(service, files.files, agents[0]!.name ?? '')
+      const service = await this.services.resolve(drizzleOn(c), agents[0]?.ai ?? null)
+      if (typeof service !== 'string') {
+        refuseUntaken(service, files.files, agents[0]?.name ?? '')
+      }
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
     // send for a question no longer waiting refuses the message. Recorded even without a service: it was answered.
@@ -557,10 +564,14 @@ export class AgentReplies implements ChatAgents {
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
       const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
-      if (typeof service === 'string') return service
+      if (typeof service === 'string') {
+        return service
+      }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
       const answers = `${service.provider} ${service.model}`
-      if (state.answers !== undefined && state.answers !== answers) return 'interrupted' as const
+      if (state.answers !== undefined && state.answers !== answers) {
+        return 'interrupted' as const
+      }
       state.answers = answers
       let notes: ReplyNotes | undefined
       if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
@@ -570,7 +581,9 @@ export class AgentReplies implements ChatAgents {
       const built = await this.request(c, row, a, notes?.prompt)
       if (!built) return undefined
       const { sent, ...request } = built
-      if (filesRefusal(service.takes, request.input.flatMap((t) => t.files ?? []).map((f) => ({ ...f, size: f.data.length })))) return 'files-unsupported' as const
+      if (filesRefusal(service.takes, request.input.flatMap((t) => t.files ?? []).map((f) => ({ ...f, size: f.data.length })))) {
+        return 'files-unsupported' as const
+      }
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
       if (state.initial && !isDeepStrictEqual(state.initial, request)) return undefined

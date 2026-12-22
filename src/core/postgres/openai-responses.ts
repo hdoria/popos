@@ -12,7 +12,8 @@
 // it one of their own and nothing reaches the service.
 import { READ_TOOLS } from '../../shared/agent-knowledge-tools'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
-import { type AgentService, exchange, fetchTransport, type ReplyOutcome, type ReplyTurn, THINKING_ROOM, type Transport } from '../ai/service'
+import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
+import { exchange, fetchTransport, THINKING_ROOM } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
 
@@ -36,19 +37,9 @@ function turnInput(t: ReplyTurn): { role: string; content: unknown } {
   return { role: t.role, content: [{ type: 'input_text', text: t.text }, ...parts] }
 }
 
-// The service this environment sets up, or undefined when it sets up none (no key, or a model name that is not one):
-// agents then don't answer, and people go on talking. Reads TUCANO_OPENAI_API_KEY and TUCANO_OPENAI_MODEL and
-// nothing else.
-export function openAiService(env: Readonly<Record<string, string | undefined>>, transport: Transport = fetchTransport): AgentService | undefined {
-  const key = env[OPENAI_KEY_ENV]?.trim()
-  const model = env[OPENAI_MODEL_ENV]?.trim() || DEFAULT_OPENAI_MODEL
-  if (!key || /\s/.test(key) || !MODEL.test(model)) return undefined
-  return responsesService({ key, model }, transport)
-}
-
 // `thinks`: a model of the list (src/shared/ai-providers.ts) that thinks before it answers is asked for little of it
 // and given room for it. The environment's own model is asked for nothing more than before.
-export function responsesService({ key, model, thinks }: { key: string; model: string; thinks?: boolean }, transport: Transport): AgentService {
+export function responsesService({ key, model, thinks = false }: { key: string; model: string; thinks?: boolean }, transport: Transport): AgentService {
   return {
     provider: 'openai',
     model,
@@ -67,7 +58,7 @@ export function responsesService({ key, model, thinks }: { key: string; model: s
           max_output_tokens: request.maxOutputTokens + (thinks ? THINKING_ROOM : 0),
           store: false,
           ...(thinks ? { reasoning: { effort: 'low' } } : {}),
-          ...(request.tools?.length ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
+          ...(request.tools !== undefined && request.tools.length > 0 ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
         }
       },
       signal,
@@ -75,6 +66,16 @@ export function responsesService({ key, model, thinks }: { key: string; model: s
       (raw) => ({ outcome: read(raw, request.tools ?? []), tokens: (raw as ResponseBody | null)?.usage?.total_tokens })
     )
   }
+}
+
+// The service this environment sets up, or undefined when it sets up none (no key, or a model name that is not one):
+// agents then don't answer, and people go on talking. Reads TUCANO_OPENAI_API_KEY and TUCANO_OPENAI_MODEL and
+// nothing else.
+export function openAiService(env: Readonly<Record<string, string | undefined>>, transport: Transport = fetchTransport): AgentService | undefined {
+  const key = env[OPENAI_KEY_ENV]?.trim()
+  const model = env[OPENAI_MODEL_ENV]?.trim() || DEFAULT_OPENAI_MODEL
+  if (!key || /\s/.test(key) || !MODEL.test(model)) return undefined
+  return responsesService({ key, model }, transport)
 }
 
 interface ResponseBody {

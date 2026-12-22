@@ -332,28 +332,32 @@ export class PostgresAiConnections implements AiServices {
       await administrator(c, actorId);
     });
     await this.verify(provider, key);
-    await this.change(actorId, async (c, db) => {
-      const replaced = await db
-        .delete(aiConnections)
-        .where(eq(aiConnections.provider, provider))
-        .returning({ id: aiConnections.id });
-      const id = randomUUID();
-      await db.insert(aiConnections).values({
-        checkedAt: now,
-        createdAt: now,
-        id,
-        last4: key.slice(-4),
-        provider,
-        sealedKey: this.keys.seal({ provider, row: id }, key),
-      });
-      const kind = replaced.length > 0 ? "ai.replaced" : "ai.connected";
-      await note(c, actorId, kind, provider, now);
-      if (this.own === undefined && (await defaultIn(db)) === null) {
-        const model = AI_CATALOG[provider].models[0].id;
-        await putDefault(db, { model, provider }, now);
-        await note(c, actorId, "ai.default", provider, now, { model });
-      }
-    }, askedAt);
+    await this.change(
+      actorId,
+      async (c, db) => {
+        const replaced = await db
+          .delete(aiConnections)
+          .where(eq(aiConnections.provider, provider))
+          .returning({ id: aiConnections.id });
+        const id = randomUUID();
+        await db.insert(aiConnections).values({
+          checkedAt: now,
+          createdAt: now,
+          id,
+          last4: key.slice(-4),
+          provider,
+          sealedKey: this.keys.seal({ provider, row: id }, key),
+        });
+        const kind = replaced.length > 0 ? "ai.replaced" : "ai.connected";
+        await note(c, actorId, kind, provider, now);
+        if (this.own === undefined && (await defaultIn(db)) === null) {
+          const model = AI_CATALOG[provider].models[0].id;
+          await putDefault(db, { model, provider }, now);
+          await note(c, actorId, "ai.default", provider, now, { model });
+        }
+      },
+      askedAt
+    );
   }
 
   // The kept key against its provider again. After a restore, this is what
@@ -379,17 +383,21 @@ export class PostgresAiConnections implements AiServices {
     if (row === null) {
       return;
     }
-    await this.change(actorId, async (c, db) => {
-      const checked = await db
-        .update(aiConnections)
-        .set({ checkedAt: now, status: "ready" })
-        .where(eq(aiConnections.id, row.id))
-        .returning({ id: aiConnections.id });
-      if (checked.length === 0) {
-        refuse("changed");
-      }
-      await note(c, actorId, "ai.checked", which, now);
-    }, askedAt);
+    await this.change(
+      actorId,
+      async (c, db) => {
+        const checked = await db
+          .update(aiConnections)
+          .set({ checkedAt: now, status: "ready" })
+          .where(eq(aiConnections.id, row.id))
+          .returning({ id: aiConnections.id });
+        if (checked.length === 0) {
+          refuse("changed");
+        }
+        await note(c, actorId, "ai.checked", which, now);
+      },
+      askedAt
+    );
   }
 
   // Forgets a provider's key. What used it keeps naming it, and stops.

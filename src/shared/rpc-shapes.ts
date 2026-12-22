@@ -422,7 +422,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   invitePerson: { about: 500, name: 200 },
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
-  connectAiProvider: { key: 2_000 },
+  connectAiProvider: { key: 2000 },
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },

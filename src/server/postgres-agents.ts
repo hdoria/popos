@@ -75,14 +75,14 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai !== undefined ? { ai: p.ai } : {}) }, now)
+          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
         }
       ],
       [
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai !== undefined ? { ai: p.ai } : {}) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
         }
       ],
       ['archiveAgent', async ({ person, params, now }) => {

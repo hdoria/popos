@@ -553,7 +553,11 @@ describe("the pictures a model takes", () => {
     expect(refusalOf(...grok, picture("image/gif"))).toBe("format");
     expect(refusalOf(...grok, picture("image/webp"))).toBeUndefined();
     expect(
-      refusalOf("anthropic", "claude-sonnet-5-6", picture("image/gif", 5_242_880))
+      refusalOf(
+        "anthropic",
+        "claude-sonnet-5-6",
+        picture("image/gif", 5_242_880)
+      )
     ).toBeUndefined();
     expect(refusalOf("zai", "glm-5.3", picture("image/png"))).toBe("kind");
     expect(

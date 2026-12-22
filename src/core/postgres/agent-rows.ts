@@ -29,7 +29,7 @@ export const toRecord = (r: AgentRow): AgentRecord => ({
   handle: r.handle ?? '',
   instructions: r.instructions,
   wiki: isAgentWiki(r.wiki) ? r.wiki : 'none',
-  ...(r.ai_provider && r.ai_model ? { ai: { provider: r.ai_provider, model: r.ai_model } } : {}),
+  ...(r.ai_provider !== null && r.ai_model !== null ? { ai: { provider: r.ai_provider, model: r.ai_model } } : {}),
   archived: r.archived_at != null,
   ...(r.deleted_at != null ? { deleted: true } : {}),
   createdAt: Number(r.created_at),

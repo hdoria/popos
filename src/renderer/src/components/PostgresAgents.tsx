@@ -116,7 +116,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const save = (): void => {
     if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
     setSaving(true)
-    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai !== undefined ? { ai } : {}) }
+    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai === undefined ? {} : { ai }) }
     const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
     done.then(() => onClose(), failed)
   }
@@ -143,7 +143,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         <input type="checkbox" checked={wikiShown} onChange={(e) => (setReadWiki(e.target.checked), setError(null))} />
         {L('ui.postgresAgents.readWiki')}
       </label>
-      {serves('aiOptions') && <AgentAiField value={ai === undefined ? (agent?.ai ?? null) : ai} onChange={(choice) => (setAi(choice), setError(null))} />}
+      {serves('aiOptions') && <AgentAiField value={ai === undefined ? (agent?.ai ?? null) : ai} onChange={(choice) => { setAi(choice); setError(null) }} />}
       {access?.service === 'unavailable' && <p className="hint">{L('ui.postgresAgents.serviceOffEditor')}</p>}
       {error && (
         <p className="field__error" role="alert">

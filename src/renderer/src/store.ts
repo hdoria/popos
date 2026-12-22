@@ -168,7 +168,8 @@ export interface State {
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
-  aiRev: number // goes up when the AI providers or the default change (PostgreSQL): what shows them reads again
+  // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
+  aiRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
@@ -192,7 +193,8 @@ export interface Toast {
   text: string
   action?: { label: string; run: () => void } // one thing to do about it, right there ("Desfazer")
   leaving?: boolean // fading out
-  tone?: 'ok' // something went well: not in the color of a failure
+  // Something went well: not in the color of a failure.
+  tone?: 'ok'
 }
 
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
@@ -1088,8 +1090,9 @@ function apply(e: CoreEvent): void {
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
         return { ...s, whatsappRev: s.whatsappRev + 1 }
-      case 'ai':
+      case 'ai': {
         return { ...s, aiRev: s.aiRev + 1 }
+      }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
       case 'invites': {

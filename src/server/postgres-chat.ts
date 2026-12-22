@@ -230,7 +230,9 @@ export class PostgresChatPages {
   // An AI provider was connected, checked or removed, or the default changed. Agents may answer now where nothing did:
   // the routines start, and every page reads whether agents answer again.
   aiChanged(): void {
-    if (this.replies.service() === 'available') this.clock.start()
+    if (this.replies.service() === 'available') {
+      this.clock.start()
+    }
     this.tell({ type: 'ai' })
     void this.peopleChanged()
   }

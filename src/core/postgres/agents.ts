@@ -14,10 +14,12 @@ import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_LIMITS, type AgentRecord, type AgentWiki, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
 import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shared/types'
-import { type AiChoice, aiChoice } from '../../shared/ai-providers'
+import type { AiChoice } from '../../shared/ai-providers'
+import { aiChoice } from '../../shared/ai-providers'
 import { L } from '../../shared/lang'
 import { isAdmin } from '../policy-people'
-import { aiServices, type AiServices } from './ai-services'
+import type { AiServices } from './ai-services'
+import { aiServices } from './ai-services'
 import { Refusal } from './refusal'
 import { retireAgent } from './agent-deletion'
 import { cleanName, nameKey } from '../people-rules'
@@ -73,9 +75,13 @@ function agentWiki(v: unknown, was: AgentWiki): AgentWiki {
 // Unset: what it was (the installation's default for a new agent). Null: the default. Otherwise a model on the list
 // (src/shared/ai-providers.ts).
 function agentAi(v: unknown, was: AiChoice | undefined): AiChoice | undefined {
-  if (v === undefined) return was
+  if (v === undefined) {
+    return was
+  }
   return v === null ? undefined : (aiChoice(v) ?? refuseAgent('invalid'))
 }
+
+const aiValues = (ai: AiChoice | undefined): (string | null)[] => [ai?.provider ?? null, ai?.model ?? null]
 
 function agentInstructions(v: unknown): string {
   if (typeof v !== 'string') refuseAgent('invalid')
@@ -128,12 +134,16 @@ export class PostgresAgents {
     this.chat.announce(out)
   }
 
+  private readonly services: Pick<AiServices, 'offers'>
+
   constructor(
     private readonly pool: Pool,
     private readonly chat: PostgresChat,
     private readonly replies?: Pick<AgentReplies, 'archived'>,
-    private readonly services: Pick<AiServices, 'offers'> = aiServices(undefined)
-  ) {}
+    services: Pick<AiServices, 'offers'> = aiServices(undefined)
+  ) {
+    this.services = services
+  }
 
   // The agents this person sees, oldest first, their instructions only for whoever may manage agents. Someone
   // removed or never here is refused.
@@ -163,12 +173,12 @@ export class PostgresAgents {
       await this.manager(c, actorId)
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       await checkIdentity(c, name, handle, 'create')
-      if (ai) await this.mayUse(c, ai)
+      await this.mayUse(c, ai, undefined)
       const row = (
         await c.query<AgentRow>(
           `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
            ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-          [randomUUID(), name, handle, instructions, wiki, ai?.provider ?? null, ai?.model ?? null, actorId, now]
+          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now]
         )
       ).rows[0]
       if (!row) refuseAgent('name-taken')
@@ -197,11 +207,10 @@ export class PostgresAgents {
       const instructions = p.instructions === undefined ? old.instructions : agentInstructions(p.instructions)
       const wiki = agentWiki(p.wiki, old.wiki)
       const ai = agentAi(p.ai, old.ai)
-      const newAi = ai?.provider !== old.ai?.provider || ai?.model !== old.ai?.model
-      if (ai && newAi) await this.mayUse(c, ai)
+      const newAi = await this.mayUse(c, ai, old.ai)
       if (name !== old.name || handle !== old.handle) await checkIdentity(c, name, handle, 'edit', agentId)
       const row = (
-        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, instructions, wiki, now, ai?.provider ?? null, ai?.model ?? null])
+        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, instructions, wiki, now, ...aiValues(ai)])
       ).rows[0]!
       const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', instructions !== old.instructions && 'instructions', wiki !== old.wiki && 'wiki', newAi && 'ai'].filter((f): f is string => !!f)
       const record = toRecord(row)
@@ -289,8 +298,13 @@ export class PostgresAgents {
     return conversation
   }
 
-  private async mayUse(c: PoolClient, ai: AiChoice): Promise<void> {
-    if (!(await this.services.offers(drizzleOn(c), ai))) throw new Refusal(L('core.ai.notConnected'))
+  // Whether the choice changed. A new one has to be of a connected provider.
+  private async mayUse(c: PoolClient, ai: AiChoice | undefined, was: AiChoice | undefined): Promise<boolean> {
+    const changed = ai?.provider !== was?.provider || ai?.model !== was?.model
+    if (changed && ai !== undefined && !(await this.services.offers(drizzleOn(c), ai))) {
+      throw new Refusal(L('core.ai.notConnected'))
+    }
+    return changed
   }
 
   // Whoever acts, while they may manage agents.

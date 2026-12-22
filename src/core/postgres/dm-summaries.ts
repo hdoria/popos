@@ -8,7 +8,8 @@ import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type PostgresChat, conversationAt, conversationEvents } from './chat'
-import { aiServices, type AiServices, type AiSource, serviceOrRefuse } from './ai-services'
+import type { AiServices, AiSource } from './ai-services'
+import { aiServices, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import type { ReplyTurn } from './openai-responses'
 import { sees } from './opening'
@@ -61,7 +62,8 @@ export class DmSummaries {
         const input = await recent(c, id)
         if (!input.length) throw new Refusal(L('core.dmSummary.empty'))
         // What was said to this agent goes only to the provider the agent itself uses.
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), (await activeAgent(c, dm.name))?.ai)
+        const agent = await activeAgent(c, dm.name)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), agent?.ai)
         return {
           version: dm.summaryAt ?? null,
           response: service.reply({ instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs))

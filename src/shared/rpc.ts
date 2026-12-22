@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -22,7 +23,6 @@ import type { AccessView, PendingInvite, Permission, RoleView } from './administ
 import type { PeopleAndRoles, Theme } from './people-view'
 import type { PairingLink } from './servers'
 import type { SocialLinks } from './social'
-import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
 import type { EffectiveAccess, TeamLosses, TeamView } from './teams'
 import type { StoreAccount, StoreEntry, StoreLang, StorePublication, StoreSubmission } from './store-data'
 import type { StoreAdded, StoreReview } from './store-plan'
@@ -445,12 +445,17 @@ export interface Api {
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
   // The AI providers agents answer through (src/shared/ai-providers.ts), PostgreSQL's. The owner's and administrators', but
   // for aiOptions: whoever manages agents. A key goes in and is never given back. Pages read them again on 'ai'.
-  aiSettings(): AiSettings
-  aiOptions(): AiOptions // what an agent can be given: the connected providers, nothing of their keys
-  connectAiProvider(p: { provider: AiProvider; key: string }): void // checked with the provider, then kept in place of any key it had
-  checkAiProvider(p: { provider: AiProvider }): void // the kept key, asked of the provider again
-  removeAiProvider(p: { provider: AiProvider }): void // its key forgotten: agents that use it stop until they get another
-  setAiDefault(p: { choice: AiChoice | null }): void // null: the server's own settings
+  aiSettings: () => AiSettings
+  // What an agent can be given: the connected providers, nothing of their keys.
+  aiOptions: () => AiOptions
+  // Checked with the provider, then kept in place of any key it had.
+  connectAiProvider: (p: { provider: AiProvider; key: string }) => void
+  // The kept key, asked of the provider again.
+  checkAiProvider: (p: { provider: AiProvider }) => void
+  // Its key forgotten: agents that use it stop until they get another.
+  removeAiProvider: (p: { provider: AiProvider }) => void
+  // Null: the server's own settings.
+  setAiDefault: (p: { choice: AiChoice | null }) => void
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
@@ -507,7 +512,8 @@ export type CoreEvent =
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
   | { type: 'agent_replies'; conversationId: string; replies: AgentReplyView[] } // PostgreSQL: the replies this person asked for there, as they change
   | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
-  | { type: 'ai' } // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again
+  // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again.
+  | { type: 'ai' }
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }

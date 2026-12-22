@@ -124,7 +124,9 @@ export const AI_CATALOG: Record<
       model("openai/gpt-6.2-sol", "GPT-6.2 Sol", "all"),
       model("google/gemini-helium", "Gemini Helium", "all"),
       model("x-ai/grok-4.7", "Grok 4.7", "all", { pictures: XAI }),
-      model("mistralai/mistral-large-4-0", "Mistral Large 4", "images", { thinks: false }),
+      model("mistralai/mistral-large-4-0", "Mistral Large 4", "images", {
+        thinks: false,
+      }),
       model("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
       model("z-ai/glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
       model("minimax/minimax-m4", "MiniMax M4", "images"),
