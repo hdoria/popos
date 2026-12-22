@@ -31,6 +31,8 @@ Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `man
 | Convites que a pessoa criou | Os que ninguém usou são cancelados, como na remoção |
 | Respostas de agentes em andamento | Canceladas. A chamada ao serviço de IA é interrompida e nada é gravado |
 | Ações à espera de aprovação e perguntas de agentes | Expiram |
+| Leitura num [serviço conectado](postgres-connectors.md#in-an-answer) | O que o serviço responder é descartado, e a resposta não é publicada |
+| Ação num serviço, já aprovada | Não sai, se ainda não saiu. Uma que já saiu termina, e o resultado fica registrado |
 | Rotinas | Pausadas |
 | Mensagem, busca, tarefa, documento, equipe e as outras operações | O núcleo recusa em cada operação, mesmo sem passar pela entrada |
 

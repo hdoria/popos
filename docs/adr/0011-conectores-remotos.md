@@ -44,6 +44,68 @@ A classificação é refeita cada vez que o servidor lê a lista. Uma ferramenta
 
 O sinal vem do próprio serviço. Um serviço que mente ganha leituras que alteram coisas dele mesmo. Por isso conectar é decisão de administrador.
 
+## Como um agente usa um serviço
+
+O agente recebe três ferramentas fixas, iguais para qualquer serviço: `service_tools` lista, `service_read` lê e `service_propose` pede uma alteração. Os argumentos da ferramenta do serviço vão como texto JSON.
+
+Expor cada ferramenta remota ao modelo daria a ele o esquema exato, mas os esquemas remotos usam recursos que o formato estrito de alguns provedores recusa, e um serviço pode ter centenas. Com três fixas, o pedido tem tamanho previsível e funciona com todos os provedores. O custo é uma rodada para procurar a ferramenta. O servidor confere que os argumentos são um objeto JSON e trazem os campos obrigatórios. O resto quem valida é o serviço.
+
+**Leitura roda durante a resposta.** Antes de cada uma, o servidor pede a lista de novo. Se a ferramenta sumiu ou deixou de ser só leitura, não chama.
+
+**Alteração nunca roda durante a resposta.** Ela vira um pedido com o serviço, a ferramenta e os argumentos exatos na tela, para quem fez a pergunta. Só essa pessoa decide, em até 24 horas. Caracteres invisíveis ou que invertem o texto aparecem pelo código. O que foi mostrado é o que vai, uma vez. "Sempre permitir" continua fora.
+
+Na execução o servidor confere tudo outra vez: a pessoa, a conversa, o agente, o acesso e uma impressão digital da ferramenta, com nome, descrição, esquema e classificação. Se a ferramenta mudou, o pedido termina sem rodar.
+
+**Resultado incerto não se repete.** Depois que a chamada sai, tempo esgotado, conexão caída, erro 5xx ou parada do servidor deixam o pedido como "Resultado desconhecido". A pessoa confere no serviço. Só conta como falha o que o serviço recusou ou o que não chegou a sair.
+
+## Rodadas e tempo
+
+O limite de três leituras da equipe não mudou. Quando há um serviço disponível, a resposta pode ter até seis rodadas de ferramentas e mais uma para responder. Procurar, ler, ler um detalhe e propor já são quatro.
+
+| Limite                                           | Valor            |
+| ------------------------------------------------ | ---------------- |
+| Uma chamada ao provedor de IA                    | 45 s             |
+| Uma leitura no serviço, com a lista              | 20 s             |
+| Resposta que usou um serviço                     | 90 s             |
+| Execução aprovada                                | 45 s             |
+| Argumentos de uma leitura                        | 2.000 caracteres |
+| Argumentos de um pedido                          | 8.000 caracteres |
+| O que o serviço disse, por rodada, para o modelo | 8.000 caracteres |
+
+Resposta sem serviço continua com 45 segundos no total. Nada é reenviado, e cada rodada tem o seu recibo.
+
+## Texto do serviço e vazamento
+
+O que o serviço diz vai ao modelo marcado como dado, cortado no limite e sem os segredos da conexão. Não muda permissão nem aprova nada. Mesmo assim, um texto malicioso pode convencer o modelo a pôr dado privado nos argumentos de outra leitura, que roda sem ninguém olhar.
+
+A regra é **uma fonte por resposta**:
+
+- Depois de ler um serviço, a resposta só lê esse mesmo serviço. Outro serviço, a wiki, os documentos, as notas e as conversas antigas ficam fora.
+- Depois de ler algo da equipe, a resposta não lê serviço nenhum.
+- As notas pessoais e o resumo da conversa saem do pedido assim que um serviço entra na resposta.
+- Criar canal e fazer perguntas também saem.
+- Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes.
+
+Bloquear toda leitura depois da primeira seria mais seguro e tornaria o recurso quase inútil: procurar e depois abrir é o uso comum. Pedir aprovação para cada leitura faria a pessoa aprovar sem ler.
+
+Fica aceito um risco limitado. Os argumentos de uma leitura podem levar trechos da conversa, dos arquivos enviados com a mensagem ou do que o próprio serviço disse, até 2.000 caracteres, para um serviço que um administrador conectou e liberou para aquele agente. O histórico mostra que a leitura aconteceu.
+
+## Canais
+
+A resposta num canal é lida por todos ali. Os serviços só entram se todos os que leem o canal veem o agente, a mesma regra das receitas. Só quem pediu vê o pedido de alteração e decide. A nota no canal não diz o serviço nem a ferramenta.
+
+Rotinas e novas tentativas de uma resposta não usam serviços. Numa rotina não há quem peça na hora, e uma nova tentativa poderia repetir uma leitura com permissões de outro momento.
+
+## Perda de acesso
+
+Toda chamada sai dentro de uma transação que relê a pessoa, a conversa, o agente e o acesso, com a mesma trava que uma mudança de acesso espera. A resposta confere de novo antes de cada rodada e antes de ser publicada.
+
+O pedido guarda quando o agente recebeu o acesso. Tirar e devolver o acesso encerra o que estava pendente ou em andamento. O que já saiu do servidor não volta.
+
+## O histórico
+
+Cada leitura que saiu e cada decisão ficam no histórico da equipe, com quem pediu, o agente, o serviço, a ferramenta e o resultado. Argumentos e respostas não entram. O dono e os administradores veem que alguém usou um serviço numa conversa particular, mas não o que foi dito. Os argumentos de um pedido ficam no banco, junto dele, e só quem pediu os lê.
+
 ## Depois de restaurar um backup
 
 Os conectores voltam "Aguardando conferência", e nenhum agente tem acesso até um administrador conferir e dar de novo. O acesso pode ter sido retirado depois da cópia, e o registro de revogações não guarda isso. É a mesma regra da [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md).
@@ -55,10 +117,13 @@ Os conectores voltam "Aguardando conferência", e nenhum agente tem acesso até 
 - **Reaproveitar o núcleo local.** Ele guarda em SQLite e segura conexões abertas com processos. O servidor usa o mesmo catálogo e as mesmas regras de classificação, com outro cliente.
 - **Manter a sessão MCP aberta.** Cada uso abre e fecha a sua. Custa uma ida a mais e não deixa estado que sobreviva a uma perda de acesso.
 - **Repetir um pedido sem resposta.** Ele pode ter acontecido.
+- **Expor cada ferramenta remota ao modelo.** Os motivos estão em [como um agente usa um serviço](#como-um-agente-usa-um-serviço).
 
 ## Consequências
 
 - Quem tem o dump e o `server.key` lê os tokens. O [backup](../backup.md) já trata os dois como o mesmo segredo.
+- Cada pergunta que usa um serviço gasta mais chamadas ao provedor de IA, até sete.
+- Uma pergunta que cruza dois serviços, ou um serviço e a wiki, precisa de duas mensagens. A segunda leva a resposta da primeira como conversa.
 - Google, Slack e Figma pedem um aplicativo da empresa. Conectar leva alguns minutos e, no Figma, depende de aprovação deles.
 - Um Gmail conectado é uma caixa só, para todos os agentes que tiverem acesso. Serve para uma caixa da equipe, não para a de cada pessoa.
 - A lista de serviços do catálogo está no código e pede uma versão nova para mudar.
