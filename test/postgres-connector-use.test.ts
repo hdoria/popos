@@ -963,6 +963,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toContain("service_");
       expect(fake.calls).toStrictEqual([]);
       await seat();
+
+      // Purged with whoever asked: nobody else could read it.
+      await expect(everything(sql)).resolves.toContain("Payroll");
+      await s.admin.removePerson(owner, d.actor);
+      await s.admin.purgePerson(owner, d.actor);
+      await expect(everything(sql)).resolves.not.toContain("Payroll");
     }, 60_000);
 
     it("uses no service when an answer is tried again", async () => {

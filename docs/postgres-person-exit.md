@@ -16,6 +16,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 - Personal document folders and files, including trash. Moving a file to a team folder can leave [private versions and events](postgres-documents.md) on the shared file. A purge deletes those rows and the person's individual folder grants.
 - Personal routines, including those that target a channel. A shared channel routine stays.
 - Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
+- Requests to change something in a [connected service](postgres-connectors.md#approve-a-change), with their arguments, including those asked in channels.
 - Profile description, picture, preferences, access settings and device records. Only revoked key hashes and their revocation records remain so an old cookie still gets a signed-out response.
 
 ## What stays
