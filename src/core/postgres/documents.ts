@@ -18,7 +18,7 @@
 // commits, `told` gets everyone who saw what changed before it or sees it after (someone who just lost a folder too),
 // and only then: a refusal, a rollback or a call that changed nothing tells no one.
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { AGENT_LIMITS } from '../../shared/agents'
@@ -40,7 +40,8 @@ import { conversationAt } from './chat'
 import type { AgentService } from './openai-responses'
 import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
-import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, likeAnywhere, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
+import { documentContains, documentSnippet } from './document-search'
+import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
 import { drizzleOn, type Tx } from './drizzle'
 import { archiveCurrent, archivedContent, checkFormat, checkRevision, archivedBytes, validVersion, versionHistory, versionUpload } from './document-versions'
 import { transaction } from './transaction'
@@ -842,9 +843,9 @@ export class PostgresDocuments {
       }
       if (!words.length || !folders.length) return []
       const first = words[0]!
-      const each: SQL[] = words.map((x) => or(ilike(documents.name, likeAnywhere(x)), ilike(documents.body, likeAnywhere(x)))!)
+      const each: SQL[] = words.map((x) => or(documentContains(documents.name, x), documentContains(documents.body, x))!)
       const rows = await db
-        .select({ ...META, snippet: sql<string | null>`substring(${documents.body} from greatest(1, strpos(lower(${documents.body}), ${first}) - 60) for 200)` })
+        .select({ ...META, snippet: documentSnippet(documents.body, first) })
         .from(documents)
         .where(and(inArray(documents.folderId, folders), isNull(documents.trashedAt), ...each))
         .orderBy(desc(documents.updatedAt), asc(documents.id))

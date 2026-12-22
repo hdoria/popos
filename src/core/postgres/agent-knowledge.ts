@@ -11,6 +11,7 @@ import type { Asked } from './agent-access'
 import { canReadFolder, readableVersion, type KnowledgeAudience } from './agent-knowledge-access'
 import { ownerIdIn } from './agents'
 import { loadWorld, subtree } from './document-access'
+import { documentContains, documentSnippet } from './document-search'
 import { documentVersions as old } from './document-versions-schema'
 import { shareDocsLock } from './documents'
 import { documents as files } from './documents-schema'
@@ -160,12 +161,12 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   // contribute a match, excerpt or summary, even if its approved body is null.
   const body = sql`CASE WHEN ${current} THEN ${files.body} ELSE ${old.body} END`
   const summary = sql`CASE WHEN ${current} THEN ${files.summary} ELSE ${old.summary} END`
-  const q = call.name === 'docs_search' ? likeAnywhere(call.query) : undefined
+  const q = call.name === 'docs_search' ? call.query : undefined
   const scope = and(
     inArray(files.folderId, ids), isNull(files.trashedAt),
     readable,
     named ? eq(files.id, named.id) : undefined,
-    q ? or(ilike(files.name, q), ilike(summary, q), ilike(body, q)) : undefined
+    q ? or(documentContains(files.name, q), documentContains(summary, q), documentContains(body, q)) : undefined
   )
   const rows = await db.select({
     ...versionColumns,
@@ -173,7 +174,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
     ...(call.name === 'docs_read' ? {
       text: sql<string | null>`left(${body}, ${TEXT})`, truncated: sql<boolean>`coalesce(length(${body}), 0) > ${TEXT}`
     } : call.name === 'docs_search' ? {
-      excerpt: sql<string | null>`substring(${body} from greatest(1, strpos(lower(${body}), lower(${call.query})) - 60) for 200)`
+      excerpt: documentSnippet(body, call.query)
     } : {})
   }).from(files).leftJoin(old, official)
     .where(scope).orderBy(asc(files.name), asc(files.id)).limit(ITEMS)

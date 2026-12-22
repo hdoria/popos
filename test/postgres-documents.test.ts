@@ -8,11 +8,14 @@
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { sql as query } from 'drizzle-orm'
 import pg from 'pg'
 import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { documentContains, documentSnippet } from '../src/core/postgres/document-search'
 import { PostgresDocuments } from '../src/core/postgres/documents'
+import { drizzleOn } from '../src/core/postgres/drizzle'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import type { PostgresMethod } from '../src/server/postgres-chat'
@@ -142,6 +145,85 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     expect((await s.docs.search(bia, 'plano', top)).map((h) => h.doc.id).sort()).toEqual([md.id, again.id].sort())
     expect(await why(s.docs.search(FIXTURE.member, 'plano', top))).toBe("That folder doesn't exist, or you don't have access to it.")
   })
+
+  it('finds Portuguese words with or without accents and shows the matching text at its original spelling', async () => {
+    const s = await server(alpha)
+    const who = await newcomer(s, 'Marina Ficticia')
+    const folderId = personal(await s.docs.tree(who)).id
+    const doc = await s.docs.add(who, {
+      folderId, name: 'Relatório.txt', data: b64('antes '.repeat(110) + 'ORÇAMENTO em março e revisão de 50%_a')
+    })
+    const other = await s.docs.add(who, { folderId, name: 'outro.txt', data: b64('orcamento em outro arquivo') })
+    const find = (q: string) => s.docs.search(who, q, folderId)
+    const hits = await find('orcamento relatorio marco')
+    expect(hits.map(h => h.doc.id)).toEqual([doc.id])
+    expect(hits[0]!.snippet).toContain('ORÇAMENTO em março')
+    expect((await find('orçamento outro')).map(h => h.doc.id)).toEqual([other.id])
+    expect((await find('REVISAO 50%_a')).map(h => h.doc.id)).toEqual([doc.id])
+    expect((await find('orc\u0327amento marc\u0327o')).map(h => h.doc.id)).toEqual([doc.id])
+    expect(await find('50%a')).toEqual([])
+    expect(await find('50_')).toEqual([])
+  })
+
+  it.each([
+    ['chat', undefined],
+    ['search_icu', "LOCALE_PROVIDER icu ICU_LOCALE 'en-US'"],
+    ['search_c', "LOCALE 'C'"]
+  ])('folds and cuts the same text whatever the locale of the database (%s)', async (database, locale) => {
+    if (locale) await sql.query(`CREATE DATABASE ${database} TEMPLATE template0 ENCODING 'UTF8' ${locale}`)
+    const pool = new pg.Pool({ ...connection(alpha, 'admin'), database, max: 1 })
+    const c = await pool.connect()
+    try {
+      const db = drizzleOn(c)
+      const search = async (text: string, q: string) => {
+        const { rows } = await db.execute<{ found: boolean; snippet: string }>(query`
+          SELECT ${documentContains(query`t`, q)} AS found, ${documentSnippet(query`t`, q)} AS snippet FROM (SELECT ${text}::text AS t) x`)
+        return rows[0]!
+      }
+      const found = async (text: string, q: string) => (await search(text, q)).found
+      // The snippet's offsets hold only while every character lowercases to exactly one.
+      const { rows } = await c.query(`SELECT count(*)::int AS n FROM generate_series(1, 1114111) i
+        WHERE i NOT BETWEEN 55296 AND 57343 AND length(lower(chr(i) COLLATE "pg_c_utf8")) <> 1`)
+      expect(rows[0].n).toBe(0)
+
+      for (const text of ['ORÇAMENTO', 'orçamento', 'orcamento', 'ORÇAMENTO'.normalize('NFD')])
+        for (const q of ['orcamento', 'Orçamento', 'orçamento'.normalize('NFD')]) expect(await found(text, q), `${q} in ${text}`).toBe(true)
+      for (const text of ['İstanbul', 'İstanbul'.normalize('NFD'), 'istanbul'])
+        for (const q of ['istanbul', 'İSTANBUL', 'İstanbul'.toLowerCase()]) expect(await found(text, q), `${q} in ${text}`).toBe(true)
+      // Marks that aren't Portuguese accents still count, in either form.
+      for (const word of ['skrå', 'tiếng', 'ŝi']) {
+        for (const text of [word, word.toUpperCase(), word.normalize('NFD')])
+          for (const q of [word, word.normalize('NFD')]) expect(await found(text, q), `${q} in ${text}`).toBe(true)
+        for (const text of [word, word.normalize('NFD')])
+          expect(await found(text, word.normalize('NFD').replace(/\p{M}/gu, '')), text).toBe(false)
+      }
+      // One accent is ignored; a second mark makes another letter, composed or not.
+      for (const text of ['\u00e2\u0301', 'a\u0302\u0301', '\u1ea5'])
+        for (const after of ['', 'b']) expect(await found(text + after, 'a' + after), text + after).toBe(false)
+      for (const text of ['ΟΔΟΣ', 'οδος', 'οδοσ'])
+        for (const q of ['ΟΔΟΣ', 'ΟΔΟΣ'.toLowerCase(), 'οδοσ']) expect(await found(text, q), `${q} in ${text}`).toBe(true)
+      // Pattern characters are only themselves.
+      const symbols = '%_\\.*+?()[]{}^$|/-#&~\'"`@!<>=:;,'
+      for (const s of symbols) {
+        expect(await found(`a${s}b`, `A${s}b`), s).toBe(true)
+        expect(await found('axxb', `a${s}b`), s).toBe(false)
+      }
+      expect(await found(symbols, symbols)).toBe(true)
+      for (const q of ['***=a', '(?i)a', '\\d', '\\m', 'a|b', '^a', 'a{1}']) expect(await found('a1', q), q).toBe(false)
+      expect(await found('é'.repeat(200), 'E'.repeat(200))).toBe(true)
+
+      const written = 'İ'.repeat(300) + ' antes ' + 'c\u0327'.repeat(100) + ' ORÇAMENTO ' + 'depois '.repeat(60)
+      const at = written.indexOf('ORÇAMENTO')
+      expect((await search(written, 'orcamento')).snippet).toBe(written.slice(at - 60, at + 140))
+      // The same letters with a mark after them are not the match, wherever the real one is.
+      const decoy = 'cafe\u030a ' + 'x'.repeat(300) + ' cafe'
+      for (const text of [decoy, decoy + '\nfim']) expect((await search(text, 'cafe')).snippet).toBe(text.slice(text.lastIndexOf('cafe') - 60).slice(0, 200))
+    } finally {
+      c.release()
+      await pool.end()
+      if (locale) await sql.query(`DROP DATABASE ${database}`)
+    }
+  }, 60_000)
 
   it('renames, moves, trashes, restores and purges, with a history of each', async () => {
     const s = await server(alpha)

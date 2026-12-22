@@ -5,7 +5,7 @@
 import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
-import { bodyOf, cleanFileName, cleanName, decodeUpload, DOC_LIMITS, fileKind, htmlText, likeAnywhere, searchWords, servedDoc, summaryOf, uniqueName } from '../src/core/postgres/documents-rules'
+import { bodyOf, cleanFileName, cleanName, decodeUpload, DOC_LIMITS, fileKind, htmlText, searchWords, servedDoc, summaryOf, uniqueName } from '../src/core/postgres/documents-rules'
 import type { DocFile } from '../src/core/postgres/documents'
 import { Refusal } from '../src/core/postgres/refusal'
 import { DOCUMENT_METHODS, isDocumentPath, serveDocument, serveDocuments } from '../src/server/postgres-documents'
@@ -90,7 +90,6 @@ describe('what a file is', () => {
   it('searches words literally', () => {
     expect(searchWords('  Contrato   MARÇO contrato ')).toEqual(['contrato', 'março'])
     expect(searchWords(5)).toEqual([])
-    expect(likeAnywhere('50%_a\\b')).toBe('%50\\%\\_a\\\\b%')
   })
 
   it('serves nothing as a page: text and web pages as plain text, Word and Excel only saved', () => {

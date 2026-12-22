@@ -221,6 +221,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     for (const text of ['draft-cedar', 'pending-only']) expect(JSON.stringify(bodies)).not.toContain(text)
   })
 
+  it('matches unaccented words against approved filenames, summaries and text without matching the pending body', async () => {
+    const { actor, ask, folder } = await setup('accent')
+    const f = await folder(true)
+    const doc = await docs.add(owner, {
+      folderId: f.id, name: 'Previsão.md', summary: 'Crédito disponível',
+      data: data('contexto '.repeat(60) + 'Orçamento do trimestre')
+    })
+    await docs.addVersion(actor, { id: doc.id, folderId: f.id, expectedVersion: doc.version, name: doc.name, data: data('Retificação pendente') })
+    const search = (query: string) => () => read('docs_search', { folder: f.id, query })
+    steps.push(search('orcamento'), search('PREVISAO'), search('credito'))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    for (const b of bodies.slice(1)) expect(result(b).documents).toMatchObject([{ id: doc.id, version: 1 }])
+    expect(result(bodies[1]!).documents[0].excerpt).toContain('Orçamento do trimestre')
+    steps.push(search('retificacao'))
+    await ask()
+    expect(result(bodies.at(-1)!).documents).toEqual([])
+    expect(JSON.stringify(bodies)).not.toContain('Retificação pendente')
+  })
+
   // Runs the reads a few at a time (an answer takes at most MAX_READS) and returns what each one sent back.
   async function readAll(ask: () => Promise<unknown>, calls: [string, object][]) {
     const out: any[] = []
