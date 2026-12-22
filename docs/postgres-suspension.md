@@ -6,15 +6,15 @@ As regras ficam em `suspendPerson` e `reactivatePerson`, em `src/core/postgres/a
 
 ## Quem pode
 
-Vale a mesma regra de remover alguém, lida no banco dentro da transação.
+Suspender segue a regra de remover alguém. Reativar é só do dono e dos administradores, porque quem reativa recebe um link que entra como a pessoa. As duas regras são lidas no banco dentro da transação.
 
-| Quem age | Em membros comuns | Em administradores e em membros com permissão sensível |
-|---|---|---|
-| Dono | sim | sim |
-| Administradores | sim | não |
-| Quem tem só `manage_members` | sim | não |
+| Quem age | Suspender membros comuns | Reativar membros comuns | Suspender e reativar administradores e membros com permissão sensível |
+|---|---|---|---|
+| Dono | sim | sim | sim |
+| Administradores | sim | sim | não |
+| Membro com `manage_members` | sim | não | não |
 
-Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `manage_roles`.
+Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `manage_roles`. Para quem pode suspender e não reativar, a tela diz quem reativa.
 
 ## O que acaba
 
@@ -22,7 +22,8 @@ Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `man
 |---|---|
 | Aparelhos e sessões | As chaves são apagadas. O hash fica em `revoked_keys`, e o navegador antigo diz que foi desconectado |
 | Páginas abertas e eventos | As linhas de `/events` fecham depois do commit |
-| Pedidos já autenticados | Recebem 401, também se a conta for reativada antes da resposta |
+| Pedidos já autenticados | Recebem 401, também se a conta for reativada antes da resposta ou antes de o corpo do pedido chegar inteiro |
+| Trabalho longo já pedido (resumos, perguntas sobre documentos, curadoria da wiki, leitura de arquivo) | O resultado não é gravado, também se a conta for reativada antes de ele ficar pronto |
 | Anexos e documentos por URL | Recebem 401, também se a leitura do arquivo já tinha começado |
 | Links de pareamento pendentes | Não entram. Um link feito antes da reativação continua sem valer depois dela |
 | `server.js pair` | Recusa e diz que a conta está suspensa |
@@ -42,6 +43,8 @@ Nome, papel básico, papéis personalizados, seleção direta, equipes, a marca 
 
 A pessoa some das menções, das listas de equipe e de canal e da escolha de quem lê. Num canal fechado, ela continua na lista de quem lê e, se cuidava do canal, continua cuidando. Quem edita a lista não a vê e não a tira sem querer.
 
+Se todas as outras pessoas de um canal fechado estão suspensas, quem não cuida dele sai de verdade, e o canal espera por elas. Quem cuida dele não tem para quem passar: o canal é guardado, como quando só há uma pessoa.
+
 ## Uma operação que começou antes
 
 A suspensão usa a trava exclusiva de administração. Toda escrita da pessoa toma a mesma trava em modo compartilhado: ou termina antes da suspensão, ou começa depois e é recusada.
@@ -54,6 +57,8 @@ O acesso é o de agora. A pessoa volta com as equipes, os papéis e a seleção 
 
 - A resposta traz um link que funciona uma vez e vale 24 horas. Ele aparece só para quem reativou.
 - Quem tem o link entra como a pessoa. Envie só para ela.
+- O link deixa de valer se quem o criou for suspenso ou removido, ou não puder mais reativar aquela pessoa. A conferência é feita quando o link é usado. Se quem o criou voltar a poder reativar dentro das 24 horas, o link vale de novo, a não ser que a conta dessa pessoa tenha sido suspensa e reativada.
+- Se ainda sobrou alguma chave de aparelho da pessoa, ela é apagada e registrada em `revoked_keys`.
 - Se o link se perder, use `server.js pair` no servidor, ou suspenda e reative de novo.
 - Nenhuma rotina volta sozinha. A tela diz isso.
 - Convites, respostas e pedidos que pararam não voltam.
@@ -66,7 +71,7 @@ O acesso é o de agora. A pessoa volta com as equipes, os papéis e a seleção 
 | `suspendPerson` | Suspende. Não devolve nada |
 | `reactivatePerson` | Reativa e devolve o link novo |
 
-`peopleAndRoles` traz `suspended`, a lista de contas suspensas, só para quem tem `manage_members` ou `manage_roles`. A abertura e o evento `people` trazem os nomes em `former`, sem dizer o motivo. Suspender ou reativar quem já está nessa situação responde `changed`.
+`peopleAndRoles` traz `suspended`, a lista de contas suspensas, só para quem tem `manage_members` ou `manage_roles`. A abertura e o evento `people` trazem em `former` o nome de quem perdeu o acesso e aparece em algo que a pessoa lê: mensagens, conversas particulares entre duas pessoas, wiki e arquivos. Removidos e suspensos vêm iguais, e a tela mostra "(sem acesso)" para os dois. Uma permissão de pasta de alguém suspenso só aparece para o dono e os administradores. Suspender ou reativar quem já está nessa situação responde `changed`.
 
 A tela fica em Pessoas e papéis. A ação Suspender aparece na linha de quem pode ser suspenso, com uma confirmação que diz o que acaba e o que fica. As contas suspensas têm um cartão próprio com Reativar. No SQLite e em servidores anteriores, nada aparece.
 
@@ -76,7 +81,7 @@ O [histórico](postgres-team-history.md) registra `person.suspended` e `person.r
 
 - Papéis personalizados, seleção direta, nome e equipes da pessoa não podem ser editados: a resposta é a mesma de alguém que não existe. O papel básico pode, e remover também.
 - Apagar uma equipe ou um papel, ou mudar o que eles dão, vale para ela também.
-- Um canal fechado de que só ela cuidava espera por ela. Para passá-lo adiante, remova a pessoa.
+- Um canal fechado de que só ela cuidava espera por ela. Para passá-lo adiante, remova a pessoa. Quem lê o canal vê que ninguém ali cuida dele, e pode deduzir daí que a pessoa está suspensa.
 
 ## Restauração de uma cópia
 
@@ -86,7 +91,9 @@ Uma lista feita antes desta versão não diz quem estava suspenso. O relatório 
 
 ## Voltar para uma imagem anterior
 
-A migração `0054_account_suspension.sql` só acrescenta colunas. Uma imagem anterior não conhece a suspensão e volta a mostrar a pessoa nas listas. As chaves antigas continuam apagadas, mas alguém pode gerar um link novo para ela. Remova quem não pode voltar antes de trocar a imagem.
+Uma imagem anterior não abre um banco que já tem a migração `0054_account_suspension.sql`: o servidor não sobe. Voltar exige [restaurar uma cópia](backup.md) feita antes da atualização, e o que foi escrito depois dela se perde.
+
+A imagem anterior não conhece a suspensão. Uma cópia de antes da suspensão, aberta nela, não sabe quem foi suspenso: a pessoa volta como conta ativa. A restauração apaga as chaves de todos, então ela só entra se alguém gerar um link para ela. Antes de voltar, anote quem está suspenso e, depois de restaurar, remova quem não pode entrar.
 
 ## Testes
 
