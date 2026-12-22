@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
   CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, layoutOf, newIdentity, parsePort,
-  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
 const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
@@ -163,13 +163,25 @@ export interface Deps {
 
 // True when everything answers. False when only HTTPS doesn't yet: the installation is up and a later run
 // checks again. Anything else that goes wrong throws.
-export async function newClient(options: Options, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
+export async function newClient(options: Options, deps: Deps): Promise<boolean> {
+  await checkHost(deps.docker)
+  const root = checkRoot(options.root)
+  if (options.dryRun) return install(options, root, deps)
+  if (!existsSync(root)) mkdirSync(root, { recursive: true, mode: 0o700 })
+  const done = takeTurn(root)
+  try {
+    return await install(options, root, deps)
+  } finally {
+    done()
+  }
+}
+
+async function install(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
   const { slug } = options
-  await checkHost(run)
-  const layout = layoutOf(checkRoot(options.root), slug)
+  const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
 
-  // Everything is read and checked before anything is written.
+  // Everything is read and checked before anything of the installation is written.
   const settings = readEnv(layout.settings)
   const proxySettings = readEnv(layout.proxySettings)
   const proxyName = proxySettings['POPOS_PROXY'] ?? 'popos-proxy'
@@ -224,7 +236,6 @@ export async function newClient(options: Options, { docker: run, say, httpsWaitM
   }
 
   // The secrets first, whole, and only then the volumes they open.
-  if (!existsSync(layout.root)) mkdirSync(layout.root, { recursive: true, mode: 0o700 })
   privateDir(layout.dir)
   writeOnce(layout.password, () => randomBytes(32).toString('hex'))
   writeOnce(layout.identity, () => identityText(newIdentity(slug)))
@@ -276,10 +287,16 @@ export async function newClient(options: Options, { docker: run, say, httpsWaitM
   await proxy(['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
   saveSettings({ POPOS_INSTALLED: 'yes' })
 
-  const nobody = async (): Promise<boolean> => (await psql(['-d', DATABASE, '-c', 'SELECT count(*) FROM people'])) === '0'
+  // How many people it has, removed ones too, and how many of them are its active owner.
+  const [everyone, owners] = (await psql(['-d', DATABASE, '-c', "SELECT count(*), count(*) FILTER (WHERE role = 'owner' AND removed_at IS NULL) FROM people"])).split('|')
   const command = `docker exec ${project}-server-1 node out/main/server.js`
-  if (!(await nobody())) say('Owner already active')
-  else if (options.owner) {
+  if (owners === '1') say('Owner already active')
+  else if (everyone !== '0') {
+    say('It has people but no active owner, and the first owner is only for an installation with nobody. Nothing was changed')
+  } else if (options.owner) {
+    // An activation cut short leaves a key that opens nothing, and the server won't write over it.
+    const aside = `/state/owner.key.unused-${Date.now()}`
+    if (await client(['exec', '-T', 'server', 'sh', '-c', `if [ -e /state/owner.key ]; then mv /state/owner.key ${aside} && echo moved; fi`])) say(`An activation was cut short before. Its key opens nothing and is now ${aside}`)
     await client(['exec', '-T', 'server', 'node', 'out/main/server.js', 'owner', options.owner])
     say(`Owner activated: ${options.owner}. Save their key in a password manager, then delete the file:`)
     say(`  docker exec ${project}-server-1 cat /state/owner.key`)
@@ -288,8 +305,10 @@ export async function newClient(options: Options, { docker: run, say, httpsWaitM
     say('Nobody is in it yet. Activate the owner once:')
     say(`  ${command} owner "Their Name"`)
   }
-  say('A one-time link that signs a browser in as the owner, for the owner only:')
-  say(`  ${command} pair`)
+  if (owners === '1' || everyone === '0') {
+    say('A one-time link that signs a browser in as the owner, for the owner only:')
+    say(`  ${command} pair`)
+  }
 
   const deadline = Date.now() + httpsWaitMs
   for (;;) {
