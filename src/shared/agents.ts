@@ -6,6 +6,7 @@
 // No permission opens a conversation: a DM stays its person's alone, whatever anyone's role, and calling an agent
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
+import { L } from './lang'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { AiChoice } from './ai-providers'
@@ -95,21 +96,23 @@ export type ReplyFailure =
 
 export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported']
 
-// What the agent says in the conversation when it could not answer: nothing about what was sent, or how.
-export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
-  'not-configured': 'I can’t answer here: this server has no AI service set up.',
-  timeout: 'I couldn’t answer: the AI service took too long. Ask again in a moment.',
-  'rate-limited': 'I couldn’t answer: the AI service is busy. Ask again in a moment.',
-  unavailable: 'I couldn’t answer: the AI service is unavailable right now.',
-  rejected: 'I couldn’t answer: the AI service refused the request. Ask whoever runs this server to check it.',
-  refusal: 'I can’t help with that one.',
-  incomplete: 'I couldn’t finish an answer. Try asking in fewer words.',
-  empty: 'I had nothing to say to that. Try asking another way.',
-  network: 'I couldn’t reach the AI service. Ask again in a moment.',
-  interrupted: 'The server could not finish this reply. Ask again if you still need it.',
-  'provider-unavailable': 'I can’t answer: the AI provider I use is not connected. Ask an administrator to check it in Settings.',
-  'files-unsupported': 'I can’t read the files you sent: my AI model doesn’t take them. Nothing was sent.'
+// What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
+// was sent, or how.
+const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
+  'not-configured': 'core.agentNotes.notConfigured',
+  timeout: 'core.agentNotes.timeout',
+  'rate-limited': 'core.agentNotes.rateLimited',
+  unavailable: 'core.agentNotes.unavailable',
+  rejected: 'core.agentNotes.rejected',
+  refusal: 'core.agentNotes.refusal',
+  incomplete: 'core.agentNotes.incomplete',
+  empty: 'core.agentNotes.empty',
+  network: 'core.agentNotes.network',
+  interrupted: 'core.agentNotes.interrupted',
+  'provider-unavailable': 'core.agentNotes.providerUnavailable',
+  'files-unsupported': 'core.agentNotes.filesUnsupported'
 }
+export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>): string => L(FAILURE_NOTES[reason])
 
 // The board uses only the progress of requests the person can already read in the chat.
 // Approval details stay in the conversation.

@@ -22,7 +22,7 @@ import { PostgresTasks } from '../src/core/postgres/tasks'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { answerRpc } from '../src/core/postgres/server-messages'
 import { AdministrationRefusal, MEMBER_DEFAULTS } from '../src/shared/administration'
-import { AGENT_LIMITS, type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
+import { AGENT_LIMITS, type AgentLimits, AgentRefusal, failureNote } from '../src/shared/agents'
 import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import { checkTeamThread } from './helpers/message-routing'
@@ -844,8 +844,8 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       const failed = await ask()
       await s.settle()
       expect(await repliesOf(failed!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
-      expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['question', FAILURE_NOTES.interrupted])
-      expect(agentMessages(s.heard, ana, dm.id).map((m) => m.text)).toEqual([FAILURE_NOTES.interrupted])
+      expect((await messagesIn(dm.id)).map((m) => m.text)).toEqual(['question', failureNote('interrupted')])
+      expect(agentMessages(s.heard, ana, dm.id).map((m) => m.text)).toEqual([failureNote('interrupted')])
     } finally {
       await sql.query('ALTER TABLE messages DROP CONSTRAINT test_reject_answer')
     }
@@ -914,7 +914,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     })
     const s = await server(alpha, { service: fake.service, limits: { timeoutMs: 300 } })
     const agent = await s.agents.create(FIXTURE.owner, { name: 'Fragile', handle: 'fragile' })
-    const cases: [string, keyof typeof FAILURE_NOTES][] = [
+    const cases: [string, Parameters<typeof failureNote>[0]][] = [
       ['@fragile break', 'unavailable'],
       ['@fragile deny', 'rejected'],
       ['@fragile hang', 'timeout']
@@ -925,7 +925,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       await s.settle()
       expect(fake.calls.length, text).toBe(calls + 1)
       expect(await repliesOf(asked!.id), text).toEqual([{ status: 'failed', reason, agent_id: agent.id }])
-      expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: FAILURE_NOTES[reason], thread_id: asked!.id })
+      expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: failureNote(reason), thread_id: asked!.id })
     }
     expect(fake.calls.at(-1)!.aborted()).toBe(true)
     const everything = JSON.stringify([(await sql.query('SELECT * FROM messages')).rows, (await sql.query('SELECT * FROM agent_replies')).rows, (await sql.query('SELECT * FROM activity')).rows, [...s.heard.values()]])
@@ -983,7 +983,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(await repliesOf(one!.id)).toEqual([{ status: 'failed', reason: 'interrupted', agent_id: agent.id }])
     expect(await repliesOf(two!.id)).toEqual([{ status: 'done', reason: null, agent_id: agent.id }])
     const texts = (await messagesIn(FIXTURE.general)).filter((m) => m.author_kind === 'agent').slice(-2).map((m) => m.text)
-    expect(texts.sort()).toEqual([FAILURE_NOTES.interrupted, 'fresh answer to @restart two'].sort())
+    expect(texts.sort()).toEqual([failureNote('interrupted'), 'fresh answer to @restart two'].sort())
     expect(hung.calls).toHaveLength(1)
     // What the new server opens with holds the answers.
     expect((await b.chat.snapshot({ id: FIXTURE.member })).messages.map((m) => m.text)).toContain('fresh answer to @restart two')

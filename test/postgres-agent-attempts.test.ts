@@ -12,7 +12,7 @@ import { type HttpAnswer, openAiService } from '../src/core/postgres/openai-resp
 import { openingFor } from '../src/core/postgres/opening'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresAgentPages } from '../src/server/postgres-agents'
-import { type AgentLimits, AgentRefusal, FAILURE_NOTES } from '../src/shared/agents'
+import { type AgentLimits, AgentRefusal, failureNote } from '../src/shared/agents'
 import type { Person } from '../src/shared/types'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -143,7 +143,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('trying another agent rep
     expect(next.calls[0]!.tools?.map(t => t.name) ?? []).not.toContain('docs_read')
     expect(await messages(dm)).toEqual([
       { author_kind: 'person', text },
-      { author_kind: 'agent', text: FAILURE_NOTES.unavailable },
+      { author_kind: 'agent', text: failureNote('unavailable') },
       { author_kind: 'agent', text: 'Revised' }
     ])
     const progress = (await openingFor(next.pool, member)).boardReplies.filter(r => r.requestId === asked!.id)

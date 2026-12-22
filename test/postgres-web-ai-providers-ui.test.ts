@@ -381,6 +381,8 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await row(owner, "gemini").waitFor({ state: "detached" });
     await ask(member, "terceira pergunta");
     await member.getByText("o provedor de IA não está conectado").waitFor();
+    // The agent's own note, in the language of the installation.
+    await member.getByText("o provedor de IA que eu uso não está").waitFor();
     await expect(fits(member)).resolves.toBeTruthy();
     await shot(member, "ai-stopped-390");
     await openAgent(owner);

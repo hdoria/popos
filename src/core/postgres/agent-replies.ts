@@ -17,7 +17,7 @@
 // transaction checked again that whoever called is still here, still reads the conversation, still may call the
 // agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
 // written and the reply ends as revoked. Each call is tried once, within the limits of AGENT_LIMITS: a failure
-// leaves a short note from the agent in its place (FAILURE_NOTES), never the service's words, and is never sent
+// leaves a short note from the agent in its place (failureNote), never the service's words, and is never sent
 // again, since the service may have billed it. Nothing here logs.
 //
 // Tools (src/core/postgres/tool-approvals.ts): a call carries create_channel only for whoever holds create_channels
@@ -54,7 +54,7 @@ import {
   agentsMentioned,
   type AgentReplyView,
   type AgentServiceState,
-  FAILURE_NOTES,
+  failureNote,
   mentionedHandles,
   refuseAgent,
   type ReplyFailure,
@@ -680,7 +680,7 @@ export class AgentReplies implements ChatAgents {
 
   // The agent's note in place of an answer, or nothing where it may no longer go.
   private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now()): Promise<void> {
-    return this.answer(row, FAILURE_NOTES[reason], 'failed', reason, now)
+    return this.answer(row, failureNote(reason), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
