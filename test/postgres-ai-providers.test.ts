@@ -813,6 +813,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("keeps nothing for an administrator suspended while the provider was checking, even if already back", async () => {
+      const s = await server();
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
+      const kept = async (): Promise<unknown[]> => {
+        const { rows } = await sql.query<Record<string, unknown>>(
+          "SELECT *, (SELECT count(*) FROM activity WHERE kind LIKE 'ai.%') AS told FROM ai_connections ORDER BY provider"
+        );
+        return rows;
+      };
+      const before = await kept();
+      const changes = [
+        async (by: string) => {
+          await s.ai.connect(by, { key: OTHER_KEY, provider: "anthropic" });
+        },
+        async (by: string) => {
+          await s.ai.connect(by, { key: OTHER_KEY, provider: "gemini" });
+        },
+        async (by: string) => {
+          await s.ai.check(by, "anthropic");
+        },
+      ];
+      for (const change of changes) {
+        for (const back of [false, true]) {
+          const admin = await s.joins("admin");
+          s.check.with = async () => {
+            await s.admin.suspendPerson(FIXTURE.owner, admin);
+            if (back) {
+              await s.admin.reactivatePerson(FIXTURE.owner, admin);
+            }
+            return { json: async () => ({}), status: 200 };
+          };
+          await expect(refusal(change(admin))).resolves.toBe(
+            "not-allowed"
+          );
+          await expect(kept()).resolves.toStrictEqual(before);
+        }
+      }
+      // What they ask for once back is theirs to do.
+      const admin = await s.joins("admin");
+      await s.admin.suspendPerson(FIXTURE.owner, admin);
+      await s.admin.reactivatePerson(FIXTURE.owner, admin);
+      s.check.with = async () => ({ json: async () => ({}), status: 200 });
+      await s.ai.check(admin, "anthropic");
+      await expect(kept()).resolves.not.toStrictEqual(before);
+    }, 60_000);
+
     it("gives up on a check the provider doesn't answer within 15 seconds", async () => {
       const s = await server();
       const late = new AbortController();

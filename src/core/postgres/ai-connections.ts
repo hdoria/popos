@@ -42,6 +42,7 @@ import {
   permissionsIn,
   refuse,
 } from "./administration";
+import { presentPerson } from "./agents";
 import type { AiKeys } from "./ai-keys";
 import type { AiServices, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
@@ -77,8 +78,14 @@ const REFUSALS: Record<
   unreachable: () => L("core.ai.checkFailed"),
 };
 
-async function administrator(c: PoolClient, actorId: string): Promise<void> {
-  if (!isAdmin(await actorOf(c, actorId))) {
+// `askedAt`: see presentPerson.
+async function administrator(
+  c: PoolClient,
+  actorId: string,
+  askedAt?: number
+): Promise<void> {
+  const here = await presentPerson(c, actorId, askedAt);
+  if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
     refuse("not-allowed");
   }
 }
@@ -312,6 +319,7 @@ export class PostgresAiConnections implements AiServices {
     p: { provider: unknown; key: unknown },
     now = Date.now()
   ): Promise<void> {
+    const askedAt = Date.now();
     const provider = isAiProvider(p.provider) ? p.provider : refuse("invalid");
     const key = aiKey(p.key);
     if (typeof p.key === "string" && p.key.trim().length > AI_KEY.max) {
@@ -345,7 +353,7 @@ export class PostgresAiConnections implements AiServices {
         await putDefault(db, { model, provider }, now);
         await note(c, actorId, "ai.default", provider, now, { model });
       }
-    });
+    }, askedAt);
   }
 
   // The kept key against its provider again. After a restore, this is what
@@ -356,6 +364,7 @@ export class PostgresAiConnections implements AiServices {
     now = Date.now()
   ): Promise<void> {
     const which = isAiProvider(provider) ? provider : refuse("invalid");
+    const askedAt = Date.now();
     const row = await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
       return (await connectionOf(drizzleOn(c), which)) ?? null;
@@ -380,7 +389,7 @@ export class PostgresAiConnections implements AiServices {
         refuse("changed");
       }
       await note(c, actorId, "ai.checked", which, now);
-    });
+    }, askedAt);
   }
 
   // Forgets a provider's key. What used it keeps naming it, and stops.
@@ -448,11 +457,12 @@ export class PostgresAiConnections implements AiServices {
   // the key it had, and the next one reads what this left.
   private async change(
     actorId: string,
-    apply: (c: PoolClient, db: Tx) => Promise<void>
+    apply: (c: PoolClient, db: Tx) => Promise<void>,
+    askedAt?: number
   ): Promise<void> {
     await transaction(this.pool, async (c) => {
       await lockAdministration(c);
-      await administrator(c, actorId);
+      await administrator(c, actorId, askedAt);
       await apply(c, drizzleOn(c));
     });
     await this.load();
