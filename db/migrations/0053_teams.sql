@@ -1,5 +1,5 @@
 -- Teams of people (src/core/postgres/teams.ts, docs/postgres-teams.md): a name, its people, some of whom manage it,
--- and the agents and open channels it gives them. Only adds tables and a function: with no team, everyone's access
+-- and the agents and open channels it gives them. Only adds tables and functions: with no team, everyone's access
 -- reads exactly as it was stored.
 
 CREATE TABLE teams (
@@ -64,4 +64,20 @@ RETURN CASE
         JOIN team_channels g ON g.team_id = t.team_id
         JOIN conversations c ON c.id = g.conversation_id AND c.kind = 'channel' AND NOT c.closed AND NOT c.pair AND NOT c.archived
        WHERE t.person_id = person)))
+END;
+
+-- The same answer about one conversation only, for a send, which asks it about everyone here: what they see of the rest
+-- is left out, not built, so nothing but this conversation is ever allowed by it. The conditions on the channel are
+-- those above; test/postgres-teams.test.ts holds the two together.
+CREATE FUNCTION access_in(person text, direct jsonb, conversation text) RETURNS jsonb
+LANGUAGE sql STABLE STRICT PARALLEL SAFE
+RETURN CASE
+  WHEN direct->>'mode' IS DISTINCT FROM 'picked' THEN direct
+  ELSE jsonb_build_object('mode', 'picked', 'sectors', '[]'::jsonb, 'agents', '[]'::jsonb, 'channels', CASE
+    WHEN (jsonb_typeof(direct->'channels') = 'array' AND direct->'channels' ? conversation) OR EXISTS (
+      SELECT 1 FROM team_people t
+        JOIN team_channels g ON g.team_id = t.team_id AND g.conversation_id = conversation
+        JOIN conversations c ON c.id = g.conversation_id AND c.kind = 'channel' AND NOT c.closed AND NOT c.pair AND NOT c.archived
+       WHERE t.person_id = person) THEN jsonb_build_array(conversation)
+    ELSE '[]'::jsonb END)
 END;

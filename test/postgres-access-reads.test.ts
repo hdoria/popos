@@ -66,7 +66,7 @@ function directReads(source: string): string[] {
       if (method === 'set' && /\.update$/.test(text(on['callee'])) && tables.has(text(onArgs[0])) && /\baccess\b/.test(arg)) at('update people set access')
     }
     if ((node.type === 'StringLiteral' || node.type === 'TemplateLiteral') && PEOPLE.test(text(node))) {
-      const rest = text(node).replace(/--.*$/gm, '').replace(/effective_access\([^)]*\)(?:\s+AS\s+\w+)?/gi, '')
+      const rest = text(node).replace(/--.*$/gm, '').replace(/(?:effective_access|access_in)\([^)]*\)/gi, '').replace(/\s+AS\s+access\b/gi, '')
       if (/\baccess\b/i.test(rest)) at('SQL reads people.access')
       else if (/(?:SELECT|RETURNING)\s+(?:\w+\.)?\*/i.test(rest)) at('SQL reads every column of people')
     }
@@ -83,7 +83,7 @@ describe('reading what someone sees on PostgreSQL', () => {
   it('goes through effective_access outside the files that edit the stored selection', () => {
     const found = Object.fromEntries(
       [...sources('src/core/postgres'), ...sources('src/server')]
-        .map((path) => [relative(ROOT, path), directReads(readFileSync(path, 'utf8'))] as const)
+        .map((path) => [relative(ROOT, path).replaceAll('\\', '/'), directReads(readFileSync(path, 'utf8'))] as const)
         .filter(([, reads]) => reads.length)
     )
     const tooMany = Object.entries(found).filter(([path, reads]) => reads.length !== (ALLOWED[path]?.reads ?? 0))
@@ -97,6 +97,7 @@ describe('reading what someone sees on PostgreSQL', () => {
       "c.query('SELECT id, access FROM people WHERE id = $1')",
       'c.query(`SELECT p.access FROM messages m JOIN people p ON p.id = m.author_id`)',
       'c.query(`SELECT ${COLUMNS} FROM people p WHERE p.access IS NULL`)',
+      "c.query('SELECT p.access AS access FROM people p')",
       "c.query('SELECT * FROM people')",
       "c.query('UPDATE people SET role = $1 RETURNING *')",
       'c.query(`SELECT effective_access(id, access) AS access, access AS stored FROM people`)',
@@ -111,6 +112,7 @@ describe('reading what someone sees on PostgreSQL', () => {
     ]) expect(directReads(source), source).not.toEqual([])
     for (const source of [
       "c.query('SELECT id, effective_access(id, access) AS access FROM people')",
+      "c.query('SELECT CASE WHEN id = $1 THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people')",
       "c.query('SELECT access FROM invites')",
       "c.query('SELECT id, name FROM people')",
       "// SELECT access FROM people\nconst a = person.access",
