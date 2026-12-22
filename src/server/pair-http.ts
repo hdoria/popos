@@ -17,7 +17,8 @@ export interface PairDoor {
   codes: Pick<PairCodes, 'peek' | 'spend'>
   doors: Doors
   // The core's key for a new device of this person (null: the owner), or undefined. `madeAt`: when the code was made.
-  mint(person: string | null, label: string, madeAt?: number): Promise<string | undefined>
+  // `by`: whoever made it for someone else.
+  mint(person: string | null, label: string, madeAt?: number, by?: string): Promise<string | undefined>
   owner(): string // whose server it is, by name ('' before they said it)
   nameOf(person: string | null): string | undefined
   // This server's brand on the pages (src/server/brand.ts); the product's when unset.
@@ -100,7 +101,7 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
   }
   const label = form ? deviceLabel(browserName(String(req.headers['user-agent'] ?? '')), 'browser') : deviceLabel(asked?.name, asked?.platform)
   const spent = door.codes.spend(asked?.code)
-  const key = spent ? await door.mint(spent.person, label, spent.madeAt) : undefined
+  const key = spent ? await door.mint(spent.person, label, spent.madeAt, spent.by) : undefined
   if (!key) {
     door.doors.fail('join', ip)
     if (form) return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)

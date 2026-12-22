@@ -456,6 +456,9 @@ export class PostgresChatPages {
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, RPC_MAX_BODY).then(
       (text) => {
+        // Let in before the account was suspended or the device revoked: what arrives after that runs nothing, even once
+        // the account is open again.
+        if (line.muted) return void res.writeHead(401, BASE_HEADERS).end()
         let call: { id?: unknown; method?: unknown; params?: unknown }
         try {
           call = JSON.parse(text) as typeof call
@@ -494,6 +497,7 @@ export class PostgresChatPages {
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, VIEWING_MAX_BODY).then(
       async (text) => {
+        if (line.muted) return void res.writeHead(401, BASE_HEADERS).end()
         let conversationId: unknown
         try {
           conversationId = (JSON.parse(text) as { conversationId?: unknown } | null)?.conversationId

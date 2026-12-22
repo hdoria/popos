@@ -3,7 +3,7 @@
 // people or roles (manage_members, manage_roles: the owner and admins hold both) reads everyone else's. What a page
 // offers follows the reader's permissions as the server last said them, never their base role alone. The server
 // decides again on every change (src/core/postgres/administration.ts).
-import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, type RoleView, targetRefusal } from './administration'
+import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, reactivationRefusal, type RoleView, targetRefusal } from './administration'
 import type { Role } from './types'
 
 export const THEMES = ['system', 'light', 'dark'] as const
@@ -61,6 +61,10 @@ export function abilities(a: AccessView): Abilities {
 export function mayAct(a: AccessView, target: PersonView, need: 'manage_members' | 'manage_roles'): boolean {
   if (!target.permissions) return false
   return !targetRefusal(a, { id: target.id, role: target.role, permissions: target.permissions }, need)
+}
+
+export function mayReactivate(a: AccessView, target: PersonView): boolean {
+  return !!target.permissions && !reactivationRefusal(a, { id: target.id, role: target.role, permissions: target.permissions })
 }
 
 export const mayChangeBaseRole = (a: AccessView, target: { id: string; role: Role }): boolean => a.role === 'owner' && target.role !== 'owner' && target.id !== a.id

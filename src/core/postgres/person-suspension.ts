@@ -7,6 +7,10 @@ import { deviceIdFromHash } from './devices'
 import { drizzleOn } from './drizzle'
 import { agentQuestions, agentReplies, routines, toolApprovals } from './schema'
 
+// SQL on `people`: the account was not reactivated since `at`, when something was asked for or a code was made. What
+// began before a suspension stays refused once the account is open again.
+export const openSince = (at: string): string => `(reactivated_at IS NULL OR reactivated_at <= ${at})`
+
 // What the server ends after the commit: requests of these devices still on their way, and calls to the AI service.
 export interface Stopped {
   devices: string[]
@@ -14,15 +18,20 @@ export interface Stopped {
   routines: boolean
 }
 
-export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {
-  const db = drizzleOn(c)
-  // Their hashes stay known, so an old browser reads "signed out" (PostgresPeople.removedKey), not a wrong key.
-  const keys = await c.query<{ hash: string }>(
+// Their hashes stay known, so an old browser reads "signed out" (PostgresPeople.removedKey), not a wrong key.
+export async function revokeKeysOf(c: PoolClient, id: string, now: number): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>(
     `WITH keys AS (DELETE FROM person_keys WHERE person_id = $1 RETURNING hash, person_id),
       kept AS (INSERT INTO revoked_keys (hash, person_id, revoked_at) SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING)
      SELECT hash FROM keys`,
     [id, now]
   )
+  return rows.map((r) => r.hash)
+}
+
+export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {
+  const db = drizzleOn(c)
+  const keys = await revokeKeysOf(c, id, now)
   const paused = await db.update(routines).set({ enabled: false, nextAt: null })
     .where(and(eq(routines.owner, id), eq(routines.enabled, true))).returning({ id: routines.id })
   const replies = await db.update(agentReplies).set({ status: 'cancelled', reason: null, finishedAt: now })
@@ -32,5 +41,5 @@ export async function stopEverythingOf(c: PoolClient, id: string, now: number): 
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending')))
   await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
-  return { devices: keys.rows.map((r) => deviceIdFromHash(r.hash)), replies, routines: paused.length > 0 }
+  return { devices: keys.map(deviceIdFromHash), replies, routines: paused.length > 0 }
 }

@@ -3,17 +3,20 @@
 // The server's own pages, sign-in and pairing door over HTTP; only the service that answers for agents is fake.
 // Runs only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, request, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg, { type Pool, type PoolClient } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
-import { PostgresAdministration, shareAdministration } from '../src/core/postgres/administration'
+import { lockAdministration, PostgresAdministration, shareAdministration } from '../src/core/postgres/administration'
 import { PostgresAgents } from '../src/core/postgres/agents'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { deviceIdOf } from '../src/core/postgres/devices'
+import { ChannelSummaries } from '../src/core/postgres/channel-summaries'
+import { DmSummaries } from '../src/core/postgres/dm-summaries'
+import { DocumentQuestions } from '../src/core/postgres/document-questions'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { type HttpAnswer, openAiService } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -21,6 +24,9 @@ import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import { PostgresTasks } from '../src/core/postgres/tasks'
 import { PostgresTeams } from '../src/core/postgres/teams'
+import { ThreadSummaries } from '../src/core/postgres/thread-summaries'
+import { PostgresWikiCuration } from '../src/core/postgres/wiki-curation'
+import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import { Doors, signIn } from '../src/server/guard'
 import { PairCodes } from '../src/server/pair-codes'
 import { pairPost, type PairDoor } from '../src/server/pair-http'
@@ -31,7 +37,7 @@ import { serveTasks } from '../src/server/postgres-tasks'
 import { serveTeamHistory } from '../src/server/postgres-team-history'
 import { AdministrationRefusal, type Permission } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
-import type { Snapshot } from '../src/shared/rpc'
+import type { CoreEvent, Snapshot } from '../src/shared/rpc'
 import { type PairingLink, pairingLink } from '../src/shared/servers'
 import type { ActivityEntry, PersonAccess } from '../src/shared/types'
 import { openPage, type Page, waitFor } from './helpers/postgres-page'
@@ -72,8 +78,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: 'Pomar' }, log: () => undefined, agents: { service } })
     const codes = new PairCodes(join(mkdtempSync(join(tmpdir(), 'pg-suspend-codes-')), 'pair-codes.json'))
     let base = ''
-    const pairing = (person: string, minutes?: number): PairingLink => {
-      const { code, expiresAt } = codes.make(person, minutes)
+    const pairing = (person: string, minutes?: number, by?: string): PairingLink => {
+      const { code, expiresAt } = codes.make(person, minutes, by)
       return { code, link: pairingLink({ origin: base, code }), browser: `${base}/?code=${code}`, expiresAt }
     }
     serveChannels(pages, pool)
@@ -84,8 +90,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     const doors = new Doors()
     const door: PairDoor = {
       codes, doors,
-      mint: async (person, label, madeAt) => {
-        const answer = await answerServer(people, { type: 'device-key', person, label, madeAt })
+      mint: async (person, label, madeAt, by) => {
+        const answer = await answerServer(people, { type: 'device-key', person, label, madeAt, by })
         return answer?.type === 'device-key-result' ? answer.data.key : undefined
       },
       owner: () => 'Ana', nameOf: () => undefined
@@ -120,7 +126,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     })
     const keyOf = async (id: string): Promise<string> => (await people.deviceKey(id, 'test', Date.now(), Date.now()))!.key
     return {
-      pool, people, pages, chat: pages.chat, replies: pages.replies, pairing, keyOf,
+      pool, people, pages, service, chat: pages.chat, replies: pages.replies, pairing, keyOf,
       admin: new PostgresAdministration(pool), teams: new PostgresTeams(pool), agents: new PostgresAgents(pool, pages.chat), channels: new PostgresChannels(pool, pages.chat),
       docs: new PostgresDocuments(pool), routines: new PostgresRoutines(pool), tasks: new PostgresTasks(pool),
       asked: () => asked,
@@ -135,6 +141,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
       get: async (key: string, path: string): Promise<number> => (await fetch(base + path, { headers: { cookie: `tucano=${key}`, origin: base } })).status,
       rpc: async (key: string, page: string, method: string, params: unknown): Promise<number> =>
         (await fetch(`${base}/rpc?c=${encodeURIComponent(page)}`, { method: 'POST', headers: { cookie: `tucano=${key}`, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ id: 1, method, params }) })).status,
+      // A call whose body stops after its first bytes: the server has the request and waits for the rest.
+      halfway: async (key: string, path: string, payload: unknown): Promise<() => Promise<number>> => {
+        const text = JSON.stringify(payload)
+        const url = new URL(path, base)
+        const req = request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method: 'POST', headers: { cookie: `tucano=${key}`, origin: base, 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } })
+        const status = new Promise<number>((resolve, reject) => {
+          req.on('response', (res) => { res.resume(); resolve(res.statusCode!) })
+          req.on('error', reject)
+        })
+        status.catch(() => undefined)
+        const arrived = new Promise<void>((resolve) => http.once('request', () => resolve()))
+        req.write(text.slice(0, 20))
+        await arrived
+        await new Promise((r) => setTimeout(r, 200))
+        return () => {
+          req.end(text.slice(20))
+          return status
+        }
+      },
       pair: async (code: string): Promise<string | undefined> => {
         const r = await fetch(`${base}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Telefone', platform: 'ios' }) })
         return r.status === 200 ? ((await r.json()) as { key: string }).key : undefined
@@ -446,6 +471,71 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect((await sql.query("SELECT 1 FROM messages WHERE text = 'atrasada'")).rowCount).toBe(0)
   }, 120_000)
 
+  it('refuses a call whose body was still arriving when the account was suspended, even once it is open again', async () => {
+    const s = await server()
+    const [room, bia] = [await channel(s, 'metade'), await newcomer(s, null)]
+    const boss = await s.enter(await s.keyOf(owner))
+    for (const again of [false, true]) {
+      const key = await s.keyOf(bia)
+      const page = await s.enter(key)
+      const c = encodeURIComponent(page.id)
+      const send = await s.halfway(key, `/rpc?c=${c}`, { id: 7, method: 'sendMessage', params: { conversationId: room, text: 'pela metade' } })
+      const look = await s.halfway(key, `/viewing?c=${c}`, { conversationId: room, filler: 'x'.repeat(40) })
+      await boss.call('suspendPerson', { id: bia })
+      if (again) await boss.call('reactivatePerson', { id: bia })
+      expect([await send(), await look()], again ? 'after the reactivation' : 'after the suspension').toEqual([401, 401])
+      if (!again) await boss.call('reactivatePerson', { id: bia })
+    }
+    await s.settle()
+    expect((await sql.query("SELECT 1 FROM messages WHERE text = 'pela metade'")).rowCount).toBe(0)
+  }, 60_000)
+
+  it('keeps nothing the AI service answers to a request from before the suspension, even once the account is open again', async () => {
+    const s = await server()
+    const bot = await agent(s, 'Demorado')
+    const bia = await newcomer(s, null, 'admin')
+    const room = await s.channels.createChannel({ id: bia }, { name: `longo-${++n}`, agentIds: [bot] })
+    const dm = (await s.agents.openDm(bia, bot)).id
+    const root = await sendFile(s, bia, room, 'Fechamos com a Turmalina', 'a.txt')
+    await s.chat.sendMessage({ id: bia }, { conversationId: dm, text: 'Lembre disto' })
+    await s.settle()
+    const wiki = new PostgresWikiSources(s.pool)
+    const note = await wiki.addNote(bia, { title: `Nota ${++n}`, text: 'A Turmalina assinou.' })
+    const docs = new PostgresDocuments(s.pool, { service: s.service })
+    const folder = (await docs.saveFolder(owner, { parentId: null, name: `Contratos ${++n}`, rule: '', access: { people: {}, everyone: 'view', agents: {} } })).value
+    await docs.add(owner, { folderId: folder.id, name: 'contrato.txt', data: b64('contrato da turmalina') })
+    const routine = await s.routines.save(bia, { name: 'Resumo', prompt: 'Resuma', agentId: bot, conversationId: room, schedule: { days: [1], time: '09:00', times: ['09:00'] }, enabled: true })
+    const late = 'Texto atrasado'
+    const work: Record<string, { ask: () => Promise<unknown>; answer?: string; kept: string; refused?: false }> = {
+      'channel summary': { ask: () => new ChannelSummaries(s.pool, s.service).generate(bia, room, null), kept: `SELECT 1 FROM channel_summaries WHERE body LIKE '${late}%'` },
+      'DM summary': { ask: () => new DmSummaries(s.pool, s.chat, s.service).generate(bia, dm), kept: `SELECT 1 FROM conversations WHERE summary LIKE '${late}%'` },
+      'thread summary': { ask: () => new ThreadSummaries(s.pool, s.service).summarize(bia, root.id), kept: `SELECT 1 FROM messages WHERE thread_summary LIKE '${late}%'` },
+      'wiki entry': { ask: () => new PostgresWikiCuration(s.pool, s.service).generate(bia, note.id), kept: 'SELECT 1 FROM wiki_changes' },
+      'answer from documents': { ask: () => new DocumentQuestions(s.pool, s.service).ask(bia, { q: 'contrato turmalina', consent: true }), answer: JSON.stringify({ achou: true, resposta: `${late} [1]` }), kept: 'SELECT 1 WHERE false' },
+      'suggestion for a file': {
+        ask: () => docs.arrive(bia, { name: `chegou-${++n}.txt`, data: b64('aluguel'), consent: true }),
+        answer: JSON.stringify({ resumo: late, nome: null, pasta: null, datas: [] }), kept: `SELECT 1 FROM document_arrivals WHERE note LIKE '${late}%'`
+      },
+      'agent reply': { ask: async () => { await s.chat.sendMessage({ id: bia }, { conversationId: dm, text: 'E agora?' }); await s.settle() }, kept: `SELECT 1 FROM messages WHERE text LIKE '${late}%'`, refused: false },
+      routine: { ask: async () => { await s.chat.runRoutine({ id: bia }, routine.id); await s.settle() }, kept: `SELECT 1 FROM messages WHERE text LIKE '${late}%'`, refused: false }
+    }
+    const wrong: string[] = []
+    for (const [what, { ask, answer = late, kept, refused: refuses = true }] of Object.entries(work)) {
+      let finish!: (a: HttpAnswer) => void
+      s.answering(() => new Promise<HttpAnswer>((resolve) => void (finish = resolve)))
+      const before = s.asked()
+      const asking = fails(ask())
+      await waitFor(`the service to be asked for the ${what}`, () => s.asked() === before + 1)
+      await s.admin.suspendPerson(owner, bia)
+      await s.admin.reactivatePerson(owner, bia)
+      s.answering(() => said('Noted.'))
+      finish(said(answer))
+      if ((await asking) !== refuses) wrong.push(`${what} answered`)
+      if ((await sql.query(kept)).rowCount) wrong.push(`${what} kept`)
+    }
+    expect(wrong).toEqual([])
+  }, 120_000)
+
   it('gives no file whose read was still going when the account was suspended', async () => {
     const s = await server()
     const [room, bia] = [await channel(s, 'leitura'), await newcomer(s, null)]
@@ -509,7 +599,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect(await s.people.join(invite.code, 'Entrou tarde')).toHaveProperty('error')
   }, 60_000)
 
-  it('is for whoever may remove that person, never oneself or the owner', async () => {
+  it('is for whoever may remove that person, never oneself or the owner; only the owner and admins open it again', async () => {
     const s = await server()
     const [admin, other] = [await newcomer(s, null, 'admin'), await newcomer(s, null, 'admin')]
     const [ana, boss, builder, plain] = [await newcomer(s), await newcomer(s), await newcomer(s), await newcomer(s)]
@@ -517,6 +607,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     await s.admin.setPersonRoles(owner, builder, [await role(s, ['manage_roles'])])
     const suspend = (by: string, id: string) => refused(s.admin.suspendPerson(by, id))
     const reactivate = (by: string, id: string) => refused(s.admin.reactivatePerson(by, id))
+    // Opening an account hands over a link that signs in as that person: more than managing members gives.
+    expect(await suspend(boss, ana)).toBe('done')
+    for (const by of [boss, builder, plain]) expect(await reactivate(by, ana), by).toBe('not-allowed')
+    const bossPage = await s.enter(await s.keyOf(boss))
+    await expect(bossPage.call('reactivatePerson', { id: ana })).rejects.toThrow()
+    expect((await row(ana)).suspended).toBe(true)
+    expect(await reactivate(admin, ana)).toBe('done')
 
     // Every pair answers as a removal of the same person by the same actor would.
     for (const by of [owner, admin, boss, builder, plain, ana]) for (const id of [owner, admin, other, boss, builder, ana, 'missing']) {
@@ -550,6 +647,119 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect(await one('SELECT removed_at IS NOT NULL AS removed, suspended_at FROM people WHERE id = $1', [ana])).toEqual({ removed: true, suspended_at: null })
     expect(await reactivate(owner, ana)).toBe('not-found')
   }, 120_000)
+
+  it('gives a link that stops working once whoever made it may no longer reactivate that person', async () => {
+    const s = await server()
+    const mine = await s.enter(await s.keyOf(owner))
+    // Someone suspended, and the link an admin was given for them.
+    const offered = async (): Promise<{ admin: string; id: string; code: string }> => {
+      const [admin, id] = [await newcomer(s, null, 'admin'), await newcomer(s, null)]
+      const page = await s.enter(await s.keyOf(admin))
+      await page.call('suspendPerson', { id })
+      return { admin, id, code: (await page.call<PairingLink>('reactivatePerson', { id })).code }
+    }
+    const good = await offered()
+    expect(await s.pair(good.code)).toBeDefined()
+    const changes: Record<string, (o: { admin: string; id: string }) => Promise<unknown>> = {
+      suspended: (o) => mine.call('suspendPerson', { id: o.admin }),
+      'suspended and reactivated': async (o) => { await mine.call('suspendPerson', { id: o.admin }); await mine.call('reactivatePerson', { id: o.admin }) },
+      removed: (o) => mine.call('removePerson', { id: o.admin }),
+      'no longer an admin': (o) => mine.call('setRole', { id: o.admin, role: 'member' }),
+      'an admin over whom only the owner decides': (o) => mine.call('setRole', { id: o.id, role: 'admin' })
+    }
+    for (const [what, change] of Object.entries(changes)) {
+      const o = await offered()
+      await change(o)
+      expect(await s.pair(o.code), what).toBeUndefined()
+      expect((await one('SELECT count(*)::int AS n FROM person_keys WHERE person_id = $1', [o.id])).n, what).toBe(0)
+    }
+    // Decided in the transaction that writes the key: it waits for a demotion under way and then refuses.
+    const o = await offered()
+    let entering!: Promise<string | undefined>
+    await during(async (c) => {
+      await lockAdministration(c)
+      await c.query("UPDATE people SET role = 'member' WHERE id = $1", [o.admin])
+    }, async () => {
+      entering = s.pair(o.code)
+      expect(await stillWaiting(entering)).toBe(true)
+    })
+    expect(await entering).toBeUndefined()
+  }, 120_000)
+
+  it('leaves no older key or code behind when it opens an account again', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null)
+    await s.admin.suspendPerson(owner, bia)
+    // A key some other path left behind while the account was suspended.
+    const left = `p_${'c'.repeat(43)}`
+    await sql.query("INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, 'sobra', 1)", [hashSecret(left), bia])
+    // And a code made while the reactivation waits for its turn.
+    let code = ''
+    let open!: Promise<unknown>
+    await during(shareAdministration, async () => {
+      open = s.admin.reactivatePerson(owner, bia)
+      expect(await stillWaiting(open)).toBe(true)
+      code = s.pairing(bia).code
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    await open
+    expect(await s.people.authenticate(left)).toBeUndefined()
+    expect(await s.people.removedKey(left)).toBe(true)
+    expect(await s.get(left, '/events')).toBe(401)
+    expect(await s.pair(code)).toBeUndefined()
+    expect(await s.pair(s.pairing(bia).code)).toBeDefined()
+  }, 60_000)
+
+  it('lets the last active person out of a closed channel, which waits for whoever is suspended', async () => {
+    const s = await server()
+    const [bia, caio] = [await newcomer(s, null), await newcomer(s, null)]
+    const kept = await s.channels.createChannel({ id: bia }, { name: `espera-${++n}`, people: [bia, caio] })
+    const own = await s.channels.createChannel({ id: caio }, { name: `guardado-${++n}`, people: [bia, caio] })
+    await s.chat.sendMessage({ id: caio }, { conversationId: kept, text: 'Até logo' })
+    await s.admin.suspendPerson(owner, bia)
+    const page = await s.enter(await s.keyOf(caio))
+    await page.call('snapshot', {})
+    // Not the keeper: out for good, and the channel stays open for her.
+    await page.call('leaveChannel', { id: kept })
+    expect(await one('SELECT archived, created_by FROM conversations WHERE id = $1', [kept])).toEqual({ archived: false, created_by: bia })
+    expect((await sql.query('SELECT person_id FROM conversation_people WHERE conversation_id = $1', [kept])).rows).toEqual([{ person_id: bia }])
+    expect((await s.chat.snapshot({ id: caio })).conversations.map((c) => c.id)).not.toContain(kept)
+    // The keeper, with nobody active to hand it to: set aside, as before, and still theirs to bring back.
+    await page.call('leaveChannel', { id: own })
+    expect((await one('SELECT archived FROM conversations WHERE id = $1', [own])).archived).toBe(true)
+    expect((await s.chat.snapshot({ id: caio })).conversations.map((c) => c.id)).toContain(own)
+    expect((await sql.query("SELECT text FROM messages WHERE conversation_id = ANY($1) AND author_kind = 'system'", [[kept, own]])).rows).toEqual([])
+    await s.admin.reactivatePerson(owner, bia)
+    const seen = await s.chat.snapshot({ id: bia })
+    expect(seen.conversations.find((c) => c.id === kept)).toMatchObject({ people: [expect.objectContaining({ id: bia })] })
+    expect(seen.messages.map((m) => m.text)).toContain('Até logo')
+  }, 60_000)
+
+  it('names who no longer has access only where they appear, without saying why', async () => {
+    const s = await server()
+    const [away, left, quiet, reader] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const open = await channel(s, 'aberto')
+    const closed = await s.channels.createChannel({ id: owner }, { name: `fechado-${++n}`, people: [owner, quiet] })
+    for (const id of [away, left]) await s.chat.sendMessage({ id }, { conversationId: open, text: 'Estive aqui' })
+    await s.chat.sendMessage({ id: quiet }, { conversationId: closed, text: 'Só para nós' })
+    const page = await s.enter(await s.keyOf(reader))
+    const boss = await s.enter(await s.keyOf(owner))
+    await page.call('snapshot', {})
+    const named = (list: { id: string }[] | undefined): string[] => (list ?? []).map((p) => p.id).filter((id) => [away, left, quiet].includes(id)).sort()
+    const told = (events: CoreEvent[]): string[] | undefined => events.flatMap((e) => (e.type === 'people' ? [named(e.former)] : [])).at(-1)
+    await boss.call('suspendPerson', { id: away })
+    await boss.call('removePerson', { id: left })
+    await boss.call('suspendPerson', { id: quiet })
+    await waitFor('the open page to hear their names', () => told(page.events())?.length === 2)
+    expect(told(page.events())).toEqual([away, left].sort())
+    const now = await page.call<Snapshot>('snapshot', {})
+    expect(named(now.former)).toEqual([away, left].sort())
+    for (const p of now.former!) expect(Object.keys(p).sort()).toEqual(['id', 'name'])
+    expect(named((await boss.call<Snapshot>('snapshot', {})).former)).toEqual([away, left, quiet].sort())
+    // Let into the closed channel, the reader reads what was said there, and by whom.
+    await boss.call('setChannelPeople', { id: closed, people: [owner, reader] })
+    await waitFor('the reader to hear the name', () => told(page.events())?.length === 3)
+  }, 60_000)
 
   it('keeps a closed channel and its keeper as they were, and gives nobody else the channel', async () => {
     const s = await server()

@@ -238,7 +238,7 @@ const doors = new Doors()
 const pairDoor: PairDoor = {
   codes: pairCodes,
   doors,
-  mint: async (person, label, madeAt) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt }))?.key,
+  mint: async (person, label, madeAt, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt, by }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
   brand: brand.page
@@ -382,9 +382,10 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
 }
 
-// A one-time code that signs a device in as this person, as the link the phone opens and as the browser's.
-function pairing(personId: string, minutes?: number): PairingLink {
-  const { code, expiresAt } = pairCodes.make(personId, minutes)
+// A one-time code that signs a device in as this person, as the link the phone opens and as the browser's. `by`: whoever
+// asked for it, when it is for someone else.
+function pairing(personId: string, minutes?: number, by?: string): PairingLink {
+  const { code, expiresAt } = pairCodes.make(personId, minutes, by)
   return { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt }
 }
 

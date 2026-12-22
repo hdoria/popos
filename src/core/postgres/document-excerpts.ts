@@ -17,9 +17,9 @@ const { data: _data, body, ...metadata } = getTableColumns(files)
 
 // A pending change rules out the entire file, including an earlier official revision.
 // A file or folder can only narrow the set the caller may see.
-async function scope(c: PoolClient, personId: string, { folderId, docId }: Question) {
+async function scope(c: PoolClient, personId: string, { folderId, docId }: Question, askedAt?: number) {
   if (docId !== undefined && (!idOf(docId) || docId.includes('\0'))) return
-  const person = await presentPerson(c, personId)
+  const person = await presentPerson(c, personId, askedAt)
   if (!person) return
   const world = await loadWorld(c, person)
   const visible = seen(world)
@@ -62,9 +62,9 @@ export async function excerpts(c: PoolClient, personId: string, p: Question): Pr
 }
 
 // Recheck only what the provider saw. A new match, even a better one, is irrelevant.
-export async function stillReadable(c: PoolClient, personId: string, p: Question, used: Excerpt[]): Promise<boolean> {
+export async function stillReadable(c: PoolClient, personId: string, p: Question, used: Excerpt[], askedAt?: number): Promise<boolean> {
   if (!used.length) return false
-  const allowed = await scope(c, personId, p)
+  const allowed = await scope(c, personId, p, askedAt)
   if (!allowed) return false
   const rows = await drizzleOn(c)
     .select({ id: files.id, folderId: files.folderId, version: files.version, name: files.name })

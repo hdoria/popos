@@ -17,9 +17,10 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { lockAdministration, PostgresAdministration, validInvite } from './administration'
+import { linkStands, lockAdministration, PostgresAdministration, shareAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
+import { openSince } from './person-suspension'
 import { drizzleOn } from './drizzle'
 import { workspacePicture } from './schema'
 import { transaction } from './transaction'
@@ -120,14 +121,21 @@ export class PostgresPeople {
   // A key for one more device of this person (null or unset: the owner), as a pairing code is spent: someone
   // removed, or no one, gets none. The person is held until the key is written, so a removal waits for it and
   // then takes the key with everything else; so does a suspension. `madeAt`: when the code was made. An account that was
-  // reactivated opens only to codes made after that, so none from before the suspension comes back.
-  async deviceKey(personId: unknown, label: unknown, now = Date.now(), madeAt?: unknown): Promise<{ person: Person; key: string } | undefined> {
+  // reactivated opens only to codes made after that, so none from before the suspension comes back. `by`: whoever made
+  // the code for someone else, as a reactivation does. It opens nothing once they may not do that any more.
+  async deviceKey(personId: unknown, label: unknown, now = Date.now(), madeAt?: unknown, by?: unknown): Promise<{ person: Person; key: string } | undefined> {
     if (personId !== undefined && personId !== null && typeof personId !== 'string') return undefined
     const key = newKey()
+    const made = typeof madeAt === 'number' ? madeAt : 0
     return transaction(this.pool, async (c) => {
+      if (by !== undefined) {
+        // Before the person's row, in the order a suspension takes them.
+        await shareAdministration(c)
+        if (typeof personId !== 'string' || !(await linkStands(c, by, personId, made))) return undefined
+      }
       const { rows } =
         typeof personId === 'string'
-          ? await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND (reactivated_at IS NULL OR reactivated_at <= $2) FOR SHARE', [personId, typeof madeAt === 'number' ? madeAt : 0])
+          ? await c.query<PersonRow>(`SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND ${openSince('$2')} FOR SHARE`, [personId, made])
           : await c.query<PersonRow>("SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE role = 'owner' AND active FOR SHARE")
       const person = rows[0]
       if (!person) return undefined

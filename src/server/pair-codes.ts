@@ -20,10 +20,11 @@ interface Saved {
   expires: number
   person: string | null // null: the owner (the server's own `pair`, or the owner's token)
   madeAt?: number // unset on one from an older version: too old for an account reactivated since
+  by?: string // whoever made it for someone else (a reactivated account's link); unset on one's own
 }
 
-export type Spent = Pick<Saved, 'person' | 'madeAt'>
-const asSpent = (c: Saved): Spent => ({ person: c.person ?? null, ...(typeof c.madeAt === 'number' ? { madeAt: c.madeAt } : {}) })
+export type Spent = Pick<Saved, 'person' | 'madeAt' | 'by'>
+const asSpent = (c: Saved): Spent => ({ person: c.person ?? null, ...(typeof c.madeAt === 'number' ? { madeAt: c.madeAt } : {}), ...(c.by === undefined ? {} : { by: c.by }) })
 
 const hashOf = (code: string): string => createHash('sha256').update(code).digest('base64url')
 
@@ -72,12 +73,12 @@ export class PairCodes {
     this.mtime = statSync(this.file).mtimeMs
   }
 
-  // A new code for a person (null: the owner), good for `minutes`.
-  make(person: string | null, minutes = CODE_MINUTES): { code: string; expiresAt: number } {
+  // A new code for a person (null: the owner), good for `minutes`. `by`: whoever makes it, when it is for someone else.
+  make(person: string | null, minutes = CODE_MINUTES, by?: string): { code: string; expiresAt: number } {
     this.load()
     const code = randomBytes(18).toString('base64url')
     const expiresAt = this.now() + codeMinutes(minutes) * 60_000
-    this.codes.push({ hash: hashOf(code), expires: expiresAt, person, madeAt: this.now() })
+    this.codes.push({ hash: hashOf(code), expires: expiresAt, person, madeAt: this.now(), ...(by === undefined ? {} : { by }) })
     this.save()
     return { code, expiresAt }
   }

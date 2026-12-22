@@ -23,14 +23,16 @@ import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
 import { matchesPerson, NAME_LOCK } from './person-names'
+import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
 import { WhatsAppStore } from './whatsapp-store'
 
-// Someone here now, with what they see; undefined for someone removed or never here.
-export async function presentPerson(c: Pool | PoolClient, id: unknown): Promise<Person | undefined> {
+// Someone here now, with what they see; undefined for someone removed, suspended or never here. `askedAt`: when they asked
+// for something that takes a while (an answer of the AI service, a file being read), to check them again at its end.
+export async function presentPerson(c: Pool | PoolClient, id: unknown, askedAt?: number): Promise<Person | undefined> {
   if (typeof id !== 'string' || !id) return undefined
-  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active', [id])).rows[0]
+  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND ($2::bigint IS NULL OR ' + openSince('$2') + ')', [id, askedAt ?? null])).rows[0]
   return r && { id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }
 }
 

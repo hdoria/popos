@@ -46,7 +46,7 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 
 // `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
 // account can be opened again, so none is suspended.
-export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (personId: string, minutes: number) => PairingLink): void {
+export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (personId: string, minutes: number, by: string) => PairingLink): void {
   const admin = new PostgresAdministration(pool)
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
@@ -141,7 +141,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (per
       const effects = await admin.reactivatePerson(person.id, p.id, now)
       pages.welcomeBack(p.id)
       after(effects)
-      return pairing(p.id, REACTIVATION_MINUTES)
+      return pairing(p.id, REACTIVATION_MINUTES, person.id)
     })
   }
 

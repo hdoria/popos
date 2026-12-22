@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import type { AccessView, PersonAdmin } from '../../../shared/administration'
-import { mayAct } from '../../../shared/people-view'
+import { mayAct, mayReactivate, type PersonView } from '../../../shared/people-view'
 import type { PairingLink } from '../../../shared/servers'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
@@ -18,11 +18,11 @@ import { Icon } from './ui'
 export const suspends = (): boolean => onPostgres() && serves('suspendPerson', 'reactivatePerson')
 
 // Asked, then done. Whether the account is suspended now.
-export async function suspend(p: { id: string; name: string }): Promise<boolean> {
+export async function suspend(access: AccessView, p: PersonView): Promise<boolean> {
   const { name } = p
   const ok = await confirmDialog({
     title: L('ui.suspension.confirmTitle', { name }),
-    body: [L('ui.suspension.accessEnds', { name }), L('ui.suspension.workStops'), L('ui.suspension.kept')].join('\n\n'),
+    body: [L('ui.suspension.accessEnds', { name }), L('ui.suspension.workStops'), L('ui.suspension.kept'), ...(mayReactivate(access, p) ? [] : [L('ui.suspension.whoReactivates')])].join('\n\n'),
     confirm: L('ui.suspension.confirm'),
     danger: true
   })
@@ -48,6 +48,7 @@ export function SuspendedCard({ access, people, remove, onOpen }: { access: Acce
     <>
       {people.length > 0 && (
         <Card title={L('ui.suspension.accounts')} lead={L('ui.suspension.accountsLead')}>
+          {people.some((p) => !mayReactivate(access, p)) && <p className="muted small">{L('ui.suspension.whoReactivates')}</p>}
           <div className="table people-roles__suspended">
             {people.map((p) => (
               <div key={p.id} className="table__row people-roles__person" data-suspended={p.name} data-person-id={p.id} role="group" aria-label={`${p.name}, ${L('ui.suspension.suspended')}`} tabIndex={-1}>
@@ -59,15 +60,15 @@ export function SuspendedCard({ access, people, remove, onOpen }: { access: Acce
                 <div className="people-roles__actions">
                   <span className="tag tag--warn">{L('ui.suspension.suspended')}</span>
                   <span className="tag">{roleLabel(p.role)}</span>
+                  {mayReactivate(access, p) && (
+                    <button className="btn btn--sm" disabled={busy === p.id} aria-label={L('ui.suspension.reactivateName', { name: p.name })} onClick={() => reactivate(p)}>
+                      {L('ui.dialogs.reactivate')}
+                    </button>
+                  )}
                   {mayAct(access, p, 'manage_members') && (
-                    <>
-                      <button className="btn btn--sm" disabled={busy === p.id} aria-label={L('ui.suspension.reactivateName', { name: p.name })} onClick={() => reactivate(p)}>
-                        {L('ui.dialogs.reactivate')}
-                      </button>
-                      <button className="btn btn--ghost btn--sm" disabled={busy === p.id} aria-label={L('ui.people.removeName2', { name: p.name })} onClick={() => remove(p)}>
-                        {L('ui.people.remove')}
-                      </button>
-                    </>
+                    <button className="btn btn--ghost btn--sm" disabled={busy === p.id} aria-label={L('ui.people.removeName2', { name: p.name })} onClick={() => remove(p)}>
+                      {L('ui.people.remove')}
+                    </button>
                   )}
                 </div>
               </div>

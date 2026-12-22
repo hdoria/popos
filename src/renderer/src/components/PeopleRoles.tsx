@@ -283,7 +283,7 @@ function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: Acc
                   </button>
                 )}
                 {suspends() && mayAct(access, p, 'manage_members') && (
-                  <button className="btn btn--ghost btn--sm" onClick={() => void suspend(p).then((done) => done && onSuspended(p.id))}>
+                  <button className="btn btn--ghost btn--sm" onClick={() => void suspend(access, p).then((done) => done && onSuspended(p.id))}>
                     {L('ui.suspension.suspend')}
                   </button>
                 )}
