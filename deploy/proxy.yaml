@@ -1,0 +1,55 @@
+# The one HTTPS proxy of a Docker host, shared by its installations (docs/new-client.md). It reaches each server
+# by name on the network it owns. ops/new-client.ts writes one site per installation and reloads it.
+name: ${POPOS_PROXY:?Run ops/new-client.ts}
+
+services:
+  caddy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    command: [caddy, run, --config, /etc/caddy/Caddyfile]
+    ports:
+      - '${POPOS_HTTP_PORT:-80}:80'
+      - '${POPOS_HTTPS_PORT:-443}:443'
+      - '${POPOS_HTTPS_PORT:-443}:443/udp'
+    volumes:
+      - type: bind
+        source: ${POPOS_PROXY_CONF:?Run ops/new-client.ts}
+        target: /etc/caddy
+        read_only: true
+        bind:
+          create_host_path: false
+      # Certificates and the ACME account.
+      - data:/data
+      - config:/config
+    networks: [sites]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:2019/config/']
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 1s
+    labels:
+      # Whose sites it serves. A run from another root is refused rather than replacing them.
+      popos.conf: ${POPOS_PROXY_CONF}
+    cpus: ${POPOS_PROXY_CPUS:-1}
+    mem_limit: ${POPOS_PROXY_MEMORY:-256m}
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ['no-new-privileges:true']
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+networks:
+  sites:
+    name: ${POPOS_PROXY}
+
+volumes:
+  data: {}
+  config: {}

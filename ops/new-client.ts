@@ -1,0 +1,350 @@
+// One command for one company's installation on this Docker host: PostgreSQL, the server and HTTPS, from a slug,
+// a domain and a brand folder (docs/new-client.md). Run again, it carries on from wherever the last run stopped
+// and keeps the id, the keys and the data. It never deletes anything and never prints a secret.
+//   npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --dry-run
+//   npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Ana Souza"
+import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { request } from 'node:https'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs, promisify } from 'node:util'
+import {
+  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, layoutOf, newIdentity, parsePort,
+  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+} from './installation'
+
+const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
+const WAIT_SECONDS = '180'
+
+export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> --brand <folder> [options]
+
+  --owner <name>    activate the first owner, when the installation has nobody yet
+  --dry-run         check everything and say what would be made; write and start nothing
+  --root <folder>   where installations keep their files (~/.config/popos/installations)
+  --image <ref>     run this image instead of building one from this checkout
+  --build           build the image from this checkout and move the installation to it
+  --tls <mode>      public (Let's Encrypt, the default) or internal (the proxy's own authority)
+
+Running it again keeps the id, the keys and the data. --domain and --brand can be left out then.`
+
+export class UsageError extends Error {}
+
+export interface Options {
+  slug: string
+  domain?: string
+  brand?: string
+  owner?: string
+  root: string
+  image?: string
+  build: boolean
+  tls?: Tls
+  dryRun: boolean
+}
+
+export function parseOptions(argv: string[]): Options {
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        domain: { type: 'string' }, brand: { type: 'string' }, owner: { type: 'string' }, root: { type: 'string' }, image: { type: 'string' },
+        tls: { type: 'string' }, build: { type: 'boolean', default: false }, 'dry-run': { type: 'boolean', default: false }
+      }
+    })
+  } catch (error) {
+    throw new UsageError((error as Error).message)
+  }
+  const { values: v, positionals } = parsed
+  if (positionals.length !== 1) throw new UsageError('Give one slug')
+  if (v.tls !== undefined && v.tls !== 'public' && v.tls !== 'internal') throw new UsageError('--tls is public or internal')
+  if (v.image !== undefined && v.build) throw new UsageError('Use --image or --build, not both')
+  if (v.image !== undefined && !/^[a-zA-Z0-9][\w./:@-]*$/.test(v.image)) throw new UsageError('--image must be an image reference')
+  if (v.owner !== undefined && !v.owner.trim()) throw new UsageError('--owner needs a name')
+  return {
+    slug: checkSlug(positionals[0]!),
+    root: v.root ?? join(homedir(), '.config', 'popos', 'installations'),
+    build: v.build,
+    dryRun: v['dry-run'],
+    ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
+    ...(v.brand === undefined ? {} : { brand: v.brand }),
+    ...(v.owner === undefined ? {} : { owner: v.owner.trim() }),
+    ...(v.image === undefined ? {} : { image: v.image }),
+    ...(v.tls === undefined ? {} : { tls: v.tls })
+  }
+}
+
+// Runs docker and gives its output. `input` goes through standard input, never the command line.
+export type Docker = (args: string[], options?: { input?: string; show?: boolean }) => Promise<string>
+
+// Compose lets the shell's variables win over the settings files, so none that it reads reach it.
+export function dockerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(?:POPOS_|TUCANO_|COMPOSE_)/.test(name)))
+}
+
+export const docker: Docker = (args, { input, show = false } = {}) =>
+  new Promise((resolve, reject) => {
+    const child = spawn('docker', args, { env: dockerEnv(process.env), stdio: ['pipe', show ? 'inherit' : 'pipe', show ? 'inherit' : 'pipe'] })
+    let out = ''
+    let err = ''
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
+    child.stderr?.on('data', (d: Buffer) => (err += d.toString()))
+    child.on('error', (error) => reject(new Error(`Cannot run docker: ${error.message}`)))
+    child.stdin!.on('error', () => undefined)
+    child.stdin!.end(input ?? '')
+    child.on('close', (code) => {
+      const what = args.find((a, i) => i > 0 && /^(?:up|exec|build|create|ls|version|inspect)$/.test(a))
+      if (code === 0) resolve(out.trim())
+      else reject(new Error(`docker ${args[0]}${what ? ` ${what}` : ''} failed${err.trim() ? `: ${err.trim().split('\n').slice(-8).join('\n')}` : ''}`))
+    })
+  })
+
+const atLeast = (version: string, major: number, minor: number): boolean => {
+  const [a = 0, b = 0] = (/(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number)
+  return a > major || (a === major && b >= minor)
+}
+
+async function checkHost(run: Docker): Promise<void> {
+  if (process.platform === 'win32') throw new Error('Run this on the Linux or macOS machine that has the Docker engine')
+  if (Number(process.versions.node.split('.')[0]) < 24) throw new Error(`Node.js 24 or newer is needed, not ${process.versions.node}`)
+  // 28 is the first to keep the host itself out of an internal network. 2.24 is the first with optional env files.
+  const engine = await run(['version', '--format', '{{.Server.Version}}'])
+  if (!atLeast(engine, 28, 0)) throw new Error(`Docker Engine 28 or newer is needed, not ${engine}`)
+  const compose = await run(['compose', 'version', '--short'])
+  if (!atLeast(compose, 2, 24)) throw new Error(`Docker Compose 2.24 or newer is needed, not ${compose}`)
+}
+
+// This checkout's image: its version and commit, so another commit is another image.
+async function checkoutImage(): Promise<{ ref: string; exact: boolean }> {
+  const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string }
+  const git = async (...args: string[]): Promise<string> => (await promisify(execFile)('git', ['-C', REPO, ...args])).stdout.trim()
+  try {
+    const [commit, changes] = [await git('rev-parse', '--short=12', 'HEAD'), await git('status', '--porcelain')]
+    return { ref: `popos-server:${version}-${commit}${changes ? '-dirty' : ''}`, exact: !changes }
+  } catch {
+    return { ref: `popos-server:${version}`, exact: false }
+  }
+}
+
+const lines = (text: string): string[] => text.split('\n').filter(Boolean)
+
+// Whether HTTPS answers with this installation's brand and a certificate that checks out, or why not yet.
+// Asked on this host, so it needs no DNS here (Let's Encrypt does).
+function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const req = request({ host: o.host, port: o.port, servername: o.domain, path: '/brand.json', headers: { host: o.domain }, timeout: 5_000, agent: false, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
+      let text = ''
+      res.on('data', (d: Buffer) => (text += d.toString()))
+      res.on('error', (error) => resolve(error.message))
+      res.on('end', () => {
+        if (res.statusCode !== 200) return resolve(`it answered ${res.statusCode}`)
+        try {
+          resolve((JSON.parse(text) as { name?: unknown }).name === o.name ? undefined : 'another brand answered')
+        } catch {
+          resolve('something else answered')
+        }
+      })
+    })
+    req.on('timeout', () => req.destroy(new Error('no answer in 5 seconds')))
+    req.on('error', (error) => resolve(error.message))
+    req.end()
+  })
+}
+
+export interface Deps {
+  docker: Docker
+  say: (line: string) => void
+  // How long HTTPS may take to get its certificate.
+  httpsWaitMs?: number
+}
+
+// True when everything answers. False when only HTTPS doesn't yet: the installation is up and a later run
+// checks again. Anything else that goes wrong throws.
+export async function newClient(options: Options, deps: Deps): Promise<boolean> {
+  await checkHost(deps.docker)
+  const root = checkRoot(options.root)
+  if (options.dryRun) return install(options, root, deps)
+  if (!existsSync(root)) mkdirSync(root, { recursive: true, mode: 0o700 })
+  const done = takeTurn(root)
+  try {
+    return await install(options, root, deps)
+  } finally {
+    done()
+  }
+}
+
+async function install(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
+  const { slug } = options
+  const layout = layoutOf(root, slug)
+  const project = `popos-${slug}`
+
+  // Everything is read and checked before anything of the installation is written.
+  const settings = readEnv(layout.settings)
+  const proxySettings = readEnv(layout.proxySettings)
+  const proxyName = proxySettings['POPOS_PROXY'] ?? 'popos-proxy'
+  if (proxyName === project) throw new Error(`The slug ${slug} is taken by the proxy. Choose another`)
+  const httpPort = proxySettings['POPOS_HTTP_PORT'] ?? '80'
+  const httpsPort = proxySettings['POPOS_HTTPS_PORT'] ?? '443'
+  parsePort(httpPort, 'POPOS_HTTP_PORT')
+  const https = parsePort(httpsPort, 'POPOS_HTTPS_PORT')
+
+  const givenDomain = options.domain ?? settings['POPOS_DOMAIN']
+  const givenBrand = options.brand ?? settings['POPOS_BRAND_DIR']
+  if (!givenDomain || !givenBrand) throw new UsageError('A new installation needs --domain and --brand')
+  const domain = checkDomain(givenDomain)
+  const brand = checkBrand(givenBrand, REPO)
+  envPath(brand.dir)
+  const taken = domainTaken(layout.root, slug, domain)
+  if (taken) throw new Error(`${domain} already belongs to installation ${taken}`)
+  const tls: Tls = options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
+  const url = `https://${domain}${https.port === 443 ? '' : `:${https.port}`}`
+
+  const listed = lines(await run(['volume', 'ls', '--format', `{{.Name}}\t{{.Label "${VOLUME_LABEL}"}}`])).map((l) => l.split('\t') as [string, string?])
+  const ours = new Set(VOLUMES.map((v) => volumeName(slug, v)))
+  const found: Found = {
+    identity: existsSync(layout.identity) ? readIdentity(layout.identity) : undefined,
+    password: existsSync(layout.password),
+    volumes: new Map(listed.filter(([name]) => ours.has(name)).map(([name, id]) => [name, id ?? ''])),
+    installed: settings['POPOS_INSTALLED'] === 'yes'
+  }
+  const refused = refusal(slug, layout, found)
+  if (refused) throw new Error(refused)
+  const proxyConf = lines(await run(['ps', '--all', '--filter', `label=com.docker.compose.project=${proxyName}`, '--format', '{{.Label "popos.conf"}}']))
+  const otherConf = proxyConf.find((conf) => conf !== layout.proxyConf)
+  if (otherConf !== undefined) throw new Error(`The proxy ${proxyName} on this host serves the installations of ${otherConf ? dirname(dirname(otherConf)) : 'something else'}, not of ${layout.root}. Use that --root`)
+
+  // An installation that ran keeps its image until told otherwise: another one may bring migrations.
+  const checkout = await checkoutImage()
+  const kept = found.installed && !options.build ? settings['POPOS_IMAGE'] : undefined
+  const image = options.image ?? kept ?? checkout.ref
+  const there = lines(await run(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'])).includes(image)
+  const build = !options.image && image === checkout.ref && (!there || (!checkout.exact && !kept))
+
+  say(`Installation ${slug} (${found.identity ? `${found.installed ? 'installed' : 'interrupted'}, id ${found.identity.id}` : 'new'})`)
+  say(`  address     ${url}${settings['POPOS_URL'] && settings['POPOS_URL'] !== url ? `, was ${settings['POPOS_URL']}` : ''}`)
+  say(`  brand       ${brand.name}, from ${brand.dir}`)
+  say(`  files       ${layout.dir}`)
+  say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
+  say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
+  say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"}`)
+  if (options.dryRun) {
+    say('Everything checks out. Nothing was written or started (--dry-run).')
+    return true
+  }
+
+  // The secrets first, whole, and only then the volumes they open.
+  privateDir(layout.dir)
+  writeOnce(layout.password, () => randomBytes(32).toString('hex'))
+  writeOnce(layout.identity, () => identityText(newIdentity(slug)))
+  const identity = readIdentity(layout.identity)
+  const saveSettings = (values: Record<string, string>): void => writeFile(layout.settings, setEnv(existsSync(layout.settings) ? readFileSync(layout.settings, 'utf8') : SETTINGS_HEAD, values))
+  saveSettings({
+    ...Object.fromEntries(Object.entries(EDITABLE).filter(([name]) => settings[name] === undefined)),
+    POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_DOMAIN: domain, POPOS_URL: url, POPOS_TLS: tls, POPOS_PROXY: proxyName,
+    POPOS_BRAND_DIR: brand.dir, POPOS_BRAND_DIGEST: brand.digest, POPOS_IMAGE: image
+  })
+  for (const volume of ours) if (!found.volumes.has(volume)) await run(['volume', 'create', '--label', `${VOLUME_LABEL}=${identity.id}`, volume])
+  say('Files and volumes ready')
+
+  if (build) {
+    say(`Building ${image}`)
+    await run(['build', '--tag', image, REPO], { show: true })
+  }
+
+  // The proxy reads these as a user with no special rights over the operator's files. They hold no secret.
+  if (!existsSync(layout.proxy)) mkdirSync(layout.proxy, { mode: 0o700 })
+  for (const dir of [layout.proxyConf, dirname(layout.site)]) {
+    if (!existsSync(dir)) mkdirSync(dir)
+    chmodSync(dir, 0o755)
+  }
+  writeFile(join(layout.proxyConf, 'Caddyfile'), CADDYFILE, 0o644)
+  const proxyText = existsSync(layout.proxySettings) ? readFileSync(layout.proxySettings, 'utf8') : PROXY_HEAD
+  writeFile(layout.proxySettings, setEnv(proxyText, { POPOS_PROXY: proxyName, POPOS_HTTP_PORT: httpPort, POPOS_HTTPS_PORT: httpsPort, POPOS_PROXY_CONF: layout.proxyConf }))
+  const compose = (file: string, env: string) => (args: string[], input?: string): Promise<string> =>
+    run(['compose', '--progress', 'quiet', '--env-file', env, '--file', join(REPO, 'deploy', file), ...args], input === undefined ? {} : { input })
+  const proxy = compose('proxy.yaml', layout.proxySettings)
+  const client = compose('compose.yaml', layout.settings)
+  const up = ['up', '--detach', '--wait', '--wait-timeout', WAIT_SECONDS]
+  await proxy(up)
+  say('Proxy ready')
+
+  const psql = (args: string[], input?: string): Promise<string> => client(['exec', '-T', 'database', 'psql', '-X', '-A', '-t', '-q', '-U', 'postgres', ...args], input)
+  await client([...up, 'database'])
+  await psql(['-d', 'postgres'], rolesSql(identity))
+  say('Database ready')
+
+  try {
+    await client([...up, 'server'])
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\nThe server did not become healthy. See why with: docker logs --tail 50 ${project}-server-1`, { cause: error })
+  }
+  say('Server ready')
+
+  writeFile(layout.site, siteText(slug, domain, tls), 0o644)
+  await proxy(['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
+  saveSettings({ POPOS_INSTALLED: 'yes' })
+
+  // How many people it has, removed ones too, and how many of them are its active owner.
+  const [everyone, owners] = (await psql(['-d', DATABASE, '-c', "SELECT count(*), count(*) FILTER (WHERE role = 'owner' AND removed_at IS NULL) FROM people"])).split('|')
+  const command = `docker exec ${project}-server-1 node out/main/server.js`
+  if (owners === '1') say('Owner already active')
+  else if (everyone !== '0') {
+    say('It has people but no active owner, and the first owner is only for an installation with nobody. Nothing was changed')
+  } else if (options.owner) {
+    // An activation cut short leaves a key that opens nothing, and the server won't write over it.
+    const aside = `/state/owner.key.unused-${Date.now()}`
+    if (await client(['exec', '-T', 'server', 'sh', '-c', `if [ -e /state/owner.key ]; then mv /state/owner.key ${aside} && echo moved; fi`])) say(`An activation was cut short before. Its key opens nothing and is now ${aside}`)
+    await client(['exec', '-T', 'server', 'node', 'out/main/server.js', 'owner', options.owner])
+    say(`Owner activated: ${options.owner}. Save their key in a password manager, then delete the file:`)
+    say(`  docker exec ${project}-server-1 cat /state/owner.key`)
+    say(`  docker exec ${project}-server-1 rm /state/owner.key`)
+  } else {
+    say('Nobody is in it yet. Activate the owner once:')
+    say(`  ${command} owner "Their Name"`)
+  }
+  if (owners === '1' || everyone === '0') {
+    say('A one-time link that signs a browser in as the owner, for the owner only:')
+    say(`  ${command} pair`)
+  }
+
+  const deadline = Date.now() + httpsWaitMs
+  for (;;) {
+    const ca = tls === 'internal' ? await proxy(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']).catch(() => undefined) : undefined
+    const problem = await askHttps({ ...https, domain, name: brand.name, ca })
+    if (!problem) {
+      say(`${url} answers over HTTPS with the brand ${brand.name}`)
+      return true
+    }
+    if (Date.now() >= deadline) {
+      say(`The installation is up, but ${url} does not answer over HTTPS yet: ${problem}`)
+      if (tls === 'public') say(`Let's Encrypt needs ${domain} to point at this host and ports 80 and 443 open to the internet. Then run this command again`)
+      return false
+    }
+    await new Promise((done) => setTimeout(done, 1_000))
+  }
+}
+
+// What the operator may change by hand in settings.env. A run fills them in once and then leaves them alone.
+const EDITABLE = {
+  POPOS_SERVER_CPUS: '1', POPOS_SERVER_MEMORY: '1g', POPOS_DATABASE_CPUS: '1', POPOS_DATABASE_MEMORY: '1g', POPOS_LOCALE: 'pt', POPOS_TZ: 'UTC'
+}
+const SETTINGS_HEAD = `# The settings of this installation, read by deploy/compose.yaml. No secrets here.
+# Change the limits, the language or the time zone and run ops/new-client.ts again. It rewrites the rest.
+`
+const PROXY_HEAD = `# The HTTPS proxy shared by the installations of this host, read by deploy/proxy.yaml.
+# Change the ports before the first run, or change them here and run ops/new-client.ts for each installation.
+`
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) console.log(USAGE)
+    else if (!(await newClient(parseOptions(process.argv.slice(2)), { docker, say: console.log }))) process.exitCode = 1
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error)
+    if (error instanceof UsageError) console.error(`\n${USAGE}`)
+    process.exitCode = error instanceof UsageError ? 2 : 1
+  }
+}
