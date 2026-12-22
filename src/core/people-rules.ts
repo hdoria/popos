@@ -22,7 +22,7 @@ export function accessVisibleTo(viewer: Pick<Person, 'id' | 'role'>, who: Pick<P
 export function peopleFor(viewer: Pick<Person, 'id' | 'role'>, people: Person[]): Person[] {
   return people.map((p) => {
     if (accessVisibleTo(viewer, p)) return p
-    const { access: _a, email: _email, emailBy: _by, emailAt: _at, ...rest } = p
+    const { access: _a, sees: _s, email: _email, emailBy: _by, emailAt: _at, ...rest } = p
     return rest
   })
 }

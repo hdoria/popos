@@ -4641,6 +4641,7 @@ const api: Handlers = {
   setTeamPeople: postgresOnly,
   setTeamManagers: postgresOnly,
   setTeamGrants: postgresOnly,
+  teamLosses: postgresOnly,
   effectiveAccess: postgresOnly,
   setMyTheme: postgresOnly,
   setMyLanguage: postgresOnly,

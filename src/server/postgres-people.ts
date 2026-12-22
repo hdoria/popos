@@ -55,7 +55,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
         if (error instanceof AdministrationRefusal) {
           if (method === 'leave' && error.code === 'owner-target') throw new Refusal(L('core.people.ownerCantLeaveTheirOwnTucano'))
           if (method === 'purgePerson' && error.code === 'not-found') throw new Refusal(L('core.people.onlyARemovedPersonsDataCan'))
-          throw new Refusal(REFUSED[error.code]())
+          throw new Refusal(REFUSED[error.code](), error.code)
         }
         throw error
       }
@@ -111,6 +111,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
   on('teams', (person) => teams.teams(person.id))
   on('effectiveAccess', (person, p) => teams.effectiveAccess(person.id, p.personId))
+  on('teamLosses', (person, { id, ...only }) => teams.losses(person.id, id, only))
   on('saveTeam', async (person, p, now) => {
     if (p.id && p.wasName === undefined) refuse('invalid')
     const { team, ...effects } = p.id ? await teams.renameTeam(person.id, p.id, { name: p.name, seen: p.wasName! }, now) : await teams.createTeam(person.id, { name: p.name }, now)

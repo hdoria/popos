@@ -19,6 +19,9 @@ export const restricted = (p: Who | undefined): boolean => !!p && p.role === 'me
 export const covers = (of: Pick<Person, 'delegateTo' | 'delegateUntil'> | undefined, who: (Who & Pick<Person, 'id'>) | undefined, now = Date.now()): boolean =>
   !!who && !restricted(who) && delegating(of, who.id, now)
 
+// This person with what their teams add counted in, for a page that says what they see. Never what an editor starts from.
+export const withTeams = <P extends Pick<Person, 'access' | 'sees'>>(p: P): P => (p.sees ? { ...p, access: p.sees } : p)
+
 // The agents this person sees, or undefined when they see them all.
 export function visibleAgentIds(p: Who | undefined, agents: AgentNode[]): Set<string> | undefined {
   if (!restricted(p)) return undefined

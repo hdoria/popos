@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { Icon } from './ui'
 
@@ -19,11 +19,14 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
   const card = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
   close.current = onClose
+  // What had the focus before a field inside took it (autoFocus runs before the effect below).
+  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
   useEffect(() => {
     const me = {}
     openModals.push(me)
     const before = document.activeElement as HTMLElement | null
-    if (!card.current?.contains(document.activeElement)) card.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+    const taken = !!card.current?.contains(before)
+    if (!taken) card.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
     // Captured before the page's own keys, so an Esc here doesn't also close what's behind.
     const keys = (e: KeyboardEvent): void => {
       if (openModals[openModals.length - 1] !== me) return
@@ -47,7 +50,8 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
     return () => {
       window.removeEventListener('keydown', keys, true)
       openModals.splice(openModals.indexOf(me), 1)
-      if (before?.isConnected) before.focus()
+      if (!taken) return void (before?.isConnected && before.focus())
+      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
     }
   }, [])
   return (

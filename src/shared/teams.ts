@@ -61,3 +61,15 @@ export interface EffectiveAccess {
   agents: AccessGrant[]
   channels: AccessGrant[]
 }
+
+// Who loses what if some of a team's people leave it, or it stops giving something: each person, and how many of them
+// lose each agent and channel.
+export interface TeamLoss {
+  id: string
+  people: number
+}
+export interface TeamLosses {
+  people: string[]
+  agents: TeamLoss[]
+  channels: TeamLoss[]
+}

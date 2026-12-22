@@ -67,6 +67,13 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
     setAsking(null)
     ask.resolve(ok)
   }
+  // The window closes on this very key and gives the focus back: without preventDefault the same Enter would press the
+  // button that opened it, and ask again.
+  const enter = (e: KeyEvent): void => {
+    if (e.key !== 'Enter' || blocked) return
+    e.preventDefault()
+    answer(true)
+  }
   return (
     <Modal title={ask.title} onClose={() => answer(false)}>
       {ask.body?.split('\n\n').map((p, i) => (
@@ -77,7 +84,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
       {ask.typeToConfirm && (
         <label className="field">
           <span className="small">{L('ui.dialogs.typeTypetoconfirmToConfirm', { typeToConfirm: ask.typeToConfirm })}</span>
-          <input autoFocus value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !blocked && answer(true)} />
+          <input autoFocus value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={enter} />
         </label>
       )}
       <footer className="modal__foot">

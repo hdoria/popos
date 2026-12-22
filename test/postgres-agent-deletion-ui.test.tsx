@@ -45,7 +45,7 @@ const { createRoot } = await import('react-dom/client')
 const { AgentCardLayer } = await import('../src/renderer/src/components/AgentCard')
 const { Sidebar } = await import('../src/renderer/src/components/Sidebar')
 const { ConversationView } = await import('../src/renderer/src/components/Conversation')
-const { Dialogs } = await import('../src/renderer/src/components/Dialogs')
+const { Dialogs, confirmDialog } = await import('../src/renderer/src/components/Dialogs')
 const store = await import('../src/renderer/src/store')
 
 let root: Root
@@ -177,4 +177,21 @@ it('leaves the next editor open if the delete response arrives after the event',
   await act(async () => finish())
   expect(store.getState().dialog).toEqual({ kind: 'agent-editor', agentId: other.id })
   expect(writes()).toEqual([['deleteAgent', { id: agent.id }]])
+})
+
+it('uses up the Enter that confirms, so it never reaches the button that gets the focus back', async () => {
+  await show('owner')
+  let answer: boolean | undefined
+  await act(async () => void confirmDialog({ title: 'Delete', confirm: 'Delete', danger: true, typeToConfirm: agent.name }).then(ok => { answer = ok }))
+  const enter = async (): Promise<boolean> => {
+    const e = Object.assign(new window.Event('keydown', { bubbles: true, cancelable: true }), { key: 'Enter' })
+    await act(async () => void document.querySelector('.modal input')!.dispatchEvent(e))
+    return e.defaultPrevented
+  }
+  expect([await enter(), answer]).toEqual([false, undefined])
+  // linkedom gives an input without a `type` none, and React hears no typing in it.
+  document.querySelector('.modal input')!.setAttribute('type', 'text')
+  await type(agent.name)
+  expect([await enter(), answer]).toEqual([true, true])
+  expect(document.querySelector('.modal')).toBeNull()
 })

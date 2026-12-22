@@ -14,7 +14,7 @@ const reader = { id: 'reader', name: 'Ira Fictícia', role: 'admin' }
 const departed = { id: 'left', name: 'Noa Fictício', role: 'member' as const, about: '', removedAt: 5_000 }
 const entry = { id: 'row', at: 5_000, personId: reader.id, kind: 'person.removed', target: departed.id }
 const access: AccessView = { id: reader.id, role: 'admin', permissions: ['manage_members'], roles: [] }
-const state = { people: [reader], settings: {}, invitesRev: 0, agents: [] as string[] }
+const state = { people: [reader], settings: {}, invitesRev: 0, agents: [] as string[], conversations: [] }
 const myAccess = vi.fn(async () => access)
 const removedPeople = vi.fn(async (): Promise<Result<'removedPeople'>> => [departed])
 const purgePerson = vi.fn(async (_params: Params<'purgePerson'>): Promise<void> => {})
@@ -25,6 +25,7 @@ vi.mock('../src/renderer/src/rpc', () => ({
     if (method === 'peopleAndRoles') return Promise.resolve({ people: state.people, roles: [], members: [] })
     if (method === 'removedPeople') return removedPeople()
     if (method === 'activity') return activity(params as Params<'activity'>)
+    if (method === 'teams') return Promise.resolve([])
     if (method === 'purgePerson') return purgePerson(params as Params<'purgePerson'>)
     throw Error(method)
   }
@@ -211,6 +212,21 @@ it('says what happened to team documents and routines and offers their filters',
     await filter(L('ui.people.kind'), kind)
     expect(activity).toHaveBeenLastCalledWith({ kind })
   }
+})
+
+it('says what happened to teams, and offers their filter only where teams exist', async () => {
+  const about = [
+    ['team.created', L('ui.teamHistory.createdTeam')], ['team.renamed', L('ui.teamHistory.renamedTeam')], ['team.deleted', L('ui.teamHistory.deletedTeam')],
+    ['team.people', L('ui.teamHistory.changedTeamPeople')], ['team.managers', L('ui.teamHistory.changedTeamManagers')], ['team.grants', L('ui.teamHistory.changedTeamGrants')]
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind], i) => ({ ...entry, id: String(i), kind, target: undefined })))
+  await open()
+  about.forEach(([, words], i) => expect(rows()[i]!.textContent).toContain(`${reader.name} ${words}`))
+  expect(new Set(about.map(([, words]) => words)).size).toBe(about.length)
+  expect(log()!.querySelector('option[value=team]')).toBeNull()
+  await draw('activity', 'removedPeople', 'teams')
+  await filter(L('ui.people.kind'), 'team')
+  expect(activity).toHaveBeenLastCalledWith({ kind: 'team' })
 })
 
 it('paginates within the filters by time and id, then refreshes from the top on an invitation', async () => {

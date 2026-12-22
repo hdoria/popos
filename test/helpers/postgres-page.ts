@@ -59,8 +59,8 @@ export async function openPage(base: string, who: Record<string, string>, late =
       if (sent.status !== 204) throw new Error(`/rpc answered ${sent.status}`)
       let answer: Wire | undefined
       await waitFor(`the answer to ${method}`, () => !!(answer = wires.find((w) => 'id' in w && w.id === id)), 20_000)
-      const a = answer as { result?: unknown; error?: string }
-      if (a.error !== undefined) throw new Error(a.error)
+      const a = answer as { result?: unknown; error?: string; code?: string }
+      if (a.error !== undefined) throw Object.assign(new Error(a.error), a.code !== undefined && { code: a.code })
       return a.result as T
     },
     close: () => ac.abort()

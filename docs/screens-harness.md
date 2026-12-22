@@ -17,6 +17,9 @@ The client closes and removes the temporary profile when the capture ends, inclu
 This checks how the paired desktop draws sample replies. The [PostgreSQL proof](postgres-proof.md)
 covers real storage, access and delivery.
 
+`node scripts/screens.mjs teams` draws the [team screens](postgres-teams.md#telas). Its fake server applies
+each change to its own lists, so the story also creates a team, adds a person and removes them.
+
 ## Compare builds
 
 Run the same story from the same checkout against two builds that support server pairing.
@@ -41,6 +44,7 @@ See [server-chat](../scripts/screens-server-chat.mjs) for a complete example.
 - Export the viewport as `size`. A command-line size takes precedence.
 - In the default async function, pass the sample channels, messages and supported calls to
   `withApp`. Its callback receives the paired page. Use fictional data and keep calls local.
+  Pass `opening` to replace the people or agents the client opens with, and `prefs` for its language or theme.
 - Wait for visible content with `until`. Use `shot` for the image and `measure` for the elements.
   Ask for the computed properties that answer the question, such as line height or overflow.
   The helper already records opacity, visibility and display.

@@ -6,7 +6,7 @@
 // every page it touches reads its part again when the people or the invites change (the 'people' and 'invites'
 // events), without reloading.
 import { useEffect, useState, type ReactNode } from 'react'
-import { restricted } from '../../../shared/access'
+import { accessSummary, restricted, withTeams } from '../../../shared/access'
 import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
@@ -15,6 +15,7 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
+import { AccessOriginsButton } from './AccessOrigins'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
@@ -26,6 +27,7 @@ import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { ExitButton, TeamHistory } from './TeamHistory'
+import { TeamsCard } from './Teams'
 import { TeamWhatsApp } from './WhatsApp'
 import { Icon } from './ui'
 import '../people-roles.css'
@@ -59,7 +61,12 @@ export function PeopleRolesPage(): ReactNode {
     let live = true
     void Promise.all([call('myAccess'), call('peopleAndRoles')]).then(
       ([access, view]) => live && (setLoaded({ access, view, people }), setError(false)),
-      () => live && (setLoaded(null), setError(true))
+      () => {
+        if (!live) return
+        // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
+        setLoaded((last) => (last && people.some((p) => p.id === last.access.id && p.role === last.access.role) ? last : null))
+        setError(true)
+      }
     )
     return () => {
       live = false
@@ -70,6 +77,8 @@ export function PeopleRolesPage(): ReactNode {
   const down = useStore((s) => s.coreDown)
   const verified = loaded?.people === people && !!me && me.id === access?.id && me.role === access.role
   const admin = verified && (me.role === 'owner' || me.role === 'admin')
+  // While the list is read again, what everyone saw in the last one; a demotion empties it at once.
+  const seen = loaded && me?.id === access?.id && me?.role === access?.role && access?.role !== 'member' ? loaded.people : []
   const mayScope = admin && serves('setPersonAccess')
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
@@ -107,7 +116,8 @@ export function PeopleRolesPage(): ReactNode {
         {access && view && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} />
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} />
+            {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
@@ -216,7 +226,8 @@ function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
 
 // ---------- people ----------
 
-function PeopleCard({ access, view, profiles }: { access: AccessView; view: PeopleAndRoles; profiles: Person[] }): ReactNode {
+// `profiles`: the people whose selection this reader may edit. `seen`: those whose access the server sent them.
+function PeopleCard({ access, view, profiles, seen }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[] }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
   const members = new Map(profiles.filter((p) => p.role === 'member').map((p) => [p.id, p]))
   const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
@@ -241,6 +252,7 @@ function PeopleCard({ access, view, profiles }: { access: AccessView; view: Peop
                   {p.id === access.id && <span className="muted"> {L('ui.people.you')}</span>}
                 </span>
                 {roles.length > 0 && <span className="muted small">{roles.join(' · ')}</span>}
+                <SeenLine person={p} self={p.id === access.id} seen={seen.find((x) => x.id === p.id)} reads={access.permissions.includes('manage_members')} />
                 {p.permissions && p.id !== access.id && <span className="muted small people-roles__effective">{p.permissions.length ? p.permissions.map(permissionLabel).join(' · ') : L('ui.peopleRoles.noPermissions')}</span>}
               </div>
               <div className="people-roles__actions">
@@ -270,6 +282,23 @@ function PeopleCard({ access, view, profiles }: { access: AccessView; view: Peop
       </div>
       {target && <PersonRolesDialog key={target.id} access={access} person={target} roles={view.roles} onClose={() => setEditing(null)} />}
     </Card>
+  )
+}
+
+// What this person sees with their teams counted in, as a way into where each part comes from. Someone who isn't sent
+// that total may still open it, for themselves or when they manage members.
+function SeenLine({ person, self, seen, reads }: { person: PersonView; self: boolean; seen?: Person; reads: boolean }): ReactNode {
+  if (seen) return <AccessSummary person={person} self={self} seen={seen} />
+  return self || reads ? <AccessOriginsButton person={person} self={self} /> : null
+}
+
+function AccessSummary({ person, self, seen }: { person: PersonView; self: boolean; seen: Person }): ReactNode {
+  const agents = useStore((s) => s.agents)
+  const conversations = useStore((s) => s.conversations)
+  return (
+    <AccessOriginsButton person={person} self={self}>
+      {accessSummary(withTeams(seen), agents, conversations.filter((c) => c.kind === 'channel'))}
+    </AccessOriginsButton>
   )
 }
 

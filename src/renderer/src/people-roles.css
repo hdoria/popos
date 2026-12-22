@@ -75,3 +75,117 @@
     padding-left: 0;
   }
 }
+
+/* Teams (components/Teams.tsx) and where a person's access comes from (components/AccessOrigins.tsx). The team's window
+   keeps one size: its people and grants scroll inside it, so the tabs and the actions stay in reach on a long list. */
+.modal__card.team-dialog {
+  width: min(640px, calc(100vw - 32px));
+  height: min(640px, calc(100dvh - 48px));
+  max-height: none;
+  overflow: hidden;
+}
+.teams__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.teams__tabs {
+  align-self: flex-start;
+  flex-shrink: 0;
+  max-width: 100%;
+  margin-bottom: 12px;
+}
+.teams__panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.teams__panel:focus {
+  outline: none;
+}
+.team-dialog > .note {
+  flex-shrink: 0;
+}
+.teams__foot {
+  flex-wrap: wrap;
+}
+.teams__foot .btn--primary {
+  margin-left: auto;
+}
+.teams__search {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.teams__hint,
+.teams__empty {
+  max-width: 65ch;
+  margin: 0 0 12px;
+}
+.teams__marks,
+.teams__origins {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.teams__origins {
+  justify-content: flex-end;
+  max-width: 60%;
+}
+.teams__tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.text-btn.teams__link {
+  align-self: flex-start;
+  font-size: 12.5px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.teams__pick {
+  cursor: pointer;
+}
+.teams__pick:has(input:checked) {
+  background: var(--accent-soft);
+}
+.teams__pick input {
+  flex-shrink: 0;
+}
+.teams__check {
+  max-width: 100%;
+}
+.teams__group + .teams__group {
+  margin-top: 16px;
+}
+.teams__group h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.teams__group p {
+  margin: 6px 0 0;
+}
+.teams__grants {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.teams__grants .table__row {
+  padding-block: 7px;
+}
+.teams__losses {
+  margin-bottom: 12px;
+}
+.teams__after {
+  margin: 14px 0 0;
+}
+.teams__adds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+.teams__adds .hint {
+  margin: 0 0 4px;
+}
