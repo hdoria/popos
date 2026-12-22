@@ -65,10 +65,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     expect(JSON.stringify([events, await replies()])).not.toMatch(/wiki_read|fixture-mini|Private topic|private-reasoning/)
     const rows = await receipts(id)
     expect(rows).toEqual([
-      { reply_id: id, round: 1, model, tokens: 31, ms: expect.stringMatching(/^\d+$/), tool: 'wiki_read', status: 'ok' },
-      { reply_id: id, round: 2, model, tokens: null, ms: expect.stringMatching(/^\d+$/), tool: null, status: 'ok' }
+      { reply_id: id, round: 1, provider: 'openai', model, tokens: 31, ms: expect.stringMatching(/^\d+$/), tool: 'wiki_read', status: 'ok' },
+      { reply_id: id, round: 2, provider: 'openai', model, tokens: null, ms: expect.stringMatching(/^\d+$/), tool: null, status: 'ok' }
     ])
-    const duplicate = { replyId: id, round: 1, model, ms: 42, tokens: 100, status: 'failed' as const }
+    const duplicate = { replyId: id, round: 1, provider: 'openai' as const, model, ms: 42, tokens: 100, status: 'failed' as const }
     await recordReplyReceipt(pool, duplicate)
     expect(await receipts(id)).toEqual(rows)
     await pool.query('DELETE FROM agent_replies WHERE id = $1', [id])

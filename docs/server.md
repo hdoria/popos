@@ -17,7 +17,7 @@ The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not st
 | Linux or macOS, x64 or ARM64 | |
 | A PostgreSQL database for the installation | PostgreSQL 17 or newer, with `UTF8` encoding, reachable from the server. Document search uses the `pg_c_utf8` [collation](https://www.postgresql.org/docs/17/collation.html), which older versions and other encodings don't have. The server refuses to start on them, before it changes anything. The proof and the tests use PostgreSQL 18.7 ([postgres-proof.md](postgres-proof.md)) |
 | [Node.js](https://nodejs.org) 24+ | From the source only: the Docker image has it |
-| Optional: an OpenAI API key | For agent replies (`TUCANO_OPENAI_API_KEY`). Without one, people talk and agents don't answer |
+| Optional: an AI provider's API key | For agent replies. The owner or an administrator [connects it in the app](postgres-agents.md#ai-providers), or the server has an OpenAI one in `TUCANO_OPENAI_API_KEY`. Without any, people talk and agents don't answer |
 
 The PostgreSQL roles and their permissions are yours to create. [postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
 
@@ -88,7 +88,7 @@ Then, before it listens, the server does the following:
 
 The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. An installation made by [`new-client`](new-client.md) has [encrypted backups](backup.md). For any other, back up PostgreSQL yourself.
 
-Keep `server.key` with the data directory: the database accepts only the key it was set up with.
+Keep `server.key` with the data directory: the database accepts only the key it was set up with. The AI providers' keys in the database are encrypted under it, so nobody can read them without this file.
 
 ## One server per installation
 
@@ -310,8 +310,8 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
 | `TUCANO_LOCALE` | `pt` | The installation's language for what the server names itself, such as the first channel (`en`, `pt`) |
-| `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory |
-| `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies |
+| `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
+| `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
 | `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
 | `TUCANO_TOKEN` | | Not supported: the server refuses to start with it |
 

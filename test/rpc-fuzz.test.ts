@@ -11,7 +11,7 @@ import { bootCore, type Client } from './helpers/core'
 
 const rpc = readFileSync(join(import.meta.dirname, '..', 'src', 'shared', 'rpc.ts'), 'utf8')
 const api = rpc.slice(rpc.indexOf('export interface Api {'))
-const methods = [...api.matchAll(/^ {2}(\w+)\((?:p\??: \{([^\n]*?)\})?\)/gm)].map((m) => ({ name: m[1]!, fields: [...(m[2] ?? '').matchAll(/(?:^|;)\s*(\w+)\??:/g)].map((f) => f[1]!) }))
+const methods = [...api.matchAll(/^ {2}(\w+)(?:: )?\((?:p\??: \{([^\n]*?)\})?\)/gm)].map((m) => ({ name: m[1]!, fields: [...(m[2] ?? '').matchAll(/(?:^|;)\s*(\w+)\??:/g)].map((f) => f[1]!) }))
 // What opens something on this computer (a terminal, a browser, a folder) or goes out to the
 // internet when given a well-typed value: called only with values the guard refuses.
 const OUTSIDE = new Set(['installEngine', 'setupEngine', 'loginEngine', 'loginAccount', 'openLocal', 'openExternal', 'setTelegramToken', 'setJevKey', 'setClassifierKey', 'wikiAddLink', 'authorizeConnector', 'finishConnectorAuth', 'setWikiDir', 'harnessMcps', 'importHarnessMcp'])

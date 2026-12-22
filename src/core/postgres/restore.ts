@@ -9,7 +9,7 @@ import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiConnections, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -87,6 +87,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
     await db.delete(documentFolderAgentAccess)
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
+    // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.
+    await db.update(aiConnections).set({ status: 'review' })
     // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
     await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.

@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -131,8 +132,8 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
-  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read' }): Agent
+  createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   retryAgentReply(p: { id: string; note?: string }): void
   continueAgentReply(p: { id: string }): void
@@ -442,6 +443,19 @@ export interface Api {
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
   teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
+  // The AI providers agents answer through (src/shared/ai-providers.ts), PostgreSQL's. The owner's and administrators', but
+  // for aiOptions: whoever manages agents. A key goes in and is never given back. Pages read them again on 'ai'.
+  aiSettings: () => AiSettings
+  // What an agent can be given: the connected providers, nothing of their keys.
+  aiOptions: () => AiOptions
+  // Checked with the provider, then kept in place of any key it had.
+  connectAiProvider: (p: { provider: AiProvider; key: string }) => void
+  // The kept key, asked of the provider again.
+  checkAiProvider: (p: { provider: AiProvider }) => void
+  // Its key forgotten: agents that use it stop until they get another.
+  removeAiProvider: (p: { provider: AiProvider }) => void
+  // Null: the server's own settings.
+  setAiDefault: (p: { choice: AiChoice | null }) => void
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
@@ -498,6 +512,8 @@ export type CoreEvent =
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
   | { type: 'agent_replies'; conversationId: string; replies: AgentReplyView[] } // PostgreSQL: the replies this person asked for there, as they change
   | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
+  // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again.
+  | { type: 'ai' }
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }
@@ -533,7 +549,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'person_picture', 'workspace_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'person_picture', 'workspace_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

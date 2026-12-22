@@ -36,7 +36,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-The OpenAI adapter reads `TUCANO_OPENAI_API_KEY` and optionally `TUCANO_OPENAI_MODEL` from the server environment. The default model is `gpt-5.4-mini`. Without a service, people can keep talking. The adapter calls the Responses API with `store: false`. The agent may [read permitted sources](#reading-the-wiki-and-documents), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A provider request sends the agent instructions and conversation text to OpenAI. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
@@ -64,6 +64,27 @@ the opening message and up to 11 recent replies in chronological order, starting
 newest replies when allocating space. The service receives text and author kinds without
 message or author IDs. Migration `0052_thread_lookups.sql` lets receipts record both operation names.
 
+## AI providers
+
+The owner and administrators connect providers in **People and roles**, under **AI providers**. The code is in `src/core/ai/` (one module per API), `src/core/postgres/ai-connections.ts` and `src/server/postgres-ai.ts`. The list of providers and models is `src/shared/ai-providers.ts`. Migration `0055_ai_providers.sql` creates the tables. The [decision](adr/0010-provedores-de-ia-e-chaves.md) explains the choices.
+
+| Provider | API | Pictures and PDFs |
+| --- | --- | --- |
+| OpenAI | Responses, `store: false` | Both |
+| Anthropic | Messages | Both |
+| Google Gemini | Interactions, `store: false` | Both |
+| OpenRouter | Chat Completions, only to hosts that don't keep data for training | By model |
+| DeepSeek, Kimi, Z.ai, MiniMax | Chat Completions | Pictures by model, no PDFs |
+
+- **The key** is checked with the provider before it is kept, with a request that generates nothing. A refused key, a provider that doesn't answer within 15 seconds and a check the provider has retired each get their own message. Nothing is kept for someone [suspended](postgres-suspension.md) during the check, even if their account was reactivated before it ended. The key is then encrypted under the server's own `server.key`. No page gets it back: the list shows its last four characters.
+- **The default** answers for agents with no choice of their own, and for channel summaries, the wiki and questions about documents. The summary of a DM, or of a thread in one, goes through the model of its own agent. The first provider connected becomes the default when nothing else answers.
+- **An agent's model** is picked in its editor by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
+- **A provider that is removed**, waits for a check after a restore, or has a key the server can't read stops its agents with `provider-unavailable`. They keep their choice and never move to another provider by themselves.
+- **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
+- **A change in the middle of a reply.** A call already sent ends with the key it left with. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
+
+Every provider follows the rules on this page: one tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key.
+
 ## Files sent to an agent
 
 Pictures and files attached to a message stay in the chat. A person can send a message's pictures and PDFs to the agent by ticking the option above the field, under these rules. The code is in `src/shared/agent-files.ts` and `src/core/postgres/agent-replies.ts`. Migration `0010_agent_reply_files.sql` stores the choice on the reply.
@@ -72,7 +93,7 @@ Pictures and files attached to a message stay in the chat. A person can send a m
 - The server accepts the option only in the person's DM with an agent and only with text. That text tells the agent what to do with the files. A message in a channel or a conversation between two people is refused. So is a message with no text, with no picture or PDF, or over the limits. Nothing is written.
 - Only pictures (PNG, JPEG, GIF, WebP) and PDFs go, as the server reads them from their bytes. Other files of the message stay in the chat. A message sends at most 3 of them, each at most 5 MiB and 8 MiB in all.
 - The worker reads the files again at dispatch, under the same locks and checks as the rest of the request. It reads only the calling message, and only when the person who asked wrote it in that DM. If access changed, or the files no longer pass the rules, nothing is sent and the reply ends as `revoked`. Files of earlier messages, of other people or of other conversations never go.
-- The files go inline in the calling turn, as `input_image` and `input_file` parts, with `store: false`. The transport replaces each PDF name with a numbered name. Changing the attachment selection clears consent. Changing consent on a retry creates a new send. File contents and embedded metadata go to the provider when shared.
+- The files go inline in the calling turn. A model that doesn't read one of the kinds sent is known beforehand: the message is refused and nothing is sent. The same goes for a picture outside what the provider documents: Z.ai's models take only JPEG and PNG under 5 MB, and Grok takes no GIF. If the model changes before dispatch, the reply ends as `files-unsupported`. The transport replaces each PDF name with a numbered name. Changing the attachment selection clears consent. Changing consent on a retry creates a new send. File contents and embedded metadata go to the provider when shared.
 - The send's receipt counts the option. Sending the same id again with a different choice is refused as a conflict. Sends without the option keep the digest they had before.
 
 ## Reading the wiki and documents
@@ -196,7 +217,7 @@ The opening tells each page whether agents answer on this server and whether its
 
 Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
-The server reads `TUCANO_OPENAI_API_KEY` at start and calls `start()` before it listens. Errors from the provider never reach a page or the log.
+The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
 ## Tests
 
@@ -215,7 +236,14 @@ POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgr
 npx vitest run test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 
-These tests use a simulated service. They need no OpenAI key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.
+These tests use a simulated service. They need no provider's key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.
+
+The providers have their own tests, with simulated transports. The last one needs the build and Chromium.
+
+```sh
+npx vitest run test/ai-providers.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
+```
 
 For the web server and the browser, build first and run the PostgreSQL proofs. The browser test needs Chromium from the lockfile's Playwright.
 

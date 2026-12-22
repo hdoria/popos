@@ -7,7 +7,8 @@ import { toRecord } from '../src/core/postgres/agent-rows'
 import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
 import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { agentsMentioned, FAILURE_NOTES, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { agentsMentioned, failureNote, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { inLang, LANGS } from '../src/shared/lang'
 
 const KEY = 'test-key-not-real-0000'
 const record = { wiki: 'none' as const, id: 'agent-1', name: 'Helper', handle: 'helper', instructions: 'Internal: answer as the sales desk.', createdAt: 1, updatedAt: 2 }
@@ -66,7 +67,7 @@ describe('an agent as a page reads it', () => {
   })
 
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }
@@ -80,11 +81,16 @@ describe('an agent as a page reads it', () => {
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0006_agents.sql`, 'utf8')
-    const reasons = /reason text CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
+    const sql = readFileSync(`${MIGRATIONS_DIR}0055_ai_providers.sql`, 'utf8')
+    const reasons = /CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
     expect(reasons).toEqual([...REPLY_FAILURES])
-    expect(Object.keys(FAILURE_NOTES).sort()).toEqual(REPLY_FAILURES.filter((r) => r !== 'revoked').sort())
-    for (const note of Object.values(FAILURE_NOTES)) expect(note).not.toMatch(/openai|api key|http|status|\d{3}/i)
+    const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')
+    const notesIn = (code: string): string[] => inLang(code, () => seen.map(failureNote))
+    // One of its own for each, in every language, and nothing of the service.
+    const all = LANGS.flatMap(notesIn)
+    expect(new Set(all).size).toBe(seen.length * LANGS.length)
+    for (const note of all) expect(note).not.toMatch(/^core\.|openai|api key|http|status|\d{3}/i)
+    expect(inLang('pt', () => failureNote('timeout'))).toContain('Não consegui responder')
   })
 })
 

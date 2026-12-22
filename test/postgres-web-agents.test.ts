@@ -20,7 +20,7 @@ import { type HttpAnswer, openAiService, type Transport } from '../src/core/post
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { type AgentLimits, type AgentReplyView, FAILURE_NOTES, REFUSALS } from '../src/shared/agents'
+import { type AgentLimits, type AgentReplyView, failureNote, REFUSALS } from '../src/shared/agents'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Snapshot, Wire } from '../src/shared/rpc'
 import type { Agent, Message } from '../src/shared/types'
@@ -681,7 +681,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await member.call('sendMessage', { conversationId: dm, text: 'primeira' })
     ;(await fake.next(1)).reply(500, { error: { message: PROVIDER_WORDS, key: KEY } })
     await waitFor('the note', () => agentMessages(member, dm).length === 1)
-    expect(agentMessages(member, dm)[0]!.text).toBe(FAILURE_NOTES.unavailable)
+    expect(agentMessages(member, dm)[0]!.text).toBe(failureNote('unavailable'))
     await waitFor('the reason', () => lastReply(member, dm)?.status === 'failed')
     expect(lastReply(member, dm)).toMatchObject({ reason: 'unavailable' })
     expect(JSON.stringify(member.wires)).not.toMatch(new RegExp(`${PROVIDER_WORDS}|${KEY}`))
@@ -704,7 +704,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     await waitFor('both settled', async () => (await repliesOf(alpha, dm)).every((r) => r.status !== 'pending' && r.status !== 'running'))
     expect((await repliesOf(alpha, dm)).map((r) => `${r.status}${r.reason ? `/${r.reason}` : ''}`)).toEqual(['failed/unavailable', 'failed/interrupted', 'done'])
     expect(restarted.calls.map((c) => c.body.input.at(-1)!.content)).toEqual(['terceira'])
-    expect((await messagesIn(alpha, dm)).filter((m) => m.author_kind === 'agent').map((m) => m.text)).toEqual([FAILURE_NOTES.unavailable, FAILURE_NOTES.interrupted, 'De volta.'])
+    expect((await messagesIn(alpha, dm)).filter((m) => m.author_kind === 'agent').map((m) => m.text)).toEqual([failureNote('unavailable'), failureNote('interrupted'), 'De volta.'])
   }, 120_000)
 
   it('keeps each installation’s agents to itself', async () => {

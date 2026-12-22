@@ -17,7 +17,7 @@
 // transaction checked again that whoever called is still here, still reads the conversation, still may call the
 // agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
 // written and the reply ends as revoked. Each call is tried once, within the limits of AGENT_LIMITS: a failure
-// leaves a short note from the agent in its place (FAILURE_NOTES), never the service's words, and is never sent
+// leaves a short note from the agent in its place (failureNote), never the service's words, and is never sent
 // again, since the service may have billed it. Nothing here logs.
 //
 // Tools (src/core/postgres/tool-approvals.ts): a call carries create_channel only for whoever holds create_channels
@@ -54,17 +54,20 @@ import {
   agentsMentioned,
   type AgentReplyView,
   type AgentServiceState,
-  FAILURE_NOTES,
+  failureNote,
   mentionedHandles,
   refuseAgent,
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
+import type { AiChoice } from '../../shared/ai-providers'
 import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledge-tools'
 import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questionOf, type QuestionLimits } from '../../shared/agent-questions'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
-import type { Memory, Message } from '../../shared/types'
+import type { Artifact, Memory, Message } from '../../shared/types'
+import { filesRefusal } from '../../shared/ai-providers'
+import { mimeOfPicture } from './attachments'
 import { shareAdministration } from './administration'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
@@ -77,6 +80,8 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
+import type { AiServices, AiSource } from './ai-services'
+import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -87,8 +92,9 @@ import { transaction } from './transaction'
 const agentInput = (text: string, channelTask: boolean): string => channelTask ? text.replace(/^@\S+ /, '') : text
 
 export interface AgentRepliesOptions {
-  // The AI service; unset, agents don't answer and people go on talking.
-  service?: AgentService
+  // What agents answer through: one service, or whatever each agent's choice names (ai-services.ts). Unset, agents
+  // don't answer and people go on talking.
+  service?: AiSource
   limits?: Partial<AgentLimits>
   tools?: Partial<ToolLimits>
   questions?: Partial<QuestionLimits>
@@ -106,6 +112,8 @@ interface Reading {
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   deadline?: number
+  // The provider and model of the first round: only they can read back what they wrote.
+  answers?: string
 }
 
 interface ReplyRow {
@@ -143,6 +151,20 @@ export const refuseAgentFiles = (reason: AgentFilesRefusal): never => {
   throw new Refusal(L(AGENT_FILES_REFUSALS[reason], { max: AGENT_FILES.count, mb: AGENT_FILES.bytes / 1024 / 1024, total: AGENT_FILES.total / 1024 / 1024 }))
 }
 
+// Refuses a message whose files the agent's model doesn't take, before anything leaves. Only the kinds agentFiles lets
+// through get here.
+function refuseUntaken(service: AgentService, files: readonly Artifact[], name: string): void {
+  const refusal = filesRefusal(service.takes, files.map((f) => ({ kind: f.kind === 'pdf' ? 'pdf' : 'image', mime: mimeOfPicture(f.name), size: f.size })))
+  if (refusal === undefined) {
+    return
+  }
+  const { formats = [], below = 0 } = service.takes?.pictures ?? {}
+  if (refusal === 'format') {
+    throw new Refusal(L('core.ai.pictureFormat', { name, formats: formats.map((f) => f.replace('image/', '').toUpperCase()).join(', ') }))
+  }
+  throw new Refusal(refusal === 'size' ? L('core.ai.pictureSize', { name, mb: below / 1_000_000 }) : L('core.ai.filesUnsupported', { name }))
+}
+
 const toView = (r: ReplyRow): AgentReplyView => ({
   id: r.id,
   agentId: r.agent_id,
@@ -162,6 +184,7 @@ export class AgentReplies implements ChatAgents {
   private readonly limits: AgentLimits
   private readonly toolLimits: ToolLimits
   private readonly questionLimits: QuestionLimits
+  private readonly services: AiServices
   private stopped = false
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
@@ -178,6 +201,7 @@ export class AgentReplies implements ChatAgents {
     private readonly pool: Pool,
     private readonly options: AgentRepliesOptions = {}
   ) {
+    this.services = aiServices(options.service)
     this.limits = { ...AGENT_LIMITS, ...options.limits }
     this.toolLimits = { ...TOOL_LIMITS, ...options.tools }
     this.questionLimits = { ...QUESTION_LIMITS, ...options.questions }
@@ -189,7 +213,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   service(): AgentServiceState {
-    return this.options.service ? 'available' : 'unavailable'
+    return this.services.state()
   }
 
   // ---------- calling (ChatAgents) ----------
@@ -206,7 +230,11 @@ export class AgentReplies implements ChatAgents {
       if (s.conversation.kind !== 'dm') refuseAgentFiles('dm-only')
       if (!s.message.text) refuseAgentFiles('needs-text')
       const files = agentFiles(s.message.attachments ?? [])
-      if (!files.ok) refuseAgentFiles(files.reason)
+      if (!files.ok) return refuseAgentFiles(files.reason)
+      const service = await this.services.resolve(drizzleOn(c), agents[0]?.ai ?? null)
+      if (typeof service !== 'string') {
+        refuseUntaken(service, files.files, agents[0]?.name ?? '')
+      }
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
     // send for a question no longer waiting refuses the message. Recorded even without a service: it was answered.
@@ -216,7 +244,7 @@ export class AgentReplies implements ChatAgents {
       this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
     }
     // A file without a prompt stays in the chat even when a service is available.
-    if (!s.message.text || !this.options.service) return
+    if (!s.message.text || this.services.state() === 'unavailable') return
     await this.reserve(c, s.person.id, agents.length, now)
     for (const agent of agents) {
       await c.query(
@@ -266,7 +294,7 @@ export class AgentReplies implements ChatAgents {
         if (child.retry_note !== direction) refuseAgent('invalid')
         return
       }
-      if (!this.options.service) throw new Refusal(L('core.postgresTasks.offline'))
+      if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await this.reserve(c, actorId, 1, now)
       // Sharing consent belongs to the original send. Both flags default to false.
       await c.query(
@@ -285,7 +313,7 @@ export class AgentReplies implements ChatAgents {
   committed(message: Message): void {
     const queued = this.queued.get(message)
     if (queued) this.tell(queued.person, queued.conversation)
-    if (this.options.service) this.kick()
+    if (this.services.state() === 'available') this.kick()
   }
 
   private tell(personId: string, conversationId: string): void {
@@ -298,7 +326,7 @@ export class AgentReplies implements ChatAgents {
 
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
   // conversation between two people), among those not set aside that the person sees.
-  private async called(c: PoolClient, s: SentMessage): Promise<{ id: string }[]> {
+  private async called(c: PoolClient, s: SentMessage): Promise<{ id: string; name?: string; ai?: AiChoice }[]> {
     const conv = s.conversation
     if (conv.kind === 'dm') {
       const agent = await activeAgent(c, conv.name)
@@ -535,8 +563,16 @@ export class AgentReplies implements ChatAgents {
       if (!a) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
-      const service = this.options.service
-      if (!service) return 'offline' as const
+      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
+      if (typeof service === 'string') {
+        return service
+      }
+      // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
+      const answers = `${service.provider} ${service.model}`
+      if (state.answers !== undefined && state.answers !== answers) {
+        return 'interrupted' as const
+      }
+      state.answers = answers
       let notes: ReplyNotes | undefined
       if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
         notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
@@ -545,6 +581,9 @@ export class AgentReplies implements ChatAgents {
       const built = await this.request(c, row, a, notes?.prompt)
       if (!built) return undefined
       const { sent, ...request } = built
+      if (filesRefusal(service.takes, request.input.flatMap((t) => t.files ?? []).map((f) => ({ ...f, size: f.data.length })))) {
+        return 'files-unsupported' as const
+      }
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
       if (state.initial && !isDeepStrictEqual(state.initial, request)) return undefined
@@ -587,7 +626,7 @@ export class AgentReplies implements ChatAgents {
       if (!dispatched || typeof dispatched === 'string') {
         if (this.stopped || dispatched === 'ended') return
         if (!dispatched) return this.end(row, 'refused', 'revoked')
-        return this.fail(row, dispatched === 'offline' ? 'not-configured' : 'timeout')
+        return this.fail(row, dispatched)
       }
       const { outcome, receipt } = await dispatched.response
       // Measure whether the proposed call passed validation. Executing an
@@ -644,7 +683,7 @@ export class AgentReplies implements ChatAgents {
       const ms = Math.round(performance.now() - started)
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name
-      return { outcome, receipt: { model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
+      return { outcome, receipt: { provider: service.provider, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {
@@ -654,7 +693,7 @@ export class AgentReplies implements ChatAgents {
 
   // The agent's note in place of an answer, or nothing where it may no longer go.
   private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now()): Promise<void> {
-    return this.answer(row, FAILURE_NOTES[reason], 'failed', reason, now)
+    return this.answer(row, failureNote(reason), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a

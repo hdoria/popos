@@ -13,7 +13,7 @@ import { catalogueDocument, type CatalogueProposal } from './document-catalogue'
 import { docGone, invalid } from './documents-rules'
 import { documentArrivals, documentDates, documents } from './documents-schema'
 import type { Tx } from './drizzle'
-import type { AgentService } from './openai-responses'
+import type { AiServices } from './ai-services'
 import { canManageRoutine, insertRoutine, requireRoutineRoom } from './routines'
 import { routines } from './schema'
 import { cleanRoutine } from './routine-rules'
@@ -28,10 +28,15 @@ const sameFile = (doc: Doc, w: World) => and(
 
 // The upload has already committed when analysis begins. The caller
 // releases the transaction before waiting, then checks the same file again.
-export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, service: AgentService, signal: AbortSignal, now: number) {
+export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, services: AiServices, signal: AbortSignal, now: number) {
   if (!(await permissionsIn(c, w.actor.id)).includes('talk_to_agents')) return
   const [current] = await db.select({ text: documents.body }).from(documents).where(sameFile(doc, w))
   if (!current?.text) return
+  // Without an answer the file stays where it is, like one that got no suggestion.
+  const service = await services.resolve(db, null)
+  if (typeof service === 'string') {
+    return
+  }
   const visible = seen(w)
   const folders = w.folders.filter(f => isTeam(w, f.id) && may(w, f.id, 'edit')).slice(0, 40)
     .map(f => ({ id: f.id, path: folderPathWithin(w.folders, f.id, visible).join('/') }))

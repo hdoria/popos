@@ -39,7 +39,7 @@ import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
-import type { AgentService } from '../core/postgres/openai-responses'
+import type { AiSource } from '../core/postgres/ai-services'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { readProfiles, type Opening } from '../core/postgres/opening'
 import type { Stopped } from '../core/postgres/person-suspension'
@@ -152,7 +152,7 @@ export class PostgresChatPages {
     private readonly pool: Pool,
     revocations: RevocationLog,
     // agents: the AI service its agents answer through (unset: they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AgentService; limits?: Partial<AgentLimits> } }
+    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits> } }
   ) {
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -225,6 +225,16 @@ export class PostgresChatPages {
       void expireQuestions(this.pool, Date.now()).catch((e) => this.log('question-expiry', e))
     }, 60_000)
     this.sweep.unref()
+  }
+
+  // An AI provider was connected, checked or removed, or the default changed. Agents may answer now where nothing did:
+  // the routines start, and every page reads whether agents answer again.
+  aiChanged(): void {
+    if (this.replies.service() === 'available') {
+      this.clock.start()
+    }
+    this.tell({ type: 'ai' })
+    void this.peopleChanged()
   }
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.

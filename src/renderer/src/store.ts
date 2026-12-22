@@ -168,6 +168,8 @@ export interface State {
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
+  // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
+  aiRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
@@ -191,6 +193,8 @@ export interface Toast {
   text: string
   action?: { label: string; run: () => void } // one thing to do about it, right there ("Desfazer")
   leaving?: boolean // fading out
+  // Something went well: not in the color of a failure.
+  tone?: 'ok'
 }
 
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
@@ -229,6 +233,7 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
+  aiRev: 0,
   whatsappRev: 0,
   docsRev: 0,
   invitesRev: 0,
@@ -909,7 +914,7 @@ function apply(e: CoreEvent): void {
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
-    set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
+    set((s) => ({ ...s, agents: s.agents.map(({ ai: _ai, ...agent }) => ({ ...agent, instructions: '' })) }))
   }
   if (onPostgres() && serves('inbox')) {
     // A revocation can change the audience without changing the document or question.
@@ -1085,6 +1090,9 @@ function apply(e: CoreEvent): void {
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
         return { ...s, whatsappRev: s.whatsappRev + 1 }
+      case 'ai': {
+        return { ...s, aiRev: s.aiRev + 1 }
+      }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
       case 'invites': {
@@ -1439,9 +1447,9 @@ let toastSeq = 0
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let toastsHeld = false
 const toastLater = (id: number): void => void toastTimers.set(id, setTimeout(() => dismissToast(id), TOAST_MS))
-export function toast(text: string, action?: Toast['action']): void {
+export function toast(text: string, action?: Toast['action'], tone?: Toast['tone']): void {
   const id = ++toastSeq
-  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}) }] })) // three at most
+  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}), ...(tone ? { tone } : {}) }] })) // three at most
   if (!toastsHeld) toastLater(id)
 }
 

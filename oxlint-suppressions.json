@@ -9237,7 +9237,7 @@
       "count": 4
     },
     "curly": {
-      "count": 82
+      "count": 81
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9258,7 +9258,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 9
+      "count": 8
     },
     "prefer-template": {
       "count": 2
@@ -9472,14 +9472,11 @@
     "no-nested-ternary": {
       "count": 1
     },
-    "prefer-destructuring": {
-      "count": 1
-    },
     "typescript/no-non-null-assertion": {
       "count": 2
     },
     "typescript/parameter-properties": {
-      "count": 3
+      "count": 2
     },
     "typescript/promise-function-async": {
       "count": 2
@@ -9680,14 +9677,11 @@
     "import/consistent-type-specifier-style": {
       "count": 1
     },
-    "prefer-destructuring": {
-      "count": 1
-    },
     "typescript/no-non-null-assertion": {
       "count": 2
     },
     "typescript/parameter-properties": {
-      "count": 3
+      "count": 2
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -9847,9 +9841,6 @@
     "no-shadow": {
       "count": 1
     },
-    "prefer-destructuring": {
-      "count": 1
-    },
     "prefer-named-capture-group": {
       "count": 1
     },
@@ -9863,7 +9854,7 @@
       "count": 1
     },
     "typescript/parameter-properties": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 4
@@ -10293,10 +10284,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
-    },
-    "no-shadow": {
-      "count": 1
+      "count": 11
     },
     "no-use-before-define": {
       "count": 1
@@ -10306,9 +10294,6 @@
     },
     "require-unicode-regexp": {
       "count": 3
-    },
-    "typescript/method-signature-style": {
-      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 1
@@ -10329,7 +10314,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 9
+      "count": 8
     }
   },
   "src/core/postgres/opening.ts": {
@@ -11092,14 +11077,11 @@
     "no-shadow": {
       "count": 2
     },
-    "prefer-destructuring": {
-      "count": 1
-    },
     "typescript/consistent-type-definitions": {
       "count": 1
     },
     "typescript/parameter-properties": {
-      "count": 3
+      "count": 2
     },
     "typescript/promise-function-async": {
       "count": 1
@@ -11370,7 +11352,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 2
+      "count": 1
     },
     "prefer-template": {
       "count": 1
@@ -11379,9 +11361,6 @@
       "count": 1
     },
     "typescript/consistent-return": {
-      "count": 1
-    },
-    "typescript/parameter-properties": {
       "count": 1
     },
     "typescript/promise-function-async": {
@@ -43360,9 +43339,6 @@
     "typescript/return-await": {
       "count": 3
     },
-    "unicorn/no-array-sort": {
-      "count": 2
-    },
     "unicorn/no-useless-promise-resolve-reject": {
       "count": 2
     },
@@ -43376,7 +43352,7 @@
       "count": 3
     },
     "vitest/prefer-strict-equal": {
-      "count": 17
+      "count": 16
     }
   },
   "test/postgres-agent-wiki-settings-ui.test.tsx": {

@@ -26,7 +26,7 @@ import type { PostgresChatPages } from './postgres-chat'
 import { serveDevices } from './postgres-devices'
 
 // What a page reads when the store turned a change down, in the installation's language.
-const REFUSED: Record<RefusalCode, () => string> = {
+export const REFUSED: Record<RefusalCode, () => string> = {
   'not-allowed': () => L('server.postgresPeople.youDontHavePermission'),
   'owner-only': () => L('server.postgresPeople.onlyTheOwnerCanDoThat'),
   self: () => L('server.postgresPeople.noOneChangesTheirOwnAccess'),

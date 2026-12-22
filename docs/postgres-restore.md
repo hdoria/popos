@@ -86,6 +86,10 @@ The registry cannot tell which [agent read grants](adr/0006-leitura-pelos-agente
 
 This reset preserves people's folder permissions and published replies. It applies only when restoring a disposable proof installation. An ordinary restart preserves the grants.
 
+### Checking AI providers
+
+A provider's key may have been replaced or removed after the snapshot. Every [AI provider](postgres-agents.md#ai-providers) connected in the app comes back waiting for a check, and its agents don't answer. In **People and roles**, an administrator checks each key, or replaces or removes it. The keys open because the restored installation keeps its id and `server.key`. A key in the server's settings isn't affected. An ordinary restart changes nothing.
+
 ### Reviewing skills
 
 Restoring a copy archives all active skills. An administrator must check the recipe text and agent assignments before reactivating each one. A deleted recipe can reappear in an older backup. An ordinary restart preserves the library as it was.

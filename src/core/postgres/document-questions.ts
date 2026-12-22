@@ -7,7 +7,10 @@ import type { Params } from '../../shared/rpc'
 import { permissionsIn, shareAdministration } from './administration'
 import { excerpts, stillReadable, type Excerpt } from './document-excerpts'
 import { shareDocsLock } from './documents'
-import type { AgentService, ReplyOutcome } from './openai-responses'
+import type { AiServices, AiSource } from './ai-services'
+import { aiServices, serviceOrRefuse } from './ai-services'
+import { drizzleOn } from './drizzle'
+import type { ReplyOutcome } from './openai-responses'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -62,14 +65,16 @@ async function authorize(c: PoolClient, person: string): Promise<void> {
 
 export class DocumentQuestions {
   private readonly busy = new Set<string>()
+  private readonly services: AiServices
 
-  constructor(private readonly pool: Pool, private readonly service?: AgentService) {}
+  constructor(private readonly pool: Pool, service?: AiSource) {
+    this.services = aiServices(service)
+  }
 
   async ask(person: string, p: Question): Promise<DocAnswer> {
     const question = questionOf(p)
     const askedAt = Date.now()
-    const service = this.service
-    if (!service) throw new Refusal(L('core.docsBrain.answeringQuestionsNeedsA'))
+    if (this.services.state() === 'unavailable') throw new Refusal(L('core.docsBrain.answeringQuestionsNeedsA'))
     if (this.busy.has(person)) throw new Refusal(L('core.docsBrain.imStillAnsweringThePrevious'))
     this.busy.add(person)
     const abort = new AbortController()
@@ -79,6 +84,7 @@ export class DocumentQuestions {
         await authorize(c, person)
         const used = await excerpts(c, person, p)
         if (!used.length) return
+        const service = await serviceOrRefuse(this.services, drizzleOn(c))
         const text = JSON.stringify({ question, excerpts: used.map(({ doc, text }, i) => ({ n: i + 1, name: doc.name, text })) })
         const response = service.reply({
           instructions: L('core.docsBrain.youAnswerQuestionsAboutA'),

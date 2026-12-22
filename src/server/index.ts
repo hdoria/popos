@@ -37,7 +37,9 @@ import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
-import { openAiService } from '../core/postgres/openai-responses'
+import { PostgresAiConnections } from '../core/postgres/ai-connections'
+import { aiKeys } from '../core/postgres/ai-keys'
+import { serveAi } from './postgres-ai'
 import { type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
@@ -722,10 +724,12 @@ try {
   await postgresPeople.ensureFirstChannel()
   // The registry keeps its original identity. Only the sidebar follows a renamed brand.
   const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
-  // Agents answer through the server's own AI service (TUCANO_OPENAI_API_KEY); without one, people talk and
-  // agents don't answer. What a stopped server left is taken back before anyone connects.
-  const service = openAiService(process.env)
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: service ? { service } : {} })
+  // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
+  // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
+  const service = new PostgresAiConnections(pool, { keys: aiKeys(key, database.installation.id), env: process.env })
+  await service.load()
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service } })
+  serveAi(postgresChat, service)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool, pairing)
@@ -766,6 +770,6 @@ server.on('upgrade', (_req: IncomingMessage, socket: Socket) => socket.destroy()
 server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
   console.log(`Data: ${dataDir}`)
-  console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat runs on PostgreSQL (channels, messages and agents; the rest of the app answers 503 for now). Agents ${postgresChat?.replies.service() === 'available' ? 'answer through the AI service set up for this server' : "don't answer: no AI service is set up (TUCANO_OPENAI_API_KEY)"}. Revocation registry: ${revocations}. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
+  console.log(`Database: PostgreSQL, installation ${database.installation.id}. People sign in with their keys and join by invite; the chat runs on PostgreSQL (channels, messages and agents; the rest of the app answers 503 for now). Agents ${postgresChat?.replies.service() === 'available' ? 'answer through the AI providers set up here' : "don't answer: no AI provider is connected (Settings, or TUCANO_OPENAI_API_KEY)"}. Revocation registry: ${revocations}. No owner yet? \`server.js owner <name>\`, then \`server.js pair\`.`)
   if (host === '127.0.0.1') console.log('Listening on this machine only: reach it through an SSH tunnel, Tailscale or a reverse proxy with HTTPS (docs/server.md).')
 })

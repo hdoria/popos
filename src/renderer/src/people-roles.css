@@ -201,3 +201,11 @@
 .teams__adds .hint {
   margin: 0 0 4px;
 }
+
+/* AI providers (components/AiProviders.tsx). */
+.ai-providers__default {
+  margin-top: 16px;
+}
+.ai-providers__default select {
+  max-width: 100%;
+}

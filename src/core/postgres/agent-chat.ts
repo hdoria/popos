@@ -10,6 +10,7 @@
 import type { Pool } from 'pg'
 import { AgentReplies, type AgentRepliesOptions } from './agent-replies'
 import { PostgresAgents } from './agents'
+import { aiServices } from './ai-services'
 import { PostgresChat, type PostgresChatOptions } from './chat'
 import { ToolApprovals } from './tool-approvals'
 
@@ -20,5 +21,5 @@ export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.
   const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), ...(changed ? { changed } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
-  return { chat, agents: new PostgresAgents(pool, chat, replies), replies, tools }
+  return { chat, agents: new PostgresAgents(pool, chat, replies, aiServices(service)), replies, tools }
 }

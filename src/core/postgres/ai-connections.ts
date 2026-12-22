@@ -1,0 +1,489 @@
+// The AI providers of an installation on PostgreSQL (docs/postgres-agents.md,
+// docs/adr/0010): the keys its owner and administrators connect, what answers
+// by default, and the service each call goes through.
+//
+// Only the owner and administrators change any of it, read again from the
+// database under the administration lock. Whoever manages agents reads which
+// providers are connected, to pick from, and nothing of their keys. A key is
+// checked with its provider before it is kept, is sealed under the server's
+// own key (ai-keys.ts), and never leaves this module but to its provider.
+import { randomUUID } from "node:crypto";
+
+import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
+import type { Pool, PoolClient } from "pg";
+
+import type { AuditKind } from "../../shared/administration";
+import type { AgentServiceState } from "../../shared/agents";
+import {
+  AI_CATALOG,
+  AI_KEY,
+  AI_PROVIDERS,
+  aiChoice,
+  aiKey,
+  isAiProvider,
+} from "../../shared/ai-providers";
+import type {
+  AiChoice,
+  AiConnection,
+  AiOptions,
+  AiProvider,
+  AiSettings,
+} from "../../shared/ai-providers";
+import { L } from "../../shared/lang";
+import { checkKey, serviceFor } from "../ai/providers";
+import type { KeyCheck } from "../ai/providers";
+import { fetchTransport } from "../ai/service";
+import type { AgentService, Probe, Transport } from "../ai/service";
+import { isAdmin } from "../policy-people";
+import {
+  actorOf,
+  audit,
+  lockAdministration,
+  permissionsIn,
+  refuse,
+} from "./administration";
+import { presentPerson } from "./agents";
+import type { AiKeys } from "./ai-keys";
+import type { AiServices, Unanswered } from "./ai-services";
+import { drizzleOn } from "./drizzle";
+import type { Tx } from "./drizzle";
+import {
+  OPENAI_KEY_ENV,
+  openAiService,
+  responsesService,
+} from "./openai-responses";
+import { Refusal } from "./refusal";
+import { agents, aiConnections, aiDefault } from "./schema";
+import { transaction } from "./transaction";
+
+const CHECK_MS = 15_000;
+const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
+type Row = typeof aiConnections.$inferSelect;
+
+export interface AiConnectionsOptions {
+  keys: AiKeys;
+  // The server's settings: TUCANO_OPENAI_API_KEY and TUCANO_OPENAI_MODEL.
+  env?: Readonly<Record<string, string | undefined>>;
+  transport?: Transport;
+  probe?: Probe;
+}
+
+const REFUSALS: Record<
+  Exclude<KeyCheck, "ok">,
+  (provider: string) => string
+> = {
+  outdated: (provider) => L("core.ai.checkOutdated", { provider }),
+  refused: () => L("core.ai.keyRefused"),
+  unreachable: () => L("core.ai.checkFailed"),
+};
+
+// `askedAt`: see presentPerson.
+async function administrator(
+  c: PoolClient,
+  actorId: string,
+  askedAt?: number
+): Promise<void> {
+  const here = await presentPerson(c, actorId, askedAt);
+  if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
+    refuse("not-allowed");
+  }
+}
+
+async function connectionOf(
+  db: Tx,
+  provider: AiProvider
+): Promise<Row | undefined> {
+  const [row] = await db
+    .select()
+    .from(aiConnections)
+    .where(eq(aiConnections.provider, provider));
+  return row;
+}
+
+async function defaultIn(db: Tx): Promise<AiChoice | null> {
+  const [row] = await db
+    .select({ model: aiDefault.model, provider: aiDefault.provider })
+    .from(aiDefault);
+  return row ?? null;
+}
+
+async function putDefault(
+  db: Tx,
+  choice: AiChoice,
+  now: number
+): Promise<void> {
+  const values = { ...choice, updatedAt: now };
+  await db
+    .insert(aiDefault)
+    .values(values)
+    .onConflictDoUpdate({ set: values, target: aiDefault.singleton });
+}
+
+// Which provider and model, never the key or its last characters.
+const note = async (
+  c: PoolClient,
+  actor: string,
+  kind: AuditKind,
+  target: string,
+  at: number,
+  more: { model?: string } = {}
+): Promise<void> => {
+  await audit(c, {
+    actor,
+    at,
+    detail: { provider: target, ...more },
+    kind,
+    target,
+  });
+};
+
+export class PostgresAiConnections implements AiServices {
+  private readonly keys: AiKeys;
+  private readonly transport: Transport;
+  private readonly probe: Probe;
+  // What the server's own settings name, and their key, for an agent that
+  // chose one of OpenAI's models.
+  private readonly own: { key: string; model: string } | undefined;
+  private readonly pool: Pool;
+  private connected = false;
+  private loading: Promise<void> = Promise.resolve();
+
+  constructor(pool: Pool, o: AiConnectionsOptions) {
+    this.pool = pool;
+    this.keys = o.keys;
+    this.transport = o.transport ?? fetchTransport;
+    this.probe = o.probe ?? fetchTransport;
+    const model = openAiService(o.env ?? {}, this.transport)?.model;
+    const key = o.env?.[OPENAI_KEY_ENV]?.trim();
+    this.own =
+      model !== undefined && key !== undefined ? { key, model } : undefined;
+  }
+
+  // Whether anything is connected here: before anyone connects, and after each
+  // change. One read at a time, in the order asked: two finishing out of order
+  // would leave what the older one saw.
+  async load(): Promise<void> {
+    const loading = this.readAfter(this.loading);
+    this.loading = loading;
+    await loading;
+  }
+
+  private async readAfter(previous: Promise<void>): Promise<void> {
+    // Whoever asked for the previous read hears that it failed.
+    await Promise.allSettled([previous]);
+    await transaction(
+      this.pool,
+      async (c) => {
+        await this.reload(c);
+      },
+      SNAPSHOT
+    );
+  }
+
+  private async reload(c: PoolClient): Promise<void> {
+    const rows = await drizzleOn(c)
+      .select({ id: aiConnections.id })
+      .from(aiConnections)
+      .limit(1);
+    this.connected = rows.length > 0;
+  }
+
+  // ---------- answering (AiServices) ----------
+
+  state(): AgentServiceState {
+    return this.own !== undefined || this.connected
+      ? "available"
+      : "unavailable";
+  }
+
+  async resolve(
+    db: Tx,
+    choice: AiChoice | null
+  ): Promise<AgentService | Unanswered> {
+    const use = choice ?? (await defaultIn(db));
+    const { own } = this;
+    if (use === null && own === undefined) {
+      return "not-configured";
+    }
+    const provider = use?.provider ?? "openai";
+    const row = await connectionOf(db, provider);
+    const key = row === undefined ? this.serverKey(provider) : this.keyOf(row);
+    if (key === undefined || (row !== undefined && row.status !== "ready")) {
+      return "provider-unavailable";
+    }
+    // With no default chosen, the server's own model, which the list may not
+    // have, through the key saved here when there is one.
+    const service =
+      use === null
+        ? own && responsesService({ key, model: own.model }, this.transport)
+        : serviceFor(use, key, this.transport);
+    return service ?? "provider-unavailable";
+  }
+
+  private serverKey(provider: AiProvider): string | undefined {
+    return provider === "openai" ? this.own?.key : undefined;
+  }
+
+  private keyOf(row: Row): string | undefined {
+    return this.keys.open(
+      { provider: row.provider, row: row.id },
+      row.sealedKey
+    );
+  }
+
+  // ---------- reading ----------
+
+  // The connected providers, for the owner and administrators.
+  async settings(actorId: string): Promise<AiSettings> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        await administrator(c, actorId);
+        const db = drizzleOn(c);
+        const rows = await db.select().from(aiConnections);
+        const using = await db
+          .select({ agents: count(), provider: agents.aiProvider })
+          .from(agents)
+          .where(and(isNull(agents.archivedAt), isNotNull(agents.aiProvider)))
+          .groupBy(agents.aiProvider);
+        const connections = AI_PROVIDERS.flatMap((provider): AiConnection[] => {
+          const row = rows.find((r) => r.provider === provider);
+          const of = {
+            agents: using.find((u) => u.provider === provider)?.agents ?? 0,
+            provider,
+          };
+          if (row !== undefined) {
+            const readable = this.keyOf(row) !== undefined;
+            return [
+              {
+                ...of,
+                checkedAt: row.checkedAt,
+                last4: row.last4,
+                source: "settings",
+                state: readable ? row.status : "unreadable",
+              },
+            ];
+          }
+          return this.serverKey(provider) === undefined
+            ? []
+            : [{ ...of, source: "server", state: "ready" }];
+        });
+        return {
+          connections,
+          default: await defaultIn(db),
+          ...(this.own ? { serverModel: this.own.model } : {}),
+        };
+      },
+      SNAPSHOT
+    );
+  }
+
+  // What an agent can use, for whoever manages agents.
+  async options(actorId: string): Promise<AiOptions> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        const actor = await actorOf(c, actorId);
+        const permissions = await permissionsIn(c, actor.id);
+        if (!permissions.includes("manage_agents")) {
+          refuse("not-allowed");
+        }
+        const db = drizzleOn(c);
+        const rows = await db
+          .select({ provider: aiConnections.provider })
+          .from(aiConnections);
+        const own = this.own && {
+          model: this.own.model,
+          provider: "openai" as const,
+        };
+        return {
+          default: (await defaultIn(db)) ?? own ?? null,
+          providers: AI_PROVIDERS.filter(
+            (p) =>
+              rows.some((r) => r.provider === p) ||
+              this.serverKey(p) !== undefined
+          ),
+        };
+      },
+      SNAPSHOT
+    );
+  }
+
+  async offers(db: Tx, choice: AiChoice): Promise<boolean> {
+    if (this.serverKey(choice.provider) !== undefined) {
+      return true;
+    }
+    const rows = await db
+      .select({ id: aiConnections.id })
+      .from(aiConnections)
+      .where(eq(aiConnections.provider, choice.provider));
+    return rows.length > 0;
+  }
+
+  // ---------- changing ----------
+
+  // A provider's key, new or in place of the one there. The first provider of
+  // an installation where nothing answers by default becomes its default.
+  async connect(
+    actorId: string,
+    p: { provider: unknown; key: unknown },
+    now = Date.now()
+  ): Promise<void> {
+    const askedAt = Date.now();
+    const provider = isAiProvider(p.provider) ? p.provider : refuse("invalid");
+    const key = aiKey(p.key);
+    if (typeof p.key === "string" && p.key.trim().length > AI_KEY.max) {
+      throw new Refusal(L("core.ai.keyTooLong", { max: AI_KEY.max }));
+    }
+    if (key === undefined) {
+      throw new Refusal(L("core.ai.keyInvalid"));
+    }
+    await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+    });
+    await this.verify(provider, key);
+    await this.change(
+      actorId,
+      async (c, db) => {
+        const replaced = await db
+          .delete(aiConnections)
+          .where(eq(aiConnections.provider, provider))
+          .returning({ id: aiConnections.id });
+        const id = randomUUID();
+        await db.insert(aiConnections).values({
+          checkedAt: now,
+          createdAt: now,
+          id,
+          last4: key.slice(-4),
+          provider,
+          sealedKey: this.keys.seal({ provider, row: id }, key),
+        });
+        const kind = replaced.length > 0 ? "ai.replaced" : "ai.connected";
+        await note(c, actorId, kind, provider, now);
+        if (this.own === undefined && (await defaultIn(db)) === null) {
+          const model = AI_CATALOG[provider].models[0].id;
+          await putDefault(db, { model, provider }, now);
+          await note(c, actorId, "ai.default", provider, now, { model });
+        }
+      },
+      askedAt
+    );
+  }
+
+  // The kept key against its provider again. After a restore, this is what
+  // lets it answer.
+  async check(
+    actorId: string,
+    provider: unknown,
+    now = Date.now()
+  ): Promise<void> {
+    const which = isAiProvider(provider) ? provider : refuse("invalid");
+    const askedAt = Date.now();
+    const row = await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+      return (await connectionOf(drizzleOn(c), which)) ?? null;
+    });
+    const key = row === null ? this.serverKey(which) : this.keyOf(row);
+    if (key === undefined) {
+      throw row === null
+        ? new Refusal(L("core.ai.notConnected"))
+        : new Refusal(L("core.ai.unreadable"));
+    }
+    await this.verify(which, key);
+    if (row === null) {
+      return;
+    }
+    await this.change(
+      actorId,
+      async (c, db) => {
+        const checked = await db
+          .update(aiConnections)
+          .set({ checkedAt: now, status: "ready" })
+          .where(eq(aiConnections.id, row.id))
+          .returning({ id: aiConnections.id });
+        if (checked.length === 0) {
+          refuse("changed");
+        }
+        await note(c, actorId, "ai.checked", which, now);
+      },
+      askedAt
+    );
+  }
+
+  // Forgets a provider's key. What used it keeps naming it, and stops.
+  async remove(
+    actorId: string,
+    provider: unknown,
+    now = Date.now()
+  ): Promise<void> {
+    const which = isAiProvider(provider) ? provider : refuse("invalid");
+    await this.change(actorId, async (c, db) => {
+      const gone = await db
+        .delete(aiConnections)
+        .where(eq(aiConnections.provider, which))
+        .returning({ id: aiConnections.id });
+      if (gone.length > 0) {
+        await note(c, actorId, "ai.removed", which, now);
+      }
+    });
+  }
+
+  // What answers for whoever has no choice of their own; null: the server's
+  // own settings.
+  async setDefault(
+    actorId: string,
+    asked: unknown,
+    now = Date.now()
+  ): Promise<void> {
+    const choice =
+      asked === null ? null : (aiChoice(asked) ?? refuse("invalid"));
+    await this.change(actorId, async (c, db) => {
+      const was = await defaultIn(db);
+      if (choice === null) {
+        if (this.own === undefined) {
+          refuse("invalid");
+        }
+        await db.delete(aiDefault);
+      } else {
+        if (!(await this.offers(db, choice))) {
+          throw new Refusal(L("core.ai.notConnected"));
+        }
+        await putDefault(db, choice, now);
+      }
+      if (was?.provider !== choice?.provider || was?.model !== choice?.model) {
+        await note(
+          c,
+          actorId,
+          "ai.default",
+          choice?.provider ?? "server",
+          now,
+          choice === null ? {} : { model: choice.model }
+        );
+      }
+    });
+  }
+
+  private async verify(provider: AiProvider, key: string): Promise<void> {
+    const signal = AbortSignal.timeout(CHECK_MS);
+    const found = await checkKey(provider, key, signal, this.probe);
+    if (found !== "ok") {
+      throw new Refusal(REFUSALS[found](AI_CATALOG[provider].name));
+    }
+  }
+
+  // Under the lock every dispatch shares: a call already sent finishes with
+  // the key it had, and the next one reads what this left.
+  private async change(
+    actorId: string,
+    apply: (c: PoolClient, db: Tx) => Promise<void>,
+    askedAt?: number
+  ): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await lockAdministration(c);
+      await administrator(c, actorId, askedAt);
+      await apply(c, drizzleOn(c));
+    });
+    await this.load();
+  }
+}

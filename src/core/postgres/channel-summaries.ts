@@ -11,10 +11,12 @@ import { mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import { channelSummaries as summaries, type Membership } from './channel-summaries-schema'
+import type { AiServices, AiSource } from './ai-services'
+import { aiServices, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
 import { database } from './message-store'
-import type { AgentService, ReplyTurn } from './openai-responses'
+import type { ReplyTurn } from './openai-responses'
 import { historyLimit } from './opening'
 import { NAME_LOCK } from './person-names'
 import { Refusal } from './refusal'
@@ -131,7 +133,10 @@ function validateVersion(expectedAt: number | null): void {
 
 export class ChannelSummaries {
   private readonly busy = new Set<string>()
-  constructor(private readonly pool: Pool, private readonly service: AgentService | undefined, private readonly changed?: (channelId: string) => void | Promise<void>) {}
+  private readonly services: AiServices
+  constructor(private readonly pool: Pool, service: AiSource, private readonly changed?: (channelId: string) => void | Promise<void>) {
+    this.services = aiServices(service)
+  }
 
   read(actorId: string, id: string): Promise<ChannelSummaryView> {
     return transaction(this.pool, async c => (await reach(c, actorId, id)).view)
@@ -144,8 +149,7 @@ export class ChannelSummaries {
   async generate(actorId: string, id: string, expectedAt: number | null): Promise<ChannelSummaryView> {
     validateVersion(expectedAt)
     const askedAt = Date.now()
-    const service = this.service
-    if (!service) throw new Refusal(L('core.postgresTasks.offline'))
+    if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
       const job = await transaction(this.pool, async c => {
@@ -161,6 +165,7 @@ export class ChannelSummaries {
           throw new Refusal(L('core.dmSummary.noNewMessages'))
         }
         const input: ReplyTurn[] = draft.lines.map(m => ({ role: m.kind === 'person' ? 'user' : 'assistant', text: m.text }))
+        const service = await serviceOrRefuse(this.services, drizzleOn(c))
         this.busy.add(id)
         started = true
         // Start under the access locks, observe rejections even on commit failure, wait outside.
