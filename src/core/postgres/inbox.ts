@@ -45,7 +45,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     const inbox: Inbox = { approvals: [], questions: [] }
     const joined = await db.select({ personId: people.id, at: invites.usedAt }).from(invites)
       .innerJoin(people, eq(people.id, invites.usedBy))
-      .where(and(recentJoin(id, now), isNull(people.removedAt)))
+      .where(and(recentJoin(id, now), people.active))
       .orderBy(desc(invites.usedAt), people.id).limit(200)
     if (joined.length) {
       inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))

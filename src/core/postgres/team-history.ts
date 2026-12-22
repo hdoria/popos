@@ -48,7 +48,7 @@ export class PostgresTeamHistory {
   private read<T>(reader: string, load: (db: Tx, owner: boolean) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       const db = drizzleOn(c)
-      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, reader), isNull(people.removedAt)))
+      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, reader), people.active))
       // Only the base role matters here. Even a member granted manage_members cannot open the team log.
       if (!person || !isAdmin(person)) throw new Refusal(adminError())
       return load(db, person.role === 'owner')

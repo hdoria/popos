@@ -41,6 +41,7 @@ import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { AgentService } from '../core/postgres/openai-responses'
 import { readProfiles, type Opening } from '../core/postgres/opening'
+import type { Stopped } from '../core/postgres/person-suspension'
 import { readersOfTeams } from '../core/postgres/teams'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
@@ -126,7 +127,7 @@ export class PostgresChatPages {
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
-  // People removed while this server ran (closePerson): a request whose sign-in was checked just before the removal
+  // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
   // Devices their person disconnected while this server ran (closeDevice), the same way: their keys are refused at
@@ -241,7 +242,8 @@ export class PostgresChatPages {
   handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
     // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
-    if (this.gone.has(person.id) || (device !== undefined && this.goneDevices.has(device))) return void res.writeHead(401, BASE_HEADERS).end()
+    const still = (): boolean => !this.gone.has(person.id) && (device === undefined || !this.goneDevices.has(device))
+    if (!still()) return void res.writeHead(401, BASE_HEADERS).end()
     const events = url.pathname === '/events' && req.method === 'GET'
     if (this.stopping) {
       // Authentication may have started before server.close(). A non-200
@@ -252,8 +254,8 @@ export class PostgresChatPages {
     if (events) return this.events(req, res, person, device)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
-    if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, (error) => this.log('document', error))
-    if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, (error) => this.log('attachment', error))
+    if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, still, (error) => this.log('document', error))
+    if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, still, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
   }
 
@@ -277,11 +279,11 @@ export class PostgresChatPages {
       forgetAgentAccess(line)
     }
     try {
-      const { everyone, rosterFor } = await this.readRoster()
+      const { everyone, former, rosterFor } = await this.readRoster()
       if (!current()) return
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
+        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer), former })
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
@@ -299,11 +301,11 @@ export class PostgresChatPages {
       const revision = this.accessRevision
       // The roster last: only while it is read does it take in a picture changed meanwhile.
       const readers = await readersOfTeams(this.pool)
-      const { everyone, rosterFor } = await this.readRoster()
+      const { everyone, former, rosterFor } = await this.readRoster()
       if (revision !== this.accessRevision) return // the news of access that began meanwhile read later than this
       for (const line of this.lines.values()) {
         const viewer = readers.has(line.person) && everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
+        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer), former })
       }
     }).catch((error: unknown) => this.log('people', error)))
   }
@@ -330,7 +332,7 @@ export class PostgresChatPages {
     const read = {}
     this.pictureReads.set(id, read)
     try {
-      const { rows } = await this.pool.query<{ picture: string | null }>('SELECT picture FROM people WHERE id = $1 AND removed_at IS NULL', [id])
+      const { rows } = await this.pool.query<{ picture: string | null }>('SELECT picture FROM people WHERE id = $1 AND active', [id])
       if (!rows[0] || this.pictureReads.get(id) !== read || this.gone.has(id)) return
       const { picture } = rows[0]
       this.picturesDuringRoster?.set(id, picture)
@@ -373,6 +375,20 @@ export class PostgresChatPages {
       if (leaving) setImmediate(line.end)
       else line.end()
     }
+  }
+
+  // This person's account was suspended: their lines end, the calls made for them stop, and nothing asked with one of
+  // their devices is answered any more, even once the account is open again.
+  suspendPerson(personId: string, stopped: Stopped): void {
+    for (const device of stopped.devices) this.goneDevices.add(device)
+    this.closePerson(personId)
+    this.replies.archived(stopped.replies)
+    if (stopped.routines) this.tell({ type: 'routines_changed' })
+  }
+
+  // Reactivated: requests of a new device are answered again.
+  welcomeBack(personId: string): void {
+    this.gone.delete(personId)
   }
 
   // One device of this person was disconnected (its key's removal committed): its lines hear nothing more from now
@@ -659,6 +675,7 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     packaged: true,
     isolatedComputers: false,
     people: opening.people,
+    ...(opening.former.length ? { former: opening.former } : {}),
     you: opening.you,
     inbox: { approvals: [], questions: [] },
     delegations: [],

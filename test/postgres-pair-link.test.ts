@@ -151,7 +151,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
       expect([200, 503]).toContain(r.status)
     }
     expect(await devices.list(owner)).toHaveLength(0)
-    expect(codes.peek(code)).toEqual({ person: null }) // still good
+    expect(codes.peek(code)).toMatchObject({ person: null }) // still good
   })
 
   it("says whom the browser signs in as, someone invited's code included", async () => {
@@ -232,7 +232,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
     const p = parsePairing(`tucano://connect?url=${encodeURIComponent('https://ana.example.com')}&code=${code}`)
     expect(p).toEqual({ origin: 'https://ana.example.com', code })
     expect(parsePairing(`https://ana.example.com/?code=${code}`)).toEqual({ origin: 'https://ana.example.com', code })
-    expect(codes.peek(code)).toEqual({ person: null })
+    expect(codes.peek(code)).toMatchObject({ person: null })
     expect(await devices.list(owner)).toHaveLength(0)
     // The click: a key of the computer's own, named after it.
     const got = await redeemCode(base, code, thisDevice('MacBook-de-Ana.local', 'darwin'))

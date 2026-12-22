@@ -229,7 +229,9 @@ export class PostgresChat {
       const known = new Set(at.everyone.map((q) => q.id))
       if (conv.archived) throw new Refusal(setAsideError())
       const made = conv.createdBy ?? at.ownerId
-      const keeper = known.has(made) ? made : person.id
+      // Someone suspended keeps their place in a closed channel, which whoever edits the list can't see.
+      const suspended = await suspendedAmong(c, (conv.people ?? []).map((q) => q.id))
+      const keeper = known.has(made) || suspended.includes(made) ? made : person.id
       if (p.people === null) {
         if (!conv.people) return []
         // What was said there was said to its people: it doesn't become everyone's afterwards.
@@ -240,7 +242,7 @@ export class PostgresChat {
         // Read the people again: a team's grant of this channel counts from here on.
         return conversationEvents(c, opened, readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened))
       }
-      const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
+      const next = [...new Set([keeper, ...suspended, ...p.people.filter((id) => known.has(id))])]
       const before = conv.people ? conv.people.map((q) => q.id) : [...known]
       await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
       // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
@@ -694,7 +696,7 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
 // whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
 async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
   const conversation = await conversationAt(c, conversationId, lock)
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE removed_at IS NULL`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)
@@ -751,6 +753,11 @@ export async function conversationEvents(c: PoolClient, conv: Conversation, all:
     const conversation = { ...forReader(conv, viewer, names), unread: counts.get(`${id} ${conv.id}`) ?? 0 }
     return { to: id, event: { type: 'conversation', conversation } }
   })
+}
+
+// Of these people, the ones whose account is suspended now.
+export async function suspendedAmong(c: PoolClient, ids: string[]): Promise<string[]> {
+  return (await c.query<{ id: string }>('SELECT id FROM people WHERE id = ANY($1) AND suspended_at IS NOT NULL ORDER BY id', [ids])).rows.map((r) => r.id)
 }
 
 // Whether anyone but this person ever wrote in a conversation.

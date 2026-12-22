@@ -1,0 +1,589 @@
+// Suspending an account on PostgreSQL (docs/postgres-suspension.md): every way in closes at once, open pages included,
+// nothing under way finishes with access, what is the person's stays, and only a new link opens the account again.
+// The server's own pages, sign-in and pairing door over HTTP; only the service that answers for agents is fake.
+// Runs only with POSTGRES_PROOF=1.
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg, { type Pool, type PoolClient } from 'pg'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { hashSecret } from '../src/core/people-rules'
+import { PostgresAdministration, shareAdministration } from '../src/core/postgres/administration'
+import { PostgresAgents } from '../src/core/postgres/agents'
+import { PostgresChannels } from '../src/core/postgres/channels'
+import { deviceIdOf } from '../src/core/postgres/devices'
+import { PostgresDocuments } from '../src/core/postgres/documents'
+import { type HttpAnswer, openAiService } from '../src/core/postgres/openai-responses'
+import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresRoutines } from '../src/core/postgres/routines'
+import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
+import { PostgresTasks } from '../src/core/postgres/tasks'
+import { PostgresTeams } from '../src/core/postgres/teams'
+import { Doors, signIn } from '../src/server/guard'
+import { PairCodes } from '../src/server/pair-codes'
+import { pairPost, type PairDoor } from '../src/server/pair-http'
+import { serveChannels } from '../src/server/postgres-channels'
+import { PostgresChatPages } from '../src/server/postgres-chat'
+import { servePeople } from '../src/server/postgres-people'
+import { serveTasks } from '../src/server/postgres-tasks'
+import { serveTeamHistory } from '../src/server/postgres-team-history'
+import { AdministrationRefusal, type Permission } from '../src/shared/administration'
+import type { PeopleAndRoles } from '../src/shared/people-view'
+import type { Snapshot } from '../src/shared/rpc'
+import { type PairingLink, pairingLink } from '../src/shared/servers'
+import type { ActivityEntry, PersonAccess } from '../src/shared/types'
+import { openPage, type Page, waitFor } from './helpers/postgres-page'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
+
+const { owner } = FIXTURE
+const picked = (agents: string[] = [], channels: string[] = []): PersonAccess => ({ mode: 'picked', sectors: [], agents, channels })
+const none = { add: [], remove: [] }
+const b64 = (text: string): string => Buffer.from(text).toString('base64')
+const refused = (p: Promise<unknown>): Promise<string> =>
+  p.then(() => 'done', (error: unknown) => (error instanceof AdministrationRefusal ? error.code : Promise.reject(error as Error)))
+const fails = (p: Promise<unknown>): Promise<boolean> => p.then(() => false, () => true)
+
+const said = (text: string): HttpAnswer => ({ status: 200, json: async () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] }) })
+const calls = (name: string, args: unknown): HttpAnswer => ({
+  status: 200,
+  json: async () => ({ status: 'completed', output: [{ type: 'function_call', id: 'fc_1', call_id: 'call_1', name, arguments: JSON.stringify(args), status: 'completed' }] })
+})
+
+describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on PostgreSQL', () => {
+  let root = ''
+  let alpha: ProofInstallation
+  let sql: Pool // the migration credentials, for looking from outside the application
+  const stops: (() => Promise<void>)[] = []
+  let n = 0
+
+  const server = async () => {
+    const pool = await startInstallation(alpha)
+    let respond: () => HttpAnswer | Promise<HttpAnswer> = () => said('Noted.')
+    let asked = 0
+    let signal: AbortSignal | null | undefined
+    const service = openAiService({ TUCANO_OPENAI_API_KEY: 'sk-test-not-a-real-key-0000' }, async (_url, init) => {
+      asked++
+      signal = init.signal
+      return respond()
+    })!
+    const people = new PostgresPeople(pool)
+    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: 'Pomar' }, log: () => undefined, agents: { service } })
+    const codes = new PairCodes(join(mkdtempSync(join(tmpdir(), 'pg-suspend-codes-')), 'pair-codes.json'))
+    let base = ''
+    const pairing = (person: string, minutes?: number): PairingLink => {
+      const { code, expiresAt } = codes.make(person, minutes)
+      return { code, link: pairingLink({ origin: base, code }), browser: `${base}/?code=${code}`, expiresAt }
+    }
+    serveChannels(pages, pool)
+    servePeople(pages, pool, pairing)
+    serveTeamHistory(pages, pool)
+    serveTasks(pages, pool)
+    await pages.start()
+    const doors = new Doors()
+    const door: PairDoor = {
+      codes, doors,
+      mint: async (person, label, madeAt) => {
+        const answer = await answerServer(people, { type: 'device-key', person, label, madeAt })
+        return answer?.type === 'device-key-result' ? answer.data.key : undefined
+      },
+      owner: () => 'Ana', nameOf: () => undefined
+    }
+    const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      const url = new URL(req.url ?? '/', base)
+      if (url.pathname === '/pair') return pairPost(door, req, res, '10.0.0.1')
+      const cookie = /tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+      const auth = await signIn({
+        cookie, doors, ip: `10.0.0.${1 + (n % 200)}`,
+        lookup: async (key) => {
+          const answer = await answerServer(people, { type: 'auth', key })
+          return answer?.type === 'auth-result' ? answer : undefined
+        }
+      })
+      if (auth.status !== 'person') return void res.writeHead(auth.status === 'blocked' ? 429 : 401).end()
+      if (hold) await hold
+      pages.handle(req, res, url, auth.person, deviceIdOf(cookie))
+    }
+    // Set: requests wait here, already signed in, as one that raced a suspension does.
+    let hold: Promise<void> | undefined
+    const http = createServer((req, res) => void serve(req, res).catch(() => res.writeHead(500).end()))
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
+    const opened: Page[] = []
+    stops.push(async () => {
+      for (const page of opened) page.close()
+      await pages.stop()
+      http.closeAllConnections()
+      await new Promise((resolve) => http.close(resolve))
+      await pool.end()
+    })
+    const keyOf = async (id: string): Promise<string> => (await people.deviceKey(id, 'test', Date.now(), Date.now()))!.key
+    return {
+      pool, people, pages, chat: pages.chat, replies: pages.replies, pairing, keyOf,
+      admin: new PostgresAdministration(pool), teams: new PostgresTeams(pool), agents: new PostgresAgents(pool, pages.chat), channels: new PostgresChannels(pool, pages.chat),
+      docs: new PostgresDocuments(pool), routines: new PostgresRoutines(pool), tasks: new PostgresTasks(pool),
+      asked: () => asked,
+      aborted: () => signal?.aborted === true,
+      answering: (next: typeof respond) => void (respond = next),
+      holding: (until?: Promise<void>) => void (hold = until),
+      enter: async (key: string): Promise<Page> => {
+        const page = await openPage(base, { cookie: `tucano=${key}` })
+        opened.push(page)
+        return page
+      },
+      get: async (key: string, path: string): Promise<number> => (await fetch(base + path, { headers: { cookie: `tucano=${key}`, origin: base } })).status,
+      rpc: async (key: string, page: string, method: string, params: unknown): Promise<number> =>
+        (await fetch(`${base}/rpc?c=${encodeURIComponent(page)}`, { method: 'POST', headers: { cookie: `tucano=${key}`, origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ id: 1, method, params }) })).status,
+      pair: async (code: string): Promise<string | undefined> => {
+        const r = await fetch(`${base}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Telefone', platform: 'ios' }) })
+        return r.status === 200 ? ((await r.json()) as { key: string }).key : undefined
+      },
+      settle: async () => {
+        await pages.replies.idle()
+        await pages.chat.idle()
+      }
+    }
+  }
+  type Server = Awaited<ReturnType<typeof server>>
+
+  const newcomer = async (s: Server, access: PersonAccess | null = picked(), role: 'member' | 'admin' = 'member'): Promise<string> => {
+    const { code } = await s.admin.createInvite(owner, { role, ...(access ? { access } : {}) })
+    const out = await s.people.join(code, `Colega ${++n}`)
+    if ('error' in out) throw new Error(out.error)
+    return out.person.id
+  }
+  const agent = async (s: Server, name: string): Promise<string> => (await s.agents.create(owner, { name: `${name} ${++n}`, handle: `${name.toLowerCase()}-${n}` })).id
+  const channel = (s: Server, name: string, agentIds: string[] = []): Promise<string> => s.channels.createChannel({ id: owner }, { name: `${name}-${++n}`, agentIds })
+  const team = async (s: Server, name: string, gives: { agents?: string[]; channels?: string[] }, people: string[]): Promise<string> => {
+    const { team: made } = await s.teams.createTeam(owner, { name: `${name} ${++n}` })
+    await s.teams.setGrants(owner, made.id, { agents: { add: gives.agents ?? [], remove: [] }, channels: { add: gives.channels ?? [], remove: [] } })
+    await s.teams.setPeople(owner, made.id, { add: people, remove: [] })
+    return made.id
+  }
+  const sendFile = async (s: Server, who: string, conversationId: string, text: string, name: string): Promise<{ id: string }> => {
+    await answerRpc(s.chat, { id: who }, 'sendMessage', { conversationId, text, files: [{ name, data: b64(text) }] })
+    return one('SELECT id FROM messages WHERE conversation_id = $1 ORDER BY seq DESC LIMIT 1', [conversationId])
+  }
+  const role = async (s: Server, permissions: Permission[]): Promise<string> => (await s.admin.createRole(owner, { name: `Papel ${++n}`, permissions })).role.id
+  const row = async (id: string) => (await sql.query('SELECT name, role, access, active, suspended_at IS NOT NULL AS suspended FROM people WHERE id = $1', [id])).rows[0]
+  const one = async (text: string, values: unknown[]) => (await sql.query(text, values)).rows[0]
+  // Two statements of one transaction with another between them: `work` runs while it holds what it took.
+  const during = async (first: (c: PoolClient) => Promise<unknown>, work: () => Promise<void>): Promise<void> => {
+    const c = await sql.connect()
+    try {
+      await c.query('BEGIN')
+      await first(c)
+      await work()
+      await c.query('COMMIT')
+    } finally {
+      c.release()
+    }
+  }
+  const stillWaiting = async (p: Promise<unknown>, ms = 300): Promise<boolean> => (await Promise.race([p.then(() => 'ended', () => 'ended'), new Promise((r) => setTimeout(() => r('waiting'), ms))])) === 'waiting'
+
+  beforeAll(async () => {
+    process.env['TUCANO_LOCALE'] = 'en'
+    root = join(mkdtempSync(join(tmpdir(), 'pg-suspension-')), 'proof')
+    mkdirSync(root)
+    await prepareProof(root)
+    ;[alpha] = loadProof(root) as [ProofInstallation]
+    sql = new pg.Pool(connection(alpha, 'admin'))
+    sql.on('error', () => undefined)
+  }, 300_000)
+
+  afterEach(async () => {
+    for (const stop of stops.splice(0)) await stop()
+  })
+
+  afterAll(async () => {
+    await sql?.end().catch(() => undefined)
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (root) discardRevocations(defaultRevocations(root))
+  }, 120_000)
+
+  // Someone with one of everything: what a suspension must close, and what it must keep.
+  const equipped = async (s: Server) => {
+    const bot = await agent(s, 'Redator')
+    const [direct, shared] = [await channel(s, 'direto', [bot]), await channel(s, 'equipe')]
+    const bia = await newcomer(s, picked([], [direct]))
+    const recruiter = await role(s, ['invite_members'])
+    await s.admin.setPersonRoles(owner, bia, [recruiter])
+    const sales = await team(s, 'Vendas', { agents: [bot], channels: [shared] }, [bia])
+    const dm = await s.agents.openDm(bia, bot)
+    const sent = await sendFile(s, bia, direct, 'Proposta da Turmalina', 'proposta.txt')
+    await s.settle()
+    const attachment = (await one('SELECT id FROM message_attachments WHERE message_id = $1', [sent.id])).id as string
+    const folder = (await s.docs.saveFolder(owner, { parentId: null, name: `Tabelas ${++n}`, rule: '', access: { people: {}, everyone: 'view', agents: {} } })).value
+    const doc = await s.docs.add(owner, { folderId: folder.id, name: 'tabela.txt', data: b64('tabela') })
+    const task = await s.tasks.save(bia, { title: 'Enviar proposta' })
+    await s.routines.save(bia, { name: 'Resumo', prompt: 'Resuma', agentId: bot, conversationId: direct, schedule: { days: [1], time: '09:00', times: ['09:00'] }, enabled: true })
+    return { bot, direct, shared, bia, recruiter, sales, dm: dm.id, sent, paths: [`/artifact/${attachment}/proposta.txt`, `/doc/${doc.id}/tabela.txt`], task }
+  }
+
+  it('closes every way in at once, stops what was under way, and keeps everything that is theirs', async () => {
+    const s = await server()
+    const b = await equipped(s)
+    // Any admin limits invites to those with full access: seeing everything, she may invite.
+    await s.admin.setPersonAccess(owner, b.bia, { mode: 'all', sectors: [], agents: [], channels: [] })
+    const invite = await s.admin.createInvite(b.bia, { role: 'member' })
+    await s.admin.setPersonAccess(owner, b.bia, picked([], [b.direct]))
+    const open = await s.admin.createInvite(owner, { role: 'member' })
+    const [key, other] = [await s.keyOf(b.bia), await s.keyOf(b.bia)]
+    const [first, second, mine] = [await s.enter(key), await s.enter(other), await s.enter(await s.keyOf(owner))]
+    const code = s.pairing(b.bia).code
+    for (const path of b.paths) expect(await s.get(key, path), path).toBe(200)
+
+    // One approval and one question waiting for her, and one reply being written.
+    s.answering(() => calls('create_channel', { name: `plano-${n}` }))
+    await s.chat.sendMessage({ id: b.bia }, { conversationId: b.dm, text: 'Abra um canal' })
+    await s.settle()
+    const proposal = (await s.replies.replies(b.bia, b.dm)).find((r) => r.proposal)!.proposal!
+    const asker = await agent(s, 'Curioso')
+    await s.admin.setPersonAccess(owner, b.bia, picked([asker], [b.direct]))
+    const asking = await s.agents.openDm(b.bia, asker)
+    s.answering(() => calls('ask_question', { question: 'Qual mês?', choices: ['Maio', 'Junho'] }))
+    await s.chat.sendMessage({ id: b.bia }, { conversationId: asking.id, text: 'Faça o relatório' })
+    await s.settle()
+    expect((await one('SELECT status FROM agent_questions WHERE conversation_id = $1', [asking.id]))?.status).toBe('open')
+    const busy = await agent(s, 'Lento')
+    await s.admin.setPersonAccess(owner, b.bia, picked([busy, asker], [b.direct]))
+    const slow = await s.agents.openDm(b.bia, busy)
+    const before = s.asked()
+    let finish!: (a: HttpAnswer) => void
+    s.answering(() => new Promise<HttpAnswer>((resolve) => void (finish = resolve)))
+    await s.chat.sendMessage({ id: b.bia }, { conversationId: slow.id, text: 'Escreva algo' })
+    await waitFor('the call to the service', () => s.asked() === before + 1)
+    // Changing her selection reopened her pages, so these are the ones open now.
+    for (const page of [first, second]) page.close()
+    const pages = [await s.enter(key), await s.enter(other)]
+    const kept = { row: await row(b.bia), teams: (await s.teams.teams(owner)).find((t) => t.id === b.sales)!.people }
+
+    await mine.call('suspendPerson', { id: b.bia })
+    await waitFor('both of her pages to close', () => pages.every((p) => p.ended()))
+    await waitFor('the call to the service to stop', () => s.aborted())
+    finish(said('Texto que não pode sair'))
+    await s.settle()
+
+    // Sessions, device keys, the event line, calls, pictures of files and documents, pairing codes and invites.
+    for (const k of [key, other]) {
+      expect(await s.people.authenticate(k)).toBeUndefined()
+      expect(await s.people.removedKey(k)).toBe(true)
+      expect(await s.get(k, '/events')).toBe(401)
+      expect(await s.rpc(k, pages[0]!.id, 'sendMessage', { conversationId: b.direct, text: 'De uma aba antiga' })).toBe(401)
+      for (const path of b.paths) expect(await s.get(k, path), path).toBe(401)
+    }
+    expect((await one('SELECT count(*)::int AS n FROM person_keys WHERE person_id = $1', [b.bia])).n).toBe(0)
+    expect(await s.pair(code)).toBeUndefined()
+    expect(await s.people.deviceKey(b.bia, 'novo', Date.now(), Date.now())).toBeUndefined()
+    expect(await s.people.join(invite.code, 'Entrou tarde')).toHaveProperty('error')
+    expect(await s.people.join(open.code, `Entrou ${++n}`)).not.toHaveProperty('error')
+    // A key that some other path left behind opens nothing either.
+    const left = `p_${'b'.repeat(43)}`
+    await sql.query("INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, 'sobra', 1)", [hashSecret(left), b.bia])
+    expect(await s.people.authenticate(left)).toBeUndefined()
+    expect(await s.get(left, '/events')).toBe(401)
+    // The core refuses her by itself, whoever calls it.
+    expect(await s.people.person(b.bia)).toBeUndefined()
+    expect(await s.admin.access(b.bia)).toBeUndefined()
+    for (const [what, call] of Object.entries({
+      snapshot: () => s.chat.snapshot({ id: b.bia }),
+      send: () => s.chat.sendMessage({ id: b.bia }, { conversationId: b.direct, text: 'oi' }),
+      older: () => s.chat.olderMessages({ id: b.bia }, { conversationId: b.direct, before: Date.now() }),
+      search: async () => { if (!(await s.chat.searchMessages({ id: b.bia }, { q: 'Turmalina' })).length) throw new Error('nothing') },
+      attachment: async () => { if (!(await s.chat.attachmentFile({ id: b.bia }, b.paths[0]!.split('/')[2]!))) throw new Error('nothing') },
+      document: async () => { if (!(await s.docs.file(b.bia, b.paths[1]!.split('/')[2]!))) throw new Error('nothing') },
+      tree: () => s.docs.tree(b.bia),
+      tasks: () => s.tasks.list(b.bia),
+      routines: () => s.routines.list(b.bia),
+      dm: () => s.agents.openDm(b.bia, b.bot),
+      channel: () => s.channels.createChannel({ id: b.bia }, { name: `tarde-${++n}` }),
+      teams: () => s.teams.teams(b.bia),
+      name: () => s.admin.renameSelf(b.bia, { name: 'Outra' })
+    })) expect(await fails(call()), what).toBe(true)
+
+    // What was under way ended without a word of it anywhere.
+    expect((await sql.query("SELECT 1 FROM messages WHERE text LIKE 'Texto que%'")).rowCount).toBe(0)
+    expect((await sql.query("SELECT 1 FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')", [b.bia])).rowCount).toBe(0)
+    expect((await one('SELECT status FROM agent_replies WHERE conversation_id = $1', [slow.id])).status).toBe('cancelled')
+    expect((await one('SELECT status FROM tool_approvals WHERE id = $1', [proposal.id])).status).toBe('expired')
+    expect((await one('SELECT status FROM agent_questions WHERE conversation_id = $1', [asking.id])).status).toBe('expired')
+    expect(await one('SELECT enabled, next_at FROM routines WHERE owner = $1', [b.bia])).toEqual({ enabled: false, next_at: null })
+
+    // Everything of hers stays.
+    expect(await row(b.bia)).toEqual({ ...kept.row, active: false, suspended: true })
+    expect((await sql.query('SELECT person_id FROM team_people WHERE team_id = $1', [b.sales])).rows).toEqual(kept.teams.map((p) => ({ person_id: p.id })))
+    expect((await sql.query('SELECT role_id FROM person_roles WHERE person_id = $1', [b.bia])).rows).toEqual([{ role_id: b.recruiter }])
+    expect((await one('SELECT title FROM tasks WHERE id = $1', [b.task.id])).title).toBe('Enviar proposta')
+    expect((await sql.query('SELECT 1 FROM conversations WHERE id = $1', [b.dm])).rowCount).toBe(1)
+
+    // Nobody can pick her, and her old messages still say who wrote them.
+    const now = await mine.call<Snapshot>('snapshot', {})
+    expect(now.people.map((p) => p.id)).not.toContain(b.bia)
+    expect(now.former).toContainEqual({ id: b.bia, name: kept.row.name })
+    expect(now.messages.find((m) => m.id === b.sent.id)?.author).toMatchObject({ kind: 'person', id: b.bia })
+    const view = await mine.call<PeopleAndRoles>('peopleAndRoles')
+    expect(view.people.map((p) => p.id)).not.toContain(b.bia)
+    expect(view.suspended).toContainEqual(expect.objectContaining({ id: b.bia, role: 'member', roles: [b.recruiter] }))
+    const elsewhere = await team(s, 'Outra', {}, [])
+    expect(await refused(s.teams.setPeople(owner, elsewhere, { add: [b.bia], remove: [] }))).toBe('not-found')
+    // Left out, as an unknown person is.
+    const closed = await s.channels.createChannel({ id: owner }, { name: `com-ela-${++n}`, people: [b.bia] })
+    await s.chat.setChannelPeople({ id: owner }, { id: closed, people: [owner, b.bia] })
+    expect((await sql.query('SELECT person_id FROM conversation_people WHERE conversation_id = $1', [closed])).rows).toEqual([{ person_id: owner }])
+    expect(await fails(s.channels.openPair({ id: owner }, { personId: b.bia }))).toBe(true)
+    // A member reads who wrote, and not that anyone is suspended.
+    const reader = await s.enter(await s.keyOf(await newcomer(s, null)))
+    expect(await reader.call<PeopleAndRoles>('peopleAndRoles')).not.toHaveProperty('suspended')
+  }, 120_000)
+
+  it('opens again only with a new link, with the access of now and the routines paused', async () => {
+    const s = await server()
+    const b = await equipped(s)
+    const mine = await s.enter(await s.keyOf(owner))
+    const key = await s.keyOf(b.bia)
+    const old = s.pairing(b.bia).code
+    await mine.call('suspendPerson', { id: b.bia })
+    // Meanwhile: the team goes from her, another one gains something for the people already in it, and a role changes.
+    const news = await channel(s, 'novidade')
+    await s.teams.setGrants(owner, b.sales, { agents: none, channels: { add: [news], remove: [b.shared] } })
+    await s.admin.updateRole(owner, b.recruiter, { permissions: ['manage_agents'] })
+    const kept = s.pairing(b.bia).code
+
+    const link = await mine.call<PairingLink>('reactivatePerson', { id: b.bia })
+    expect(link.expiresAt - Date.now()).toBeGreaterThan(23 * 3_600_000)
+    expect(link.browser).toContain(link.code)
+    for (const code of [old, kept]) expect(await s.pair(code)).toBeUndefined()
+    expect(await s.people.authenticate(key)).toBeUndefined()
+    expect(await s.get(key, '/events')).toBe(401)
+
+    const fresh = (await s.pair(link.code))!
+    expect(await s.pair(link.code)).toBeUndefined()
+    const page = await s.enter(fresh)
+    const opening = await page.call<Snapshot>('snapshot', {})
+    expect(opening.you).toBe(b.bia)
+    const rooms = opening.conversations.map((c) => c.id)
+    expect(rooms).toEqual(expect.arrayContaining([b.direct, news, b.dm]))
+    expect(rooms).not.toContain(b.shared)
+    expect((await s.admin.access(b.bia))?.permissions).toContain('manage_agents')
+    expect((await s.admin.access(b.bia))?.permissions).not.toContain('invite_members')
+    for (const path of b.paths) expect(await s.get(fresh, path), path).toBe(200)
+    expect(await one('SELECT enabled FROM routines WHERE owner = $1', [b.bia])).toEqual({ enabled: false })
+    await page.call('sendMessage', { conversationId: b.direct, text: 'Voltei' })
+    // In the lists again, for everyone who was already looking.
+    await waitFor('the owner’s page to hear of it', () => mine.events().some((e) => e.type === 'people' && e.people.some((p) => p.id === b.bia) && !e.former?.some((p) => p.id === b.bia)))
+
+    const seen = (await mine.call<ActivityEntry[]>('activity', { kind: 'person' })).filter((e) => e.target === b.bia).map(({ kind, personId, detail }) => ({ kind, personId, detail }))
+    expect(seen.filter((e) => /suspended|reactivated/.test(e.kind))).toEqual([
+      { kind: 'person.reactivated', personId: owner, detail: undefined },
+      { kind: 'person.suspended', personId: owner, detail: undefined }
+    ])
+  }, 90_000)
+
+  it('lets nothing that began before finish after with access', async () => {
+    const s = await server()
+    const [room, bia] = [await channel(s, 'corrida'), await newcomer(s, null)]
+    // A send in progress, holding what every send takes, finishes first: the suspension waits for it.
+    await during(shareAdministration, async () => {
+      const suspension = s.admin.suspendPerson(owner, bia)
+      expect(await stillWaiting(suspension)).toBe(true)
+      void suspension.catch(() => undefined)
+    })
+    await waitFor('the suspension', async () => (await row(bia)).suspended)
+    expect(await fails(s.chat.sendMessage({ id: bia }, { conversationId: room, text: 'depois' }))).toBe(true)
+    await s.admin.reactivatePerson(owner, bia)
+
+    for (let round = 0; round < 8; round++) {
+      let gone = false
+      const suspension = s.admin.suspendPerson(owner, bia).then(() => void (gone = true))
+      const sends = Array.from({ length: 6 }, async (_, i) => {
+        await new Promise((r) => setTimeout(r, i))
+        const late = gone
+        return !(await fails(s.chat.sendMessage({ id: bia }, { conversationId: room, text: `rodada ${round} ${i}` }))) && late
+      })
+      const devices = Array.from({ length: 4 }, () => s.people.deviceKey(bia, 'corrida', Date.now(), Date.now()))
+      await suspension
+      expect(await Promise.all(sends)).not.toContain(true)
+      // A device paired just before the suspension committed lost its key with the others.
+      for (const device of await Promise.all(devices)) if (device) expect(await s.people.authenticate(device.key)).toBeUndefined()
+      expect((await one('SELECT count(*)::int AS n FROM person_keys WHERE person_id = $1', [bia])).n).toBe(0)
+      await s.admin.reactivatePerson(owner, bia)
+    }
+
+    // Pairing a device holds her row, and the suspension takes the key it wrote.
+    const key = `p_${'a'.repeat(43)}`
+    await during(async (c) => {
+      await c.query('SELECT 1 FROM people WHERE id = $1 FOR SHARE', [bia])
+      await c.query("INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, 'corrida', 1)", [key, bia])
+    }, async () => {
+      const suspension = s.admin.suspendPerson(owner, bia)
+      expect(await stillWaiting(suspension)).toBe(true)
+      void suspension.catch(() => undefined)
+    })
+    await waitFor('the suspension', async () => (await row(bia)).suspended)
+    expect((await sql.query('SELECT 1 FROM person_keys WHERE hash = $1', [key])).rowCount).toBe(0)
+    await s.admin.reactivatePerson(owner, bia)
+
+    // Requests signed in before the suspension and served after it, even once the account is open again.
+    const sent = await sendFile(s, bia, room, 'arquivo', 'a.txt')
+    const file = `/artifact/${(await one('SELECT id FROM message_attachments WHERE message_id = $1', [sent.id])).id}/a.txt`
+    for (const again of [false, true]) {
+      const old = await s.keyOf(bia)
+      const page = await s.enter(old)
+      let release!: () => void
+      s.holding(new Promise<void>((resolve) => void (release = resolve)))
+      const late = [s.get(old, file), s.get(old, '/events'), s.rpc(old, page.id, 'sendMessage', { conversationId: room, text: 'atrasada' })]
+      await new Promise((r) => setTimeout(r, 200))
+      const owner_ = await s.keyOf(owner)
+      s.holding()
+      const boss = await s.enter(owner_)
+      await boss.call('suspendPerson', { id: bia })
+      if (again) await boss.call('reactivatePerson', { id: bia })
+      release()
+      expect(await Promise.all(late), again ? 'after the reactivation' : 'after the suspension').toEqual([401, 401, 401])
+      if (!again) await boss.call('reactivatePerson', { id: bia })
+    }
+    expect((await sql.query("SELECT 1 FROM messages WHERE text = 'atrasada'")).rowCount).toBe(0)
+  }, 120_000)
+
+  it('gives no file whose read was still going when the account was suspended', async () => {
+    const s = await server()
+    const [room, bia] = [await channel(s, 'leitura'), await newcomer(s, null)]
+    const key = await s.keyOf(bia)
+    const boss = await s.enter(await s.keyOf(owner))
+    const sent = await sendFile(s, bia, room, 'arquivo', 'a.txt')
+    const path = `/artifact/${(await one('SELECT id FROM message_attachments WHERE message_id = $1', [sent.id])).id}/a.txt`
+    const read = s.chat.attachmentFile.bind(s.chat)
+    let reading = false
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => void (release = resolve))
+    s.chat.attachmentFile = async (...args: Parameters<typeof read>) => {
+      const file = await read(...args)
+      reading = true
+      await wait
+      return file
+    }
+    const answer = s.get(key, path)
+    await waitFor('the read', () => reading)
+    await boss.call('suspendPerson', { id: bia })
+    release()
+    expect(await answer).toBe(401)
+  }, 60_000)
+
+  it('gives no document whose read was still going when the account was suspended', async () => {
+    const s = await server()
+    const b = await equipped(s)
+    const key = await s.keyOf(b.bia)
+    const boss = await s.enter(await s.keyOf(owner))
+    const read = PostgresDocuments.prototype.file
+    let reading = false
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => void (release = resolve))
+    const spy = vi.spyOn(PostgresDocuments.prototype, 'file').mockImplementation(async function (this: PostgresDocuments, ...args) {
+      const file = await read.apply(this, args)
+      reading = true
+      await wait
+      return file
+    })
+    try {
+      const answer = s.get(key, b.paths[1]!)
+      await waitFor('the read', () => reading)
+      await boss.call('suspendPerson', { id: b.bia })
+      release()
+      expect(await answer).toBe(401)
+    } finally {
+      release()
+      spy.mockRestore()
+    }
+  }, 60_000)
+
+  it('ends the invites the person made, and reactivating brings none back', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null)
+    await s.admin.setPersonRoles(owner, bia, [await role(s, ['invite_members'])])
+    const invite = await s.admin.createInvite(bia, { role: 'member' })
+    const { invitesRevoked } = await s.admin.suspendPerson(owner, bia)
+    expect(invitesRevoked).toHaveLength(1)
+    await s.admin.reactivatePerson(owner, bia)
+    expect((await s.admin.access(bia))?.permissions).toContain('invite_members')
+    expect(await s.people.join(invite.code, 'Entrou tarde')).toHaveProperty('error')
+  }, 60_000)
+
+  it('is for whoever may remove that person, never oneself or the owner', async () => {
+    const s = await server()
+    const [admin, other] = [await newcomer(s, null, 'admin'), await newcomer(s, null, 'admin')]
+    const [ana, boss, builder, plain] = [await newcomer(s), await newcomer(s), await newcomer(s), await newcomer(s)]
+    await s.admin.setPersonRoles(owner, boss, [await role(s, ['manage_members'])])
+    await s.admin.setPersonRoles(owner, builder, [await role(s, ['manage_roles'])])
+    const suspend = (by: string, id: string) => refused(s.admin.suspendPerson(by, id))
+    const reactivate = (by: string, id: string) => refused(s.admin.reactivatePerson(by, id))
+
+    // Every pair answers as a removal of the same person by the same actor would.
+    for (const by of [owner, admin, boss, builder, plain, ana]) for (const id of [owner, admin, other, boss, builder, ana, 'missing']) {
+      const now = await suspend(by, id)
+      if (now === 'done') await s.admin.reactivatePerson(owner, id)
+      const removal = await one("SELECT $1::text = $2::text AS self, (SELECT role FROM people WHERE id = $1) AS by, (SELECT role FROM people WHERE id = $2) AS target", [by, id])
+      const may = !removal.self && !!removal.target && removal.target !== 'owner' && (removal.by === 'owner' || ([admin, boss].includes(by) && removal.target === 'member' && ![boss, builder].includes(id)))
+      expect(now === 'done', `${by === owner ? 'owner' : by} suspends ${id}: ${now}`).toBe(may)
+    }
+    expect(await suspend(owner, owner)).not.toBe('done')
+    expect(await suspend(admin, admin)).not.toBe('done')
+    expect(await suspend(admin, other)).toBe('owner-only')
+    expect(await suspend(plain, ana)).toBe('not-allowed')
+
+    // A suspended admin is still the owner's alone to reactivate or remove.
+    expect(await suspend(owner, other)).toBe('done')
+    expect(await reactivate(admin, other)).toBe('owner-only')
+    expect(await refused(s.admin.removePerson(admin, other))).toBe('owner-only')
+    expect(await suspend(owner, other)).toBe('changed')
+    // Suspended, they can do nothing, their own account included.
+    expect(await reactivate(other, other)).toBe('not-allowed')
+    expect(await suspend(other, ana)).toBe('not-allowed')
+    expect(await reactivate(owner, other)).toBe('done')
+    expect(await reactivate(owner, other)).toBe('changed')
+    expect(await reactivate(owner, 'missing')).toBe('not-found')
+    // The database itself refuses a suspended owner.
+    await expect(sql.query('UPDATE people SET suspended_at = 1 WHERE id = $1', [owner])).rejects.toMatchObject({ code: '23514' })
+    // Removing someone suspended ends the account as any removal does.
+    await suspend(admin, ana)
+    expect(await refused(s.admin.removePerson(admin, ana))).toBe('done')
+    expect(await one('SELECT removed_at IS NOT NULL AS removed, suspended_at FROM people WHERE id = $1', [ana])).toEqual({ removed: true, suspended_at: null })
+    expect(await reactivate(owner, ana)).toBe('not-found')
+  }, 120_000)
+
+  it('keeps a closed channel and its keeper as they were, and gives nobody else the channel', async () => {
+    const s = await server()
+    const [bia, caio, davi] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const room = await s.channels.createChannel({ id: bia }, { name: `fechado-${++n}`, people: [bia, caio] })
+    await s.admin.suspendPerson(owner, bia)
+    expect((await one('SELECT created_by FROM conversations WHERE id = $1', [room])).created_by).toBe(bia)
+    expect((await s.chat.snapshot({ id: owner })).conversations.map((c) => c.id)).not.toContain(room)
+    expect((await s.chat.snapshot({ id: caio })).conversations.map((c) => c.id)).toContain(room)
+    await s.chat.sendMessage({ id: caio }, { conversationId: room, text: 'Enquanto isso' })
+    await s.chat.idle()
+    // Someone who keeps another channel changes its people without dropping whoever is suspended.
+    const mine = await s.channels.createChannel({ id: caio }, { name: `do-caio-${++n}`, people: [caio, davi] })
+    await s.admin.suspendPerson(owner, davi)
+    await s.chat.setChannelPeople({ id: caio }, { id: mine, people: [caio] })
+    await s.admin.reactivatePerson(owner, bia)
+    await s.admin.reactivatePerson(owner, davi)
+    const seen = await s.chat.snapshot({ id: bia })
+    expect(seen.conversations.find((c) => c.id === room)).toBeDefined()
+    expect(seen.messages.map((m) => m.text)).toContain('Enquanto isso')
+    expect((await s.chat.snapshot({ id: davi })).conversations.map((c) => c.id)).toContain(mine)
+  }, 90_000)
+
+  it('writes nothing when it fails halfway', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null)
+    const key = await s.keyOf(bia)
+    await sql.query("ALTER TABLE activity ADD CONSTRAINT fail_suspension CHECK (kind NOT IN ('person.suspended', 'person.reactivated')) NOT VALID")
+    try {
+      await expect(s.admin.suspendPerson(owner, bia)).rejects.toMatchObject({ code: '23514' })
+    } finally {
+      await sql.query('ALTER TABLE activity DROP CONSTRAINT fail_suspension')
+    }
+    expect((await row(bia)).active).toBe(true)
+    expect((await s.people.authenticate(key))?.id).toBe(bia)
+  }, 60_000)
+})

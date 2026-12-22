@@ -155,7 +155,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
 
     await pair('olga')
     const olga = await page('olga')
-    for (const [who, role] of [['Ana', 'member'], ['Bia', 'admin'], ['Caio', 'member'], ['Davi', 'member'], ['Eva', 'member']] as const) {
+    for (const [who, role] of [['Ana', 'member'], ['Bia', 'admin'], ['Caio', 'member'], ['Davi', 'member'], ['Eva', 'member'], ['Fabi', 'member']] as const) {
       const { code } = await olga.call<{ code: string }>('invitePerson', { role })
       const joined = await fetch(`${http}/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: `${who} Ficticia`, lang: 'en' }) })
       expect(joined.status).toBe(200)
@@ -288,6 +288,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     await olga.call('removePerson', { id: ids['ana'] })
     await olga.call('removePerson', { id: ids['davi'] })
     await olga.call('purgePerson', { id: ids['davi'] })
+    await olga.call('suspendPerson', { id: ids['fabi'] })
     await olga.call('setRole', { id: ids['bia'], role: 'member' })
     const [conversation] = (await olga.call<Snapshot>('snapshot', {})).conversations.filter((c) => c.kind === 'channel' && c.id !== ids['room'])
     const all = { mode: 'all', sectors: [], agents: [], channels: [] }
@@ -390,6 +391,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   }, 240_000)
 
   const takenAway = [
+    /^  suspended: Fabi Ficticia\. They get no link/m,
     /^  removed: (?:Ana Ficticia, Davi|Davi Ficticia, Ana) Ficticia$/m, /^  personal data erased: Davi Ficticia$/m, /^  no longer admins: Bia Ficticia$/m, /^  archived agents: Leo$/m,
     /^  every member may no longer: create_channels$/m, /^  Caio Ficticia: may no longer create_channels, manage_members; sees fewer agents and channels; folders .*Contracts\/Fees \(closed now\)/m, /Contracts\/Drafts \(only views now\)/
   ]
@@ -450,7 +452,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(secrets).toContain(await docker('exec', `popos-${slug}-server-1`, 'cat', '/state/server.key'))
 
     // No key from before opens anything, whoever's it was.
-    for (const who of ['olga', 'ana', 'bia', 'caio', 'davi']) expect((await get('/session', who)).status, who).toBe(401)
+    for (const who of ['olga', 'ana', 'bia', 'caio', 'davi', 'fabi']) expect((await get('/session', who)).status, who).toBe(401)
     await pair('olga')
     const olga = await page('olga')
     const snapshot = await olga.call<Snapshot>('snapshot', {})
@@ -471,6 +473,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
 
   it('keeps out who was taken out after the backup, and lets the others back', async () => {
     await expect(docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', '60', 'Ana Ficticia')).rejects.toThrow(/Nobody with access here/)
+    await expect(docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', '60', 'Fabi Ficticia')).rejects.toThrow(/suspended/)
     await expect(docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', '60', '')).rejects.toThrow(/name is empty/)
     await pair('caio', '1440', 'Caio Ficticia')
     await pair('bia', '1440', ids['bia']!)

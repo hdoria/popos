@@ -323,6 +323,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deleteRole: { id: 's' },
   setPersonRoles: { id: 's', add: 'S', remove: 'S' },
   setMemberPermissions: { add: 'S', remove: 'S' },
+  suspendPerson: { id: 's' },
+  reactivatePerson: { id: 's' },
   teams: {},
   saveTeam: { id: 's?', name: 's', wasName: 's?' },
   deleteTeam: { id: 's' },

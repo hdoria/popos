@@ -38,7 +38,7 @@ import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
 import { openAiService } from '../core/postgres/openai-responses'
-import { pairingLink } from '../shared/servers'
+import { type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
@@ -238,7 +238,7 @@ const doors = new Doors()
 const pairDoor: PairDoor = {
   codes: pairCodes,
   doors,
-  mint: async (person, label) => (await ask<{ key?: string }>({ type: 'device-key', person, label }))?.key,
+  mint: async (person, label, madeAt) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
   brand: brand.page
@@ -382,6 +382,12 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
 }
 
+// A one-time code that signs a device in as this person, as the link the phone opens and as the browser's.
+function pairing(personId: string, minutes?: number): PairingLink {
+  const { code, expiresAt } = pairCodes.make(personId, minutes)
+  return { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt }
+}
+
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
 // (/pair/new), the app's page and its files, and the chat (postgres-chat.ts: /events, /rpc and /viewing, each only
 // for this person's own line). The rest needs the desktop's core and answers 503.
@@ -392,8 +398,7 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
   // Connecting a phone: a one-time code for whoever asks (their own person), as the link the phone opens and as
   // the browser's.
   if (url.pathname === '/pair/new' && req.method === 'POST') {
-    const { code, expiresAt } = pairCodes.make(person.id)
-    return json(res, 200, { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt })
+    return json(res, 200, pairing(person.id))
   }
   if (url.pathname === '/session' && req.method === 'GET') return json(res, 200, { person: { id: person.id, name: person.name, role: person.role } })
   if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))
@@ -722,7 +727,7 @@ try {
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: service ? { service } : {} })
   await postgresChat.start()
   serveChannels(postgresChat, pool)
-  servePeople(postgresChat, pool)
+  servePeople(postgresChat, pool, pairing)
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)

@@ -26,6 +26,7 @@ import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamsCard } from './Teams'
 import { TeamWhatsApp } from './WhatsApp'
@@ -73,6 +74,15 @@ export function PeopleRolesPage(): ReactNode {
     }
   }, [people, tries])
 
+  // Suspending or reactivating moves a row to the other list, so the focus follows it there.
+  const [landing, setLanding] = useState<{ list: 'people' | 'suspended'; id: string } | null>(null)
+  useEffect(() => {
+    const row = landing && [...document.querySelectorAll<HTMLElement>(`.people-roles__${landing.list} [data-person-id]`)].find((r) => r.dataset['personId'] === landing.id)
+    if (!row) return
+    if (!document.activeElement || document.activeElement === document.body) row.focus()
+    setLanding(null)
+  }, [landing, view])
+
   const me = useStore(youPerson)
   const down = useStore((s) => s.coreDown)
   const verified = loaded?.people === people && !!me && me.id === access?.id && me.role === access.role
@@ -116,12 +126,13 @@ export function PeopleRolesPage(): ReactNode {
         {access && view && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} />
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
+            {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={confirmRemoval} onOpen={(id) => setLanding({ list: 'people', id })} />}
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
-            {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} owner={access.role === 'owner'} />}
+            {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />}
           </>
         )}
       </div>
@@ -226,16 +237,17 @@ function Permissions({ list }: { list: readonly Permission[] }): ReactNode {
 
 // ---------- people ----------
 
+const confirmRemoval = (p: PersonView): void =>
+  void confirmDialog({ title: L('ui.people.removeName', { name: p.name }), body: L('ui.peopleRoles.removeBody'), confirm: L('ui.people.removeName2', { name: p.name }), danger: true }).then((ok) => {
+    if (ok) void call('removePerson', { id: p.id }).catch(failed)
+  })
+
 // `profiles`: the people whose selection this reader may edit. `seen`: those whose access the server sent them.
-function PeopleCard({ access, view, profiles, seen }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[] }): ReactNode {
+function PeopleCard({ access, view, profiles, seen, onSuspended }: { access: AccessView; view: PeopleAndRoles; profiles: Person[]; seen: Person[]; onSuspended: (id: string) => void }): ReactNode {
   const [editing, setEditing] = useState<string | null>(null)
   const members = new Map(profiles.filter((p) => p.role === 'member').map((p) => [p.id, p]))
   const roleName = (id: string): string | undefined => view.roles.find((r) => r.id === id)?.name
   const target = view.people.find((p) => p.id === editing)
-  const remove = (p: PersonView): void =>
-    void confirmDialog({ title: L('ui.people.removeName', { name: p.name }), body: L('ui.peopleRoles.removeBody'), confirm: L('ui.people.removeName2', { name: p.name }), danger: true }).then((ok) => {
-      if (ok) void call('removePerson', { id: p.id }).catch(failed)
-    })
   return (
     <Card title={L('ui.peopleRoles.people')} lead={L('ui.peopleRoles.whoHasAccessNow')}>
       <div className="table people-roles__people">
@@ -244,7 +256,7 @@ function PeopleCard({ access, view, profiles, seen }: { access: AccessView; view
           const editRoles = p.role === 'member' && mayAct(access, p, 'manage_roles') && view.roles.length > 0
           const member = p.role === 'member' && mayAct(access, p, 'manage_members') && members.get(p.id)
           return (
-            <div key={p.id} className="table__row people-roles__person" data-person={p.name}>
+            <div key={p.id} className="table__row people-roles__person" data-person={p.name} data-person-id={p.id} role="group" aria-label={p.name} tabIndex={-1}>
               <PersonAvatar id={p.id} initials={initials(p.name)} size={30} />
               <div className="grow person-row__who">
                 <span>
@@ -270,8 +282,13 @@ function PeopleCard({ access, view, profiles, seen }: { access: AccessView; view
                     {L('ui.peopleRoles.editRoles')}
                   </button>
                 )}
+                {suspends() && mayAct(access, p, 'manage_members') && (
+                  <button className="btn btn--ghost btn--sm" onClick={() => void suspend(p).then((done) => done && onSuspended(p.id))}>
+                    {L('ui.suspension.suspend')}
+                  </button>
+                )}
                 {mayAct(access, p, 'manage_members') && (
-                  <button className="btn btn--ghost btn--sm" onClick={() => remove(p)}>
+                  <button className="btn btn--ghost btn--sm" onClick={() => confirmRemoval(p)}>
                     {L('ui.people.remove')}
                   </button>
                 )}

@@ -32,7 +32,7 @@ import { channelEditError, mayEditChannel } from '../people-rules'
 import { adminError, isAdmin } from '../policy-people'
 import { lockAdministration, permissionsIn, shareAdministration } from './administration'
 import { leaving, passing, restoring } from './channel-keeping'
-import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
+import { conversationAt, conversationEvents, suspendedAmong, type ChatDelivery, type PostgresChat } from './chat'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { keeperLine } from './channel-keeper'
@@ -206,7 +206,8 @@ export class PostgresChannels {
       const gone: ChatDelivery = { to: at.person.id, event: { type: 'conversation_removed', id, for: at.person.id } }
       const events = [...said, gone, ...(await madeFor(c, at, id))]
       // Last before the commit: recorded where a copy restored later finds it.
-      await revoke({ conversationId: id, removed: [at.person.id], members: plan.stay, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
+      const members = [...plan.stay, ...(await suspendedAmong(c, conv!.people!.map((q) => q.id)))]
+      await revoke({ conversationId: id, removed: [at.person.id], members, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
       return events
     })
   }
@@ -313,7 +314,7 @@ const sameList = (a: string[], b: string[]): boolean => a.length === b.length &&
 
 // The caller, while they have access, and everyone who has.
 async function present(c: PoolClient, personId: string): Promise<People> {
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE active ORDER BY created_at, name')).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)

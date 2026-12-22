@@ -19,7 +19,11 @@ interface Saved {
   hash: string
   expires: number
   person: string | null // null: the owner (the server's own `pair`, or the owner's token)
+  madeAt?: number // unset on one from an older version: too old for an account reactivated since
 }
+
+export type Spent = Pick<Saved, 'person' | 'madeAt'>
+const asSpent = (c: Saved): Spent => ({ person: c.person ?? null, ...(typeof c.madeAt === 'number' ? { madeAt: c.madeAt } : {}) })
 
 const hashOf = (code: string): string => createHash('sha256').update(code).digest('base64url')
 
@@ -73,22 +77,22 @@ export class PairCodes {
     this.load()
     const code = randomBytes(18).toString('base64url')
     const expiresAt = this.now() + codeMinutes(minutes) * 60_000
-    this.codes.push({ hash: hashOf(code), expires: expiresAt, person })
+    this.codes.push({ hash: hashOf(code), expires: expiresAt, person, madeAt: this.now() })
     this.save()
     return { code, expiresAt }
   }
 
   // Whose the code is, without spending it: undefined when it's wrong, used or late.
-  peek(code: unknown): { person: string | null } | undefined {
+  peek(code: unknown): Spent | undefined {
     if (typeof code !== 'string' || !CODE_SHAPE.test(code)) return undefined
     this.load()
     const h = hashOf(code)
     const found = this.codes.find((c) => c.hash === h && c.expires > this.now())
-    return found ? { person: found.person ?? null } : undefined
+    return found ? asSpent(found) : undefined
   }
 
   // The code, spent (once, even when it's late): whose it was, or undefined when it's wrong, used or late.
-  spend(code: unknown): { person: string | null } | undefined {
+  spend(code: unknown): Spent | undefined {
     if (typeof code !== 'string' || !CODE_SHAPE.test(code)) return undefined
     this.load()
     const h = hashOf(code)
@@ -96,7 +100,7 @@ export class PairCodes {
     if (!found) return undefined
     this.codes = this.codes.filter((c) => c !== found)
     this.save()
-    return found.expires > this.now() ? { person: found.person ?? null } : undefined
+    return found.expires > this.now() ? asSpent(found) : undefined
   }
 }
 

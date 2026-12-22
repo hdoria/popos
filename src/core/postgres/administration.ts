@@ -12,7 +12,7 @@
 // No role opens a conversation. A new keeper must already be a reader.
 import { ensureKeeper, keeperLine } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import {
   type AccessView,
@@ -49,6 +49,7 @@ import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
+import { type Stopped, stopEverythingOf } from './person-suspension'
 import { people as peopleTable, workspacePicture } from './schema'
 import { transaction } from './transaction'
 
@@ -72,6 +73,8 @@ export interface Effects {
   reopen?: string[]
   notices: PersonNotice[]
   invitesRevoked: string[]
+  // What a suspension stopped, for the server to end what is still under way.
+  stopped?: Stopped
 }
 
 const NONE: Effects = { notices: [], invitesRevoked: [] }
@@ -83,6 +86,7 @@ interface HolderRow {
   name: string
   role: Role
   scoped: boolean
+  active: boolean
   granted: string[]
   members: string[]
 }
@@ -109,13 +113,15 @@ interface InviteRow {
 
 type Named = Holder & { name: string; scoped: boolean }
 
-// Everyone with access now, with what each may do: their base role, what every member holds and their roles' keys.
-const HOLDERS = `
-  SELECT p.id, p.name, p.role, p.access IS NOT NULL AS scoped,
+// What each person may do: their base role, what every member holds and their roles' keys.
+const HOLDER = `
+  SELECT p.id, p.name, p.role, p.access IS NOT NULL AS scoped, p.active,
     coalesce((SELECT array_agg(DISTINCT k) FROM person_roles pr JOIN roles r ON r.id = pr.role_id CROSS JOIN LATERAL unnest(r.permissions) AS k
       WHERE pr.person_id = p.id), '{}') AS granted,
     coalesce((SELECT permissions FROM member_permissions), '{}') AS members
-  FROM people p WHERE p.removed_at IS NULL`
+  FROM people p`
+// Everyone with access now: nobody removed, nobody suspended.
+const HOLDERS = `${HOLDER} WHERE p.active`
 
 const toHolder = (r: HolderRow): Named => ({ id: r.id, name: r.name, role: r.role, scoped: r.scoped, permissions: permissionsFor(r.role, [r.granted], r.members) })
 
@@ -184,7 +190,15 @@ export async function holder(db: Db, id: unknown): Promise<Named | undefined> {
   return rows[0] && toHolder(rows[0])
 }
 
-// Whoever acts, as they are now: someone removed or never here may do nothing.
+// Whoever a change is about, suspended or not, with what they may do while they have access: who may act on them does
+// not change with their suspension. Never for whoever acts.
+async function targetOf(db: Db, id: unknown): Promise<(Named & { suspended: boolean }) | undefined> {
+  if (typeof id !== 'string') return undefined
+  const row = (await db.query<HolderRow>(`${HOLDER} WHERE p.removed_at IS NULL AND p.id = $1`, [id])).rows[0]
+  return row && { ...toHolder(row), suspended: !row.active }
+}
+
+// Whoever acts, as they are now: someone removed, suspended or never here may do nothing.
 export async function actorOf(db: Db, id: unknown): Promise<Named> {
   return (await holder(db, id)) ?? refuse('not-allowed')
 }
@@ -275,7 +289,7 @@ async function rolesIn(c: PoolClient): Promise<{ members: Permission[]; roles: R
   const { rows } = await c.query<RoleRow & { holders: string[] }>(
     `SELECT r.id, r.name, r.permissions, r.created_at, r.updated_at,
        coalesce(array_agg(p.id ORDER BY p.created_at, p.name) FILTER (WHERE p.id IS NOT NULL), '{}') AS holders
-     FROM roles r LEFT JOIN person_roles pr ON pr.role_id = r.id LEFT JOIN people p ON p.id = pr.person_id AND p.removed_at IS NULL
+     FROM roles r LEFT JOIN person_roles pr ON pr.role_id = r.id LEFT JOIN people p ON p.id = pr.person_id AND p.active
      GROUP BY r.id ORDER BY lower(r.name)`
   )
   return { members: PERMISSIONS.filter((p) => members.includes(p)), roles: rows.map((r) => toRole(r, r.holders)) }
@@ -291,9 +305,28 @@ function withRoles(all: Map<string, Named>, roles: RoleView[]): PersonAdmin[] {
   return [...people.values()]
 }
 
+// The suspended accounts, with what each holds for when it is reactivated.
+async function suspendedIn(c: PoolClient): Promise<PersonAdmin[]> {
+  const { rows } = await c.query<HolderRow & { roles: string[] }>(
+    `SELECT h.*, ARRAY(SELECT r.id FROM person_roles pr JOIN roles r ON r.id = pr.role_id WHERE pr.person_id = h.id ORDER BY lower(r.name)) AS roles
+       FROM (${HOLDER} WHERE p.suspended_at IS NOT NULL) h ORDER BY lower(h.name)`
+  )
+  return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, roles: r.roles, permissions: [...toHolder(r).permissions] }))
+}
+
+// The closed channels someone is in, whose readers' lists of people change with them.
+async function closedChannelsOf(c: PoolClient, personId: string): Promise<string[]> {
+  const { rows } = await c.query<{ id: string }>(
+    `SELECT ch.id FROM conversations ch JOIN conversation_people cp ON cp.conversation_id = ch.id AND cp.person_id = $1
+      WHERE ch.kind = 'channel' AND ch.closed AND NOT ch.pair ORDER BY ch.id`,
+    [personId]
+  )
+  return rows.map((r) => r.id)
+}
+
 async function roleHolders(db: Db, roleId: string): Promise<string[]> {
   const { rows } = await db.query<{ id: string }>(
-    'SELECT p.id FROM person_roles pr JOIN people p ON p.id = pr.person_id WHERE pr.role_id = $1 AND p.removed_at IS NULL ORDER BY p.created_at, p.name',
+    'SELECT p.id FROM person_roles pr JOIN people p ON p.id = pr.person_id WHERE pr.role_id = $1 AND p.active ORDER BY p.created_at, p.name',
     [roleId]
   )
   return rows.map((r) => r.id)
@@ -355,7 +388,7 @@ export class PostgresAdministration {
         const all = await holders(c)
         const reader = all.get(actorId) ?? refuse('not-allowed')
         const { roles, members } = await rolesIn(c)
-        return readableBy(reader, { people: withRoles(all, roles), roles, members })
+        return readableBy(reader, { people: withRoles(all, roles), suspended: await suspendedIn(c), roles, members })
       },
       READ
     )
@@ -558,7 +591,7 @@ export class PostgresAdministration {
       if (role !== 'admin' && role !== 'member') refuse('invalid', L('core.people.pickAdminOrMember'))
       const before = await holders(c)
       const actor = before.get(actorId) ?? refuse('not-allowed')
-      const target = before.get(personId)
+      const target = await targetOf(c, personId)
       check(targetRefusal(actor, target, 'manage_members'))
       if (actor.role !== 'owner') refuse('owner-only')
       if (target!.role === role) return NONE
@@ -607,7 +640,7 @@ export class PostgresAdministration {
       const { rows } = await c.query<{ name: string; prefs: Record<string, unknown> }>(
         `UPDATE people SET name = $2, about = coalesce($3, about), prefs = prefs || jsonb_build_object('themeRev',
            CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
-         WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
+         WHERE id = $1 AND active RETURNING name, prefs`,
         [actor.id, clean, about]
       )
       const row = rows[0] ?? refuse('not-allowed')
@@ -644,7 +677,7 @@ export class PostgresAdministration {
       const done = await drizzleOn(c)
         .update(peopleTable)
         .set({ picture })
-        .where(and(eq(peopleTable.id, actor.id), isNull(peopleTable.removedAt)))
+        .where(and(eq(peopleTable.id, actor.id), peopleTable.active))
         .returning({ id: peopleTable.id })
       if (!done.length) refuse('not-allowed')
       return { notices: [{ type: 'person-changed', id: actor.id }], invitesRevoked: [] }
@@ -652,15 +685,48 @@ export class PostgresAdministration {
   }
 
   // Someone's access ends now, by whoever manages members: their keys open nothing from the commit on (the sign-in
-  // reads removed_at), their custom roles go, and so do the invites they made that no one used yet.
+  // reads `active`), their custom roles go, and so do the invites they made that no one used yet.
   removePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
-      check(targetRefusal(actor, await holder(c, personId), 'manage_members'))
+      check(targetRefusal(actor, await targetOf(c, personId), 'manage_members'))
       const effects = await this.endAccess(c, actor.id, personId, now)
       await clearPrivateContext(c, personId)
       await audit(c, { actor: actor.id, kind: 'person.removed', target: personId, at: now })
       return effects
+    })
+  }
+
+  // Someone's access stops now and everything of theirs stays, by whoever may remove them (docs/postgres-suspension.md).
+  // Their channels keep them too, and stay theirs to look after: nobody else gains anything by it.
+  suspendPerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      const target = await targetOf(c, personId)
+      check(targetRefusal(actor, target, 'manage_members'))
+      if (target!.suspended) refuse('changed')
+      // First, so a device being paired or signed out (they hold this row) finishes before its keys are read.
+      await c.query('UPDATE people SET suspended_at = $2 WHERE id = $1', [personId, now])
+      const stopped = await stopEverythingOf(c, personId, now)
+      const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
+      await audit(c, { actor: actor.id, kind: 'person.suspended', target: personId, at: now })
+      return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, stopped, changedChannels: await closedChannelsOf(c, personId) }
+    })
+  }
+
+  // The account opens again, by whoever may suspend it. What they see and may do is read from what they hold now:
+  // their teams, roles and selection as others left them meanwhile. No old key, code, invite, reply or routine comes
+  // back; whoever serves the pages hands out a new way in (src/server/postgres-people.ts).
+  reactivatePerson(actorId: string, personId: string, now = Date.now()): Promise<Effects> {
+    return this.change(async (c) => {
+      const actor = await actorOf(c, actorId)
+      const target = await targetOf(c, personId)
+      check(targetRefusal(actor, target, 'manage_members'))
+      if (!target!.suspended) refuse('changed')
+      // The clock once this change's turn came: a code made while it waited is refused with the others.
+      await c.query('UPDATE people SET suspended_at = NULL, reactivated_at = $2 WHERE id = $1', [personId, Math.max(now, Date.now())])
+      await audit(c, { actor: actor.id, kind: 'person.reactivated', target: personId, at: now })
+      return { notices: [{ type: 'person-changed', id: personId }], invitesRevoked: [], changedChannels: await closedChannelsOf(c, personId) }
     })
   }
 
@@ -688,7 +754,7 @@ export class PostgresAdministration {
   }
 
   private async endAccess(c: PoolClient, actorId: string, personId: string, now: number): Promise<Effects> {
-    const removed = await c.query("UPDATE people SET removed_at = $2, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
+    const removed = await c.query("UPDATE people SET removed_at = $2, suspended_at = NULL, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
     if (!removed.rowCount) refuse('not-found')
     // Shared routines stay in the channel. An administrator must take over before they run again.
     await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1', [personId])

@@ -9,15 +9,15 @@
 // POST /pair also takes the phone's (or a program's) JSON, as before: {code, name, platform} → {key}.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BASE_HEADERS, body, type Doors, sameOrigin } from './guard'
-import { browserName, CODE_SHAPE, deviceLabel } from './pair-codes'
+import { browserName, CODE_SHAPE, deviceLabel, type PairCodes } from './pair-codes'
 import { esc, PAGE_CSP, PAGE_STYLE } from './people'
 import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
 
 export interface PairDoor {
-  codes: { peek(code: unknown): { person: string | null } | undefined; spend(code: unknown): { person: string | null } | undefined }
+  codes: Pick<PairCodes, 'peek' | 'spend'>
   doors: Doors
-  // The core's key for a new device of this person (null: the owner), or undefined.
-  mint(person: string | null, label: string): Promise<string | undefined>
+  // The core's key for a new device of this person (null: the owner), or undefined. `madeAt`: when the code was made.
+  mint(person: string | null, label: string, madeAt?: number): Promise<string | undefined>
   owner(): string // whose server it is, by name ('' before they said it)
   nameOf(person: string | null): string | undefined
   // This server's brand on the pages (src/server/brand.ts); the product's when unset.
@@ -100,7 +100,7 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
   }
   const label = form ? deviceLabel(browserName(String(req.headers['user-agent'] ?? '')), 'browser') : deviceLabel(asked?.name, asked?.platform)
   const spent = door.codes.spend(asked?.code)
-  const key = spent ? await door.mint(spent.person, label) : undefined
+  const key = spent ? await door.mint(spent.person, label, spent.madeAt) : undefined
   if (!key) {
     door.doors.fail('join', ip)
     if (form) return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)

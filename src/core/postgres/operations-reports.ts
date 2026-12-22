@@ -80,7 +80,7 @@ export class PostgresReports {
   private read<T>(id: string, load: (db: Tx, reader: Reader) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       const db = drizzleOn(c)
-      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, id), isNull(people.removedAt)))
+      const [person] = await db.select({ role: people.role }).from(people).where(and(eq(people.id, id), people.active))
       if (!person || !isAdmin(person)) throw new Refusal(adminError())
       const owner = person.role === 'owner'
       return load(db, { id, owner, floor: owner ? 0 : await historyLimit(c) })

@@ -133,7 +133,7 @@ async function get(path: string, o: { method?: string; headers?: Record<string, 
   }
   const req = { method: o.method ?? 'GET', headers: o.headers ?? {} }
   const ended = new Promise((r) => done.once('end', r))
-  serveDocument(store, req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(path, 'http://tucano.example'), { id: 'person-ana', name: 'Ana', role: 'member', about: '' }, () => (out.failed = true))
+  serveDocument(store, req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(path, 'http://tucano.example'), { id: 'person-ana', name: 'Ana', role: 'member', about: '' }, () => true, () => (out.failed = true))
   await ended
   return { ...out, asked }
 }

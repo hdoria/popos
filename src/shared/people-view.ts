@@ -19,14 +19,15 @@ export type PersonView = Pick<PersonAdmin, 'id' | 'name' | 'role'> & Partial<Pic
 
 export interface PeopleAndRoles {
   people: PersonView[]
+  suspended?: PersonAdmin[] // accounts without access until reactivated, only for whoever oversees
   roles: RoleView[] // every role for whoever oversees; for anyone else only their own, with no other holder
   members: Permission[] // what every member holds without a role
 }
 
 export const oversees = (a: Pick<Holder, 'permissions'>): boolean => a.permissions.includes('manage_members') || a.permissions.includes('manage_roles')
 
-export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
-  if (oversees(reader)) return { people: all.people, roles: all.roles, members: all.members }
+export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; suspended?: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
+  if (oversees(reader)) return { people: all.people, suspended: all.suspended ?? [], roles: all.roles, members: all.members }
   const own = all.people.find((p) => p.id === reader.id)
   return {
     people: all.people.map((p) => (p.id === reader.id ? p : { id: p.id, name: p.name, role: p.role })),

@@ -100,7 +100,7 @@ export const isDocumentPath = (path: string): boolean => DOCUMENT.test(path)
 // or, with ?download and for Word and Excel, saved under its own name. `?v=1` selects the first revision. Anyone else, a
 // name that isn't the file's, a missing or private revision or a person no longer here gets the same 404 as a file that isn't
 // there. Nothing is cached and nothing is ever served as a page. `fail`: what to do with a database failure.
-export function serveDocument(docs: Pick<PostgresDocuments, 'file'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, fail: (error: unknown) => void): void {
+export function serveDocument(docs: Pick<PostgresDocuments, 'file'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, still: () => boolean, fail: (error: unknown) => void): void {
   const notFound = (): void => void (!res.headersSent && res.writeHead(404, { ...BASE_HEADERS, 'cache-control': 'no-store' }).end())
   if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, BASE_HEADERS).end()
   // Asked from another site (a link or a picture there): nothing, whatever the cookie says.
@@ -111,6 +111,7 @@ export function serveDocument(docs: Pick<PostgresDocuments, 'file'>, req: Incomi
   if (!m || name === undefined || (v !== null && (!/^[1-9]\d{0,9}$/.test(v) || url.searchParams.getAll('v').length !== 1))) return notFound()
   docs.file(person.id, m[1]!, v === null ? undefined : Number(v)).then(
     (file) => {
+      if (!still()) return void res.writeHead(401, BASE_HEADERS).end()
       if (!file || file.name !== name) return notFound()
       const as = servedDoc(file, url.searchParams.has('download'))
       res.writeHead(200, {

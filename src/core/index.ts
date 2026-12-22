@@ -4635,6 +4635,8 @@ const api: Handlers = {
   deleteRole: postgresOnly,
   setPersonRoles: postgresOnly,
   setMemberPermissions: postgresOnly,
+  suspendPerson: postgresOnly,
+  reactivatePerson: postgresOnly,
   teams: postgresOnly,
   saveTeam: postgresOnly,
   deleteTeam: postgresOnly,

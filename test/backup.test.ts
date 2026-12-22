@@ -258,16 +258,17 @@ describe('what a restore says was taken away', () => {
 
   it('is each person by name, and what was cut beyond what they lost', () => {
     const text = reportText({
-      removed: ['Ana', 'Davi'], purged: ['Davi'], demoted: ['Bia'], agents: ['Leo'], teams: ['Vendas'], noTeams: false, members: ['create_channels'],
+      removed: ['Ana', 'Davi'], suspended: ['Eva'], noSuspended: false, stillSuspended: ['Fabi'], purged: ['Davi'], demoted: ['Bia'], agents: ['Leo'], teams: ['Vendas'], noTeams: false, members: ['create_channels'],
       cut: [{ name: 'Caio\u001b[2J', permissions: ['invite_members', 'manage_members'], more: ['invite_members'], sees: true, still: ['Lia', 'geral'], teams: [{ name: 'Suporte', in: true }, { name: 'Campo', in: false }], folders: [{ path: 'Contracts', now: null }, { path: 'Plans/2026', now: 'view' }] }]
     }, at)
-    expect(text).toContain('  removed: Ana, Davi\n  personal data erased: Davi\n  no longer admins: Bia\n  archived agents: Leo\n  deleted teams: Vendas\n  every member may no longer: create_channels\n')
+    expect(text).toContain('  removed: Ana, Davi\n  suspended: Eva. They get no link: whoever reactivates them in the app hands them one\n  personal data erased: Davi\n  no longer admins: Bia\n  archived agents: Leo\n  deleted teams: Vendas\n  every member may no longer: create_channels\n')
     expect(text).toContain('Caio[2J: may no longer invite_members, manage_members; sees fewer agents and channels; teams Suporte (no longer manages), Campo (left); folders Contracts (closed now), Plans/2026 (only views now). They still had invite_members, Lia, geral another way')
+    expect(text).toContain('Still suspended, as in the backup, though active later: Fabi')
     expect(text).not.toContain('CHECK')
   })
 
   it('does not claim that teams were deleted when the list was made before there were any', () => {
-    const none = { removed: [], purged: [], demoted: [], agents: [], members: [], cut: [] }
+    const none = { removed: [], suspended: [], noSuspended: false, stillSuspended: [], purged: [], demoted: [], agents: [], members: [], cut: [] }
     expect(reportText({ ...none, teams: ['Vendas'], noTeams: true }, at)).toMatch(/deleted teams: Vendas\. The list was made by a checkout from before teams.*make them again/)
     expect(reportText({ ...none, teams: [], noTeams: true }, at)).not.toContain('before teams')
   })
@@ -277,6 +278,13 @@ describe('what a restore says was taken away', () => {
     const cut = [{ name: 'Caio', permissions: [], more: [], sees: true, folders: [] }]
     const old = JSON.parse(JSON.stringify({ removed: [], purged: [], demoted: [], agents: [], members: [], cut })) as Parameters<typeof reportText>[0]
     expect(reportText(old, at)).toContain('  Caio: sees fewer agents and channels\n')
+  })
+
+  it('never reads a list or an image from before suspensions as nobody being suspended', () => {
+    const none = { removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: false, members: [], cut: [] }
+    expect(reportText({ ...none, suspended: [], noSuspended: true, stillSuspended: [] }, at)).toMatch(/CHECK before letting anyone in: the list was made by a checkout from before accounts could be suspended/)
+    expect(reportText(none as unknown as Parameters<typeof reportText>[0], at)).toMatch(/CHECK before letting anyone in: this image is from before accounts could be suspended/)
+    expect(reportText({ ...none, suspended: [], noSuspended: false, stillSuspended: [] }, at)).not.toContain('CHECK')
   })
 
   it('is that nobody knows, and what to look at, without a list of who may do what', () => {

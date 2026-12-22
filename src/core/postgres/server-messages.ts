@@ -34,7 +34,7 @@ export async function answerServer(people: PostgresPeople, r: Record<string, unk
       return { type: 'join-result', id, data: 'person' in out ? { person: out.person, key: out.key } : out }
     }
     case 'device-key':
-      return { type: 'device-key-result', id, data: (await people.deviceKey(r['person'], r['label'], now)) ?? {} }
+      return { type: 'device-key-result', id, data: (await people.deviceKey(r['person'], r['label'], now, r['madeAt'])) ?? {} }
     default:
       return undefined
   }

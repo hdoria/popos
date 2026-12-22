@@ -70,9 +70,9 @@ describe.skipIf(!PROOF)('the Drizzle schema of PostgreSQL', () => {
   })
 
   it.each(TABLES.map((t) => [qualified(t), t] as const))('%s: columns, types, nullability, defaults and identity', async (name, table) => {
-    const db = await rows<{ name: string; type: string; not_null: boolean; def: string | null; identity: string }>(
+    const db = await rows<{ name: string; type: string; not_null: boolean; def: string | null; identity: string; generated: string }>(
       `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull AS not_null,
-              pg_get_expr(d.adbin, d.adrelid) AS def, a.attidentity AS identity
+              pg_get_expr(d.adbin, d.adrelid) AS def, a.attidentity AS identity, a.attgenerated AS generated
        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
        WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
       [name]
@@ -85,6 +85,11 @@ describe.skipIf(!PROOF)('the Drizzle schema of PostgreSQL', () => {
       expect(c.getSQLType(), where).toBe(row.type)
       expect(c.notNull, where).toBe(row.not_null)
       expect(c.generatedIdentity?.type === 'always' ? 'a' : c.generatedIdentity?.type === 'byDefault' ? 'd' : '', where).toBe(row.identity)
+      expect(c.generated ? 's' : '', `${where} is generated`).toBe(row.generated)
+      if (c.generated) {
+        expect(text(c.generated.as as SQL), where).toBe(row.def)
+        continue
+      }
       expect(c.default !== undefined, `${where} has a default`).toBe(row.def !== null)
       if (row.def === null) continue
       if (is(c.default, SQL)) {

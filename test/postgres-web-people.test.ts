@@ -64,6 +64,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
       return /Tucano server: http/.test(out)
     }, 60_000)
   }
+  const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(), encoding: 'utf8', timeout: 60_000, stdio: 'pipe' })
   const stop = async (): Promise<void> => {
     if (!server || server.exitCode !== null) return
     const exited = new Promise((r) => server!.once('exit', r))
@@ -334,6 +335,47 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     // The others hear who is left.
     await waitFor('the owner to hear', () => owner.events().some((e) => e.type === 'people' && !e.people.some((p) => p.id === ines.id)))
   })
+
+  it('suspends an account with its pages open and lets it in again only by the link of the reactivation', async () => {
+    const nina = await enroll('Nina Ficticia', 'member')
+    const owner = await open(ownerKey)
+    const pages = [await open(nina.key), await open(nina.key, true)]
+    const oldCode = /\?code=([\w-]+)/.exec(cli('pair', '60', 'Nina Ficticia'))![1]!
+    const enter = async (code: string): Promise<{ status: number; key?: string }> => {
+      const r = await fetch(`${base()}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Notebook', platform: 'test' }) })
+      return { status: r.status, ...(r.status === 200 ? { key: ((await r.json()) as { key: string }).key } : {}) }
+    }
+    const status = async (key: string, path = '/session'): Promise<number> => (await fetch(base() + path, { headers: { cookie: `tucano=${key}`, origin: base() } })).status
+    await expect(pages[0]!.call('suspendPerson', { id: ownerId })).rejects.toThrow()
+    await owner.call('suspendPerson', { id: nina.id })
+    await waitFor('every page of theirs to close', () => pages.every((p) => p.ended()))
+    for (const path of ['/events', '/session', '/']) expect(await status(nina.key, path), path).toBe(401)
+    expect((await enter(oldCode)).status).not.toBe(200)
+    // Neither the operator's command, by name or by id.
+    for (const who of ['Nina Ficticia', nina.id]) expect(() => cli('pair', '60', who)).toThrow(/suspended/)
+    // Who is left hears of a team without them, and of their name for what they wrote.
+    const seen = await owner.call<Snapshot>('snapshot', {})
+    expect(seen.people.some((p) => p.id === nina.id)).toBe(false)
+    expect(seen.former).toContainEqual(expect.objectContaining({ id: nina.id, name: 'Nina Ficticia' }))
+    expect((await owner.call<PeopleAndRoles>('peopleAndRoles')).suspended!.map((p) => p.id)).toEqual([nina.id])
+    expect(await owner.call('removedPeople')).not.toContainEqual(expect.objectContaining({ id: nina.id }))
+
+    // The suspension outlives a restart.
+    await stop()
+    await start()
+    expect(await status(nina.key)).toBe(401)
+    const again = await open(ownerKey)
+    const to = await again.call<{ code: string; browser: string }>('reactivatePerson', { id: nina.id })
+    expect(new URL(to.browser).searchParams.get('code')).toBe(to.code)
+    for (const kind of ['person.suspended', 'person.reactivated']) expect(await again.call('activity', { kind }), kind).toContainEqual(expect.objectContaining({ personId: ownerId, target: nina.id }))
+    expect(await status(nina.key)).toBe(401)
+    expect((await enter(oldCode)).status).not.toBe(200)
+    const { key } = await enter(to.code)
+    expect(await status(key!)).toBe(200)
+    expect((await enter(to.code)).status).not.toBe(200)
+    const back = await open(key!)
+    expect((await back.call<Snapshot>('snapshot', {})).people.some((p) => p.id === nina.id)).toBe(true)
+  }, 90_000)
 
   it('hands a removed keeper’s closed channel to its longest-standing reader and tells only its readers', async () => {
     const keeper = await enroll('Otavio Ficticio', 'member')

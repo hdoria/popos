@@ -1,0 +1,36 @@
+// What ends when an account is suspended (PostgresAdministration.suspendPerson, docs/postgres-suspension.md). The
+// caller holds the administration lock and has checked who may suspend. Nothing of the person's is deleted but their
+// keys: reactivating never brings back anything stopped here.
+import { and, eq, inArray } from 'drizzle-orm'
+import type { PoolClient } from 'pg'
+import { deviceIdFromHash } from './devices'
+import { drizzleOn } from './drizzle'
+import { agentQuestions, agentReplies, routines, toolApprovals } from './schema'
+
+// What the server ends after the commit: requests of these devices still on their way, and calls to the AI service.
+export interface Stopped {
+  devices: string[]
+  replies: { id: string; requestedBy: string; conversationId: string }[]
+  routines: boolean
+}
+
+export async function stopEverythingOf(c: PoolClient, id: string, now: number): Promise<Stopped> {
+  const db = drizzleOn(c)
+  // Their hashes stay known, so an old browser reads "signed out" (PostgresPeople.removedKey), not a wrong key.
+  const keys = await c.query<{ hash: string }>(
+    `WITH keys AS (DELETE FROM person_keys WHERE person_id = $1 RETURNING hash, person_id),
+      kept AS (INSERT INTO revoked_keys (hash, person_id, revoked_at) SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING)
+     SELECT hash FROM keys`,
+    [id, now]
+  )
+  const paused = await db.update(routines).set({ enabled: false, nextAt: null })
+    .where(and(eq(routines.owner, id), eq(routines.enabled, true))).returning({ id: routines.id })
+  const replies = await db.update(agentReplies).set({ status: 'cancelled', reason: null, finishedAt: now })
+    .where(and(eq(agentReplies.requestedBy, id), inArray(agentReplies.status, ['pending', 'running'])))
+    .returning({ id: agentReplies.id, requestedBy: agentReplies.requestedBy, conversationId: agentReplies.conversationId })
+  await db.update(toolApprovals).set({ status: 'expired', decidedAt: now })
+    .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending')))
+  await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
+    .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
+  return { devices: keys.rows.map((r) => deviceIdFromHash(r.hash)), replies, routines: paused.length > 0 }
+}

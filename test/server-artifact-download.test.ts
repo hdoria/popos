@@ -40,7 +40,7 @@ beforeAll(async () => {
     if (!isAttachmentPath(url.pathname)) return void res.writeHead(418).end()
     serveAttachment({
       attachmentFile: async (who, id) => allowed && who.id === member.id ? files.get(id) : undefined
-    }, req, res, url, member, error => { throw error })
+    }, req, res, url, member, () => true, error => { throw error })
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
