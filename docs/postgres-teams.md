@@ -76,29 +76,36 @@ O [PR #108](https://github.com/hdoria/popos/pull/108), ainda aberto nesta data, 
 
 ## Custo
 
-Medido em 22/12/2026 num Apple M5 Max com Node.js 26.14 e PostgreSQL 18.7 em Docker. O projeto pede Node.js 24.
+Medido em 22/12/2026 num Apple M5 Max com Node.js 24.22.3 e PostgreSQL 18.7 em Docker.
 
-**Abertura do chat.** `node scripts/postgres-opening.mjs 40 10 100 1000`, alternando esta versão com a anterior, sem nenhuma equipe criada. Mediana em ms das duas rodadas feitas sem outra carga na máquina. Em outras duas, com a máquina ocupada, as medianas das duas versões oscilaram de 12 a 59 ms.
+**Abertura do chat sem equipes.** `node scripts/postgres-opening.mjs 40 10 100 1000`, três rodadas de cada versão, alternadas. Medianas em ms.
 
 | Conversas | Pessoa | Antes | Depois |
-|---:|---|---:|---:|
-| 100 | dono | 9,50 e 9,31 | 9,73 e 9,27 |
-| 100 | administrador | 9,15 e 9,02 | 9,44 e 9,03 |
-| 100 | membro | 9,55 e 9,42 | 9,91 e 9,38 |
-| 1.000 | dono | 33,02 e 33,51 | 34,11 e 33,27 |
-| 1.000 | administrador | 33,28 e 33,66 | 34,26 e 33,79 |
-| 1.000 | membro | 33,88 e 33,52 | 34,64 e 33,77 |
+|---:|---|---|---|
+| 100 | dono | 9,65, 9,63 e 9,21 | 9,17, 9,39 e 9,54 |
+| 100 | administrador | 9,09, 9,19 e 8,93 | 8,88, 9,18 e 9,43 |
+| 100 | membro | 9,41, 9,60 e 9,31 | 9,29, 9,46 e 9,58 |
+| 1.000 | dono | 40,75, 33,25 e 32,99 | 32,77, 32,90 e 32,94 |
+| 1.000 | administrador | 39,93, 33,04 e 32,62 | 32,59, 33,08 e 32,66 |
+| 1.000 | membro | 40,35, 33,87 e 33,16 | 33,52, 33,31 e 33,47 |
 
-O número de consultas não mudou. A diferença fica dentro da variação entre rodadas.
+O número de consultas não mudou: 13 para o administrador e 14 para os outros. A diferença de tempo fica dentro da variação entre rodadas. A primeira rodada de antes, com 1.000 conversas, pegou a máquina ocupada.
 
-**Com equipes em uso.** Tempo para ler o acesso efetivo de todas as pessoas, uma leitura que a abertura e o envio de cada mensagem fazem.
+**Abertura com o acesso vindo de equipes.** O mesmo membro em `picked`, com todos os canais abertos na seleção direta ou concedidos por duas equipes. Medianas de 90 aberturas, em duas rodadas.
 
-| Pessoas com seleção | Equipes por pessoa | Cada equipe concede | Mediana |
-|---:|---:|---|---:|
-| 30 | 2 | 4 agentes e 10 canais | 2,3 ms |
-| 200 | 3 | 10 agentes e 50 canais | 32 ms |
+| Conversas | Canais abertos | Seleção direta | Duas equipes |
+|---:|---:|---|---|
+| 100 | 48 | 9,91 e 9,94 ms | 9,58 e 10,05 ms |
+| 1.000 | 498 | 33,60 e 35,81 ms | 33,73 e 35,90 ms |
 
-No segundo caso, ler só a coluna leva 0,9 ms. O tempo vai para montar cerca de 36 mil ids. Se uma instalação chegar perto desse tamanho, o próximo passo é ler no envio só o acesso ao canal da mensagem.
+**Leitura do acesso de todas as pessoas.** A abertura e o envio de cada mensagem fazem essa leitura. Medianas de 40 leituras, em duas rodadas.
+
+| Pessoas com seleção | Equipes por pessoa | Cada equipe concede | Só a coluna | Com as equipes |
+|---:|---:|---|---|---|
+| 30 | 2 | 4 agentes e 10 canais | 0,3 ms | 2,0 e 1,9 ms |
+| 200 | 3 | 10 agentes e 50 canais | 0,4 ms | 32,0 e 31,8 ms |
+
+No segundo caso, o tempo vai para montar 36 mil ids. Se uma instalação chegar perto desse tamanho, o próximo passo é ler no envio só o acesso ao canal da mensagem. As duas últimas tabelas vieram de um teste temporário, que não está no repositório.
 
 ## Testes
 
