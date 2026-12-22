@@ -74,6 +74,12 @@ type Secret = { url: string } & (
   | { app?: ConnectionApp; auth: "oauth"; grant: Grant }
 );
 
+// A connector with what its seal holds.
+interface Held {
+  row: Row;
+  secret: Secret;
+}
+
 // Where a service is and how it is signed in to, as asked for.
 interface Wanted {
   url: string;
@@ -240,7 +246,7 @@ export class PostgresConnectors {
   private readonly o: ConnectorsOptions;
   private readonly signIns = new Map<string, SignIn>();
   // One renewal of a sign-in at a time: a refresh token works once.
-  private readonly renewing = new Map<string, Promise<Secret>>();
+  private readonly renewing = new Map<string, Promise<Held>>();
 
   constructor(pool: Pool, o: ConnectorsOptions) {
     this.pool = pool;
@@ -292,37 +298,45 @@ export class PostgresConnectors {
     work: (session: RemoteSession) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T> {
-    const kept = this.unseal(row);
-    if (kept === undefined) {
+    const secret = this.unseal(row);
+    if (secret === undefined) {
       throw new Refusal(L("core.remote.unreadable"));
     }
-    if (kept.auth !== "oauth") {
+    if (secret.auth !== "oauth") {
+      return await this.lastTry({ row, secret }, work, signal);
+    }
+    if (!due(secret.grant, Date.now())) {
       try {
-        return await this.ask(kept, row.catalog, work, signal);
+        return await this.ask(secret, row.catalog, work, signal);
       } catch (error) {
-        if (remoteProblem(error) === "unauthorized") {
-          await this.signedOut(row);
+        if (remoteProblem(error) !== "unauthorized") {
+          throw error;
         }
-        throw error;
       }
     }
-    const early = due(kept.grant, Date.now());
-    const secret = early ? await this.renewed(row, kept) : kept;
+    return await this.lastTry(await this.renewed(row, secret), work, signal);
+  }
+
+  // Refused with the best this server has: only a new sign-in helps.
+  private async lastTry<T>(
+    { row, secret }: Held,
+    work: (session: RemoteSession) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
     try {
       return await this.ask(secret, row.catalog, work, signal);
     } catch (error) {
-      if (early || remoteProblem(error) !== "unauthorized") {
-        throw error;
+      if (remoteProblem(error) === "unauthorized") {
+        await this.signedOut(row);
       }
-      const again = await this.renewed(row, kept);
-      return await this.ask(again, row.catalog, work, signal);
+      throw error;
     }
   }
 
   private async renewed(
     row: Row,
     kept: Secret & { auth: "oauth" }
-  ): Promise<Secret> {
+  ): Promise<Held> {
     const under = this.renewing.get(row.id);
     if (under !== undefined) {
       return await under;
@@ -339,7 +353,7 @@ export class PostgresConnectors {
   private async renew(
     row: Row,
     kept: Secret & { auth: "oauth" }
-  ): Promise<Secret> {
+  ): Promise<Held> {
     // Renewed, signed in again or removed since `row` was read.
     const now = await transaction(this.pool, async (c) => {
       const [found] = await drizzleOn(c)
@@ -354,20 +368,21 @@ export class PostgresConnectors {
     if (now.sealed !== row.sealed) {
       const newer = this.unseal(now);
       if (newer !== undefined && newer.url === kept.url) {
-        return newer;
+        return { row: now, secret: newer };
       }
       throw new RemoteError("unauthorized");
     }
     try {
       const grant = await renewGrant(kept.grant, this.remote());
       const secret: Secret = { ...kept, grant };
+      const sealed = this.seal(row.id, secret);
       await transaction(this.pool, async (c) => {
         await drizzleOn(c)
           .update(connectors)
-          .set({ sealed: this.seal(row.id, secret) })
+          .set({ sealed })
           .where(sameSeal(row));
       });
-      return secret;
+      return { row: { ...now, sealed }, secret };
     } catch (error) {
       if (remoteProblem(error) === "unauthorized") {
         await this.signedOut(row);

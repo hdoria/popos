@@ -281,6 +281,8 @@
 }
 .connection__tools .tag {
   flex: none;
+  min-width: 52px;
+  text-align: center;
 }
 .connection__tool {
   display: grid;
@@ -291,4 +293,11 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
+}
+.connection__name .btn {
+  height: 38px;
+  margin-bottom: 12px;
+}
+.connect-service a.btn {
+  text-decoration: none;
 }

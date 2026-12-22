@@ -494,6 +494,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [{ id, state: "ready" }],
       });
+      // Renewed, and what came of it refused as well.
+      delete fake.oauth.tokenAnswer;
+      fake.auth = { token: OTHER_TOKEN };
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe(
+        L("core.remote.unauthorized")
+      );
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        connections: [{ id, state: "signin" }],
+      });
     }, 60_000);
 
     it("reaches no address inside the server's network, nor one without https", async () => {

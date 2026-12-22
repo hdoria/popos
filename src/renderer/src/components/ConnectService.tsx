@@ -507,19 +507,15 @@ function Catalog({ onPick }: { onPick: (target: Target) => void }): ReactNode {
 // The service's page opens from a click of the person's, so no browser takes it
 // for a pop-up. The connector showing up in the list closes this.
 function SignInStep({
-  name,
   onClose,
   page,
 }: {
-  name: string;
   onClose: () => void;
   page: string;
 }): ReactNode {
   return (
     <>
-      <p>
-        {L("ui.connections.signInLead", { host: new URL(page).host, name })}
-      </p>
+      <p>{L("ui.connections.signInLead", { host: new URL(page).host })}</p>
       <p className="muted small">{L("ui.connections.signInHint")}</p>
       <footer className="modal__foot row--wrap">
         <span className="grow" />
@@ -537,20 +533,12 @@ function SignInStep({
           rel="noreferrer"
           target="_blank"
         >
-          {L("ui.connections.signInOpen", { name })}{" "}
-          <Icon name="link" size={12} />
+          {L("ui.connections.signInOpen")} <Icon name="link" size={12} />
         </a>
       </footer>
     </>
   );
 }
-
-const nameOf = (target: Target | null): string => {
-  if (target === null || target === "address") {
-    return L("ui.connections.theService");
-  }
-  return "again" in target ? target.again.name : target.entry.name;
-};
 
 const titleOf = (target: Target | null): string => {
   if (target === null) {
@@ -560,8 +548,8 @@ const titleOf = (target: Target | null): string => {
     return L("ui.connections.byAddress");
   }
   return "again" in target
-    ? L("ui.connections.againTitle", { name: nameOf(target) })
-    : L("ui.connections.connectNamed", { name: nameOf(target) });
+    ? L("ui.connections.againTitle", { name: target.again.name })
+    : L("ui.connections.connectNamed", { name: target.entry.name });
 };
 
 export function ConnectServiceDialog({
@@ -616,13 +604,7 @@ export function ConnectServiceDialog({
           target={target}
         />
       )}
-      {signIn !== null && (
-        <SignInStep
-          name={nameOf(target)}
-          onClose={onClose}
-          page={signIn.page}
-        />
-      )}
+      {signIn !== null && <SignInStep onClose={onClose} page={signIn.page} />}
     </Modal>
   );
 }
