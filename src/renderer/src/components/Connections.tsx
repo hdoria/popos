@@ -90,7 +90,13 @@ function Dialogs({
     setOpen(null);
   }, [setOpen]);
   if (open === "new") {
-    return <ConnectServiceDialog callback={view.callback} onClose={close} />;
+    return (
+      <ConnectServiceDialog
+        callback={view.callback}
+        connections={view.connections}
+        onClose={close}
+      />
+    );
   }
   const id = "manage" in open ? open.manage : open.again;
   const connection = view.connections.find((c) => c.id === id);
@@ -102,6 +108,7 @@ function Dialogs({
       <ConnectServiceDialog
         again={connection}
         callback={view.callback}
+        connections={view.connections}
         onClose={close}
       />
     );

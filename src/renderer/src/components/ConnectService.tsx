@@ -30,7 +30,7 @@ import type {
 } from "../../../shared/connector-catalog";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
-import { toast, useStore } from "../store";
+import { toast } from "../store";
 import { CatalogLogo } from "./ConnectorStore";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
@@ -552,14 +552,34 @@ const titleOf = (target: Target | null): string => {
     : L("ui.connections.connectNamed", { name: target.entry.name });
 };
 
+// Which connectors a sign-in for `target` could end in, as they are now. One
+// that is new, or signed in again, is the sign-in that landed.
+const landings = (
+  target: Target | null,
+  connections: ConnectionView[]
+): string[] => {
+  if (target === null) {
+    return [];
+  }
+  if (target !== "address" && "again" in target) {
+    return connections
+      .filter((c) => c.id === target.again.id && c.state === "ready")
+      .map((c) => `${c.id} ${c.checkedAt}`);
+  }
+  const catalog = target === "address" ? undefined : target.entry.id;
+  return connections.filter((c) => c.catalog === catalog).map((c) => c.id);
+};
+
 export function ConnectServiceDialog({
   again,
   callback,
+  connections,
   onClose,
 }: {
   // Unset: a new one, from the catalog.
   again?: ConnectionView;
   callback: string;
+  connections: ConnectionView[];
   onClose: () => void;
 }): ReactNode {
   const [target, setTarget] = useState<Target | null>(() => {
@@ -569,12 +589,13 @@ export function ConnectServiceDialog({
     const entry = remoteEntry(again.catalog);
     return { again, ...(entry === undefined ? {} : { entry }) };
   });
-  const rev = useStore((s) => s.connectionsRev);
-  const [signIn, setSignIn] = useState<{ page: string; rev: number } | null>(
-    null
-  );
-  // The list changed while the service's page was open.
-  const back = signIn !== null && signIn.rev !== rev;
+  const there = landings(target, connections);
+  const [signIn, setSignIn] = useState<{
+    page: string;
+    there: string[];
+  } | null>(null);
+  const back =
+    signIn !== null && there.some((one) => !signIn.there.includes(one));
   useEffect(() => {
     if (back) {
       onClose();
@@ -599,7 +620,7 @@ export function ConnectServiceDialog({
           }
           onDone={onClose}
           onPage={(page) => {
-            setSignIn({ page, rev });
+            setSignIn({ page, there });
           }}
           target={target}
         />

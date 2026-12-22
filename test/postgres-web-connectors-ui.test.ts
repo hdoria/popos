@@ -388,6 +388,20 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await manage(owner, "Tarefas");
     await dialog.getByRole("button", { name: "Conectar de novo" }).click();
     await dialog.getByRole("button", { name: "Continuar" }).click();
+    await page.waitFor();
+    // Another connector changing leaves this sign-in's window open.
+    const second = await owner.context().newPage();
+    await second.goto(url());
+    await openPeople(second);
+    await manage(second, "Projetos da equipe");
+    const elsewhere = second.getByRole("dialog").getByLabel("Lia");
+    await elsewhere.selectOption("none");
+    await row(owner, "Projetos da equipe").getByText("Nenhum agente").waitFor();
+    await expect(page.isVisible()).resolves.toBeTruthy();
+    await elsewhere.selectOption("read");
+    await row(owner, "Projetos da equipe").getByText("1 agente").waitFor();
+    await expect(page.isVisible()).resolves.toBeTruthy();
+    await second.close();
     const [again] = await Promise.all([
       owner.context().waitForEvent("page"),
       page.click(),

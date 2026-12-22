@@ -61,6 +61,8 @@ import { transaction } from "./transaction";
 
 const SERVICE_MS = 20_000;
 const SIGN_IN_MS = 10 * 60_000;
+// A sign-in replaced while its tools were read: they are read again.
+const CHECK_TRIES = 2;
 const MAX_SIGN_INS = 100;
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
@@ -292,10 +294,11 @@ export class PostgresConnectors {
 
   // `work` with a kept connector, its sign-in renewed when it is about to end
   // or the service says it did. Renewing starts `work` again: a service that
-  // answers 401 did nothing.
+  // answers 401 did nothing. `work` is told the row it runs with, whose seal a
+  // renewal changes.
   private async withService<T>(
     row: Row,
-    work: (session: RemoteSession) => Promise<T>,
+    work: (session: RemoteSession, used: Row) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T> {
     const secret = this.unseal(row);
@@ -307,7 +310,12 @@ export class PostgresConnectors {
     }
     if (!due(secret.grant, Date.now())) {
       try {
-        return await this.ask(secret, row.catalog, work, signal);
+        return await this.ask(
+          secret,
+          row.catalog,
+          async (session) => await work(session, row),
+          signal
+        );
       } catch (error) {
         if (remoteProblem(error) !== "unauthorized") {
           throw error;
@@ -320,11 +328,16 @@ export class PostgresConnectors {
   // Refused with the best this server has: only a new sign-in helps.
   private async lastTry<T>(
     { row, secret }: Held,
-    work: (session: RemoteSession) => Promise<T>,
+    work: (session: RemoteSession, used: Row) => Promise<T>,
     signal?: AbortSignal
   ): Promise<T> {
     try {
-      return await this.ask(secret, row.catalog, work, signal);
+      return await this.ask(
+        secret,
+        row.catalog,
+        async (session) => await work(session, row),
+        signal
+      );
     } catch (error) {
       if (remoteProblem(error) === "unauthorized") {
         await this.signedOut(row);
@@ -702,10 +715,9 @@ export class PostgresConnectors {
     const row = await this.read(actorId, p.id);
     const kept = this.unseal(row);
     const entry = entryNamed(row.catalog);
-    const fixed =
-      entry !== undefined && entry.fields === undefined ? entry.url : undefined;
     // Sealed under another key, the address is gone too, unless it is the
-    // catalog's own.
+    // catalog's own, with nothing of the person's in it.
+    const fixed = entry?.url.includes("{") === false ? entry.url : undefined;
     const url = kept?.url ?? fixed;
     if (url === undefined) {
       throw new Refusal(L("core.remote.unreadable"));
@@ -775,21 +787,43 @@ export class PostgresConnectors {
   // agents use it.
   async check(actorId: string, id: unknown): Promise<void> {
     const askedAt = Date.now();
+    for (let tries = 0; tries < CHECK_TRIES; tries += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- tried again only after the one before it lost
+      if (await this.checked(actorId, id, askedAt)) {
+        return;
+      }
+    }
+    throw new Refusal(L("core.remote.changed"));
+  }
+
+  // False, and nothing kept: the connector was signed in again meanwhile, so
+  // these are the tools of a sign-in it no longer has.
+  private async checked(
+    actorId: string,
+    id: unknown,
+    askedAt: number
+  ): Promise<boolean> {
     const row = await this.read(actorId, id);
-    const found = await this.withService(
+    const { found, used } = await this.withService(
       row,
-      async (session) => await session.tools()
+      async (session, held) => ({ found: await session.tools(), used: held })
     ).catch((error: unknown) => {
       throw said(error);
     });
+    let kept = false;
     await this.change(
       actorId,
       async (c, db, now) => {
         const { name } = await rowOf(db, row.id);
-        await db
+        const same = await db
           .update(connectors)
           .set({ checkedAt: now, leftOut: found.leftOut, status: "ready" })
-          .where(eq(connectors.id, row.id));
+          .where(sameSeal(used))
+          .returning({ id: connectors.id });
+        if (same.length === 0) {
+          return;
+        }
+        kept = true;
         await putTools(db, row.id, found);
         await note(c, {
           actor: actorId,
@@ -801,6 +835,7 @@ export class PostgresConnectors {
       },
       askedAt
     );
+    return kept;
   }
 
   async rename(actorId: string, id: unknown, typed: unknown): Promise<void> {
