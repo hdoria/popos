@@ -21,6 +21,10 @@ The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not st
 
 The PostgreSQL roles and their permissions are yours to create. [postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
 
+## One command per company
+
+On a Docker host, `npm run new-client` makes a company's whole installation: PostgreSQL with both roles, the server, its brand and HTTPS. See [new-client.md](new-client.md). The sections below set up the same pieces by hand.
+
 ## With Docker Compose
 
 Use Compose for this pilot. For Kubernetes, see the [Helm chart](../charts/tucano/README.md). Use an image built from this fork and separate persistent volumes for state and revocations.
@@ -167,7 +171,7 @@ Never expose port 7337 on a public address without HTTPS. While the process is l
 
 ## Several workspaces on one server
 
-Run one [installation](adr/0001-postgresql-por-instalacao.md) per workspace. Each needs a PostgreSQL database with its own credentials, a stable installation ID, two persistent volumes and a separate HTTPS origin. Give each process a local port and set resource limits based on the load you expect.
+[`new-client`](new-client.md) does this for you. By hand, run one [installation](adr/0001-postgresql-por-instalacao.md) per workspace. Each needs a PostgreSQL database with its own credentials, a stable installation ID, two persistent volumes and a separate HTTPS origin. Give each process a local port and set resource limits based on the load you expect.
 
 Build the image from this fork. Prepare `$HOME/.config/popos/a.env` and `b.env` outside the checkout, readable only by the operator. In each file set `TUCANO_DATABASE_URL` and, for a separate migration role, `TUCANO_DATABASE_MIGRATION_URL` as in [the Compose example](#with-docker-compose). Both URLs in one file must reach the same database from inside that container. Use a different database for the other file.
 
