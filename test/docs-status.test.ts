@@ -108,14 +108,15 @@ describe('the folders an agent may use', () => {
 })
 
 describe('reading and finding as an agent', () => {
-  it('finds a folder by its id or by its path, with no regard to case or accents', async () => {
+  it('finds a folder by its id or by its whole path, with no regard to case or accents, never by a piece of it', async () => {
     const reports = sub('Financeiro', 'Relatórios')
     const may = await put(ana, 'Relatórios', 'maio.md', 'faturamento de maio')
-    for (const ref of ['financeiro/RELATORIOS', reports.id, 'Relatorios', 'Financeiro › Relatórios']) {
+    for (const ref of ['Financeiro/Relatórios', 'financeiro/RELATORIOS', reports.id]) {
       const out = docs.listFor(fina, null, ref)
       expect(out.docs.map((d) => d.id), ref).toEqual([may.id])
       expect(out.docs[0]!.path).toBe('Financeiro/Relatórios/maio.md')
     }
+    for (const ref of ['Relatorios', 'Financeiro › Relatórios']) expect(() => docs.listFor(fina, null, ref), ref).toThrow()
     expect(docs.listFor(fina, null, 'Financeiro').folders.map((f) => f.path)).toEqual(['Financeiro/Relatórios'])
   })
 
@@ -135,7 +136,8 @@ describe('reading and finding as an agent', () => {
     expect((await docs.readFor(fina, null, 'maio.md')).doc.id).toBe(may.id)
     await put(ana, 'Outros', 'maio.md', 'outro maio')
     await expect(docs.readFor(fina, null, 'maio.md')).rejects.toThrow() // two of them: say which
-    expect((await docs.readFor(fina, null, 'Outros/maio.md')).text).toContain('outro')
+    expect((await docs.readFor(fina, null, 'Financeiro/Outros/maio.md')).text).toContain('outro')
+    await expect(docs.readFor(fina, null, 'Outros/maio.md')).rejects.toThrow() // a folder is named by its whole path
   })
 
   it('does not find a document in the trash', async () => {
