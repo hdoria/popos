@@ -93,8 +93,8 @@ function Dialogs({
     return (
       <ConnectServiceDialog
         callback={view.callback}
-        connections={view.connections}
         onClose={close}
+        signedIn={view.signedIn}
       />
     );
   }
@@ -108,8 +108,8 @@ function Dialogs({
       <ConnectServiceDialog
         again={connection}
         callback={view.callback}
-        connections={view.connections}
         onClose={close}
+        signedIn={view.signedIn}
       />
     );
   }

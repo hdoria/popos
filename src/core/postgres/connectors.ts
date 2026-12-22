@@ -93,6 +93,8 @@ interface Wanted {
 // A person sent to a service's page, until they come back from it. Kept in
 // memory only: a restart means starting again.
 interface SignIn {
+  // What its window knows it by. The state stays with the service's page.
+  id: string;
   personId: string;
   askedAt: number;
   wanted: Wanted;
@@ -247,6 +249,8 @@ export class PostgresConnectors {
   private readonly pool: Pool;
   private readonly o: ConnectorsOptions;
   private readonly signIns = new Map<string, SignIn>();
+  // Those that ended in a connector, for the window waiting on each.
+  private readonly landed = new Map<string, { at: number; personId: string }>();
   // One renewal of a sign-in at a time: a refresh token works once.
   private readonly renewing = new Map<string, Promise<Held>>();
 
@@ -453,7 +457,10 @@ export class PostgresConnectors {
           writes: counted(row.id, false),
           ...(row.catalog === null ? {} : { catalog: row.catalog }),
         }));
-        return { callback: this.o.callback, connections };
+        const signedIn = [...this.landed].flatMap(([id, { personId }]) =>
+          personId === actorId ? [id] : []
+        );
+        return { callback: this.o.callback, connections, signedIn };
       },
       SNAPSHOT
     );
@@ -564,7 +571,7 @@ export class PostgresConnectors {
   }
 
   private async sendToSignIn(
-    from: Omit<SignIn, "pending">
+    from: Omit<SignIn, "id" | "pending">
   ): Promise<ConnectOutcome> {
     const { app, wanted } = from;
     const own = wanted.entry?.app;
@@ -589,8 +596,13 @@ export class PostgresConnectors {
       return { needsApp: true };
     }
     this.forgetOld();
-    this.signIns.set(begun.pending.state, { ...from, pending: begun.pending });
-    return { page: begun.page };
+    const id = randomUUID();
+    this.signIns.set(begun.pending.state, {
+      ...from,
+      id,
+      pending: begun.pending,
+    });
+    return { page: begun.page, signIn: id };
   }
 
   private forgetOld(): void {
@@ -598,6 +610,11 @@ export class PostgresConnectors {
     for (const [state, { askedAt }] of this.signIns) {
       if (now - askedAt > SIGN_IN_MS || this.signIns.size >= MAX_SIGN_INS) {
         this.signIns.delete(state);
+      }
+    }
+    for (const [id, { at }] of this.landed) {
+      if (now - at > SIGN_IN_MS) {
+        this.landed.delete(id);
       }
     }
   }
@@ -640,6 +657,7 @@ export class PostgresConnectors {
     await (connectorId === undefined
       ? this.keep(personId, askedAt, wanted, secret)
       : this.replace(personId, askedAt, connectorId, secret));
+    this.landed.set(signIn.id, { at: Date.now(), personId });
     return { name: wanted.name };
   }
 

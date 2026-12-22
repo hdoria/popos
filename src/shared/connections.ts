@@ -47,6 +47,8 @@ export interface ConnectionsView {
   connections: ConnectionView[];
   // Where a service sends the person back to, for an app of the company's own.
   callback: string;
+  // The sign-ins at a service's page this person finished a moment ago.
+  signedIn: string[];
 }
 export interface ConnectionTool {
   name: string;
@@ -58,9 +60,10 @@ export interface ConnectionApp {
   clientId: string;
   clientSecret?: string;
 }
-// id: connected. page: the service's own page, where the person signs in.
+// id: connected. page: the service's own page, where the person signs in;
+// signIn names it in ConnectionsView.signedIn once done.
 // needsApp: it only signs in an app registered with it ahead of time.
 export type ConnectOutcome =
   | { id: string }
-  | { page: string }
+  | { page: string; signIn: string }
   | { needsApp: true };
