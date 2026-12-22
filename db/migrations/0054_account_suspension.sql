@@ -1,6 +1,6 @@
 -- Suspended accounts (PostgresAdministration.suspendPerson, docs/postgres-suspension.md): the person loses all access
--- and keeps everything that is theirs, until someone reactivates the account. Only adds columns: with no one
--- suspended, everything reads exactly as before.
+-- and keeps everything that is theirs, until someone reactivates the account. Only adds columns and an
+-- index: with no one suspended, everything reads exactly as before.
 
 ALTER TABLE people
   ADD COLUMN suspended_at bigint,
@@ -15,3 +15,6 @@ ALTER TABLE people
   ADD CONSTRAINT people_owner_never_suspended CHECK (suspended_at IS NULL OR role <> 'owner'),
   -- Someone removed is only removed: erasing them and the lists of who left never meet a suspension.
   ADD CONSTRAINT people_suspended_or_removed CHECK (suspended_at IS NULL OR removed_at IS NULL);
+
+-- Where someone without access wrote, for the names each reader still needs (src/core/postgres/former-names.ts).
+CREATE INDEX messages_by_person ON messages (author_id, conversation_id, at) WHERE author_kind = 'person';

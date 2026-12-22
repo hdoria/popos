@@ -759,6 +759,20 @@ it('offers suspending only where the server would allow it, and says what stops 
   expect(toast).toHaveBeenCalledExactlyOnceWith('Não pode')
 })
 
+it('lets someone with a role that manages members suspend, and says who reactivates', async () => {
+  state.people = [{ ...reader, role: 'member' }, noa]
+  permissions = ['manage_members']
+  suspended = [iris]
+  await draw(SUSPENSION)
+  const away = document.querySelector(`[data-suspended="${iris.name}"]`)!
+  expect(button(L('ui.dialogs.reactivate'), away)).toBeUndefined()
+  expect(button(L('ui.people.remove'), away)).toBeDefined()
+  expect(document.body.textContent).toContain(L('ui.suspension.whoReactivates'))
+  confirmDialog.mockResolvedValueOnce(false)
+  await click(L('ui.suspension.suspend'), document.querySelector(`[data-person="${noa.name}"]`)!)
+  expect(confirmDialog.mock.calls[0]![0].body).toContain(L('ui.suspension.whoReactivates'))
+})
+
 it('hands over the new link once, and says the routines stay paused', async () => {
   suspended = [iris]
   await draw(SUSPENSION)
