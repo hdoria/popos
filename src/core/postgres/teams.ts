@@ -60,7 +60,7 @@ async function changing(c: PoolClient, personIds: string[], write: () => Promise
     const { rows } = await c.query<{ id: string; agents: string[]; channels: string[] }>(
       `SELECT id, now->'agents' AS agents, now->'channels' AS channels FROM (
          SELECT id, effective_access(id, access) AS now FROM people
-          WHERE id = ANY($1) AND removed_at IS NULL AND role = 'member' AND access->>'mode' = 'picked' OFFSET 0) p`,
+          WHERE id = ANY($1) AND active AND role = 'member' AND access->>'mode' = 'picked' OFFSET 0) p`,
       [personIds]
     )
     const sorted = (ids: unknown): unknown => (Array.isArray(ids) ? [...ids].sort() : [])
@@ -82,7 +82,7 @@ async function views(c: PoolClient, right: (teamId: string) => TeamRight | undef
   const { rows } = await c.query<Omit<TeamView, 'right' | 'createdAt' | 'updatedAt'> & { created_at: string; updated_at: string }>(
     `SELECT t.id, t.name, t.created_at, t.updated_at,
        coalesce((SELECT json_agg(json_build_object('id', p.id, 'manager', tp.manager) ORDER BY p.created_at, p.name)
-         FROM team_people tp JOIN people p ON p.id = tp.person_id AND p.removed_at IS NULL WHERE tp.team_id = t.id), '[]') AS people,
+         FROM team_people tp JOIN people p ON p.id = tp.person_id AND p.active WHERE tp.team_id = t.id), '[]') AS people,
        ARRAY(SELECT a.id FROM team_agents g JOIN agents a ON a.id = g.agent_id AND a.archived_at IS NULL
          WHERE g.team_id = t.id ORDER BY a.created_at, a.id) AS agents,
        ARRAY(SELECT c.id FROM team_channels g JOIN conversations c ON c.id = g.conversation_id AND ${OPEN_CHANNEL}
@@ -172,7 +172,7 @@ export class PostgresTeams {
         const { rows } = await c.query<{ kind: 'agents' | 'channels'; person: string; id: string }>(
           `WITH leaving AS (
              SELECT p.id, p.access FROM team_people t JOIN people p ON p.id = t.person_id
-              WHERE t.team_id = $1 AND p.removed_at IS NULL AND p.role = 'member' AND p.access->>'mode' = 'picked' AND ($2::text[] IS NULL OR p.id = ANY($2)))
+              WHERE t.team_id = $1 AND p.active AND p.role = 'member' AND p.access->>'mode' = 'picked' AND ($2::text[] IS NULL OR p.id = ANY($2)))
            SELECT 'agents' AS kind, l.id AS person, a.id, a.created_at FROM leaving l
              JOIN team_agents g ON g.team_id = $1 JOIN agents a ON a.id = g.agent_id AND a.archived_at IS NULL
             WHERE ($3::text[] IS NULL OR a.id = ANY($3))

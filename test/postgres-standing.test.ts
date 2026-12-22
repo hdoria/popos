@@ -53,8 +53,8 @@ describe('what a restore takes away', () => {
   const list = (): AccessList => ({
     format: 1,
     people: [
-      { id: 'olga', role: 'owner', removed: false, purged: false, roles: [], access: null },
-      ...['ana', 'bia', 'caio'].map((id) => ({ id, role: 'member' as const, removed: false, purged: false, roles: some(['r1', 'r2']), access: access() }))
+      { id: 'olga', role: 'owner', removed: false, purged: false, suspended: false, roles: [], access: null },
+      ...['ana', 'bia', 'caio'].map((id) => ({ id, role: 'member' as const, removed: false, purged: false, suspended: random() < 0.2, roles: some(['r1', 'r2']), access: access() }))
     ],
     members: some(PERMISSIONS.slice(0, 6)),
     roles: ['r1', 'r2'].map((id) => ({ id, permissions: some(PERMISSIONS) })),
@@ -76,10 +76,13 @@ describe('what a restore takes away', () => {
       const bia = later.people.find((p) => p.id === 'bia')!
       if (random() < 0.3) Object.assign(bia, { role: 'admin', roles: [] })
       // Someone who joined after the copy must not be named in it.
-      later.people.push({ id: 'nova', role: 'member', removed: false, purged: false, roles: ['r1'], access: null })
+      later.people.push({ id: 'nova', role: 'member', removed: false, purged: false, suspended: false, roles: ['r1'], access: null })
       for (const f of later.folders) if (f.own) f.people['nova'] = 'edit'
       const now = lesser(here, later)
       for (const { id } of here.people) {
+        const [was, then, is] = [here, later, now].map((l) => l.people.find((p) => p.id === id)!.suspended)
+        expect(is).toBe(was || then)
+        if (is) expect(permissionsOf(now, id)).toEqual([])
         const may = permissionsOf(now, id)
         for (const p of may) expect(permissionsOf(here, id).includes(p) && permissionsOf(later, id).includes(p)).toBe(true)
         cuts += Number(may.length < permissionsOf(here, id).length)
@@ -122,6 +125,11 @@ describe('what a restore takes away', () => {
     expect(parseAccessList(JSON.stringify(here))).toEqual(here)
     // Made before there were teams.
     expect(parseAccessList(JSON.stringify({ ...here, teams: undefined }))).toEqual({ ...here, teams: [], noTeams: true })
+    // Made before accounts could be suspended, or lacking it for one person: it can't tell who was.
+    const untold = { ...here, people: here.people.map(({ suspended: _, ...p }) => p) }
+    expect(parseAccessList(JSON.stringify(untold))).toEqual({ ...here, people: here.people.map((p) => ({ ...p, suspended: false })), noSuspended: true })
+    expect(parseAccessList(JSON.stringify({ ...here, people: [...here.people.slice(1), untold.people[0]] })).noSuspended).toBe(true)
+    expect(parseAccessList(JSON.stringify(here)).noSuspended).toBeUndefined()
     for (const text of ['[]', 'null', '{"format":2}', '{"format":1,"people":[]}']) expect(() => parseAccessList(text)).toThrow(/another version/)
   })
 
@@ -203,6 +211,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     // Sees everything in the copy, and later only what a team gives.
     await original.query("UPDATE people SET access = NULL WHERE id = 'iris'")
 
+    // Suspended in the copy: one still is later, one was reactivated, one removed.
+    for (const id of ['sofia', 'tina', 'ugo', 'vera', 'rita']) await original.query("INSERT INTO people (id, name, role, created_at) VALUES ($1, initcap($1) || ' Ficticia', $2, 1)", [id, id === 'tina' ? 'admin' : 'member'])
+    for (const id of ['ugo', 'vera', 'rita']) await admin.suspendPerson(FIXTURE.owner, id)
+    await original.query("INSERT INTO person_keys (hash, person_id, created_at) VALUES ('sofia-key', 'sofia', 1)")
+
     // The copy: the database as it was, whole.
     await original.end()
     const server = pool('postgres')
@@ -220,6 +233,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     await admin.setPersonAccess(FIXTURE.owner, 'davi', { mode: 'picked', sectors: [], agents: ['lia'], channels: [] })
     await admin.setBaseRole(FIXTURE.owner, 'bia', 'member')
     await admin.removePerson(FIXTURE.owner, 'eva')
+    await admin.suspendPerson(FIXTURE.owner, 'sofia')
+    // An admin made a member while suspended: both are repeated.
+    await admin.suspendPerson(FIXTURE.owner, 'tina')
+    await admin.setBaseRole(FIXTURE.owner, 'tina', 'member')
+    await admin.reactivatePerson(FIXTURE.owner, 'ugo')
+    await admin.removePerson(FIXTURE.owner, 'rita')
     await original.query("DELETE FROM document_folder_access WHERE folder_id = 'contracts' AND person_id = 'caio'")
     await original.query("UPDATE document_folder_access SET level = 'view' WHERE folder_id = 'contracts' AND person_id = 'ana'")
     await original.query("UPDATE document_folders SET own_access = true, everyone = NULL WHERE id = 'salaries'")
@@ -287,7 +306,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     expect(report.cut.find((c) => c.name === 'Fabi Ficticia')).toMatchObject({ sees: true, still: ['lia'], teams: [{ name: 'Vendas', in: false }] })
     expect(report.cut.find((c) => c.name === 'Gil Ficticia')).toMatchObject({ sees: true, still: [], teams: [{ name: 'Vendas', in: true }] })
     expect(report.cut.find((c) => c.name === 'Iris Ficticia')).toMatchObject({ sees: true, still: ['lia'], teams: [] })
-    expect(report).toMatchObject({ removed: ['Eva Ficticia'], demoted: ['Bia Ficticia'], agents: ['leo'], members: ['create_channels'] })
+    expect(report).toMatchObject({ removed: expect.arrayContaining(['Eva Ficticia', 'Rita Ficticia']) as string[], demoted: expect.arrayContaining(['Bia Ficticia', 'Tina Ficticia']) as string[], agents: ['leo'], members: ['create_channels'] })
     const cut = (name: string): Lowered['cut'][number] => report.cut.find((c) => c.name === `${name} Ficticia`)!
     expect(cut('Caio')).toMatchObject({
       permissions: expect.arrayContaining(['invite_members', 'manage_members', 'create_channels']) as string[], more: [], sees: false,
@@ -297,9 +316,23 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     expect(cut('Davi').sees).toBe(true)
   })
 
+  it('suspends again who was suspended after the copy, and leaves suspended who was reactivated since', async () => {
+    expect([...report.suspended].sort()).toEqual(['Sofia Ficticia', 'Tina Ficticia'])
+    expect(report.stillSuspended).toEqual(['Ugo Ficticia'])
+    expect(report.noSuspended).toBe(false)
+    const { rows } = await copy.query("SELECT id, role, suspended_at IS NOT NULL AS suspended, active FROM people WHERE id IN ('sofia', 'tina', 'ugo', 'vera', 'rita', 'davi') ORDER BY id")
+    const out = { suspended: true, active: false, role: 'member' }
+    expect(rows).toEqual([
+      { id: 'davi', role: 'member', suspended: false, active: true }, { id: 'rita', role: 'member', suspended: false, active: false },
+      ...['sofia', 'tina', 'ugo', 'vera'].map((id) => ({ id, ...out }))
+    ])
+    expect((await copy.query("SELECT 1 FROM person_keys WHERE person_id = 'sofia'")).rows).toEqual([])
+    expect(await new PostgresAdministration(copy).access('sofia')).toBeUndefined()
+  })
+
   it('changes nothing for a list that lacks nothing', async () => {
     const before = await listOf(copy)
-    expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: false, members: [], cut: [] })
+    expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], suspended: [], stillSuspended: [], noSuspended: false, demoted: [], agents: [], teams: [], noTeams: false, members: [], cut: [] })
     expect(await listOf(copy)).toEqual(before)
   })
 
@@ -310,6 +343,32 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     expect(said).toMatchObject({ noTeams: true, teams: expect.arrayContaining(['Vendas', 'Suporte']) as string[] })
     expect((await listOf(copy)).teams).toEqual([])
   })
+
+  it('says it could not tell who was suspended, for a list from before suspensions, and reactivates nobody', async () => {
+    const old = JSON.parse(JSON.stringify(await listOf(copy))) as AccessList
+    for (const p of old.people) delete (p as Partial<typeof p>).suspended
+    expect(await applyStanding(copy, old)).toMatchObject({ noSuspended: true, suspended: [], stillSuspended: [] })
+    expect((await listOf(copy)).people.filter((p) => p.suspended).map((p) => p.id)).toEqual(['sofia', 'tina', 'ugo', 'vera'])
+  })
+
+  // The backup is older than the migration, and the list newer: the server migrates it before it reads the list.
+  it('suspends someone in a database restored from before suspensions', async () => {
+    const scratch = await scratchDatabase(alpha, original)
+    try {
+      await migrate(scratch.pool, loadMigrations().filter((m) => m.version < 54))
+      await scratch.pool.query("INSERT INTO people (id, name, role, created_at) VALUES ('olga', 'Olga Ficticia', 'owner', 1), ('ana', 'Ana Ficticia', 'member', 1), ('caio', 'Caio Ficticia', 'member', 1)")
+      const list = parseAccessList(JSON.stringify(await readAccessList(scratch.pool)))
+      expect(list.people.map((p) => p.suspended)).toEqual([false, false, false])
+      // It had no suspensions, which it can tell.
+      expect(list.noSuspended).toBeUndefined()
+      await migrate(scratch.pool, loadMigrations())
+      const later = { ...list, people: list.people.map((p) => ({ ...p, suspended: p.id === 'ana' })) }
+      expect(await applyStanding(scratch.pool, later)).toMatchObject({ suspended: ['Ana Ficticia'], noSuspended: false })
+      expect((await scratch.pool.query('SELECT id FROM people WHERE active ORDER BY id')).rows).toEqual([{ id: 'caio' }, { id: 'olga' }])
+    } finally {
+      await scratch.drop()
+    }
+  }, 60_000)
 
   // The host's checkout makes the copies, and can be newer than the server that migrates the database.
   it('still lists who may do what in a database from before teams', async () => {

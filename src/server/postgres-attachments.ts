@@ -18,8 +18,9 @@ const SAVE_CSP = "sandbox; default-src 'none'"
 
 export const isAttachmentPath = (path: string): boolean => ATTACHMENT.test(path)
 
-// A signed-in person's request for an attachment (isAttachmentPath). `fail`: what to do with a database failure.
-export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, fail: (error: unknown) => void): void {
+// A signed-in person's request for an attachment (isAttachmentPath). `still`: whether whoever asked still has access once
+// the file was read. `fail`: what to do with a database failure.
+export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, still: () => boolean, fail: (error: unknown) => void): void {
   const notFound = (): void => void (!res.headersSent && res.writeHead(404, { ...BASE_HEADERS, 'cache-control': 'no-store' }).end())
   if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, BASE_HEADERS).end()
   // Asked from another site (a link or a picture there): nothing, whatever the cookie says.
@@ -29,6 +30,7 @@ export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req:
   if (!m || name === undefined) return notFound()
   chat.attachmentFile(person, m[1]!).then(
     (file) => {
+      if (!still()) return void res.writeHead(401, BASE_HEADERS).end()
       if (!file || file.name !== name) return notFound()
       const as = servedAs(file, url.searchParams.has('download'))
       res.writeHead(200, {

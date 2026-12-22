@@ -188,11 +188,13 @@ export class PostgresWikiSources extends PostgresWiki {
   }
 
   async addFile(actorId: string, input: Params<'wikiAddFile'>, now = Date.now()): Promise<WikiSource> {
+    const askedAt = Date.now()
     const file = await wikiFile(input, this.options.extract ?? (async () => ''))
-    return this.write(actorId, (db, person) => insertSource(db, person, file, now))
+    return this.write(actorId, (db, person) => insertSource(db, person, file, now), askedAt)
   }
 
   async addLink(actorId: string, input: Params<'wikiAddLink'>, now = Date.now()): Promise<WikiSource> {
+    const askedAt = Date.now()
     const url = publicLink(input?.url)
     // Release the connection before starting the worker. write() checks membership again.
     await this.read(actorId, async () => undefined)
@@ -211,7 +213,7 @@ export class PostgresWikiSources extends PostgresWiki {
     if (!page?.text.trim()) return unreadable()
     const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)
     const body = textOf(page.text, WIKI_LIMITS.body).trim()
-    return this.write(actorId, (db, person) => insertSource(db, person, { kind: 'link', title, body, url: url.href, data: null }, now))
+    return this.write(actorId, (db, person) => insertSource(db, person, { kind: 'link', title, body, url: url.href, data: null }, now), askedAt)
   }
 
   removeSource(actorId: string, id: string, now = Date.now()): Promise<boolean> {

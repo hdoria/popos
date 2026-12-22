@@ -73,7 +73,7 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !mentionedHandles(rows[0].text).length) {
     if (conversation.pair || await soleActivePin(c, conversation.members) !== agent.id) return undefined
-    if ((await c.query('SELECT 1 FROM people WHERE removed_at IS NULL AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
+    if ((await c.query('SELECT 1 FROM people WHERE active AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
   }
   return { person, conversation, agent, ...(routine ? { routine } : {}), seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
 }

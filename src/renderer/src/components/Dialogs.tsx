@@ -301,13 +301,15 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
   // Whoever saves it stays in it: closing someone else's open channel doesn't shut them out of it.
   const save = (): void => void setChannelPeople(conv.id, everyone ? null : [you, ...picked]).then(onClose, fail)
   const rest = inIt.filter((p) => p !== you)
+  // On PostgreSQL a channel is set aside only by its keeper: anyone else leaves it, even when they see no one else in it.
+  const aside = rest.length === 0 && (keeper || !onPostgres())
   const leaves = serves('leaveChannel')
   const passes = keeper && rest.length > 0 && serves('passChannel')
   const pass = (): void => void passChannel(conv.id, next).then(onClose, fail)
   const leave = (): void =>
     void leaveChannel(conv.id, keeper && rest.length ? next : undefined).then(() => {
       onClose()
-      if (rest.length) navigate(completoStart(getState()))
+      if (!aside) navigate(completoStart(getState()))
     }, fail)
   return (
     <Modal title={L('ui.dialogs.whoReadsName', { name: conv.name })} onClose={onClose}>
@@ -360,14 +362,14 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
               {L('ui.leve.team.group.passItToChosen', { chosen: people.find((x) => x.id === next)?.name ?? '' })}
             </button>
           )}
-          {leaves && rest.length === 0 && <span className="muted small">{L('ui.dialogs.onlyYouAreHereLeavingSets')}</span>}
+          {leaves && aside && <span className="muted small">{L('ui.dialogs.onlyYouAreHereLeavingSets')}</span>}
         </div>
       )}
       {error && <p className="field__error">{error}</p>}
       <footer className="modal__foot">
         {conv.people && inIt.includes(you) && leaves && (
           <button className="btn btn--ghost btn--sm" style={{ color: 'var(--danger)' }} onClick={leave}>
-            {rest.length ? L('ui.dialogs.leaveTheChannel') : L('ui.dialogs.setTheChannelAside')}
+            {aside ? L('ui.dialogs.setTheChannelAside') : L('ui.dialogs.leaveTheChannel')}
           </button>
         )}
         <span className="grow" />

@@ -17,9 +17,9 @@ import { transaction } from './transaction'
 
 const denied = (): never => { throw new Refusal(L('core.postgresTasks.notAllowed')) }
 
-async function reach(c: PoolClient, owner: string, id: string, generate: boolean) {
+async function reach(c: PoolClient, owner: string, id: string, generate: boolean, askedAt?: number) {
   await shareAdministration(c)
-  const person = await presentPerson(c, owner)
+  const person = await presentPerson(c, owner, askedAt)
   const dm = await conversationAt(c, id, 'FOR NO KEY UPDATE')
   if (!person || dm?.kind !== 'dm' || !sees(person, dm, await ownerIdIn(c))) return denied()
   if (generate && (!(await canInvoke(c, dm, owner)) || !(await activeAgent(c, dm.name)))) denied()
@@ -47,6 +47,7 @@ export class DmSummaries {
   constructor(private readonly pool: Pool, private readonly chat: PostgresChat, private readonly service?: AgentService) {}
 
   async generate(owner: string, id: string): Promise<void> {
+    const askedAt = Date.now()
     const service = this.service
     if (!service) throw new Refusal(L('core.postgresTasks.offline'))
     if (this.busy.has(owner)) throw new Refusal(L('core.dmSummary.busy'))
@@ -63,15 +64,15 @@ export class DmSummaries {
       })
       const result = await response
       if (!result.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
-      await this.save(owner, id, result.text, version)
+      await this.save(owner, id, result.text, version, askedAt)
     } finally {
       this.busy.delete(owner)
     }
   }
 
-  save(owner: string, id: string, text: string, version?: number | null): Promise<void> {
+  save(owner: string, id: string, text: string, version?: number | null, askedAt?: number): Promise<void> {
     return this.chat.changeChannel(id, async (c) => {
-      const { dm, person } = await reach(c, owner, id, version !== undefined)
+      const { dm, person } = await reach(c, owner, id, version !== undefined, askedAt)
       if (version !== undefined && (dm.summaryAt ?? null) !== version) throw new Refusal(L('core.dmSummary.changed'))
       if (text.length > 20_000 || text.includes('\0')) throw new Refusal(L('core.postgresTasks.invalid'))
       const summary = text.trim()

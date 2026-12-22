@@ -101,7 +101,7 @@ export class PostgresWhatsApp {
     }
     this.timer = setTimeout(() => {
       this.timer = undefined
-      this.notifying = this.pool.query<{ id: string }>("SELECT id FROM people WHERE removed_at IS NULL AND role IN ('owner', 'admin')")
+      this.notifying = this.pool.query<{ id: string }>("SELECT id FROM people WHERE active AND role IN ('owner', 'admin')")
         .then(({ rows }) => {
           if (!this.stopping) for (const row of rows) this.pages.tell({ type: 'whatsapp' }, row.id)
         }).catch(() => { console.error('[server] WhatsApp notification failed') })

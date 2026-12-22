@@ -232,6 +232,8 @@ export interface Found {
   password: boolean
   // This slug's volumes on the Docker host, by name, with the installation each was made for.
   volumes: ReadonlyMap<string, string>
+  // The installation that the network between this slug's server and the proxy was made for, when there is one.
+  network: string | undefined
   // A run got to the end once.
   installed: boolean
 }
@@ -245,10 +247,23 @@ export function refusal(slug: string, layout: Layout, found: Found): string | un
   }
   const other = has.find((v) => found.volumes.get(v) !== found.identity?.id)
   if (other) return `The volume ${other} was not made for installation ${found.identity?.id}. Nothing was changed`
+  const network = otherNetwork(slug, found.network, found.identity?.id)
+  if (network) return `${network}. Nothing was changed`
   const gone = VOLUMES.map((v) => volumeName(slug, v)).filter((v) => !found.volumes.has(v))
   if (found.installed && gone.length) return `Installation ${slug} was running before, and now ${gone.join(', ')} ${gone.length > 1 ? 'are' : 'is'} missing. Restore from the backup: a blank volume would hide the loss`
   return undefined
 }
+
+// A name that no installation and no Compose project of one can have: a slug has no underscore.
+export const networkName = (slug: string): string => `popos-${slug}_proxy`
+
+export function otherNetwork(slug: string, madeFor: string | undefined, id: string | undefined): string | undefined {
+  if (madeFor === undefined || madeFor === id) return undefined
+  return `The network ${networkName(slug)} was not made for ${id ? `installation ${id}` : `this installation, which is new`}. If it is left from one you removed, finish that first (docs/new-client.md, "Remove one")`
+}
+
+// The slugs with an installation in this root. The proxy of the root serves all of them.
+export const slugsIn = (root: string): string[] => readdirSync(root).filter((name) => /^[a-z]/.test(name) && existsSync(layoutOf(root, name).settings))
 
 export const volumeName = (slug: string, volume: (typeof VOLUMES)[number]): string => `popos-${slug}-${volume}`
 
@@ -366,7 +381,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ${MIGRATION_ROLE} IN SCHEMA meta GRANT SELECT 
 `
 }
 
-// No access log. The error log names the address asked for, and pairing and invite links carry their codes there.
+// No access log. The error log names the address asked for and the page it was asked from, and pairing and invite links
+// carry their codes there.
 export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has its own file in sites/.
 {
 	skip_install_trust
@@ -374,6 +390,7 @@ export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has 
 		output stderr
 		format filter {
 			request>uri regexp \\?.* ?hidden
+			request>headers>Referer delete
 		}
 	}
 }

@@ -72,6 +72,7 @@ export class PostgresWikiCuration extends PostgresWiki {
   }
 
   private async suggest(actorId: string, target: Target): Promise<void> {
+    const askedAt = Date.now()
     const service = this.service
     if (!service) return refuse(L('core.postgresTasks.offline'))
     if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.running) return busy()
@@ -101,7 +102,7 @@ export class PostgresWikiCuration extends PostgresWiki {
           await db.update(changes).set({ state: 'refused', decidedBy: person.id, decidedAt: now })
             .where(and(eq(changes.id, target.changeId), eq(changes.state, 'conflict')))
         }
-      })
+      }, askedAt)
     } finally {
       if (reading) this.reading.delete(reading)
       this.actors.delete(actorId)

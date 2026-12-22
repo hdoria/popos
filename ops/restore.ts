@@ -4,7 +4,6 @@
 //   npm run restore -- acme --from /srv/fetched --key - < popos-backup.key
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
@@ -18,10 +17,10 @@ import { Age, checkKey, counted, opening, readAll, start, together } from './age
 import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, parseEnv, privateDir, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
-import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
+import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
 
 export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <file or -> [options]
 
@@ -127,8 +126,8 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   return m
 }
 
-// What a restore that did not finish made, and only that: its marker's id is on each volume. The containers and the
-// network only have this slug's names, so they go unless a volume says that another installation took them since.
+// What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
+// comes later, with new-client. The containers and the database's network only have this slug's names, so they go unless a volume says that another installation took them since.
 async function removeUnfinished(slug: string, layout: Layout, run: Docker): Promise<void> {
   const { id } = JSON.parse(readFileSync(join(layout.restoring, MARKER), 'utf8')) as { id: string }
   const volumes = lines(await run(['volume', 'ls', '--filter', `label=${RESTORE_LABEL}=${id}`, '--format', '{{.Name}}'])).filter((v) => VOLUMES.some((name) => volumeName(slug, name) === v))
@@ -148,6 +147,15 @@ async function taken(slug: string, layout: Layout, run: Docker): Promise<string 
   if (volumes.length) return `the volumes ${volumes.join(', ')} already exist`
   const containers = lines(await run(['ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}']))
   return containers.length ? `the containers ${containers.join(', ')} already exist` : undefined
+}
+
+// A network left here by the same installation is used again. Another one's would only be refused by new-client, once
+// the data is back.
+async function checkNetwork(slug: string, id: string, run: Docker): Promise<boolean> {
+  const found = (await networksOn(run)).find((n) => n.name === networkName(slug))
+  const other = otherNetwork(slug, found?.installation, id)
+  if (other) throw new Error(`${other}. Nothing was restored`)
+  return !!found
 }
 
 // True when everything answers; false when only HTTPS doesn't yet, as with new-client.
@@ -200,6 +208,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     const why = await taken(slug, layout, run)
     if (why) throw new Error(`This host already has installation ${slug}: ${why}. A restore never writes over one. Use a host without it`)
   } else if (existsSync(layout.dir)) throw new Error(`${layout.dir} already exists. A restore never writes over an installation`)
+  const kept = await checkNetwork(slug, own.id, run)
   const other = domainTaken(root, slug, domain)
   if (other) throw new Error(`${domain} already belongs to installation ${other}`)
   const { image, build } = await chooseImage(run, o.image, undefined)
@@ -212,6 +221,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`  address     https://${domain}`)
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
+  say(`  network     ${networkName(slug)}${kept ? ' (kept)' : ''}, for its server and the proxy only`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}`)
   if (registry.index.takenAt < manifest.takenAt) say('WARNING: the registry copy is older than the backup. Nothing says what was taken away after the backup')
   if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
@@ -273,7 +283,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     const stagingSettings = join(layout.restoring, 'settings.env')
     const saveSettings = (dir: string, more: Env = {}): void =>
       writeFile(stagingSettings, setEnv(SETTINGS_HEAD, {
-        ...settings, POPOS_SLUG: slug, POPOS_DIR: dir, POPOS_DOMAIN: domain, POPOS_URL: `https://${domain}`, POPOS_TLS: tls, POPOS_PROXY: readEnv(layout.proxySettings)['POPOS_PROXY'] ?? 'popos-proxy',
+        ...settings, POPOS_SLUG: slug, POPOS_DIR: dir, POPOS_DOMAIN: domain, POPOS_URL: `https://${domain}`, POPOS_TLS: tls,
         POPOS_BRAND_DIR: join(dir, 'brand'), POPOS_IMAGE: image, ...more
       }))
     saveSettings(layout.restoring)
@@ -332,7 +342,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
 
     let up: boolean
     try {
-      up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
+      up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, warn: say, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
     } catch (error) {
       throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
     }
@@ -359,6 +369,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
   if (people && at.people !== undefined) {
     const each = [
       ...(people.removed.length ? [`removed: ${list(people.removed)}`] : []),
+      ...(people.suspended?.length ? [`suspended: ${list(people.suspended)}. They get no link: whoever reactivates them in the app hands them one`] : []),
       ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
       ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
       ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
@@ -371,11 +382,14 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
         ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
       ].join('; ')}${p.more.length + (p.still?.length ?? 0) ? `. They still had ${list([...p.more, ...(p.still ?? [])])} another way, so give it back if it is right` : ''}`)
     ]
+    // Never read as nobody being suspended: the list, or the image that repeated it, is from before there were suspensions.
+    if (people.suspended === undefined || people.noSuspended) lines.push(`CHECK before letting anyone in: ${people.suspended === undefined ? 'this image is from before accounts could be suspended, so none was suspended again' : 'the list was made by a checkout from before accounts could be suspended, so it cannot tell who was'}. Anyone suspended after the backup is back: suspend them again, and give them no link`)
+    if (people.stillSuspended?.length) lines.push(`Still suspended, as in the backup, though active later: ${list(people.stillSuspended)}. Reactivate them in the app if it is right`)
     lines.push(each.length ? `Taken away again, because the list of who may do what of ${when(at.people)} no longer has it:` : `The list of who may do what of ${when(at.people)} takes nothing else away.`, ...each.map((l) => `  ${l}`))
   } else {
     lines.push(
       'CHECK before letting anyone in: there is no list of who may do what from after the backup. If any of these was taken away since, it is back:',
-      '  people who were removed, and admins who were made members',
+      '  people who were removed or suspended, and admins who were made members',
       '  permissions cut from a role, from a person or from every member',
       '  agents and channels a member stopped seeing',
       '  people taken out of a team, managers who stopped managing one, what a team stopped giving, and deleted teams',
@@ -389,15 +403,13 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
 
 function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {
   const pair = `docker exec popos-${slug}-server-1 node out/main/server.js pair`
-  say('No old session or key opens it. A one-time link for the owner, then one for each person, good for a day:')
+  say('No old session or key opens it. A one-time link for the owner, then one for each person who is not suspended, good for a day:')
   say(`  ${pair}`)
   say(`  ${pair} 1440 "Their Name"`)
   say('Agents lost their access to the wiki and folders, and skills and routines are off, until an admin looks at each. Linked WhatsApp numbers must be linked again')
   say(`What was taken away again is above and in ${layout.report}. Delete that file once everyone is back in`)
   say(`Backups are not set up on this host yet: npm run backup -- setup ${slug} --recipient age1... --dir <folder> --send <program>`)
 }
-
-const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
 
 export async function parseOptions(argv: string[], stdin: () => Promise<string>): Promise<Options> {
   let parsed

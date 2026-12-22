@@ -76,6 +76,7 @@ Revisar o uso do nome em [`src/main/index.ts`](../../src/main/index.ts) e [`src/
 #### Instalação e recuperação
 
 - [x] Criar `ops/new-client.ts` e `deploy/compose.yaml` com limites por instalação. Reutilizar `src/server/brand.ts`. O comando proposto `new-client <slug> --dry-run` valida domínio e marca. Ao instalar, gerar segredos fora do Git, configurar HTTPS e verificar a saúde dos serviços. Entregar a ativação inicial ao dono. Rodar 2 vezes deve preservar dados, identidade e chaves. **Feito** em 22/12/2026, ver [como usar](../new-client.md). O teste com Docker cria duas empresas lado a lado e confere isolamento, repetição, interrupção e reinício.
+  - [x] Dar a cada instalação uma rede só dela com o proxy. O servidor de uma empresa não alcança o de outra, por nome nem por IP. Ver [como mover as antigas e quantas cabem por máquina](../new-client.md#https).
   - [ ] Validar numa VPS real, com domínio público e certificado do Let's Encrypt. Até aqui o HTTPS só foi testado com a autoridade interna do proxy.
   - [ ] Medir os limites de CPU e memória com várias instalações em uso. Os valores iniciais são estimativas.
   - [ ] Publicar a imagem do servidor com versão fixa. Hoje cada máquina constrói a sua a partir do repositório.
@@ -97,7 +98,8 @@ Revisar o uso do nome em [`src/main/index.ts`](../../src/main/index.ts) e [`src/
   - [x] Criar as telas de equipes e as frases do histórico da equipe. Ver [telas](../postgres-teams.md#telas).
   - [x] A restauração retira de novo saídas de equipe, gestores, concessões e equipes apagadas depois da cópia, pela lista de quem pode fazer o quê ([backup](../backup.md#who-gets-in-afterwards)).
 - [ ] Em `src/renderer/src/components/People.tsx` e `src/renderer/src/components/leve/team/People.tsx`, mostrar convites e situação da conta. Exibir equipes, gestor e recursos. Incluir consumo e dispositivos. Informar o impacto da remoção e permitir transferir agentes e rotinas. Ao suspender, invalidar sessões, códigos e chaves MCP. Encerrar chamadas e desativar o push. Registrar quem fez o quê, quando e com qual resultado. Omitir o conteúdo privado. Revalidar os acessos ao reativar.
-- [ ] **Aceite em `test/teams.test.ts` e `test/identity.test.ts`.** Cobrir o exemplo Vendas/Operações, promoção indevida, convite encaminhado, suspensão e reativação. O exemplo Vendas/Operações e as tentativas de promoção estão em `test/postgres-teams.test.ts`. O restante continua aberto. Verificar também acesso indireto por agentes, memória, documentos e wiki. Desativar captura e consulta de conteúdo sensível até comprovar a separação.
+  - [x] Suspender e reativar contas em servidores PostgreSQL, na tela Pessoas e papéis, com o que acaba, o que fica e o registro no histórico. A restauração suspende de novo quem foi suspenso depois da cópia. Ver [suspensão](../postgres-suspension.md). Chaves MCP, push e chamadas ainda não existem nesses servidores.
+- [ ] **Aceite em `test/teams.test.ts` e `test/identity.test.ts`.** Cobrir o exemplo Vendas/Operações, promoção indevida, convite encaminhado, suspensão e reativação. O exemplo Vendas/Operações e as tentativas de promoção estão em `test/postgres-teams.test.ts`. A suspensão e a reativação estão em `test/postgres-suspension.test.ts` e `test/postgres-suspension-ui.test.ts`. O restante continua aberto. Verificar também acesso indireto por agentes, memória, documentos e wiki. Desativar captura e consulta de conteúdo sensível até comprovar a separação.
 
 ### 4. Reuniões na web
 
