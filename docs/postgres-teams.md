@@ -58,10 +58,13 @@ A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_membe
 | `setTeamManagers` | Escolhe gestores |
 | `setTeamGrants` | Muda agentes e canais concedidos |
 | `effectiveAccess` | Mostra a origem de cada acesso |
+| `teamLosses` | Diz quem perderia o quê se a equipe deixasse de dar acesso, a algumas pessoas ou a alguns recursos. Só lê, e só para o dono e os administradores |
 
 Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes, e cada lista de um pedido, até 1.000 ids.
 
-Não há um tipo novo de evento. As páginas releem pessoas, acesso e `teams` quando chega `people`.
+Não há um tipo novo de evento. As páginas releem pessoas, acesso e `teams` quando chega `people`. Esse evento também sai quando um agente é arquivado, restaurado ou apagado, quando um canal muda de participantes ou é apagado e quando um membro com seleção cria um canal. Essas mudanças alteram o que as equipes dão. Nesse caso, ele só vai às páginas de quem lê equipes: o dono, os administradores, os gestores e quem tem `manage_members`.
+
+Uma recusa de equipes ou de pessoas traz, além do texto, o código em `code`. A tela usa o código para saber qual limite explicar.
 
 O registro de atividade ganha `team.created`, `team.renamed`, `team.deleted`, `team.people`, `team.managers` e `team.grants`. Cada linha guarda ids de pessoas. As concessões entram só como quantidades. O nome da equipe e os ids dos recursos ficam fora. Por isso o [histórico](postgres-team-history.md) diz que alguém mudou uma equipe, sem dizer qual.
 
@@ -69,13 +72,17 @@ O registro de atividade ganha `team.created`, `team.renamed`, `team.deleted`, `t
 
 As equipes aparecem em Pessoas e papéis quando o servidor oferece `teams`. No SQLite e em servidores anteriores, nada aparece.
 
-- **Dono e administradores** criam, renomeiam e apagam equipes. Também põem e tiram pessoas, escolhem gestores e marcam agentes e canais. Antes de tirar alguém ou apagar a equipe, a tela diz quem perde o quê. A conta sai das listas já lidas e segue a regra do servidor.
+- **Dono e administradores** criam, renomeiam e apagam equipes. Também põem e tiram pessoas, escolhem gestores e marcam agentes e canais. Antes de tirar alguém, apagar a equipe ou salvar uma mudança que tira um agente ou canal, a tela diz quem perde o quê.
 - **O gestor** põe e tira pessoas e pode sair da equipe. O que a equipe dá aparece só para leitura. A tela não sabe quem tem permissão sensível, porque o gestor não recebe essa informação. Nesse caso o servidor recusa e a tela explica o limite.
 - **Quem tem `manage_members`** vê todas as equipes, só para leitura.
 
 Quem já vê tudo aparece com esse aviso na lista da equipe e na hora de adicionar.
 
+A tela pergunta ao servidor quem perde o quê (`teamLosses`) no momento da decisão. Se a leitura falha, ela diz que não conseguiu conferir e não abre a confirmação. Ao salvar o que a equipe dá, a confirmação só aparece quando alguém perde acesso de verdade. Acrescentar não pergunta nada. O gestor que sai lê a própria perda em `effectiveAccess`.
+
 A tela envia só o que foi marcado e desmarcado. Se outro administrador muda a mesma equipe, a janela aberta mostra a lista nova e mantém as marcas ainda não salvas. Se a equipe é apagada, a janela fecha e avisa.
+
+Se o servidor não responde, a janela continua aberta com a última lista lida, as marcas não salvas, o erro e um botão para tentar de novo. As mudanças ficam bloqueadas até uma leitura dar certo. Isso vale no navegador e no aplicativo.
 
 O resumo do acesso, na lista de pessoas, abre a origem de cada agente e canal. Em Editar acesso, o que as equipes dão aparece abaixo da seleção direta. Salvar grava só a seleção.
 
@@ -143,7 +150,7 @@ npx vitest run test/postgres-teams-rules.test.ts test/postgres-access-reads.test
 POSTGRES_PROOF=1 npx vitest run test/postgres-teams.test.ts
 ```
 
-O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, atualização de uma instalação existente e isolamento entre duas instalações.
+O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, quem perde o quê conferido contra a exclusão real, atualização de uma instalação existente e isolamento entre duas instalações.
 
 `npm run build && node scripts/screens.mjs teams` desenha as telas com um servidor de mentira. As imagens saem nos dois temas, numa janela estreita e com listas longas. Ver [as histórias de tela](screens-harness.md).
 

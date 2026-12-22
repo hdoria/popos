@@ -14,7 +14,10 @@ const channels = ['geral', 'negocios', 'operacoes', 'planejamento', 'atendimento
 const conversations = channels.map(id => ({ id, kind: 'channel', name: id, members: [], threads: false }))
 const picked = (agents = [], channels = []) => ({ mode: 'picked', sectors: [], agents, channels })
 
-function world(reader, { empty = false, many = false } = {}) {
+const CONFIRM = '[role=dialog]:not(.team-dialog)'
+const UNBROKEN = 'Atendimentoerelacionamentocomclientesdonordesteenortedobrasil'
+
+function world(reader, { empty = false, many = false, unbroken = false } = {}) {
   const members = NAMES.map((name, i) => ({ id: `p${i}`, name, role: i === 1 ? 'admin' : 'member', about: '', ...(i === 1 || i === 2 ? {} : { access: picked(i === 0 ? ['propostas', 'pesquisa'] : [], ['geral']) }) }))
   if (many) for (let i = 0; i < 190; i++) members.push({ id: `m${i}`, name: `Colega ${String(i + 1).padStart(3, '0')}`, role: 'member', about: '', access: picked() })
   const people = [{ id: 'reader', name: 'Sam Fictício', role: reader === 'owner' ? 'owner' : 'member', about: '' }, ...members]
@@ -25,6 +28,10 @@ function world(reader, { empty = false, many = false } = {}) {
     team('sales', 'Vendas', [...lead, 'p0', 'p1', 'p2', 'p3', 'p5', 'p9', ...(many ? members.filter(p => p.id.startsWith('m')).map(p => p.id) : [])], [...lead, 'p5'], [['propostas', 'relatorios'], ['geral', 'negocios', 'atendimento-aos-clientes-de-todas-as-regioes']]),
     team('long', 'Atendimento e relacionamento com clientes do Nordeste e Norte', ['p6'], [], [[], []])
   ]
+  if (unbroken) {
+    people[1].name = UNBROKEN
+    teams.push(team('unbroken', UNBROKEN, ['p0'], [], [['estoque'], []]))
+  }
   if (many) teams.push(...Array.from({ length: 97 }, (_, i) => team(`t${i}`, `Projeto ${String(i + 1).padStart(2, '0')}`, ['p7'], [], [['pesquisa'], []])))
   const right = t => (reader === 'owner' ? 'edit' : t.people.some(p => p.id === 'reader' && p.manager) ? 'people' : reader === 'reader' ? 'read' : undefined)
   const views = () => teams.flatMap(t => (right(t) ? [{ ...t, right: right(t) }] : []))
@@ -53,6 +60,17 @@ function world(reader, { empty = false, many = false } = {}) {
     myAccess: () => ({ id: 'reader', role: people[0].role, permissions, roles: [] }),
     peopleAndRoles: () => ({ people: people.map(p => ({ id: p.id, name: p.name, role: p.role, ...(permissions.includes('manage_members') ? { roles: [], permissions: ['post', 'talk_to_agents'] } : {}) })), roles: [], members: ['post'] }),
     teams: views,
+    teamLosses: ({ id, people: only, agents: a, channels: c }) => {
+      const t = teams.find(x => x.id === id)
+      const lost = { people: new Set(), agents: [], channels: [] }
+      for (const kind of ['agents', 'channels']) for (const given of t[kind].filter(x => !(kind === 'agents' ? a : c) || (kind === 'agents' ? a : c).includes(x))) {
+        const who = t.people.map(p => people.find(x => x.id === p.id)).filter(p => p.role === 'member' && p.access && (!only || only.includes(p.id)) && !p.access[kind].includes(given)
+          && !teams.some(o => o.id !== id && o[kind].includes(given) && o.people.some(x => x.id === p.id)))
+        if (who.length) lost[kind].push({ id: given, people: who.length })
+        for (const p of who) lost.people.add(p.id)
+      }
+      return { ...lost, people: [...lost.people] }
+    },
     effectiveAccess: effective,
     saveTeam: ({ id, name }, tell) => {
       const made = id ? { ...teams.find(t => t.id === id), name } : team('new', name, [], [], [[], []])
@@ -78,8 +96,8 @@ export default async function story({ out }) {
     const file = await shot(page, name)
     const [row] = await measure(page, selector)
     const sideways = await page.evaluate(() => {
-      const dialog = document.querySelector('.modal:last-of-type [role=dialog]')
-      return document.documentElement.scrollWidth > innerWidth + 1 || (!!dialog && (dialog.scrollWidth > dialog.clientWidth + 1 || dialog.getBoundingClientRect().right > innerWidth))
+      const wide = [...document.querySelectorAll('[role=dialog]')].some(d => d.scrollWidth > d.clientWidth + 1 || d.getBoundingClientRect().right > innerWidth)
+      return wide || document.documentElement.scrollWidth > innerWidth + 1
     })
     assert(!sideways, `${name} runs sideways`)
     rows.push({ ...row, frame: file })
@@ -116,8 +134,14 @@ export default async function story({ out }) {
     await page.locator('.teams__check').filter({ hasText: 'Suporte' }).click()
     await page.locator('.teams__check').filter({ hasText: '#geral' }).click()
     await frame(page, `owner-grants-${theme}`, '.team-dialog')
+    await page.locator('.teams__check').filter({ hasText: 'Relatórios' }).click()
+    await button('Salvar').click()
+    await until(page, CONFIRM)
+    await frame(page, `owner-take-access-${theme}`, CONFIRM)
+    await button('Cancelar').click()
     await button('Descartar').click()
     await button('Excluir equipe').click()
+    await until(page, '.team-delete .teams__losses')
     await frame(page, `owner-delete-${theme}`, '.team-delete')
     await esc()
     await tab(0)
@@ -192,12 +216,26 @@ export default async function story({ out }) {
     await frame(page, 'narrow-grants', '.team-dialog')
     await button('Descartar').click()
     await button('Excluir equipe').click()
+    await until(page, '.team-delete .teams__losses')
     await frame(page, 'narrow-delete', '.team-delete')
     await esc()
+    await tab(0)
+    await page.locator('[data-team-person]').last().getByRole('button', { name: /^Tirar/ }).last().click()
+    await until(page, CONFIRM)
+    await frame(page, 'narrow-remove', CONFIRM)
+    await button('Cancelar').click()
     await esc()
     await page.locator('[data-person="Ana Fictícia"] .teams__link').click()
     await until(page, '.access-dialog .teams__grants')
     await frame(page, 'narrow-origins', '.access-dialog')
+  })
+  for (const [width, height] of [[1280, 900], [390, 844]]) await open('owner', { unbroken: true }, {}, async ({ page, manage, button }) => {
+    await page.setViewportSize({ width, height })
+    await manage(UNBROKEN)
+    await page.locator('[data-team-person]').first().getByRole('button', { name: /^Tirar/ }).last().click()
+    await until(page, CONFIRM)
+    await frame(page, `unbroken-remove-${width}`, CONFIRM)
+    await button('Cancelar').click()
   })
   await open('owner', { empty: true }, { language: 'en' }, async ({ page, card }) => {
     await bring(card)
