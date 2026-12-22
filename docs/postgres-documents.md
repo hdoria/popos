@@ -36,6 +36,8 @@ Only the uploader sees suggestions. A move requires the reviewed version and, fo
 
 Upcoming dates appear in the uploader’s inbox while they can edit the file. Dismiss one with `docDateDismiss` or review the text and choose a private agent conversation. `docRemind` needs confirmation and creates one personal routine at 09:00 server time on that date. Its prompt quotes the reviewed label as data. The routine stays independent of the original file, including after removal. Deleting the routine also removes its date from the inbox.
 
+An agent may have 10 enabled routines at once, whoever they belong to. When the chosen agent has them all, `docRemind` answers "That agent already has too many routines. Delete one and try again.". Reminders take turns under the documents lock, so two at once cannot both take the last place. `saveRoutine` has no such limit: a person can still save another routine in the routines screen.
+
 ## Saving a chat attachment
 
 Choose a destination and confirm the copy in the chat. The caller needs access to the original message and permission to edit the destination. For a team folder, the server checks the audience the page confirmed. File limits, type checks and approval rules are the same as for an upload. The server checks access, audience and the original bytes again after extracting text, before it writes.
@@ -131,6 +133,23 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 - A trashed file can't be renamed or moved ("This document is in the trash. Restore it before changing it."). It can still be read and downloaded.
 - Trashing and restoring a team file needs a change of its folder.
 - `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), `version`, `reverted`, `approved`, `changes-asked` and `made-official`, each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
+
+## The team's log
+
+Some changes leave nothing in the file's own history that others can read. The server records them in `activity`, in the transaction of the change (`src/core/postgres/activity.ts`). A refusal, a rollback or a change that failed to record leaves neither the change nor the entry.
+
+| Entry | When | What it says |
+| --- | --- | --- |
+| `document.folder_access` | A saved folder's access changes for people or agents: its own, or the one it gets from above after a move | The folder's path after the change |
+| `document.to_personal` | `docMove` or `docUnfile` takes a file from a team folder to a personal one | The path of the folder it left |
+| `document.deleted` | `docPurge` deletes a team file | The file's name and its folder's path |
+| `routine.created` | `docRemind` makes a reminder | That the routine is personal |
+
+Each entry has the person, the time and the id of the folder, file or routine. None has a document's text, a personal folder's name or anything about a file that was only ever in a personal folder. A file taken to a personal folder is private from then on, so its name is left out too.
+
+A change to a folder that others inherit from makes one entry, for the folder that was changed. A new folder's first access makes none. Changes to people and agents that affect who sees a folder have their own entries, such as `person.role` and `agent.deleted`. Nothing empties the trash by itself, and agents cannot change documents.
+
+The owner and the admins read these entries in [team history](postgres-team-history.md). They see every team folder. The `audit` list for holders of `manage_members` leaves them out, because those people may not see the folders.
 
 ## Search
 

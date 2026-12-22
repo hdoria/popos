@@ -153,6 +153,22 @@ export const AUDIT_KINDS = [
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 
+// What Documentos and its reminders leave in the team's log, with everything each entry says. Kept out of AUDIT_KINDS:
+// whoever manages members reads those with their details, and may not see the folder a name here comes from.
+export type DocumentActivity = { target: string } & (
+  | { kind: 'document.folder_access'; detail: { name: string } } // the folder's path
+  | { kind: 'document.to_personal'; detail: { folder: string } } // the file is private now: only where it was
+  | { kind: 'document.deleted'; detail: { name: string; folder: string } }
+  | { kind: 'routine.created'; detail: { scope: 'me' } }
+)
+export const ACTIVITY_KINDS = [
+  ...AUDIT_KINDS,
+  'document.folder_access',
+  'document.to_personal',
+  'document.deleted',
+  'routine.created'
+] as const satisfies readonly (AuditKind | DocumentActivity['kind'])[]
+
 // Who did what to whom, and when: ids, roles and permissions, never names, codes or what anyone wrote.
 export interface AuditEntry {
   id: string

@@ -66,6 +66,23 @@ describe('team history for a signed-in page', () => {
     ])
   })
 
+  it('shows only the names a team document entry may show, and never its target', async () => {
+    const { call } = scripted([['owner']], [
+      ['5', '5', 'a', 'document.folder_access', null, '{"name":"Finance › Payroll","people":["b"]}'],
+      ['4', '4', 'a', 'document.to_personal', null, '{"folder":"Finance","name":"secret.txt"}'],
+      ['3', '3', 'a', 'document.deleted', null, '{"name":"old.txt","folder":"Finance","body":"secret"}'],
+      ['2', '2', 'a', 'document.deleted', null, '{"name":{"secret":1}}'],
+      ['1', '1', 'a', 'routine.created', null, '{"scope":"me","name":"secret"}']
+    ])
+    expect(await call('activity')).toEqual([
+      { id: '5', at: 5, personId: 'a', kind: 'document.folder_access', detail: { name: 'Finance › Payroll' } },
+      { id: '4', at: 4, personId: 'a', kind: 'document.to_personal', detail: { folder: 'Finance' } },
+      { id: '3', at: 3, personId: 'a', kind: 'document.deleted', detail: { name: 'old.txt', folder: 'Finance' } },
+      { id: '2', at: 2, personId: 'a', kind: 'document.deleted', detail: {} },
+      { id: '1', at: 1, personId: 'a', kind: 'routine.created' }
+    ])
+  })
+
   it('refuses malformed or unbounded filters before opening a transaction', async () => {
     const { call, sent } = scripted()
     for (const params of [{ personId: [] }, { kind: 'x'.repeat(1000) }, { before: -1 }, { before: 1.5 }, { before: 2 ** 53 }, { beforeId: 'x' }, { before: 1, beforeId: '' }, { before: 1, beforeId: 'x\0' }]) {

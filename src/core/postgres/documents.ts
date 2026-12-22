@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, count, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { actorOfPerson, docKind, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
+import { actorOfPerson, docKind, folderPath, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { Params } from '../../shared/rpc'
@@ -29,6 +29,7 @@ import { effectiveAccess, seenByAll } from '../../shared/doc-access'
 import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
 import { invites } from './schema'
+import { recordActivity } from './activity'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { attachmentData } from './attachment-store'
@@ -369,9 +370,11 @@ export class PostgresDocuments {
         await this.setGrants(db, f.id, current.access?.people ?? {}, accessChange?.people ?? {}, me, now)
         await this.setAgentGrants(db, w, f.id, stored?.agents ?? {}, accessChange?.agents ?? null, me, now)
       }
-      if (moving || approvalChange === false) {
-        const folders = w.folders.map((x) => (x.id === f.id ? { ...x, parentId: to, needsApproval: approvalChange ?? x.needsApproval } : x))
-        await settleUnder(db, folders, f.id)
+      const folders = w.folders.map((x) => (x.id === f.id ? { ...x, name: kept, parentId: to, access: accessChange !== undefined ? accessChange : x.access, needsApproval: approvalChange ?? x.needsApproval } : x))
+      if (moving || approvalChange === false) await settleUnder(db, folders, f.id)
+      // What holds in it, its own or from above: a move can change that with no access sent.
+      if (f.team && !sameAccess(effectiveAccess(w.folders, f.id).access, effectiveAccess(folders, f.id).access)) {
+        await recordActivity(db, me, now, { kind: 'document.folder_access', target: f.id, detail: { name: pathOf(folders, f.id) } })
       }
       // Who sees anything under it may have changed: everyone who saw or sees any of it is told.
       return { value: await this.folderNow(db, w, f.id), touched: [...subtree(w.folders, f.id)] }
@@ -706,6 +709,8 @@ export class PostgresDocuments {
         .returning(META)
       const privateTo = team ? null : me
       if (into !== d.folderId) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'moved', byPerson: me, privateTo, folderId: into, revision: team && !d.team ? d.version : null })
+      // From here on only its person reads its history: the team's log keeps that it went, and from where.
+      if (d.team && !team) await recordActivity(db, me, now, { kind: 'document.to_personal', target: d.id, detail: { folder: pathOf(w.folders, d.folderId) } })
       if (kept !== d.name) await db.insert(documentEvents).values({ documentId: d.id, at: now, action: 'renamed', detail: kept, byPerson: me, privateTo })
       return { value: docFromRow(row!), touched: [d.folderId, into] }
     }, expected ? 'move' : undefined)
@@ -758,14 +763,16 @@ export class PostgresDocuments {
     })
   }
 
-  // Out of the trash for good, with its history. Only a file in the trash; the team's only by an owner or an admin.
-  async purge(actorId: string, docId: unknown): Promise<void> {
+  // Out of the trash for good, with its history. Only a file in the trash; the team's only by an owner or an admin,
+  // and the team's log keeps who deleted what, and from where.
+  async purge(actorId: string, docId: unknown, now = Date.now()): Promise<void> {
     const id = idOf(docId) ?? docGone()
-    await this.write(actorId, async ({ db, w }) => {
+    await this.write(actorId, async ({ db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt === null) return refuse(L('core.docs.sendTheFileToTheTrashBefore'))
       if (d.team && !isAdmin(w.actor)) return onlyAdmin()
       await db.delete(documents).where(eq(documents.id, d.id))
+      if (d.team) await recordActivity(db, me, now, { kind: 'document.deleted', target: d.id, detail: { name: d.name, folder: pathOf(w.folders, d.folderId) } })
       return { value: undefined, touched: [d.folderId] }
     })
   }
@@ -1023,6 +1030,9 @@ function sharedWithEveryone(w: World, id: string, invited: boolean): boolean {
   if (invited && !resolved.access.everyone) return false
   return seenByAll([...w.people.values()], [resolved], id)
 }
+
+// A folder's path in words, for the team's log.
+const pathOf = (folders: DocFolder[], id: string): string => folderPath(folders, id).join(' › ')
 
 // Whether two accesses say the same: who sees, who edits, for everyone, and which agents read.
 function sameAccess(a: FolderAccess | null, b: FolderAccess | null): boolean {
