@@ -299,6 +299,10 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await typeKey(owner, WRONG);
     await dialog.getByRole("alert").getByText("O provedor recusou").waitFor();
     await shot(owner, "ai-key-refused-1280");
+    // A paste that is too long is said, never cut.
+    await typeKey(owner, "k".repeat(600));
+    await dialog.getByRole("alert").getByText("no máximo 512").waitFor();
+    await expect(key.inputValue()).resolves.toHaveLength(600);
     await typeKey(owner, FIRST);
     await dialog.waitFor({ state: "detached" });
     const claude = row(owner, "anthropic");
@@ -321,6 +325,9 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
       throw new Error("The owner is missing");
     }
     const invite = await people.createInvite(person, { role: "member" });
+    // What the owner is typing survives the news of who just came in.
+    await claude.getByRole("button", { name: "Trocar chave" }).click();
+    await key.fill("typed and not sent yet");
     const member = await open(390);
     await member.goto(`${url()}/?invite=${invite.code}`);
     await member.locator("#name").fill("Bruno Ficticio");
@@ -328,6 +335,15 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
       member.waitForURL(`${url()}/`),
       member.locator('form[action="./join"] button').click(),
     ]);
+    await owner
+      .locator('[data-person="Bruno Ficticio"]')
+      .waitFor({ state: "attached" });
+    await expect(key.inputValue()).resolves.toBe("typed and not sent yet");
+    await expect(
+      key.evaluate((e) => e === document.activeElement)
+    ).resolves.toBeTruthy();
+    await owner.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
     await ask(member, "primeira pergunta");
     await member.getByText("Claude (claude-sonnet-5-6) leu:").waitFor();
     await member.locator(".mobile-nav").click();
@@ -350,7 +366,21 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await typeKey(owner, SECOND);
     await claude.getByText("Chave terminada em BB22").waitFor();
     await claude.getByRole("button", { name: "Conferir chave" }).click();
-    await owner.getByText("Anthropic aceitou a chave.").waitFor();
+    // Good news doesn't look like a failure.
+    const accepted = owner.locator(".toast--ok", {
+      hasText: "Anthropic aceitou a chave.",
+    });
+    await accepted.waitFor();
+    await expect(
+      accepted.evaluate((e) => {
+        const own = getComputedStyle(e).color;
+        e.classList.remove("toast--ok");
+        const failure = getComputedStyle(e).color;
+        e.classList.add("toast--ok");
+        return own === failure;
+      })
+    ).resolves.toBeFalsy();
+    await shot(owner, "ai-key-accepted-1280");
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
       await card.scrollIntoViewIfNeeded();
@@ -404,6 +434,22 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
           await member.getByText(/^Claude \(.*quarta pergunta/u).count()
       )
       .toBe(1);
+
+    // An administrator sees the providers, and loses them, with the key being
+    // typed, as soon as they are a member again.
+    await owner.reload();
+    await openPeople(owner);
+    const role = owner.getByLabel("Papel de Bruno Ficticio");
+    await role.selectOption("admin");
+    await member.locator(".mobile-nav").click();
+    await member.getByRole("button", { name: "Pessoas e papéis" }).click();
+    await row(member, "anthropic")
+      .getByRole("button", { name: "Trocar chave" })
+      .click();
+    await member.getByLabel("Chave de API").fill("half a key");
+    await role.selectOption("member");
+    await member.getByRole("dialog").waitFor({ state: "detached" });
+    await expect(providers(member).count()).resolves.toBe(0);
 
     const { rows } = await admin.query<{ provider: string; model: string }>(
       "select r.provider, r.model from reply_receipts r join agent_replies a on a.id = r.reply_id order by a.finished_at"

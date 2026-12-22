@@ -7,7 +7,7 @@
 import { useEffect, useId, useState } from "react";
 import type { SyntheticEvent, ReactNode } from "react";
 
-import { AI_CATALOG, AI_KEY, AI_PROVIDERS } from "../../../shared/ai-providers";
+import { AI_CATALOG, AI_PROVIDERS } from "../../../shared/ai-providers";
 import type {
   AiChoice,
   AiConnection,
@@ -85,7 +85,7 @@ function Connection({
     try {
       await work();
       if (done !== undefined) {
-        toast(done);
+        toast(done, undefined, "ok");
       }
     } catch (error) {
       failed(error);
@@ -293,7 +293,6 @@ function KeyDialog({
             autoComplete="off"
             autoFocus
             disabled={busy}
-            maxLength={AI_KEY.max}
             onChange={(e) => {
               setKey(e.target.value);
               setError(null);

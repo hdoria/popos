@@ -1506,6 +1506,7 @@
   "core.postgresTasks.offline": "Agentes não respondem neste servidor agora.",
   "core.ai.providerUnavailable": "O provedor de IA escolhido aqui não está conectado, ou a chave dele precisa de atenção. Um administrador resolve isso nas configurações.",
   "core.ai.keyInvalid": "Isso não parece uma chave de provedor. Cole a chave inteira, sem espaços.",
+  "core.ai.keyTooLong": "Isso é longo demais para uma chave de provedor, que tem no máximo {max} caracteres. Cole só a chave.",
   "core.ai.notConnected": "Esse provedor de IA não está conectado.",
   "core.ai.unreadable": "Este servidor não consegue mais ler a chave salva. Troque por uma nova.",
   "core.ai.keyRefused": "O provedor recusou esta chave. Confira na sua conta lá e tente de novo.",

@@ -6630,6 +6630,7 @@
   "ui.aiProviders.notConnectedGroup": "{provider} (bağlı değil)",
   "core.ai.providerUnavailable": "Burada seçilen yapay zekâ sağlayıcısı bağlı değil ya da anahtarı kontrol edilmeli. Bir yönetici bunu ayarlardan düzeltebilir.",
   "core.ai.keyInvalid": "Bu bir sağlayıcı anahtarına benzemiyor. Anahtarın tamamını boşluksuz yapıştır.",
+  "core.ai.keyTooLong": "Bu, en fazla {max} karakter olan bir sağlayıcı anahtarı için çok uzun. Yalnızca anahtarı yapıştır.",
   "core.ai.notConnected": "Bu yapay zekâ sağlayıcısı bağlı değil.",
   "core.ai.unreadable": "Bu sunucu kayıtlı anahtarı artık okuyamıyor. Yenisiyle değiştir.",
   "core.ai.keyRefused": "Sağlayıcı bu anahtarı reddetti. Oradaki hesabından kontrol edip tekrar dene.",

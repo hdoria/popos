@@ -1506,6 +1506,7 @@
   "core.postgresTasks.offline": "Agents don't answer on this server right now.",
   "core.ai.providerUnavailable": "The AI provider chosen here isn't connected, or its key needs attention. An administrator can fix it in Settings.",
   "core.ai.keyInvalid": "That doesn't look like a provider key. Paste the whole key, without spaces.",
+  "core.ai.keyTooLong": "That is too long for a provider key, which has at most {max} characters. Paste only the key.",
   "core.ai.notConnected": "That AI provider isn't connected.",
   "core.ai.unreadable": "This server can't read the saved key anymore. Replace it with a new one.",
   "core.ai.keyRefused": "The provider refused this key. Check it in your account there and try again.",

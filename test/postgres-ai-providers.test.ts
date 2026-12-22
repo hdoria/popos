@@ -427,6 +427,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           s.ai.connect(FIXTURE.owner, { key: "a b", provider: "anthropic" })
         )
       ).resolves.toBe(L("core.ai.keyInvalid"));
+      await expect(
+        refusal(
+          s.ai.connect(FIXTURE.owner, {
+            key: "k".repeat(513),
+            provider: "anthropic",
+          })
+        )
+      ).resolves.toBe(L("core.ai.keyTooLong", { max: 512 }));
       await expect(s.ai.settings(FIXTURE.owner)).resolves.toMatchObject({
         connections: [],
       });

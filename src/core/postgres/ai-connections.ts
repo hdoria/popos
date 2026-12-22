@@ -16,6 +16,7 @@ import type { AuditKind } from "../../shared/administration";
 import type { AgentServiceState } from "../../shared/agents";
 import {
   AI_CATALOG,
+  AI_KEY,
   AI_PROVIDERS,
   aiChoice,
   aiKey,
@@ -313,6 +314,9 @@ export class PostgresAiConnections implements AiServices {
   ): Promise<void> {
     const provider = isAiProvider(p.provider) ? p.provider : refuse("invalid");
     const key = aiKey(p.key);
+    if (typeof p.key === "string" && p.key.trim().length > AI_KEY.max) {
+      throw new Refusal(L("core.ai.keyTooLong", { max: AI_KEY.max }));
+    }
     if (key === undefined) {
       throw new Refusal(L("core.ai.keyInvalid"));
     }
