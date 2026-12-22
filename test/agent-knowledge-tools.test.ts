@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { READ_TOOLS, readCall } from '../src/shared/agent-knowledge-tools'
+import { MAX_DOC_NAME, MAX_FOLDER_DEPTH } from '../src/shared/docs'
 
 const offered = Object.keys(READ_TOOLS) as (keyof typeof READ_TOOLS)[]
 const call = (name: string, args: unknown) => ({ name, arguments: JSON.stringify(args) })
@@ -57,17 +58,71 @@ describe('knowledge tools', () => {
     for (const name of ['docs_list', 'docs_search']) {
       const args = name === 'docs_list' ? {} : { query: 'review' }
       expect(readCall([call(name, { ...args, folder: ' ' + folder + ' ' })], offered)).toEqual({ name, ...args, folder })
-      expect(readCall([call(name, { ...args, folder: 'x'.repeat(1201) })], offered)).toBeUndefined()
+      expect(readCall([call(name, { ...args, folder: 'x'.repeat((MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1) + 1) })], offered)).toBeUndefined()
     }
   })
 
-  it('accepts a file reference with its folders, up to 1,400 characters', () => {
-    const document = 'a'.repeat(1396) + '.txt'
-    const open = (document: string) => readCall([call('docs_read', { document })], offered)
-    expect(open(document)).toEqual({ name: 'docs_read', document })
-    expect(open(document + 'a')).toBeUndefined()
-    expect(open('  Projects/Brief.md  ')).toEqual({ name: 'docs_read', document: 'Projects/Brief.md' })
-    expect(open('folder/\nfile.md')).toBeUndefined()
+  it('accepts the longest legal path: every level a name of characters outside the BMP, escaped or not', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join('/')
+    const escaped = JSON.stringify({ query: 'review', folder }).replace(/[\ud800-\udfff]/g, c => '\\u' + c.charCodeAt(0).toString(16))
+    expect(readCall([call('docs_list', { folder: ' ' + folder + ' ' })], offered)).toEqual({ name: 'docs_list', folder })
+    expect(readCall([{ name: 'docs_search', arguments: escaped }], offered)).toEqual({ name: 'docs_search', query: 'review', folder })
+  })
+
+  it('accepts the longest legal search when every unit of every argument is escaped', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join('/')
+    const query = '\u{1F50E}'.repeat(100)
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+    const args = `{ "query": "${escape(query)}", "folder": "${escape(folder)}" }`
+    expect(readCall([{ name: 'docs_search', arguments: args }], offered)).toEqual({ name: 'docs_search', query, folder })
+    expect(readCall([{ name: 'docs_search', arguments: args.replace('"query": "', `"query": "${'x'.repeat(args.length * 4)}`) }], offered)).toBeUndefined()
+  })
+
+  it('takes the deepest path of Hangul names typed decomposed, as the same path composed', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\uD55C'.repeat(MAX_DOC_NAME)).join('/')
+    const typed = folder.normalize('NFD')
+    expect(typed.length).toBeGreaterThan((MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1))
+    expect(readCall([call('docs_list', { folder: typed })], offered)).toEqual({ name: 'docs_list', folder })
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+    const args = `{ "query": "${escape('\u{1F50E}'.repeat(100))}", "folder": "${escape(typed)}" }`
+    expect(readCall([{ name: 'docs_search', arguments: args }], offered)).toMatchObject({ name: 'docs_search', folder })
+  })
+
+  it('takes back a folder name with the bidi controls a stored name may hold, without them', () => {
+    const name = 'Contratos \u202eftp.exe\u202c \u2066Q1\u2069\u200f'
+    expect(readCall([call('docs_list', { folder: name })], offered)).toEqual({ name: 'docs_list', folder: 'Contratos ftp.exe Q1' })
+    expect(readCall([call('docs_search', { folder: name, query: 'x' })], offered)).toEqual({ name: 'docs_search', folder: 'Contratos ftp.exe Q1', query: 'x' })
+    expect(readCall([call('docs_list', { folder: '\u202e\u202c' })], offered)).toBeUndefined()
+    expect(readCall([call('docs_list', { folder: 'a\nb' })], offered)).toBeUndefined()
+  })
+
+  describe('a document reference', () => {
+    const open = (document: unknown) => readCall([call('docs_read', { document })], offered)
+    const deepest = (letter: string) => Array.from({ length: MAX_FOLDER_DEPTH + 2 }, () => letter.repeat(MAX_DOC_NAME)).join('/')
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+
+    it('takes the deepest folder path plus the longest file name and not one unit more', () => {
+      const document = deepest('\u{1F4C1}')
+      expect(document).toHaveLength((MAX_FOLDER_DEPTH + 2) * (MAX_DOC_NAME * 2 + 1) - 1)
+      expect(open(' ' + document + ' ')).toEqual({ name: 'docs_read', document })
+      expect(readCall([{ name: 'docs_read', arguments: `{ "document": "${escape(document)}" }` }], offered)).toEqual({ name: 'docs_read', document })
+      expect(open(document + 'a')).toBeUndefined()
+    })
+
+    it('measures it composed and without bidi controls', () => {
+      const document = deepest('\uD55C')
+      const typed = document.normalize('NFD')
+      expect(typed.length).toBeGreaterThan((MAX_FOLDER_DEPTH + 2) * (MAX_DOC_NAME * 2 + 1))
+      expect(readCall([{ name: 'docs_read', arguments: `{ "document": "${escape(typed)}" }` }], offered)).toEqual({ name: 'docs_read', document })
+      expect(open('\u202e'.repeat(3000) + 'a.txt')).toEqual({ name: 'docs_read', document: 'a.txt' })
+    })
+
+    it('takes a stored name with bidi controls as it is shown, one between a letter and its accent included', () => {
+      expect(open('Contratos/\u202eftp.exe\u202c \u2066Q1\u2069\u200f.txt')).toEqual({ name: 'docs_read', document: 'Contratos/ftp.exe Q1.txt' })
+      expect(open('cafe\u200e\u0301.txt')).toEqual({ name: 'docs_read', document: 'caf\u00e9.txt' })
+      expect(open('  A › B/c › d.txt ')).toEqual({ name: 'docs_read', document: 'A › B/c › d.txt' })
+      for (const document of ['\u202e\u202c', 'folder/\nfile.md', 'a\u2028b.md', '\ud800.md', '', null]) expect(open(document)).toBeUndefined()
+    })
   })
 
   it('trims folder ids consistently when listing and searching', () => {

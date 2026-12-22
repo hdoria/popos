@@ -221,6 +221,16 @@ describe('docsCall', () => {
       expect(byId.text).toContain('Reunião de planejamento')
     })
 
+    it('finds a file whose name holds bidi controls by the path it is listed with', async () => {
+      const fin = mk('Financeiro')
+      const d = await put(fin, 'contrato\u202efdp.md', 'Cláusula espelhada')
+      for (const document of [`Financeiro/${d.name}`, 'Financeiro/contratofdp.md']) {
+        const r = await call('docs_read', { document })
+        expect(r.error).toBeUndefined()
+        expect(r.text).toContain('Cláusula espelhada')
+      }
+    })
+
     it('gives the official text, with a note, when a newer version waits for approval', async () => {
       const contracts = mk('Contratos', { needsApproval: true })
       await put(contracts, 'termo.md', 'Texto oficial aprovado') // Ana approves what she saves: official
