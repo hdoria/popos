@@ -88,7 +88,7 @@ export function DocView({ tree, doc, folder, words }: { tree: DocsTree; doc: Doc
   const wide = WIDE.has(doc.kind)
   const viewer = (
     <FileViewer
-      key={`${doc.id}-${doc.version}-${older ?? 'now'}-${doc.name}`}
+      key={`${doc.id}-${doc.version}-${older ?? 'now'}-${doc.name}-${doc.textless ? 'textless' : 'read'}`}
       url={docUrl(doc, older ?? undefined)}
       kind={doc.kind}
       name={doc.name}
