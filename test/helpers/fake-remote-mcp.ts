@@ -38,6 +38,10 @@ export interface FakeRemote {
   // What each call was made with, in order.
   calls: { name: string; args: Record<string, unknown> }[];
   tools: FakeTool[];
+  // Said with every page of the list, when set.
+  nextCursor?: string;
+  // Waited for once a list's answer is settled, before it is said.
+  beforeList?: () => Promise<void>;
   // How a tool answers; undefined leaves the answer to the handler's `res`.
   answers: Record<string, FakeAnswer>;
   // none: open to anyone. token: this bearer. oauth: a token it gave.
@@ -260,11 +264,16 @@ export async function fakeRemote(
         serverInfo: { name: "fake", version: "1" },
       });
     } else if (message.method === "tools/list") {
+      const tools = fake.tools.map((t) => ({
+        inputSchema: { type: "object" },
+        ...t,
+      }));
+      await fake.beforeList?.();
       say({
-        tools: fake.tools.map((t) => ({
-          inputSchema: { type: "object" },
-          ...t,
-        })),
+        tools,
+        ...(fake.nextCursor === undefined
+          ? {}
+          : { nextCursor: fake.nextCursor }),
       });
     } else if (message.method === "tools/call") {
       const { params } = CallToolRequestSchema.parse(message);

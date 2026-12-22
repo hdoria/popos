@@ -14,7 +14,7 @@ import {
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
 import type { ReachOptions } from "../src/core/remote-mcp/reach";
-import { withRemote } from "../src/core/remote-mcp/session";
+import { TOOL_LIMITS, withRemote } from "../src/core/remote-mcp/session";
 import type { SessionOptions } from "../src/core/remote-mcp/session";
 import { fakeRemote, originOf, text } from "./helpers/fake-remote-mcp";
 import type { FakeAnswer, FakeRemote } from "./helpers/fake-remote-mcp";
@@ -219,6 +219,20 @@ describe("a session with a connector", () => {
     ]);
     expect(tools).toHaveLength(6);
     expect(leftOut).toBe(2);
+  });
+
+  it("a service whose list never ends is kept as far as it was read, and says so", async () => {
+    const fake = await start({ tools: [{ name: "echo" }] });
+    fake.nextCursor = "more";
+    const { leftOut } = await withRemote(
+      { url: fake.url },
+      reaching(fake),
+      async (s) => await s.tools()
+    );
+    const pages = fake.asked.filter((a) => a.rpc === "tools/list");
+    expect(pages).toHaveLength(TOOL_LIMITS.pages);
+    // The same tool on each page after the first, and what was not read.
+    expect(leftOut).toBe(TOOL_LIMITS.pages);
   });
 
   it.each([false, true])("a call answers (stream: %s)", async (stream) => {

@@ -38,7 +38,8 @@ export interface ConnectionView {
   checkedAt: number;
   reads: number;
   writes: number;
-  // Tools the service offers that were not kept: malformed or past a limit.
+  // Tools the service offers that were not kept, at least: malformed or past
+  // a limit.
   leftOut: number;
   access: { agentId: string; level: KeptLevel }[];
 }

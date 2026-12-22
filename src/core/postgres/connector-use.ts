@@ -455,9 +455,9 @@ export class ConnectorUse {
     try {
       return await this.connectors.withService(
         service.row,
-        async (session, clean) => {
+        async (session, used, clean) => {
           const found = await session.tools();
-          await this.connectors.learn(service.row, found);
+          await this.connectors.learn(used, found);
           const tool = found.tools.find((t) => t.name === wanted.tool);
           if (tool === undefined) {
             return { output: failure("unknown_tool"), use };
@@ -538,9 +538,9 @@ export class ConnectorUse {
       }
       await this.connectors.withService(
         row,
-        async (session) => {
+        async (session, used) => {
           const found = await session.tools();
-          await this.connectors.learn(row, found);
+          await this.connectors.learn(used, found);
           const tool = found.tools.find((t) => t.name === action.tool);
           if (
             tool === undefined ||

@@ -661,6 +661,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("keeps nothing a check read with a sign-in replaced meanwhile", async () => {
+      const fake = await service({ auth: { token: TOKEN } });
+      const s = await server(fake);
+      const id = idOf(await s.connectors.connect(owner, byToken(fake)));
+      fake.tools = [WRITE];
+      // Held at its last answer, the check ends after the new token is kept.
+      const lists = () => fake.asked.filter((a) => a.rpc === "tools/list");
+      const before = lists().length;
+      let release: (() => void) | undefined;
+      fake.beforeList = async () => {
+        delete fake.beforeList;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      };
+      const checking = refusal(s.connectors.check(owner, id));
+      await vi.waitFor(() => {
+        expect(release).toBeDefined();
+      });
+      fake.auth = { token: OTHER_TOKEN };
+      fake.tools = [READ, WRITE];
+      await s.connectors.reconnect(owner, { id, token: OTHER_TOKEN });
+      release?.();
+      await expect(checking).resolves.toBe("ok");
+      // Read again with the new one.
+      expect(lists()).toHaveLength(before + 3);
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        connections: [{ id, reads: 1, state: "ready", writes: 1 }],
+      });
+    }, 60_000);
+
     it("names each connector once", async () => {
       const fake = await service();
       const s = await server(fake);
@@ -760,6 +791,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(after.connectors.remove(owner, id))).resolves.toBe(
         "ok"
       );
+
+      // GitHub's address is the catalog's: a new token is enough.
+      const agent = "github-agent";
+      await sql.query(
+        "INSERT INTO connectors (id, name, origin, auth, catalog, sealed, checked_at, created_at) VALUES ($1, 'GitHub', 'https://api.githubcopilot.com', 'token', 'github', 'unreadable', 1, 1)",
+        [agent]
+      );
+      const asked: string[] = [];
+      const pool = await startInstallation(alpha);
+      pools.push(pool);
+      const installation = new PostgresConnectors(pool, {
+        callback: CALLBACK,
+        fetch: async (url) => {
+          asked.push(String(url));
+          return await Promise.resolve(new Response(null, { status: 401 }));
+        },
+        internal: [],
+        name: "PopOS",
+        sealer: sealer(Buffer.alloc(32, 7), alpha.identity.id, "connectors v1"),
+      });
+      await expect(
+        refusal(installation.reconnect(owner, { id: agent, token: TOKEN }))
+      ).resolves.toBe(L("core.remote.unauthorized"));
+      expect(asked[0]).toBe("https://api.githubcopilot.com/mcp/");
     }, 60_000);
 
     it("migrates an installation with agents, giving none of them anything", async () => {
