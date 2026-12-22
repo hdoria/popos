@@ -7,9 +7,9 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { PersonNotice } from '../../shared/administration'
-import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_CHANGE, MAX_TEAM_NAME, MAX_TEAMS, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
+import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_CHANGE, MAX_TEAM_NAME, MAX_TEAMS, type TeamLosses, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
 import { cleanName } from '../people-rules'
-import { actorOf, audit, type Change, changeOf, check, holder, lockAdministration, refuse } from './administration'
+import { actorOf, audit, type Change, changeOf, check, holder, holders, lockAdministration, refuse } from './administration'
 import { transaction } from './transaction'
 
 export interface TeamEffects {
@@ -30,6 +30,12 @@ type Actor = Awaited<ReturnType<typeof actorOf>>
 async function rightIn(c: PoolClient, actor: Actor, teamId: string): Promise<TeamRight | undefined> {
   const { rows } = await c.query<{ manager: boolean }>('SELECT manager FROM team_people WHERE team_id = $1 AND person_id = $2', [teamId, actor.id])
   return teamRight(actor, rows[0]?.manager ?? false)
+}
+
+// Everyone `teams` answers with something now, were there a team to show.
+export async function readersOfTeams(db: Pool | PoolClient): Promise<Set<string>> {
+  const managers = new Set((await db.query<{ id: string }>('SELECT DISTINCT person_id AS id FROM team_people WHERE manager')).rows.map((r) => r.id))
+  return new Set([...(await holders(db)).values()].filter((p) => teamRight(p, managers.has(p.id))).map((p) => p.id))
 }
 
 // Whether this person may add and remove the people of this team now, in the transaction of `c`.
@@ -149,6 +155,44 @@ export class PostgresTeams {
         const agents = (await c.query<{ id: string }>('SELECT id FROM agents WHERE archived_at IS NULL ORDER BY created_at, id')).rows
         const channels = (await c.query<{ id: string }>(`SELECT c.id FROM conversations c WHERE ${OPEN_CHANNEL} ORDER BY c.created_at, c.id`)).rows
         return { personId: person.id, agents: agents.flatMap((a) => origins(a.id, chosen?.agents)), channels: channels.flatMap((x) => origins(x.id, chosen?.channels)) }
+      },
+      READ
+    )
+  }
+
+  // Who would lose what if these people left the team, or it stopped giving these agents and channels; without a list,
+  // all of them. Only members with a selection lose anything, and only what neither it nor another team gives. For the
+  // owner and admins, to read before they confirm: nothing is locked, so it holds as of now.
+  losses(actorId: string, teamId: string, only: { people?: string[]; agents?: string[]; channels?: string[] } = {}): Promise<TeamLosses> {
+    return transaction(
+      this.pool,
+      async (c) => {
+        for (const list of [only.people, only.agents, only.channels]) if (list && (list.length > MAX_TEAM_CHANGE || !list.every(isRef))) refuse('invalid')
+        await this.editing(c, actorId, teamId)
+        const { rows } = await c.query<{ kind: 'agents' | 'channels'; person: string; id: string }>(
+          `WITH leaving AS (
+             SELECT p.id, p.access FROM team_people t JOIN people p ON p.id = t.person_id
+              WHERE t.team_id = $1 AND p.removed_at IS NULL AND p.role = 'member' AND p.access->>'mode' = 'picked' AND ($2::text[] IS NULL OR p.id = ANY($2)))
+           SELECT 'agents' AS kind, l.id AS person, a.id, a.created_at FROM leaving l
+             JOIN team_agents g ON g.team_id = $1 JOIN agents a ON a.id = g.agent_id AND a.archived_at IS NULL
+            WHERE ($3::text[] IS NULL OR a.id = ANY($3))
+              AND NOT coalesce(jsonb_typeof(l.access->'agents') = 'array' AND l.access->'agents' ? a.id, false)
+              AND NOT EXISTS (SELECT 1 FROM team_people t JOIN team_agents o ON o.team_id = t.team_id AND o.agent_id = a.id WHERE t.person_id = l.id AND t.team_id <> $1)
+           UNION ALL
+           SELECT 'channels', l.id, c.id, c.created_at FROM leaving l
+             JOIN team_channels g ON g.team_id = $1 JOIN conversations c ON c.id = g.conversation_id AND ${OPEN_CHANNEL}
+            WHERE ($4::text[] IS NULL OR c.id = ANY($4))
+              AND NOT coalesce(jsonb_typeof(l.access->'channels') = 'array' AND l.access->'channels' ? c.id, false)
+              AND NOT EXISTS (SELECT 1 FROM team_people t JOIN team_channels o ON o.team_id = t.team_id AND o.conversation_id = c.id WHERE t.person_id = l.id AND t.team_id <> $1)
+           ORDER BY created_at, id, person`,
+          [teamId, only.people ?? null, only.agents ?? null, only.channels ?? null]
+        )
+        const count = (kind: 'agents' | 'channels'): TeamLosses['agents'] => {
+          const lost = new Map<string, number>()
+          for (const r of rows) if (r.kind === kind) lost.set(r.id, (lost.get(r.id) ?? 0) + 1)
+          return [...lost].map(([id, people]) => ({ id, people }))
+        }
+        return { people: [...new Set(rows.map((r) => r.person))].sort(), agents: count('agents'), channels: count('channels') }
       },
       READ
     )

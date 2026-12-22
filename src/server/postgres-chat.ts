@@ -41,6 +41,7 @@ import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { AgentService } from '../core/postgres/openai-responses'
 import { readProfiles, type Opening } from '../core/postgres/opening'
+import { readersOfTeams } from '../core/postgres/teams'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
@@ -58,6 +59,7 @@ import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
+import { restricted } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { base64Length, MESSAGE_ATTACHMENTS } from '../shared/message-attachments'
@@ -100,6 +102,12 @@ interface Read {
   value: unknown
 }
 
+// Calls that change which agents are active, which channels are open or a member's own channels: with them, what a
+// team gives and what each person sees, which their pages read again on the 'people' event. A channel made by
+// whoever sees everything changes neither. Restoring a channel isn't one: only a closed channel is ever set aside, and
+// no team gives those.
+const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'createChannel', 'setChannelPeople', 'deleteConversation'])
+
 // How many times an opening is read again while its person keeps losing conversations meanwhile.
 const OPENING_TRIES = 5
 
@@ -125,6 +133,9 @@ export class PostgresChatPages {
   // sign-in from the commit on.
   private readonly goneDevices = new Set<string>()
   private accessRevision = 0
+  // The latest news of access and of teams on their way out, so the older of the two never arrives last.
+  private accessNews: Promise<void> = Promise.resolve()
+  private teamNews: Promise<void> = Promise.resolve()
   private readonly pictureReads = new Map<string, object>()
   private picturesDuringRoster?: Map<string, string | null>
   private staleAgentsThrough = 0
@@ -250,7 +261,11 @@ export class PostgresChatPages {
   // open page hears the people as its person may see them, and the agents as they may now see them (their
   // instructions only for whoever still manages agents). If the refresh fails, withdraw management until
   // a fresh opening or another refresh confirms access.
-  async peopleChanged(): Promise<void> {
+  peopleChanged(): Promise<void> {
+    return (this.accessNews = this.tellAccess())
+  }
+
+  private async tellAccess(): Promise<void> {
     const revision = ++this.accessRevision
     const current = () => revision === this.accessRevision
     this.staleAgentsThrough = this.chat.posted
@@ -262,16 +277,8 @@ export class PostgresChatPages {
       forgetAgentAccess(line)
     }
     try {
-      const changed = this.picturesDuringRoster = new Map<string, string | null>()
-      const { everyone, roster, rosterFor } = await readProfiles(this.pool)
+      const { everyone, rosterFor } = await this.readRoster()
       if (!current()) return
-      // A picture event may have reached the page while this older roster was being read.
-      for (const p of roster) {
-        const picture = changed.get(p.id)
-        if (picture === null) delete p.picture
-        else if (picture !== undefined) p.picture = picture
-      }
-      delete this.picturesDuringRoster
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
         if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
@@ -279,8 +286,39 @@ export class PostgresChatPages {
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
       if (current()) this.tell({ type: 'agent_access', access: { service: this.replies.service(), manage: false } })
-      if (current()) delete this.picturesDuringRoster
       this.log('people', error)
+    }
+  }
+
+  // What teams give changed with an agent or a channel, and nobody's rights did: only the pages of whoever reads teams
+  // hear the people again. Everyone else hears of the agent or the channel itself, when they see it.
+  private teamsChanged(): Promise<void> {
+    return (this.teamNews = this.teamNews.then(async () => {
+      // After any news of access under way, which may have read before this change.
+      for (let news; news !== this.accessNews; ) await (news = this.accessNews)
+      const revision = this.accessRevision
+      const [readers, { everyone, rosterFor }] = await Promise.all([readersOfTeams(this.pool), this.readRoster()])
+      if (revision !== this.accessRevision) return // the news of access that began meanwhile read later than this
+      for (const line of this.lines.values()) {
+        const viewer = readers.has(line.person) && everyone.find((p) => p.id === line.person)
+        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
+      }
+    }).catch((error: unknown) => this.log('people', error)))
+  }
+
+  private async readRoster(): ReturnType<typeof readProfiles> {
+    const changed = this.picturesDuringRoster = new Map<string, string | null>()
+    try {
+      const read = await readProfiles(this.pool)
+      // A picture event may have reached the page while this older roster was being read.
+      for (const p of read.roster) {
+        const picture = changed.get(p.id)
+        if (picture === null) delete p.picture
+        else if (picture !== undefined) p.picture = picture
+      }
+      return read
+    } finally {
+      if (this.picturesDuringRoster === changed) delete this.picturesDuringRoster
     }
   }
 
@@ -421,7 +459,7 @@ export class PostgresChatPages {
             if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
           },
           (error: unknown) => {
-            if (!line.muted) line.send({ id, error: this.said(method, error) })
+            if (!line.muted) line.send({ id, error: this.said(method, error), ...(error instanceof Refusal && error.code ? { code: error.code } : {}) })
           }
         )
       },
@@ -491,7 +529,9 @@ export class PostgresChatPages {
     const pending = Promise.resolve().then(() => answer({ person, params, now: Date.now(), ...(device !== undefined ? { device } : {}) }))
     this.active.add(pending)
     try {
-      return await pending
+      const result = await pending
+      if (CHANGES_WHO_SEES.has(method) && (method !== 'createChannel' || restricted(person))) void this.teamsChanged()
+      return result
     } finally {
       this.active.delete(pending)
     }

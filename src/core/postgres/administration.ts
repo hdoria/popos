@@ -173,7 +173,7 @@ function roleName(v: unknown): string {
   return name
 }
 
-async function holders(db: Db): Promise<Map<string, Named>> {
+export async function holders(db: Db): Promise<Map<string, Named>> {
   const { rows } = await db.query<HolderRow>(`${HOLDERS} ORDER BY p.created_at, p.name`)
   return new Map(rows.map((r) => [r.id, toHolder(r)]))
 }
