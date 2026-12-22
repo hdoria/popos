@@ -13,5 +13,13 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["src", "ops", "test", "electron.vite.config.ts"]
+  "include": [
+    "src",
+    "ops",
+    "test",
+    "scripts/standard",
+    "electron.vite.config.ts",
+    "oxlint.config.ts",
+    "oxfmt.config.ts"
+  ]
 }

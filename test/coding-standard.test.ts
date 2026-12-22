@@ -1,0 +1,131 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+const scripts = path.resolve(import.meta.dirname, "../scripts/standard");
+let repo = "";
+
+function git(...args: string[]): void {
+  execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+}
+
+function commit(message: string): void {
+  git("add", "-A");
+  git("commit", "--allow-empty", "-m", message);
+}
+
+function write(file: string, content: unknown): void {
+  const text = typeof content === "string" ? content : JSON.stringify(content);
+  writeFileSync(path.join(repo, file), text);
+}
+
+function run(script: string, ...args: string[]) {
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [path.join(scripts, script), ...args],
+    { cwd: repo, encoding: "utf-8" }
+  );
+  return { status, stderr };
+}
+
+beforeEach(() => {
+  repo = mkdtempSync(path.join(tmpdir(), "coding-standard-"));
+  git("init", "-b", "main");
+  git("config", "user.name", "Example Person");
+  git("config", "user.email", "person@example.com");
+  git("config", "commit.gpgsign", "false");
+  write("old.ts", "export const old = 1\nexport const other = 2\n");
+  write("oxfmt-legacy.json", ["old.ts"]);
+  write("oxlint-suppressions.json", { "old.ts": { curly: { count: 2 } } });
+  commit("chore: start");
+});
+
+afterEach(() => {
+  rmSync(repo, { force: true, recursive: true });
+});
+
+test("a baseline that stays or shrinks passes", () => {
+  expect(run("baseline.ts", "HEAD").status).toBe(0);
+
+  write("oxfmt-legacy.json", []);
+  write("oxlint-suppressions.json", { "old.ts": { curly: { count: 1 } } });
+
+  expect(run("baseline.ts", "HEAD").status).toBe(0);
+});
+
+test("more findings in a frozen file are refused", () => {
+  write("oxlint-suppressions.json", { "old.ts": { curly: { count: 3 } } });
+
+  const { status, stderr } = run("baseline.ts", "HEAD");
+
+  expect(status).toBe(1);
+  expect(stderr).toContain("grew from 2 to 3 findings");
+});
+
+test("a new file cannot enter a baseline, even when it does not grow", () => {
+  write("new.ts", "export const fresh = 1\n");
+  write("oxfmt-legacy.json", ["new.ts"]);
+  git("add", "-A");
+
+  const { status, stderr } = run("baseline.ts", "HEAD");
+
+  expect(status).toBe(1);
+  expect(stderr).toContain("new.ts is new");
+});
+
+test("a renamed file takes its entries along", () => {
+  renameSync(path.join(repo, "old.ts"), path.join(repo, "moved.ts"));
+  write("oxfmt-legacy.json", ["moved.ts"]);
+  write("oxlint-suppressions.json", { "moved.ts": { curly: { count: 2 } } });
+  git("add", "-A");
+
+  expect(run("baseline.ts", "HEAD")).toStrictEqual({ status: 0, stderr: "" });
+});
+
+test("a line for a file that is gone is refused", () => {
+  rmSync(path.join(repo, "old.ts"));
+
+  expect(run("baseline.ts", "HEAD").stderr).toContain("old.ts is gone");
+});
+
+test("a base from before the standard has nothing to compare", () => {
+  git("rm", "--cached", "oxfmt-legacy.json", "oxlint-suppressions.json");
+  git("commit", "-m", "chore: before the standard");
+
+  expect(run("baseline.ts", "HEAD")).toStrictEqual({ status: 0, stderr: "" });
+});
+
+test("a base that does not exist fails instead of passing", () => {
+  expect(run("baseline.ts", "nowhere").status).not.toBe(0);
+});
+
+test.each([
+  ["fix(web): keep the draft", 0],
+  ["feat!: drop the old API", 0],
+  ["Merge branch 'main' into feat/teams", 0],
+  ["Keep the draft", 1],
+  ["fix(web): keep the draft.", 1],
+  [`fix: ${"a".repeat(68)}`, 1],
+])("the hook reads the message %s", (header, status) => {
+  write("message", `${header}\n\nWhy it changed.\n`);
+
+  expect(run("commit-message.ts", "message").status).toBe(status);
+});
+
+test("a range counts the branch's own commits, not what a merge brought", () => {
+  git("switch", "-c", "upstream");
+  commit("Upstream writes it another way");
+  git("switch", "-c", "feature", "main");
+  commit("feat: add a screen");
+  git("merge", "--no-ff", "--no-edit", "upstream");
+
+  const range = run("commit-message.ts", "--range", "main..feature");
+  commit("Forget the standard");
+  const broken = run("commit-message.ts", "--range", "main..feature");
+
+  expect(range).toStrictEqual({ status: 0, stderr: "" });
+  expect(broken.stderr).toContain("Forget the standard");
+});

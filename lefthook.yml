@@ -1,0 +1,20 @@
+# Git hooks, installed with the dependencies. CI runs the same checks on the whole tree, so a skipped hook only
+# postpones them. A file listed in oxfmt-legacy.json keeps its format here too.
+pre-commit:
+  # Both tools may write the same file, so they run in this order.
+  parallel: false
+  commands:
+    lint:
+      priority: 1
+      glob: "*.{ts,tsx,mts,cts,js,mjs,cjs}"
+      run: npm exec --no -- oxlint --fix --max-warnings 0 --prune-suppressions --no-error-on-unmatched-pattern {staged_files} && git add oxlint-suppressions.json
+      stage_fixed: true
+    format:
+      priority: 2
+      glob: "*.{ts,tsx,mts,cts,js,mjs,cjs,json,jsonc,css,html,md,yml,yaml}"
+      run: npm exec --no -- oxfmt --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+commit-msg:
+  commands:
+    conventional:
+      run: node scripts/standard/commit-message.ts {1}
