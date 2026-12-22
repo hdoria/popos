@@ -19,9 +19,13 @@ published() {
     return
   fi
   case "$said" in *': not found'*) return ;; esac
-  # Before its first image the package doesn't exist, and the registry may refuse instead of saying so.
-  if ! package="$(gh api "users/$(cut -d/ -f2 <<< "$image")/packages/container/${image##*/}" 2>&1)"; then
-    case "$package" in *'HTTP 404'*) return ;; esac
+  # Before its first image the package doesn't exist, and the registry may refuse instead of saying so. Asked only
+  # before the builds, where a wrong "free" costs a build: GitHub may also say 404 for a package it won't show. When
+  # publishing, the builds are already in the package, so only the registry's own answer counts.
+  if [ "$mode" = check ] && grep -qE '40[13] |denied' <<< "$said"; then
+    if ! package="$(gh api "users/$(cut -d/ -f2 <<< "$image")/packages/container/${image##*/}" 2>&1)"; then
+      case "$package" in *'HTTP 404'*) return ;; esac
+    fi
   fi
   echo "$said" >&2
   fail "Couldn't tell whether $ref is published"
@@ -33,10 +37,13 @@ if [ "$mode" = check ]; then
   exit 0
 fi
 
+[ $# -gt 0 ] || fail 'No builds to publish'
+for build in "$@"; do [[ "$build" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Not a build's digest: '$build'"; done
 wanted="$(printf '%s\n' "$@" | sort)"
 if [ -z "$now" ]; then
   docker buildx imagetools create --tag "$ref" "${@/#/$image@}"
   now="$(published)"
+  [ -n "$now" ] || fail "$ref was published, but the registry doesn't show it yet. Run this job again"
 fi
 [ "$(jq -r '.manifests[].digest' <<< "$now" | sort)" = "$wanted" ] || fail "$ref is already published with other builds"
 digest="$(jq -r .digest <<< "$now")"

@@ -53,6 +53,11 @@ describe.skipIf(process.platform === 'win32')('publishing the server image', () 
     expect(readFileSync(join(dir, 'created'), 'utf8')).toBe('')
   })
 
+  it('publishes nothing without the digest of every build', () => {
+    for (const builds of [[], [AMD, ''], ['latest', ARM]]) expect(run('publish', REF, ...builds).ok).toBe(false)
+    expect(existsSync(join(dir, 'created'))).toBe(false)
+  })
+
   it.each(['ERROR: failed to do request: dial tcp: lookup ghcr.io: no such host', 'ERROR: unexpected status from HEAD request: 503 Service Unavailable', 'ERROR: failed to authorize: 403 Forbidden'])(
     'stops when nobody can tell whether it is published: %s', (down) => {
       registry(down)
@@ -61,10 +66,16 @@ describe.skipIf(process.platform === 'win32')('publishing the server image', () 
       expect(existsSync(join(dir, 'created'))).toBe(false)
     })
 
-  it('takes a refusal for a free tag only when GitHub has no such package', () => {
+  it('takes a refusal for a free tag only before the builds, and only when GitHub has no such package', () => {
+    const missing = `[ "$2" = users/example/packages/container/popos-server ] && echo 'gh: Package not found. (HTTP 404)' >&2; exit 1`
+    command('gh', missing)
+    registry('ERROR: failed to do request: dial tcp: i/o timeout')
+    expect(run('check', REF).ok).toBe(false)
+    expect(run('publish', REF, AMD, ARM).ok).toBe(false)
     registry('ERROR: unexpected status from HEAD request: 403 Forbidden')
-    command('gh', `[ "$2" = users/example/packages/container/popos-server ] && echo 'gh: Package not found. (HTTP 404)' >&2; exit 1`)
     expect(run('check', REF).ok).toBe(true)
+    expect(run('publish', REF, AMD, ARM).ok).toBe(false)
+    expect(existsSync(join(dir, 'created'))).toBe(false)
     command('gh', `echo '{"name":"popos-server"}'`)
     expect(run('check', REF).ok).toBe(false)
   })
