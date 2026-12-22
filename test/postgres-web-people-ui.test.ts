@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'effectiveAccess']
+const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants']
 
 interface Watch {
   methods: Set<string>
@@ -285,11 +285,43 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await editAccess.click()
     expect(await editor.locator('select').inputValue()).toBe('picked')
     expect(await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).isChecked()).toBe(true)
+    await editor.getByRole('button', { name: 'Cancelar' }).click()
+
+    // A team that gives the same channel, with the member as its manager: the access says both origins.
+    const inTeam = owner.locator('.team-dialog')
+    await card(owner, 'Equipes').getByRole('button', { name: 'Nova equipe' }).click()
+    await owner.getByLabel('Nome da equipe').fill('Vendas')
+    await owner.getByRole('button', { name: 'Criar equipe' }).click()
+    await inTeam.getByRole('button', { name: 'Adicionar pessoas' }).click()
+    await inTeam.getByRole('checkbox', { name: /Bruno Ficticio/ }).check()
+    await inTeam.getByRole('button', { name: 'Adicionar 1 pessoa' }).click()
+    await inTeam.getByRole('button', { name: 'Tornar gestor' }).click()
+    await inTeam.getByRole('button', { name: 'Tirar da gestão' }).waitFor()
+    await inTeam.getByRole('tab', { name: /O que a equipe dá/ }).click()
+    await inTeam.getByRole('checkbox', { name: '#geral' }).check()
+    await inTeam.getByRole('button', { name: 'Salvar' }).click()
+    await inTeam.getByRole('tab', { name: 'O que a equipe dá (1)' }).waitFor()
+    await inTeam.getByRole('button', { name: 'Fechar' }).click()
+    await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"] .teams__link').click()
+    await expect.poll(() => editor.getByRole('listitem').filter({ hasText: '#geral' }).locator('.tag').allInnerTexts()).toEqual(['Direto', 'Vendas'])
+    await owner.keyboard.press('Escape')
+
+    await editAccess.click()
     await editor.locator('select').selectOption('all')
     await saveSelection()
 
     // The member's page: their own access, the people, and nothing to administer.
     await openPeople(member)
+    // The team they manage, without the owner's controls, until the owner deletes it.
+    await card(member, 'Equipes').getByRole('button', { name: 'Gerenciar' }).click()
+    await member.locator('.team-dialog').getByRole('button', { name: 'Sair desta equipe' }).waitFor()
+    expect(await member.locator('.team-dialog').getByRole('button', { name: /Renomear|Excluir|gestor|gestão/ }).count()).toBe(0)
+    await card(owner, 'Equipes').getByRole('button', { name: 'Gerenciar' }).click()
+    await inTeam.getByRole('button', { name: 'Excluir equipe' }).click()
+    await owner.locator('.team-delete').getByRole('button', { name: 'Excluir equipe' }).click()
+    await member.locator('.team-dialog').waitFor({ state: 'detached' })
+    await expect.poll(() => card(member, 'Equipes').count()).toBe(0)
+    await expect.poll(() => card(owner, 'Atividade').innerText()).toContain('excluiu uma equipe')
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
     await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
     await card(owner, 'Quem saiu').waitFor()
@@ -349,7 +381,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await adminPage.locator('select.person-row__role').count()).toBe(0)
     expect(await card(adminPage, 'Padrão dos membros').getByLabel('Criar canais').isDisabled()).toBe(true)
     expect(await card(adminPage, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).count()).toBe(1)
-    expect(await card(adminPage, 'Pessoas').locator('[data-person="Ana Ficticia"]').getByRole('button').count()).toBe(0)
+    expect(await card(adminPage, 'Pessoas').locator('[data-person="Ana Ficticia"] .people-roles__actions').getByRole('button').count()).toBe(0)
 
     // Each person's own theme: the member picks light, the owner stays dark, after a reload too.
     await card(member, 'Aparência').getByRole('radio', { name: 'Claro' }).click()
