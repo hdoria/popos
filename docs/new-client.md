@@ -111,6 +111,8 @@ If an installation's network is gone, or has its name and was made for something
 
 The version from before each installation had its own network puts the installation it runs for back on `popos-proxy`. It doesn't know the other networks. If it makes the proxy again, the installations that had already moved answer 502 until you run the current `new-client` for any one of them.
 
+A version from before `POPOS_TUNNEL` ignores it: the address gets the port back and the proxy asks Let's Encrypt for certificates it can't get. [Stop using the tunnel](#behind-cloudflares-tunnel) first, or run the current `new-client` again.
+
 ### Installations from before each had its own network
 
 They shared the network `popos-proxy`, where one server could reach another. Run `npm run new-client -- acme` for each one, in any order. The new network is made and the proxy connected to it while the old server still answers. Then the server is made again on the new network, so that one site is down for as long as a server restart takes. The others keep running, moved or not. The data, the keys and the image stay. If a run is cut short, run it again.
@@ -135,6 +137,35 @@ If something else already uses ports 80 and 443, create `<root>/_proxy/settings.
 POPOS_HTTP_PORT=127.0.0.1:8080
 POPOS_HTTPS_PORT=127.0.0.1:8443
 ```
+
+### Behind Cloudflare's tunnel
+
+On a host that opens no ports, a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) can be the only way in. Docker publishes ports past the rules of `ufw`, so the proxy has to stay on `127.0.0.1`. `cloudflared` has to reach that address: run it as a service of the host, or in a container with `--network host`.
+
+Create `<root>/_proxy/settings.env` before the first run, or change it and run the command again for each installation:
+
+```bash
+POPOS_HTTP_PORT=127.0.0.1:8080
+POPOS_HTTPS_PORT=127.0.0.1:8443
+POPOS_TUNNEL=cloudflare
+```
+
+Then add a published application to the tunnel for each installation. Older panels call it a public hostname.
+
+| | |
+|---|---|
+| Hostname | The installation's domain |
+| Service | `https://127.0.0.1:8443` |
+| Origin Server Name | The installation's domain |
+| Disable TLS certificate verification (No TLS Verify) | On. The certificate is of the proxy's own authority and never leaves the host. |
+
+This is for the whole host. Every address loses the port, plain HTTP is sent to HTTPS, and Let's Encrypt is not used. `--tls` is kept for the day the tunnel goes. The command checks the proxy on this host and doesn't try the public address.
+
+From the first run on, no installation answers outside the tunnel. Until you run the command for each of the others, all visitors of one of them count as the same address, and share the limit on wrong guesses.
+
+The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. With the ports on another address, anyone could write that header and get around the limit, so the command refuses them. A program on the host, or a server on the proxy's networks, can still write it. In Cloudflare, leave the *Remove visitor IP headers* transform off, or all visitors count as one address, and don't set *Pseudo IPv4* to overwrite headers.
+
+**To stop using the tunnel**, remove `POPOS_TUNNEL`, set the ports, point each domain at the host and run the command for each installation. Before it opens the ports, the first run makes the proxy stop believing that header, for every site.
 
 ## Change it later
 

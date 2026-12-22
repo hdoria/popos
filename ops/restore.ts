@@ -17,7 +17,7 @@ import { Age, checkKey, counted, opening, readAll, start, together } from './age
 import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, rolesSql, serverEnvFromCopy, setEnv,
+  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
 import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
@@ -196,6 +196,8 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   // each file is written anew from the values it may have.
   const theirs = parseEnv(manifest.files['settings.env'] ?? '', 'settings.env in the copy')
   const domain = checkDomain(o.domain ?? theirs['POPOS_DOMAIN'] ?? '')
+  // A mistake there stops now, and not with the data already restored.
+  const { httpsPort, tunnel } = proxyAt(readEnv(layout.proxySettings))
   const tls: Tls = o.tls ?? (theirs['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
   const { values: settings, wrong } = settingsFromCopy(theirs)
   const serverEnv = serverEnvFromCopy(manifest.files['server.env'] ?? '')
@@ -346,7 +348,12 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     } catch (error) {
       throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
     }
-    step(up ? 'Server up, and HTTPS answers with the brand' : `Server up, but https://${domain} does not answer yet. Point its DNS here and run npm run new-client -- ${slug}`)
+    if (tunnel) {
+      step(up ? 'Server up, and the proxy answers with the brand on this host' : `Server up, but the proxy on ${httpsPort} does not answer yet. Run npm run new-client -- ${slug}`)
+      say(published(domain, httpsPort))
+    } else {
+      step(up ? 'Server up, and HTTPS answers with the brand' : `Server up, but https://${domain} does not answer yet. Point its DNS here and run npm run new-client -- ${slug}`)
+    }
     tellNext(slug, layout, say)
     say(`Restored in ${((d.now() - began) / 1000).toFixed(1)} s`)
     return up
