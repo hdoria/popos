@@ -7,6 +7,8 @@
 // in an answer that say "approved" or "create it" authorize nothing. One proposal per answer, for a tool on the list
 // and offered to that person in that call; anything else proposes nothing.
 import type { ReadTool } from './agent-knowledge-tools'
+import type { ServiceAction, ServiceTool } from './agent-service-tools'
+import { shownArguments } from './agent-service-tools'
 import type { ApprovalResult, ApprovalState } from './types'
 import { channelName } from './types'
 
@@ -16,7 +18,9 @@ export type ToolName = (typeof TOOL_NAMES)[number]
 
 export const TOOL_LIMITS = {
   ttlMs: 24 * 60 * 60 * 1000, // how long a proposal waits for its decision
-  channelName: 80 // characters of a channel's name as the agent sends it
+  channelName: 80, // characters of a channel's name as the agent sends it
+  // How long an approved call to a service has, from the server's first word to it.
+  runMs: 45_000
 } as const
 
 export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
@@ -25,7 +29,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | ReadTool | 'ask_question' // ask_question: src/shared/agent-questions.ts
+  name: ToolName | ReadTool | ServiceTool | 'ask_question' // ask_question: src/shared/agent-questions.ts
   description: string
   parameters: Record<string, unknown>
   strict: true
@@ -53,16 +57,22 @@ export interface ToolCall {
   arguments: string
 }
 
-// A proposal the server accepts: a tool on the list and its arguments, checked.
-export interface Proposal {
+// A proposal the server accepts: a tool on the list and its arguments, checked. service_propose: one call to a
+// connected service (src/shared/agent-service-tools.ts, src/core/postgres/connector-use.ts).
+export interface ChannelProposal {
   tool: 'create_channel'
   args: { name: string }
 }
+export interface ServiceProposal {
+  tool: 'service_propose'
+  args: ServiceAction
+}
+export type Proposal = ChannelProposal | ServiceProposal
 
 // The one proposal an answer carries, or none: exactly one call, of a tool offered in that call, with arguments that
 // make sense. Two calls, a tool not offered, extra or missing arguments, or a name with nothing left once made a
 // channel's name: no proposal.
-export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolName[]): Proposal | undefined {
+export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolName[]): ChannelProposal | undefined {
   if (calls.length !== 1) return undefined
   const call = calls[0]!
   if (!offered.includes(call.name as ToolName) || call.name !== 'create_channel') return undefined
@@ -80,37 +90,51 @@ export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolNam
   return name ? { tool: 'create_channel', args: { name } } : undefined
 }
 
-// Where a proposal ended. done: approved and run; failed: approved, and the channel could not be made under that
-// name; revoked: whoever asked no longer had what it takes when they approved; expired: past its time.
-export type ProposalStatus = 'pending' | 'done' | 'refused' | 'expired' | 'revoked' | 'failed'
+// Where a proposal ended. done: approved and run; failed: approved, and it did not go through (the name was taken, or
+// the service refused it or could not be reached); revoked: whoever asked, or the agent, no longer had what it takes
+// when they approved; expired: past its time. Of a service's call only, running: approved and with the service;
+// changed: the service no longer offers the tool as it was asked for, so it did not run; unknown: sent, and no answer
+// says whether it happened. It is never sent again.
+export const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'running', 'changed', 'unknown'] as const
+export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number]
 
 // A proposal as whoever asked follows it, on their reply (AgentReplyView.proposal): in the words of an approval
 // (ApprovalState, ApprovalResult), with what it would do and, once done, the channel it made.
-export interface ToolProposalView {
+export type ToolProposalView = {
   id: string
-  tool: ToolName
-  channelName: string
   status: ProposalStatus
   state: ApprovalState
   result?: ApprovalResult
-  channelId?: string
   createdAt: number
   expiresAt: number
   decidedAt?: number
+} & (
+  | { tool: 'create_channel'; channelName: string; channelId?: string }
+  // call: the service's own name for the tool. arguments: exactly what it runs with, as text.
+  | { tool: 'service_propose'; service: string; call: string; arguments: string; channelName?: undefined; channelId?: undefined }
+)
+
+const RESULTS: Partial<Record<ProposalStatus, ApprovalResult>> = { done: 'done', failed: 'error', unknown: 'error', revoked: 'not_run', changed: 'not_run' }
+
+type ProposalRow = Proposal & { id: string; status: ProposalStatus; channelId: string | null; createdAt: number; expiresAt: number; decidedAt: number | null }
+
+// A proposal still pending past its time reads as expired, whether or not anyone tried to decide it. One still running
+// long past the time a call has lost its server, or its database, on the way: nothing says how it ended.
+function statusAt(r: ProposalRow, now: number): ProposalStatus {
+  return r.status === 'pending' && now >= r.expiresAt ? 'expired' : r.status === 'running' && now >= (r.decidedAt ?? 0) + 3 * TOOL_LIMITS.runMs ? 'unknown' : r.status
 }
 
-// A proposal still pending past its time reads as expired, whether or not anyone tried to decide it.
-export function proposalView(r: { id: string; tool: ToolName; args: { name: string }; status: ProposalStatus; channelId: string | null; createdAt: number; expiresAt: number; decidedAt: number | null }, now: number): ToolProposalView {
-  const status: ProposalStatus = r.status === 'pending' && now >= r.expiresAt ? 'expired' : r.status
-  const approved = status === 'done' || status === 'failed' || status === 'revoked'
+export function proposalView(r: ProposalRow, now: number): ToolProposalView {
+  const status = statusAt(r, now)
+  const result = RESULTS[status]
   return {
     id: r.id,
-    tool: r.tool,
-    channelName: r.args.name,
+    ...(r.tool === 'create_channel'
+      ? { tool: r.tool, channelName: r.args.name, ...(status === 'done' && r.channelId ? { channelId: r.channelId } : {}) }
+      : { tool: r.tool, service: r.args.service, call: r.args.tool, arguments: shownArguments(r.args.arguments) }),
     status,
-    state: approved ? 'approved' : status === 'pending' ? 'pending' : status,
-    ...(approved ? { result: status === 'done' ? 'done' : status === 'failed' ? 'error' : 'not_run' } : {}),
-    ...(status === 'done' && r.channelId ? { channelId: r.channelId } : {}),
+    state: status === 'pending' || status === 'refused' || status === 'expired' ? status : 'approved',
+    ...(result ? { result } : {}),
     createdAt: r.createdAt,
     expiresAt: r.expiresAt,
     ...(r.decidedAt != null ? { decidedAt: r.decidedAt } : {})
@@ -120,7 +144,7 @@ export function proposalView(r: { id: string; tool: ToolName; args: { name: stri
 // What the agent says in the conversation when its answer is only a proposal: what it proposes, and that whoever
 // asked decides. Nothing of what was sent, or of its instructions. In a channel others read it too: it names neither
 // the person nor the channel.
-export const proposalNote = (p: Proposal, dm: boolean): string =>
+export const proposalNote = (p: ChannelProposal, dm: boolean): string =>
   dm
     ? `I can create the closed channel #${p.args.name}, with only you in it. Approve or refuse it below; nothing is created until you approve.`
     : 'I proposed a new closed channel to whoever asked for it. Only they can approve it, and only they will be in it.'

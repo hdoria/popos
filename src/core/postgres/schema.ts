@@ -9,6 +9,9 @@
 import type { Answer, Decision } from '../../shared/questions'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
 import { CONNECTION_LEVELS } from '../../shared/connections'
+import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
+import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
+import type { Proposal } from '../../shared/tool-approvals'
 import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
 import { connectors } from './connectors-schema'
 import { sql } from 'drizzle-orm'
@@ -426,7 +429,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread'] as const
+const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -501,9 +504,9 @@ export const messageAttachments = pgTable(
   ]
 )
 
-const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'service_propose'] as const
 
-// 0009: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -514,8 +517,8 @@ export const toolApprovals = pgTable(
     agentId: text('agent_id').notNull().references(() => agents.id),
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     requestedBy: text('requested_by').notNull().references(() => people.id),
-    tool: text('tool', { enum: ['create_channel'] }).notNull(),
-    args: jsonb('args').$type<{ name: string }>().notNull(),
+    tool: text('tool', { enum: PROPOSAL_TOOLS }).notNull(),
+    args: jsonb('args').$type<Proposal['args']>().notNull(),
     status: text('status', { enum: PROPOSAL_STATUSES }).notNull().default('pending'),
     channelId: text('channel_id').references(() => conversations.id, { onDelete: 'set null' }),
     createdAt: int8('created_at').notNull(),
@@ -525,7 +528,7 @@ export const toolApprovals = pgTable(
   },
   (t) => [
     unique('tool_approvals_reply_id_key').on(t.replyId),
-    check('tool_approvals_tool_check', sql.raw(`(tool = 'create_channel'::text)`)),
+    check('tool_approvals_tool_check', sql.raw(`(tool = ANY (${textArray(PROPOSAL_TOOLS)}))`)),
     check('tool_approvals_status_check', sql.raw(`(status = ANY (${textArray(PROPOSAL_STATUSES)}))`)),
     check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
     check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),

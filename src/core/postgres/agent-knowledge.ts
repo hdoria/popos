@@ -50,7 +50,7 @@ export interface KnowledgeRead {
   selectedFolder?: string
 }
 
-async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
+export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
   if (a.conversation.kind === 'dm') return { kind: 'dm', personal }
   // Offline people are readers too. Use the same access data as an opening.
   const owner = await ownerIdIn(c)

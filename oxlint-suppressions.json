@@ -9237,7 +9237,7 @@
       "count": 4
     },
     "curly": {
-      "count": 81
+      "count": 80
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9261,7 +9261,7 @@
       "count": 8
     },
     "prefer-template": {
-      "count": 2
+      "count": 1
     },
     "promise/avoid-new": {
       "count": 1
@@ -9297,7 +9297,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 33
+      "count": 31
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -11098,7 +11098,7 @@
   },
   "src/core/postgres/tool-approvals.ts": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 5
@@ -29830,7 +29830,7 @@
       "count": 3
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     },
     "require-unicode-regexp": {
       "count": 1

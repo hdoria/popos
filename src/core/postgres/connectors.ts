@@ -31,6 +31,7 @@ import { CATALOG, catalogInput } from "../../shared/connector-catalog";
 import type { CatalogEntry } from "../../shared/connector-catalog";
 import { L } from "../../shared/lang";
 import { isAdmin } from "../policy-people";
+import { fingerprintOf } from "../remote-mcp/fingerprint";
 import {
   beginSignIn,
   due,
@@ -65,6 +66,7 @@ const MAX_SIGN_INS = 100;
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 type Row = typeof connectors.$inferSelect;
+export type ConnectorRow = Row;
 
 // What the seal of a connector holds.
 type Secret = { url: string } & (
@@ -79,6 +81,13 @@ interface Held {
   row: Row;
   secret: Secret;
 }
+
+// What is done in one conversation with a service. `clean` takes what signs in
+// to it out of its words, should it say them back.
+type Work<T> = (
+  session: RemoteSession,
+  clean: (text: string) => string
+) => Promise<T>;
 
 // Where a service is and how it is signed in to, as asked for.
 interface Wanted {
@@ -150,6 +159,25 @@ const tokenOf = (secret: Secret): { token?: string } => {
     token: secret.auth === "token" ? secret.token : secret.grant.tokens.access,
   };
 };
+
+const cleaner = (secret: Secret): ((text: string) => string) => {
+  const { origin } = new URL(secret.url);
+  const { token = "" } = tokenOf(secret);
+  // An address longer than its origin may carry a secret of its own.
+  const hidden = [secret.url, token].filter(
+    (s) => s !== "" && s !== origin && s !== `${origin}/`
+  );
+  return (text) => {
+    let safe = text;
+    for (const secretText of hidden) {
+      safe = safe.replaceAll(secretText, "[removed]");
+    }
+    return safe;
+  };
+};
+
+const shapes = (tools: RemoteTools["tools"]): string =>
+  tools.map(fingerprintOf).toSorted().join(" ");
 
 const typedToken = (p: Record<string, unknown>): string =>
   credential(p.token ?? catalogValues(p.values).token) ??
@@ -275,7 +303,7 @@ export class PostgresConnectors {
   private async ask<T>(
     secret: Secret,
     catalog: string | null,
-    work: (session: RemoteSession) => Promise<T>,
+    work: Work<T>,
     signal?: AbortSignal
   ): Promise<T> {
     const readTools = entryNamed(catalog)?.readTools;
@@ -286,16 +314,16 @@ export class PostgresConnectors {
         ...(readTools === undefined ? {} : { readTools }),
       },
       this.remote(signal),
-      work
+      async (session) => await work(session, cleaner(secret))
     );
   }
 
   // `work` with a kept connector, its sign-in renewed when it is about to end
   // or the service says it did. Renewing starts `work` again: a service that
   // answers 401 did nothing.
-  private async withService<T>(
+  async withService<T>(
     row: Row,
-    work: (session: RemoteSession) => Promise<T>,
+    work: Work<T>,
     signal?: AbortSignal
   ): Promise<T> {
     const secret = this.unseal(row);
@@ -320,7 +348,7 @@ export class PostgresConnectors {
   // Refused with the best this server has: only a new sign-in helps.
   private async lastTry<T>(
     { row, secret }: Held,
-    work: (session: RemoteSession) => Promise<T>,
+    work: Work<T>,
     signal?: AbortSignal
   ): Promise<T> {
     try {
@@ -388,6 +416,38 @@ export class PostgresConnectors {
         await this.signedOut(row);
       }
       throw error;
+    }
+  }
+
+  // What a service was found to offer while it was being used, when that is not
+  // what is kept: the tools an agent is told of are the ones there now.
+  async learn(row: Row, found: RemoteTools): Promise<void> {
+    const learned = await transaction(this.pool, async (c) => {
+      const db = drizzleOn(c);
+      const [now] = await db
+        .select({ id: connectors.id })
+        .from(connectors)
+        .where(sameSeal(row))
+        .for("update");
+      if (now === undefined) {
+        return false;
+      }
+      const kept = await db
+        .select()
+        .from(connectorTools)
+        .where(eq(connectorTools.connectorId, row.id));
+      if (shapes(kept) === shapes(found.tools)) {
+        return false;
+      }
+      await db
+        .update(connectors)
+        .set({ checkedAt: Date.now(), leftOut: found.leftOut })
+        .where(eq(connectors.id, row.id));
+      await putTools(db, row.id, found);
+      return true;
+    });
+    if (learned) {
+      this.o.changed?.();
     }
   }
 

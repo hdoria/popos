@@ -174,7 +174,9 @@ export const AUDIT_KINDS = [
   'connector.checked',
   'connector.renamed',
   'connector.removed',
-  'connector.access'
+  'connector.access',
+  'connector.used',
+  'connector.action'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 

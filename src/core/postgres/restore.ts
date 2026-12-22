@@ -108,6 +108,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(toolApprovals)
       .set({ status: 'expired', decidedAt: now })
       .where(eq(toolApprovals.status, 'pending'))
+    // A call to a service that was running then has ended on the original server. Nothing here knows how.
+    await db.update(toolApprovals).set({ status: 'unknown' }).where(eq(toolApprovals.status, 'running'))
     // A restored question may already have received an answer on the original server.
     await db.update(agentQuestions)
       .set({ status: 'expired', answers: null, closedAt: now })

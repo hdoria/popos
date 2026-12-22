@@ -26,6 +26,8 @@ export const AGENT_LIMITS = {
   outputTokens: 1024, // max_output_tokens asked of the AI service
   pendingPerPerson: 3, // replies a person may have waiting or running at once
   running: 2, // replies an installation runs at once
+  // How long an answer that uses a connected service may take in all.
+  serviceTimeoutMs: 90_000,
   timeoutMs: 45_000 // how long one call to the AI service may take
 } as const
 

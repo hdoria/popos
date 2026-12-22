@@ -10,7 +10,7 @@
 // failure is never sent again, since the service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
-import { READ_TOOLS } from '../../shared/agent-knowledge-tools'
+import { LOOKUP_TOOLS } from '../../shared/agent-service-tools'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
 import { exchange, fetchTransport, THINKING_ROOM } from '../ai/service'
@@ -115,7 +115,7 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   if (refused && calls.length) return { ok: false, reason: 'refusal' }
   const called = calls.length ? { calls } : {}
   const name = calls.length === 1 && calls[0]!.name
-  if (body.status === 'completed' && name && Object.hasOwn(READ_TOOLS, name) && tools.some(t => t.name === name)
+  if (body.status === 'completed' && name && Object.hasOwn(LOOKUP_TOOLS, name) && tools.some(t => t.name === name)
     && typeof callId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(callId)
     && Array.isArray(body.output) && body.output.every(i => i && ['message', 'reasoning', 'function_call'].includes(i.type))
     && JSON.stringify(body.output).length <= 256_000) {

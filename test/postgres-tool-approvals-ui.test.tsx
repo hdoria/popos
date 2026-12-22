@@ -34,7 +34,7 @@ const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
 
-const proposal = (more: Partial<ToolProposalView> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
+const proposal = (more: Partial<Extract<ToolProposalView, { tool: 'create_channel' }>> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
