@@ -46,10 +46,15 @@ jobs:
         env:
           REF: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
         run: |
-          if docker buildx imagetools inspect "$REF" > /dev/null 2>&1; then
+          if said="$(docker buildx imagetools inspect "$REF" 2>&1)"; then
             echo "::error::$REF is already published"
             exit 1
           fi
+          # Only the registry's own "not found" says it is free: a network, sign-in or registry failure stops here.
+          case "$said" in
+            *': not found'*) ;;
+            *) echo "$said"; echo "::error::Couldn't tell whether $REF is published"; exit 1 ;;
+          esac
 
   build:
     needs: tag
