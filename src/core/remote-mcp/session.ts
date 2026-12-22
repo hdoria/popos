@@ -6,7 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   CallToolResultSchema,
-  ListToolsResultSchema,
+  ResultSchema,
+  ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
@@ -81,16 +82,29 @@ export function readsOnly(tool: Tool, known: readonly string[] = []): boolean {
   );
 }
 
-function kept(tool: Tool, known?: readonly string[]): RemoteTool | undefined {
+// One tool as offered, or nothing when it is malformed: one bad entry costs
+// itself, not the service.
+function kept(
+  offered: unknown,
+  known?: readonly string[]
+): RemoteTool | undefined {
+  const { data: tool } = ToolSchema.safeParse(offered);
+  if (tool === undefined) {
+    return undefined;
+  }
   const { inputSchema, name } = tool;
+  const schema = JSON.stringify(inputSchema);
   if (
     !TOOL_NAME.test(name) ||
-    Buffer.byteLength(JSON.stringify(inputSchema)) > TOOL_LIMITS.schemaBytes
+    Buffer.byteLength(schema) > TOOL_LIMITS.schemaBytes ||
+    // PostgreSQL's jsonb takes no NUL.
+    schema.includes(String.raw`\u0000`)
   ) {
     return undefined;
   }
   return {
     description: (tool.description ?? tool.title ?? "")
+      .replaceAll("\0", "")
       .trim()
       .slice(0, TOOL_LIMITS.description),
     inputSchema,
@@ -250,11 +264,14 @@ class Session implements RemoteSession {
         async (signal) =>
           await this.client.request(
             { method: "tools/list", params },
-            ListToolsResultSchema,
+            ResultSchema,
             { signal }
           )
       );
-      for (const tool of list.tools) {
+      if (!Array.isArray(list.tools)) {
+        throw new RemoteError("protocol");
+      }
+      for (const tool of list.tools as unknown[]) {
         seen += 1;
         const one = kept(tool, this.target.readTools);
         // A name given twice says nothing certain of either.
@@ -264,7 +281,8 @@ class Session implements RemoteSession {
           found.set(one.name, one);
         }
       }
-      cursor = list.nextCursor;
+      cursor =
+        typeof list.nextCursor === "string" ? list.nextCursor : undefined;
       if (cursor === undefined || seen >= TOOL_LIMITS.tools) {
         break;
       }

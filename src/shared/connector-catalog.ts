@@ -7,7 +7,7 @@
 // server on this computer. Google's and Slack's sign-in take no app they haven't
 // met either, so the person makes one, once (in Google Cloud, in their Slack workspace), and signs in
 // with it.
-import { L } from './lang'
+import { L, productNameInMessages } from './lang'
 import type { ConnectorInput, ConnectorScope } from './types'
 
 export type CatalogCategory = 'google' | 'microsoft' | 'dev' | 'work' | 'business' | 'design' | 'research' | 'finance'
@@ -19,6 +19,8 @@ export interface CatalogField {
   label: () => string
   placeholder: string
   hint?: () => string
+  // Said after the hint where a secret can stay in 1Password: not on a server.
+  reference?: () => string
   secret?: boolean
   clean?: (v: string) => string // what was pasted, as it goes in (an account out of its full address)
 }
@@ -84,7 +86,8 @@ const tokenField = (placeholder: string, hint: () => string, label = (): string 
   placeholder,
   secret: true,
   clean: plain,
-  hint: () => `${hint()} ${opHint()}`
+  hint,
+  reference: opHint
 })
 
 // Google's own MCP servers. The scopes are what their tools need, short of the full ones: Gmail
@@ -100,7 +103,7 @@ export const SLACK_SCOPES = 'canvases:read canvases:write channels:history chann
 // The Slack app the person makes from a link, filled in: its user scopes, MCP turned on, and the
 // address the sign-in comes back to, which Slack takes only as registered, port and all.
 export const slackManifest = (redirectUrl: string): Record<string, unknown> => ({
-  display_information: { name: 'Tucano', description: L('shared.connectorCatalog.tucanosAgentsInYourSlack') },
+  display_information: { name: productNameInMessages(), description: L('shared.connectorCatalog.tucanosAgentsInYourSlack') },
   oauth_config: { redirect_urls: [redirectUrl], scopes: { user: SLACK_SCOPES } },
   settings: { is_mcp_enabled: true, org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false }
 })
@@ -267,6 +270,8 @@ export const CATALOG: CatalogEntry[] = [
 
   e('canva', 'Canva', 'https://mcp.canva.com/mcp', 'design', 'shared.connectorCatalog.about.canva'),
   e('webflow', 'Webflow', 'https://mcp.webflow.com/mcp', 'design', 'shared.connectorCatalog.about.webflow'),
+  // Figma's sign-in takes only the apps Figma approved: another one is turned away when it introduces itself.
+  e('figma', 'Figma', 'https://mcp.figma.com/mcp', 'design', 'shared.connectorCatalog.about.figma', 'oauth', { note: () => L('shared.connectorCatalog.figmaTakesApprovedApps') }),
   e('wix', 'Wix', 'https://mcp.wix.com/mcp', 'design', 'shared.connectorCatalog.about.wix'),
 
   e('context7', 'Context7', 'https://mcp.context7.com/mcp', 'research', 'shared.connectorCatalog.about.context7', 'none'),
@@ -376,7 +381,7 @@ export function catalogView(entries: CatalogEntry[] = CATALOG): CatalogView[] {
     category: c.category,
     about: c.about(),
     auth: c.auth,
-    ...(c.fields?.length ? { fields: c.fields.map((f) => ({ id: f.id, label: f.label(), placeholder: f.placeholder, ...(f.hint ? { hint: f.hint() } : {}), ...(f.secret ? { secret: true } : {}) })) } : {}),
+    ...(c.fields?.length ? { fields: c.fields.map((f) => ({ id: f.id, label: f.label(), placeholder: f.placeholder, ...(f.hint ? { hint: [f.hint(), ...(f.reference ? [f.reference()] : [])].join(' ') } : {}), ...(f.secret ? { secret: true } : {}) })) } : {}),
     ...(c.app ? { app: c.app.provider } : {}),
     ...(c.warning ? { warning: c.warning() } : {}),
     ...(c.local ? { runs: [c.local.command, ...c.local.args.filter((a) => !a.includes('{'))].join(' ') } : {})
@@ -398,7 +403,8 @@ export interface OwnAppGuide {
 
 const cloud = (path: string): string => `https://console.cloud.google.com/${path}`
 
-export function ownAppGuide(provider: AppProvider, redirectUrl: string): OwnAppGuide {
+// `onServer`: the sign-in comes back to a server's own address, which Google takes only from a web client.
+export function ownAppGuide(provider: AppProvider, redirectUrl: string, onServer = false): OwnAppGuide {
   if (provider === 'slack')
     return {
       title: L('shared.connectorCatalog.yourSlackApp'),
@@ -432,7 +438,7 @@ export function ownAppGuide(provider: AppProvider, redirectUrl: string): OwnAppG
       {
         link: cloud('auth/clients/create'),
         linkText: L('shared.connectorCatalog.createTheClient'),
-        text: L('shared.connectorCatalog.underApplicationTypeDesktop')
+        text: onServer ? L('shared.connectorCatalog.underApplicationTypeWeb', { address: redirectUrl }) : L('shared.connectorCatalog.underApplicationTypeDesktop')
       },
       { text: L('shared.connectorCatalog.copyTheClientIdAndTheClient') }
     ],

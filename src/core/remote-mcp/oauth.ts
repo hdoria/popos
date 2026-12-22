@@ -105,7 +105,6 @@ function tokenProblem(error: unknown): RemoteProblem {
 function tokensOf(said: OAuthTokens, now: number, before?: Tokens): Tokens {
   const refresh = said.refresh_token ?? before?.refresh;
   if (
-    said.token_type.toLowerCase() !== "bearer" ||
     said.access_token === "" ||
     said.access_token.length > TOKEN_MAX ||
     (refresh ?? "").length > TOKEN_MAX
@@ -227,26 +226,34 @@ async function clientOf(
   if (metadata?.registration_endpoint === undefined) {
     return undefined;
   }
-  const registered = await registerClient(found.authorizationServerUrl, {
-    clientMetadata: {
-      client_name: o.name,
-      grant_types: ["authorization_code", "refresh_token"],
-      redirect_uris: [r.redirectUrl],
-      response_types: ["code"],
-      token_endpoint_auth_method: authMethod(
-        metadata.token_endpoint_auth_methods_supported
-      ),
-      ...scope,
-    },
-    fetchFn: bounded(o),
-    metadata,
-  });
-  return {
-    client_id: registered.client_id,
-    ...(registered.client_secret === undefined
-      ? {}
-      : { client_secret: registered.client_secret }),
-  };
+  try {
+    const registered = await registerClient(found.authorizationServerUrl, {
+      clientMetadata: {
+        client_name: o.name,
+        grant_types: ["authorization_code", "refresh_token"],
+        redirect_uris: [r.redirectUrl],
+        response_types: ["code"],
+        token_endpoint_auth_method: authMethod(
+          metadata.token_endpoint_auth_methods_supported
+        ),
+        ...scope,
+      },
+      fetchFn: bounded(o),
+      metadata,
+    });
+    return {
+      client_id: registered.client_id,
+      ...(registered.client_secret === undefined
+        ? {}
+        : { client_secret: registered.client_secret }),
+    };
+  } catch (error) {
+    // Some offer registration and turn away whoever they do not know.
+    if (error instanceof OAuthError) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 // Where to send the person, and what finishing takes. "no-registration": the

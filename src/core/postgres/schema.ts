@@ -8,7 +8,9 @@
 // can be exact.
 import type { Answer, Decision } from '../../shared/questions'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
+import { CONNECTION_LEVELS } from '../../shared/connections'
 import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
+import { connectors } from './connectors-schema'
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
@@ -621,6 +623,26 @@ export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
 export { aiConnections, aiDefault } from './ai-schema'
+export { connectors, connectorTools } from './connectors-schema'
+// 0056: what each agent may do with a connector. No row: nothing.
+export const connectorAccess = pgTable(
+  'connector_access',
+  {
+    connectorId: text('connector_id')
+      .notNull()
+      .references(() => connectors.id, { onDelete: 'cascade' }),
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    level: text('level', { enum: CONNECTION_LEVELS }).notNull(),
+    grantedAt: int8('granted_at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.connectorId, t.agentId] }),
+    index('connector_access_by_agent').on(t.agentId),
+    check('connector_access_level_check', sql.raw(`(level = ANY (${textArray(CONNECTION_LEVELS)}))`))
+  ]
+)
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teams, teamPeople, teamAgents, teamChannels } from './teams-schema'

@@ -24,7 +24,13 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.replaced': ['provider'],
   'ai.checked': ['provider'],
   'ai.removed': ['provider'],
-  'ai.default': ['provider', 'model']
+  'ai.default': ['provider', 'model'],
+  'connector.connected': ['name'],
+  'connector.reconnected': ['name'],
+  'connector.checked': ['name'],
+  'connector.renamed': ['name', 'was'],
+  'connector.removed': ['name'],
+  'connector.access': ['name', 'agent', 'level']
 }
 
 // An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public

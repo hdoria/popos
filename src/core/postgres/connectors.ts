@@ -1,0 +1,898 @@
+// The outside services an installation on PostgreSQL connects for its agents
+// (docs/postgres-connectors.md, docs/adr/0011): remote MCP servers, reached
+// over the guarded fetch of ../remote-mcp.
+//
+// Only the owner and administrators see or change any of it, read again from
+// the database under the administration lock. A service is asked for its tools
+// before it is kept, never inside a transaction. Its address and what signs in
+// to it are sealed under the server's own key (sealing.ts) and leave this
+// module only to the service itself.
+import { randomUUID } from "node:crypto";
+
+import { and, asc, count, eq, isNull, ne, sql } from "drizzle-orm";
+import type { Pool, PoolClient } from "pg";
+
+import type { AuditKind } from "../../shared/administration";
+import {
+  CONNECTION_LIMITS,
+  isConnectionAuth,
+  isConnectionLevel,
+} from "../../shared/connections";
+import type {
+  ConnectionApp,
+  ConnectionAuth,
+  ConnectionLevel,
+  ConnectionTool,
+  ConnectionView,
+  ConnectionsView,
+  ConnectOutcome,
+} from "../../shared/connections";
+import { CATALOG, catalogInput } from "../../shared/connector-catalog";
+import type { CatalogEntry } from "../../shared/connector-catalog";
+import { L } from "../../shared/lang";
+import { isAdmin } from "../policy-people";
+import {
+  beginSignIn,
+  due,
+  finishSignIn,
+  renewGrant,
+} from "../remote-mcp/oauth";
+import type { Grant, OAuthOptions, PendingSignIn } from "../remote-mcp/oauth";
+import { RemoteError, remoteProblem } from "../remote-mcp/problem";
+import type { RemoteProblem } from "../remote-mcp/problem";
+import { INTERNAL_ENV } from "../remote-mcp/reach";
+import type { RemoteFetch } from "../remote-mcp/reach";
+import { withRemote } from "../remote-mcp/session";
+import type { RemoteSession, RemoteTools } from "../remote-mcp/session";
+import { actorOf, audit, lockAdministration, refuse } from "./administration";
+import { presentPerson } from "./agents";
+import {
+  catalogValues,
+  connectionApp,
+  connectionName,
+  credential,
+} from "./connector-request";
+import { drizzleOn } from "./drizzle";
+import type { Tx } from "./drizzle";
+import { Refusal } from "./refusal";
+import { agents, connectorAccess, connectors, connectorTools } from "./schema";
+import type { Sealer } from "./sealing";
+import { transaction } from "./transaction";
+
+const SERVICE_MS = 20_000;
+const SIGN_IN_MS = 10 * 60_000;
+const MAX_SIGN_INS = 100;
+const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
+type Row = typeof connectors.$inferSelect;
+
+// What the seal of a connector holds.
+type Secret = { url: string } & (
+  | { auth: "none" }
+  | { auth: "token"; token: string }
+  // app: the company's own, to sign in with it again.
+  | { app?: ConnectionApp; auth: "oauth"; grant: Grant }
+);
+
+// Where a service is and how it is signed in to, as asked for.
+interface Wanted {
+  url: string;
+  auth: ConnectionAuth;
+  name: string;
+  entry?: CatalogEntry;
+}
+
+// A person sent to a service's page, until they come back from it. Kept in
+// memory only: a restart means starting again.
+interface SignIn {
+  personId: string;
+  askedAt: number;
+  wanted: Wanted;
+  app?: ConnectionApp;
+  // Unset: a connector there already, being signed in to again.
+  connectorId?: string;
+  pending: PendingSignIn;
+}
+
+export interface ConnectorsOptions {
+  sealer: Sealer;
+  fetch: RemoteFetch;
+  // Origins the operator allows inside the server's network.
+  internal: readonly string[];
+  // The address a service sends the person back to.
+  callback: string;
+  // What this server calls itself to a service.
+  name: string;
+  // Told when a connector changed with nobody asking: its sign-in ended.
+  changed?: () => void;
+}
+
+const PROBLEMS: Record<RemoteProblem, () => string> = {
+  failed: () => L("core.remote.notMcp"),
+  forbidden: () => L("core.remote.forbidden"),
+  inside: () => L("core.remote.inside", { variable: INTERNAL_ENV }),
+  insecure: () => L("core.remote.insecure"),
+  protocol: () => L("core.remote.notMcp"),
+  rejected: () => L("core.remote.notMcp"),
+  timeout: () => L("core.remote.timeout"),
+  "too-large": () => L("core.remote.tooLarge"),
+  unauthorized: () => L("core.remote.unauthorized"),
+  unreachable: () => L("core.remote.unreachable"),
+};
+
+// The kind of failure in the person's words; anything else is ours to log.
+const said = (error: unknown): Refusal => {
+  if (error instanceof Refusal) {
+    return error;
+  }
+  return new Refusal(PROBLEMS[remoteProblem(error)]());
+};
+
+const isSecret = (v: unknown): v is Secret =>
+  typeof v === "object" &&
+  v !== null &&
+  "url" in v &&
+  typeof v.url === "string" &&
+  "auth" in v &&
+  isConnectionAuth(v.auth);
+
+const tokenOf = (secret: Secret): { token?: string } => {
+  if (secret.auth === "none") {
+    return {};
+  }
+  return {
+    token: secret.auth === "token" ? secret.token : secret.grant.tokens.access,
+  };
+};
+
+const typedToken = (p: Record<string, unknown>): string =>
+  credential(p.token ?? catalogValues(p.values).token) ??
+  refuse("invalid", L("core.remote.tokenInvalid"));
+
+const entryNamed = (id: unknown): CatalogEntry | undefined =>
+  CATALOG.find((e) => e.id === id && e.local === undefined);
+
+// `askedAt`: see presentPerson.
+async function administrator(
+  c: PoolClient,
+  actorId: string,
+  askedAt?: number
+): Promise<void> {
+  const here = await presentPerson(c, actorId, askedAt);
+  if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
+    refuse("not-allowed");
+  }
+}
+
+// Not signed in again, renewed or removed since `row` was read.
+const sameSeal = (row: Pick<Row, "id" | "sealed">) =>
+  and(eq(connectors.id, row.id), eq(connectors.sealed, row.sealed));
+
+async function rowOf(db: Tx, id: unknown): Promise<Row> {
+  const [row] =
+    typeof id === "string"
+      ? await db.select().from(connectors).where(eq(connectors.id, id))
+      : [];
+  return row ?? refuse("not-found", L("core.remote.gone"));
+}
+
+const named = async (
+  db: Tx,
+  name: string,
+  except?: string
+): Promise<boolean> => {
+  const same = await db
+    .select({ id: connectors.id })
+    .from(connectors)
+    .where(
+      and(
+        eq(sql`lower(${connectors.name})`, name.toLowerCase()),
+        except === undefined ? undefined : ne(connectors.id, except)
+      )
+    );
+  return same.length > 0;
+};
+
+// "GitHub", "GitHub 2"...
+async function freeName(db: Tx, wanted: string): Promise<string> {
+  const rows = await db.select({ name: connectors.name }).from(connectors);
+  const taken = new Set(rows.map((r) => r.name.toLowerCase()));
+  const numbered = Array.from(
+    { length: CONNECTION_LIMITS.connections },
+    (_, i) => {
+      const end = i === 0 ? "" : ` ${i + 1}`;
+      return wanted.slice(0, CONNECTION_LIMITS.name - end.length) + end;
+    }
+  );
+  return numbered.find((n) => !taken.has(n.toLowerCase())) ?? randomUUID();
+}
+
+async function putTools(
+  db: Tx,
+  connectorId: string,
+  found: RemoteTools
+): Promise<void> {
+  await db
+    .delete(connectorTools)
+    .where(eq(connectorTools.connectorId, connectorId));
+  if (found.tools.length > 0) {
+    await db
+      .insert(connectorTools)
+      .values(found.tools.map((tool) => ({ ...tool, connectorId })));
+  }
+}
+
+const note = async (
+  c: PoolClient,
+  e: {
+    actor: string;
+    at: number;
+    kind: AuditKind;
+    target: string;
+    detail: Record<string, string>;
+  }
+): Promise<void> => {
+  await audit(c, e);
+};
+
+export class PostgresConnectors {
+  private readonly pool: Pool;
+  private readonly o: ConnectorsOptions;
+  private readonly signIns = new Map<string, SignIn>();
+  // One renewal of a sign-in at a time: a refresh token works once.
+  private readonly renewing = new Map<string, Promise<Secret>>();
+
+  constructor(pool: Pool, o: ConnectorsOptions) {
+    this.pool = pool;
+    this.o = o;
+  }
+
+  // ---------- the seal ----------
+
+  private seal(id: string, secret: Secret): string {
+    return this.o.sealer.seal([id], JSON.stringify(secret));
+  }
+
+  private unseal(row: Pick<Row, "id" | "sealed">): Secret | undefined {
+    const text = this.o.sealer.open([row.id], row.sealed);
+    const secret: unknown = text === undefined ? undefined : JSON.parse(text);
+    return isSecret(secret) ? secret : undefined;
+  }
+
+  // ---------- the service ----------
+
+  private remote(signal = AbortSignal.timeout(SERVICE_MS)): OAuthOptions {
+    const { fetch, internal, name } = this.o;
+    return { fetch, internal, name, signal };
+  }
+
+  private async ask<T>(
+    secret: Secret,
+    catalog: string | null,
+    work: (session: RemoteSession) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const readTools = entryNamed(catalog)?.readTools;
+    return await withRemote(
+      {
+        ...tokenOf(secret),
+        url: secret.url,
+        ...(readTools === undefined ? {} : { readTools }),
+      },
+      this.remote(signal),
+      work
+    );
+  }
+
+  // `work` with a kept connector, its sign-in renewed when it is about to end
+  // or the service says it did. Renewing starts `work` again: a service that
+  // answers 401 did nothing.
+  private async withService<T>(
+    row: Row,
+    work: (session: RemoteSession) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const kept = this.unseal(row);
+    if (kept === undefined) {
+      throw new Refusal(L("core.remote.unreadable"));
+    }
+    if (kept.auth !== "oauth") {
+      try {
+        return await this.ask(kept, row.catalog, work, signal);
+      } catch (error) {
+        if (remoteProblem(error) === "unauthorized") {
+          await this.signedOut(row);
+        }
+        throw error;
+      }
+    }
+    const early = due(kept.grant, Date.now());
+    const secret = early ? await this.renewed(row, kept) : kept;
+    try {
+      return await this.ask(secret, row.catalog, work, signal);
+    } catch (error) {
+      if (early || remoteProblem(error) !== "unauthorized") {
+        throw error;
+      }
+      const again = await this.renewed(row, kept);
+      return await this.ask(again, row.catalog, work, signal);
+    }
+  }
+
+  private async renewed(
+    row: Row,
+    kept: Secret & { auth: "oauth" }
+  ): Promise<Secret> {
+    const under = this.renewing.get(row.id);
+    if (under !== undefined) {
+      return await under;
+    }
+    const renewal = this.renew(row, kept);
+    this.renewing.set(row.id, renewal);
+    try {
+      return await renewal;
+    } finally {
+      this.renewing.delete(row.id);
+    }
+  }
+
+  private async renew(
+    row: Row,
+    kept: Secret & { auth: "oauth" }
+  ): Promise<Secret> {
+    // Renewed, signed in again or removed since `row` was read.
+    const now = await transaction(this.pool, async (c) => {
+      const [found] = await drizzleOn(c)
+        .select()
+        .from(connectors)
+        .where(eq(connectors.id, row.id));
+      return found ?? null;
+    });
+    if (now === null) {
+      throw new Refusal(L("core.remote.gone"));
+    }
+    if (now.sealed !== row.sealed) {
+      const newer = this.unseal(now);
+      if (newer !== undefined && newer.url === kept.url) {
+        return newer;
+      }
+      throw new RemoteError("unauthorized");
+    }
+    try {
+      const grant = await renewGrant(kept.grant, this.remote());
+      const secret: Secret = { ...kept, grant };
+      await transaction(this.pool, async (c) => {
+        await drizzleOn(c)
+          .update(connectors)
+          .set({ sealed: this.seal(row.id, secret) })
+          .where(sameSeal(row));
+      });
+      return secret;
+    } catch (error) {
+      if (remoteProblem(error) === "unauthorized") {
+        await this.signedOut(row);
+      }
+      throw error;
+    }
+  }
+
+  // The service no longer takes what `row` signs in with.
+  private async signedOut(row: Row): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await drizzleOn(c)
+        .update(connectors)
+        .set({ status: "signin" })
+        .where(sameSeal(row));
+    });
+    this.o.changed?.();
+  }
+
+  // ---------- reading ----------
+
+  async list(actorId: string): Promise<ConnectionsView> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        await administrator(c, actorId);
+        const db = drizzleOn(c);
+        const rows = await db
+          .select()
+          .from(connectors)
+          .orderBy(asc(sql`lower(${connectors.name})`));
+        const tools = await db
+          .select({
+            id: connectorTools.connectorId,
+            n: count(),
+            reads: connectorTools.reads,
+          })
+          .from(connectorTools)
+          .groupBy(connectorTools.connectorId, connectorTools.reads);
+        const access = await db.select().from(connectorAccess);
+        const counted = (id: string, reads: boolean): number =>
+          tools.find((t) => t.id === id && t.reads === reads)?.n ?? 0;
+        const connections = rows.map((row): ConnectionView => ({
+          access: access
+            .filter((a) => a.connectorId === row.id)
+            .map(({ agentId, level }) => ({ agentId, level })),
+          auth: row.auth,
+          checkedAt: row.checkedAt,
+          id: row.id,
+          leftOut: row.leftOut,
+          name: row.name,
+          origin: row.origin,
+          reads: counted(row.id, true),
+          state: this.unseal(row) === undefined ? "unreadable" : row.status,
+          writes: counted(row.id, false),
+          ...(row.catalog === null ? {} : { catalog: row.catalog }),
+        }));
+        return { callback: this.o.callback, connections };
+      },
+      SNAPSHOT
+    );
+  }
+
+  async tools(actorId: string, id: unknown): Promise<ConnectionTool[]> {
+    return await transaction(
+      this.pool,
+      async (c) => {
+        await administrator(c, actorId);
+        const db = drizzleOn(c);
+        const row = await rowOf(db, id);
+        return await db
+          .select({
+            description: connectorTools.description,
+            name: connectorTools.name,
+            reads: connectorTools.reads,
+          })
+          .from(connectorTools)
+          .where(eq(connectorTools.connectorId, row.id))
+          .orderBy(asc(connectorTools.name));
+      },
+      SNAPSHOT
+    );
+  }
+
+  // ---------- connecting ----------
+
+  // From the catalog or by its address. A service that signs people in answers
+  // with its page; the rest is kept once it listed its tools.
+  async connect(
+    actorId: string,
+    p: Record<string, unknown>
+  ): Promise<ConnectOutcome> {
+    const askedAt = Date.now();
+    await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+    });
+    const wanted = this.wanted(p);
+    const app = connectionApp(p.app);
+    if (app === undefined) {
+      throw new Refusal(L("core.remote.appInvalid"));
+    }
+    if (wanted.auth === "oauth") {
+      return await this.sendToSignIn({
+        askedAt,
+        personId: actorId,
+        wanted,
+        ...(app === null ? {} : { app }),
+      });
+    }
+    const secret: Secret =
+      wanted.auth === "token"
+        ? { auth: "token", token: typedToken(p), url: wanted.url }
+        : { auth: "none", url: wanted.url };
+    return { id: await this.keep(actorId, askedAt, wanted, secret) };
+  }
+
+  private wanted(p: Record<string, unknown>): Wanted {
+    if (p.catalog !== undefined) {
+      const entry = entryNamed(p.catalog) ?? refuse("invalid");
+      let url: string | undefined;
+      try {
+        ({ url } = catalogInput(entry, catalogValues(p.values)));
+      } catch (error) {
+        // One of its questions left empty, said in the person's language.
+        throw new Refusal(error instanceof Error ? error.message : "");
+      }
+      return {
+        auth: entry.auth,
+        entry,
+        name: entry.name,
+        url: this.address(url),
+      };
+    }
+    const url = this.address(p.url);
+    const name =
+      p.name === undefined || p.name === ""
+        ? new URL(url).hostname.slice(0, CONNECTION_LIMITS.name)
+        : connectionName(p.name);
+    if (name === undefined) {
+      throw new Refusal(
+        L("core.remote.nameInvalid", { max: CONNECTION_LIMITS.name })
+      );
+    }
+    return {
+      auth: isConnectionAuth(p.auth) ? p.auth : refuse("invalid"),
+      name,
+      url,
+    };
+  }
+
+  private address(typed: unknown): string {
+    const text = typeof typed === "string" ? typed.trim() : "";
+    if (text.length > CONNECTION_LIMITS.url || !URL.canParse(text)) {
+      throw new Refusal(L("core.remote.addressInvalid"));
+    }
+    const url = new URL(text);
+    const plain = url.username === "" && url.password === "";
+    if (
+      !plain ||
+      (url.protocol !== "https:" && !this.o.internal.includes(url.origin))
+    ) {
+      throw new Refusal(PROBLEMS.insecure());
+    }
+    url.hash = "";
+    return url.href;
+  }
+
+  private async sendToSignIn(
+    from: Omit<SignIn, "pending">
+  ): Promise<ConnectOutcome> {
+    const { app, wanted } = from;
+    const own = wanted.entry?.app;
+    if (own !== undefined && app === undefined) {
+      return { needsApp: true };
+    }
+    const begun = await beginSignIn(
+      {
+        redirectUrl: this.o.callback,
+        url: wanted.url,
+        ...(app === undefined ? {} : { app }),
+        ...(own === undefined ? {} : { scope: own.scopes.join(" ") }),
+        ...(own?.provider === "google"
+          ? { extra: { access_type: "offline", prompt: "consent" } }
+          : {}),
+      },
+      this.remote()
+    ).catch((error: unknown) => {
+      throw said(error);
+    });
+    if (begun === "no-registration") {
+      return { needsApp: true };
+    }
+    this.forgetOld();
+    this.signIns.set(begun.pending.state, { ...from, pending: begun.pending });
+    return { page: begun.page };
+  }
+
+  private forgetOld(): void {
+    const now = Date.now();
+    for (const [state, { askedAt }] of this.signIns) {
+      if (now - askedAt > SIGN_IN_MS || this.signIns.size >= MAX_SIGN_INS) {
+        this.signIns.delete(state);
+      }
+    }
+  }
+
+  // The person came back from the service's page. The state works once, for
+  // whoever started, and someone else trying it does not spend it.
+  async finish(
+    personId: string,
+    back: { state: string; code: string | null; iss: string | null }
+  ): Promise<{ name: string }> {
+    const signIn = this.signIns.get(back.state);
+    if (signIn === undefined || signIn.personId !== personId) {
+      throw new Refusal(L("core.remote.signInUnknown"));
+    }
+    this.signIns.delete(back.state);
+    const { app, askedAt, connectorId, pending, wanted } = signIn;
+    if (Date.now() - askedAt > SIGN_IN_MS) {
+      throw new Refusal(L("core.remote.signInUnknown"));
+    }
+    const { code, iss } = back;
+    if (code === null || code === "") {
+      throw new Refusal(L("core.remote.signInDenied"));
+    }
+    await transaction(this.pool, async (c) => {
+      await administrator(c, personId, askedAt);
+    });
+    const grant = await finishSignIn(
+      pending,
+      iss === null ? { code } : { code, iss },
+      this.remote()
+    ).catch((error: unknown) => {
+      throw said(error);
+    });
+    const secret: Secret = {
+      auth: "oauth",
+      grant,
+      url: wanted.url,
+      ...(app === undefined ? {} : { app }),
+    };
+    await (connectorId === undefined
+      ? this.keep(personId, askedAt, wanted, secret)
+      : this.replace(personId, askedAt, connectorId, secret));
+    return { name: wanted.name };
+  }
+
+  // Lists the service's tools, and only then keeps it.
+  private async keep(
+    actorId: string,
+    askedAt: number,
+    wanted: Wanted,
+    secret: Secret
+  ): Promise<string> {
+    const catalog = wanted.entry?.id ?? null;
+    const found = await this.inspect(secret, catalog);
+    const id = randomUUID();
+    await this.change(
+      actorId,
+      async (c, db, now) => {
+        const [{ n } = { n: 0 }] = await db
+          .select({ n: count() })
+          .from(connectors);
+        if (n >= CONNECTION_LIMITS.connections) {
+          throw new Refusal(
+            L("core.remote.tooMany", {
+              max: CONNECTION_LIMITS.connections,
+            })
+          );
+        }
+        const name = await freeName(db, wanted.name);
+        await db.insert(connectors).values({
+          auth: secret.auth,
+          catalog,
+          checkedAt: now,
+          createdAt: now,
+          id,
+          leftOut: found.leftOut,
+          name,
+          origin: new URL(secret.url).origin,
+          sealed: this.seal(id, secret),
+        });
+        await putTools(db, id, found);
+        await note(c, {
+          actor: actorId,
+          at: now,
+          detail: { name },
+          kind: "connector.connected",
+          target: id,
+        });
+      },
+      askedAt
+    );
+    return id;
+  }
+
+  private async inspect(
+    secret: Secret,
+    catalog: string | null
+  ): Promise<RemoteTools> {
+    try {
+      return await this.ask(secret, catalog, async (s) => await s.tools());
+    } catch (error) {
+      throw said(error);
+    }
+  }
+
+  // ---------- changing ----------
+
+  // A new token, or a new sign-in, for a connector there already. Which agents
+  // use it stays.
+  async reconnect(
+    actorId: string,
+    p: Record<string, unknown>
+  ): Promise<ConnectOutcome> {
+    const askedAt = Date.now();
+    const row = await this.read(actorId, p.id);
+    const kept = this.unseal(row);
+    const entry = entryNamed(row.catalog);
+    const fixed =
+      entry !== undefined && entry.fields === undefined ? entry.url : undefined;
+    // Sealed under another key, the address is gone too, unless it is the
+    // catalog's own.
+    const url = kept?.url ?? fixed;
+    if (url === undefined) {
+      throw new Refusal(L("core.remote.unreadable"));
+    }
+    if (row.auth !== "oauth") {
+      const secret: Secret =
+        row.auth === "token"
+          ? { auth: "token", token: typedToken(p), url }
+          : { auth: "none", url };
+      await this.replace(actorId, askedAt, row.id, secret);
+      return { id: row.id };
+    }
+    const typed = connectionApp(p.app);
+    if (typed === undefined) {
+      throw new Refusal(L("core.remote.appInvalid"));
+    }
+    const app = typed ?? (kept?.auth === "oauth" ? kept.app : undefined);
+    return await this.sendToSignIn({
+      askedAt,
+      connectorId: row.id,
+      personId: actorId,
+      wanted: {
+        auth: "oauth",
+        name: row.name,
+        url,
+        ...(entry === undefined ? {} : { entry }),
+      },
+      ...(app === undefined ? {} : { app }),
+    });
+  }
+
+  private async replace(
+    actorId: string,
+    askedAt: number,
+    id: string,
+    secret: Secret
+  ): Promise<void> {
+    const { catalog } = await this.read(actorId, id);
+    const found = await this.inspect(secret, catalog);
+    await this.change(
+      actorId,
+      async (c, db, now) => {
+        const { name } = await rowOf(db, id);
+        await db
+          .update(connectors)
+          .set({
+            checkedAt: now,
+            leftOut: found.leftOut,
+            sealed: this.seal(id, secret),
+            status: "ready",
+          })
+          .where(eq(connectors.id, id));
+        await putTools(db, id, found);
+        await note(c, {
+          actor: actorId,
+          at: now,
+          detail: { name },
+          kind: "connector.reconnected",
+          target: id,
+        });
+      },
+      askedAt
+    );
+  }
+
+  // Asks the service for its tools again. After a restore, this is what lets
+  // agents use it.
+  async check(actorId: string, id: unknown): Promise<void> {
+    const askedAt = Date.now();
+    const row = await this.read(actorId, id);
+    const found = await this.withService(
+      row,
+      async (session) => await session.tools()
+    ).catch((error: unknown) => {
+      throw said(error);
+    });
+    await this.change(
+      actorId,
+      async (c, db, now) => {
+        const { name } = await rowOf(db, row.id);
+        await db
+          .update(connectors)
+          .set({ checkedAt: now, leftOut: found.leftOut, status: "ready" })
+          .where(eq(connectors.id, row.id));
+        await putTools(db, row.id, found);
+        await note(c, {
+          actor: actorId,
+          at: now,
+          detail: { name },
+          kind: "connector.checked",
+          target: row.id,
+        });
+      },
+      askedAt
+    );
+  }
+
+  async rename(actorId: string, id: unknown, typed: unknown): Promise<void> {
+    const name = connectionName(typed);
+    if (name === undefined) {
+      throw new Refusal(
+        L("core.remote.nameInvalid", { max: CONNECTION_LIMITS.name })
+      );
+    }
+    await this.change(actorId, async (c, db, now) => {
+      const row = await rowOf(db, id);
+      if (row.name === name) {
+        return;
+      }
+      if (await named(db, name, row.id)) {
+        throw new Refusal(L("core.remote.nameTaken"));
+      }
+      await db
+        .update(connectors)
+        .set({ name })
+        .where(eq(connectors.id, row.id));
+      await note(c, {
+        actor: actorId,
+        at: now,
+        detail: { name, was: row.name },
+        kind: "connector.renamed",
+        target: row.id,
+      });
+    });
+  }
+
+  async remove(actorId: string, id: unknown): Promise<void> {
+    await this.change(actorId, async (c, db, now) => {
+      const { id: target, name } = await rowOf(db, id);
+      await db.delete(connectors).where(eq(connectors.id, target));
+      await note(c, {
+        actor: actorId,
+        at: now,
+        detail: { name },
+        kind: "connector.removed",
+        target,
+      });
+    });
+  }
+
+  // What an agent may do with a connector.
+  async setAccess(
+    actorId: string,
+    p: { id: unknown; agentId: unknown; level: unknown }
+  ): Promise<void> {
+    const level: ConnectionLevel = isConnectionLevel(p.level)
+      ? p.level
+      : refuse("invalid");
+    await this.change(actorId, async (c, db, now) => {
+      const { id: connectorId, name } = await rowOf(db, p.id);
+      const [agent] =
+        typeof p.agentId === "string"
+          ? await db
+              .select({ id: agents.id, name: agents.name })
+              .from(agents)
+              .where(and(eq(agents.id, p.agentId), isNull(agents.archivedAt)))
+          : [];
+      if (agent === undefined) {
+        throw new Refusal(L("core.remote.agentGone"));
+      }
+      const mine = and(
+        eq(connectorAccess.connectorId, connectorId),
+        eq(connectorAccess.agentId, agent.id)
+      );
+      const [was] = await db.select().from(connectorAccess).where(mine);
+      if ((was?.level ?? "none") === level) {
+        return;
+      }
+      await db.delete(connectorAccess).where(mine);
+      if (level !== "none") {
+        await db
+          .insert(connectorAccess)
+          .values({ agentId: agent.id, connectorId, grantedAt: now, level });
+      }
+      await note(c, {
+        actor: actorId,
+        at: now,
+        detail: { agent: agent.name, level, name },
+        kind: "connector.access",
+        target: connectorId,
+      });
+    });
+  }
+
+  private async read(actorId: string, id: unknown): Promise<Row> {
+    return await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+      return await rowOf(drizzleOn(c), id);
+    });
+  }
+
+  // Under the lock every dispatch shares, so a change waits for what is being
+  // decided with what was there before, and the next decision reads this one.
+  private async change(
+    actorId: string,
+    apply: (c: PoolClient, db: Tx, now: number) => Promise<void>,
+    askedAt?: number
+  ): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await lockAdministration(c);
+      await administrator(c, actorId, askedAt);
+      await apply(c, drizzleOn(c), Date.now());
+    });
+  }
+}
