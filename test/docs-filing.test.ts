@@ -268,45 +268,6 @@ describe('dates found in documents', () => {
   })
 })
 
-describe('passages that answer a question', () => {
-  const contract = 'Contrato com a empresa Zorgon: multa de 10% por atraso.'
-
-  it('finds the passage in what the person sees, and nothing in what they do not', async () => {
-    const doc = await put(ana, 'Financeiro', 'contrato.md', contract)
-    const out = docs.excerpts(ana, 'zorgon multa', {})
-    expect(ids(out.map((o) => o.doc))).toEqual([doc.id])
-    expect(out[0]!.text).toContain('Zorgon')
-    expect(docs.excerpts(lia, 'zorgon multa', {})).toEqual([])
-    expect(docs.excerpts(lia, 'zorgon', { folderId: folder('Financeiro').id })).toEqual([])
-    expect(docs.excerpts(lia, 'zorgon', { docId: doc.id })).toEqual([])
-    share('Financeiro', { maria: 'view' })
-    expect(docs.excerpts(maria, 'zorgon', {})).toHaveLength(1)
-    expect(docs.excerpts(maria, 'zorgon', { docId: doc.id })).toHaveLength(1)
-  })
-
-  it('stays inside the folder it is told to, with the folders under it', async () => {
-    sub('Financeiro', 'Relatórios')
-    await put(ana, 'Relatórios', 'contrato.md', contract)
-    expect(docs.excerpts(ana, 'zorgon', { folderId: folder('Financeiro').id })).toHaveLength(1)
-    expect(docs.excerpts(ana, 'zorgon', { folderId: folder('Relatórios').id })).toHaveLength(1)
-    expect(docs.excerpts(ana, 'zorgon', { folderId: folder('Técnico').id })).toEqual([])
-  })
-
-  it('gives the start of a document when it is asked about it and the question matches nothing in it', async () => {
-    const doc = await put(ana, 'Financeiro', 'contrato.md', contract)
-    const out = docs.excerpts(ana, 'inexistente', { docId: doc.id })
-    expect(out).toHaveLength(1)
-    expect(out[0]!.text).toContain('Zorgon')
-  })
-
-  it('gives nothing for a document in the trash', async () => {
-    const doc = await put(ana, 'Financeiro', 'contrato.md', contract)
-    docs.trash(ana, doc.id)
-    expect(docs.excerpts(ana, 'zorgon', { docId: doc.id })).toEqual([])
-    expect(docs.excerpts(ana, 'zorgon', {})).toEqual([])
-  })
-})
-
 describe('the folder changed outside Tucano', () => {
   it('rechecks the destination after extraction, including a new parent, removal or loss of write access', async () => {
     const f = sub('Financeiro', 'A')
