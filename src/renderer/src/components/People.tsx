@@ -600,7 +600,7 @@ export function activityText(e: ActivityEntry, s: Pick<State, 'people' | 'agents
     case 'agent.owner':
       return L('ui.people.putTo2ToLookAfterAnAgent', { to: String(d['to'] ?? 'outra pessoa'), named, hasNamed: !!named, to2: String(d['to'] ?? 'someone else') })
     case 'document.to_personal':
-      return named ? L('ui.people.tookTheDocumentNamedToTheir', { named, hasFolder: !!(typeof d['folder'] === 'string' && d['folder']), folder: (typeof d['folder'] === 'string' && d['folder']) ? d['folder'] : undefined }) : L('ui.people.tookADocumentToTheirPersonal')
+      return named ? L('ui.people.tookTheDocumentNamedToTheir', { named, hasFolder: !!(typeof d['folder'] === 'string' && d['folder']), folder: (typeof d['folder'] === 'string' && d['folder']) ? d['folder'] : undefined }) : typeof d['folder'] === 'string' && d['folder'] ? L('ui.people.tookADocumentFromFolder', { folder: d['folder'] }) : L('ui.people.tookADocumentToTheirPersonal')
     case 'document.folder_access':
       return named ? L('ui.people.changedWhoSeesTheFolderNamed', { named }) : L('ui.people.changedWhoSeesAFolderInDocuments')
     case 'dm.deleted':

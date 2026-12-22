@@ -36,6 +36,8 @@ Only the uploader sees suggestions. A move requires the reviewed version and, fo
 
 Upcoming dates appear in the uploader’s inbox while they can edit the file. Dismiss one with `docDateDismiss` or review the text and choose a private agent conversation. `docRemind` needs confirmation and creates one personal routine at 09:00 server time on that date. Its prompt quotes the reviewed label as data. The routine stays independent of the original file, including after removal. Deleting the routine also removes its date from the inbox.
 
+An agent may have 10 enabled routines at once, whoever they belong to. When the chosen agent has them all, `docRemind` answers "That agent already has too many routines. Delete one and try again.". Reminders take turns under the documents lock, so two at once cannot both take the last place. `saveRoutine` has no such limit: a person can still save another routine in the routines screen.
+
 ## Saving a chat attachment
 
 Choose a destination and confirm the copy in the chat. The caller needs access to the original message and permission to edit the destination. For a team folder, the server checks the audience the page confirmed. File limits, type checks and approval rules are the same as for an upload. The server checks access, audience and the original bytes again after extracting text, before it writes.
@@ -132,6 +134,23 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 - Trashing and restoring a team file needs a change of its folder.
 - `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), `version`, `reverted`, `approved`, `changes-asked` and `made-official`, each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
 
+## The team's log
+
+Some changes leave nothing in the file's own history that others can read. The server records them in `activity`, in the transaction of the change (`src/core/postgres/activity.ts`). A refusal, a rollback or a change that failed to record leaves neither the change nor the entry.
+
+| Entry | When | What it says |
+| --- | --- | --- |
+| `document.folder_access` | A saved folder's access changes for people or agents: its own, or the one it gets from above after a move | The folder's path after the change |
+| `document.to_personal` | `docMove` or `docUnfile` takes a file from a team folder to a personal one | The path of the folder it left |
+| `document.deleted` | `docPurge` deletes a team file | The file's name and its folder's path |
+| `routine.created` | `docRemind` makes a reminder | That the routine is personal |
+
+Each entry has the person, the time and the id of the folder, file or routine. None has a document's text, a personal folder's name or anything about a file that was only ever in a personal folder. A file taken to a personal folder is private from then on, so its name is left out too.
+
+A change to a folder that others inherit from makes one entry, for the folder that was changed. A new folder's first access makes none. Changes to people and agents that affect who sees a folder have their own entries, such as `person.role` and `agent.deleted`. Nothing empties the trash by itself, and agents cannot change documents.
+
+The owner and the admins read these entries in [team history](postgres-team-history.md). They see every team folder. The `audit` list for holders of `manage_members` leaves them out, because those people may not see the folders.
+
 ## Search
 
 `docSearch({ q, folderId? })` returns the files the caller sees, out of the trash, whose name or text contains every word of `q`, latest first, at most 20. Both this search and the agent's `docs_search` ignore case and Portuguese accents. Searching for `orcamento` finds `Orçamento` and keeps the original spelling in the excerpt. `document-search.ts` rewrites the query as a pattern and leaves the texts alone, so the excerpt is cut from the text as it was written, and the same matches come back whatever the database's locale. The accents ignored are those of `áàâãäéèêëíìîïóòôõöúùûüçñ`, composed or decomposed; a letter with any other mark, such as `å`, matches only itself. The agent matches its query as a phrase against the current filename and the summary and text of a readable version. Words are matched literally: `%`, `_`, `\`, `.` and `*` are not patterns. With `folderId`, it searches that folder and every folder under it that the caller sees; a folder they don't see gets "That folder doesn't exist, or you don't have access to it.". Each hit has about 200 characters of text around its first word, or the file's summary. No index serves a search inside words, so each one reads every text in its folders: one to three seconds for 3,000 files of 94,000 characters each.
@@ -174,6 +193,8 @@ The document version tests cover stale edits, restoration, quota accounting and 
 ```sh
 POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
 ```
+
+`test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.
 
 `test/postgres-document-approvals.test.ts` covers approval: who switches it and where, what a save, a move and a restore leave, decisions on a stale version, a decision racing a new version, a demoted admin or an editor who lost the folder, and what is cleared when a folder stops asking. Run it on the disposable PostgreSQL installations with `POSTGRES_PROOF=1`. `test/postgres-document-approvals-ui.test.tsx` runs in the normal suite: who gets "Approve", "Ask for changes" and "Mark as official" on PostgreSQL and on SQLite, and what the page sends.
 

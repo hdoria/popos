@@ -6,6 +6,7 @@ import type { PoolClient } from 'pg'
 import { folderPathWithin, type Doc, type DocDate, type InboxDocDate } from '../../shared/docs'
 import { dateAt, isoDay, type Conversation } from '../../shared/types'
 import { L } from '../../shared/lang'
+import { recordActivity } from './activity'
 import { permissionsIn } from './administration'
 import { ownerIdIn } from './agents'
 import { isTeam, may, seen, type World } from './document-access'
@@ -14,7 +15,7 @@ import { docGone, invalid, refuse } from './documents-rules'
 import { documentArrivals, documentDates, documents } from './documents-schema'
 import type { Tx } from './drizzle'
 import type { AgentService } from './openai-responses'
-import { canManageRoutine, insertRoutine } from './routines'
+import { canManageRoutine, insertRoutine, routineRoom } from './routines'
 import { routines } from './schema'
 import { cleanRoutine } from './routine-rules'
 
@@ -132,10 +133,13 @@ export async function decideDate(c: PoolClient, db: Tx, w: World, id: string, dm
       eq(routines.id, row.routineId), eq(routines.owner, w.actor.id), eq(routines.conversationId, dm.id)))
     return saved ? { routineId: saved.id } : invalid()
   }
+  // DOCS_LOCK makes reminders take turns, so two at once cannot both take the last place.
+  if (!(await routineRoom(db, dm.name))) return refuse(L('core.docsBrain.thatAgentAlreadyHasTooMany'))
   const prompt = L('core.documentCatalogue.reminderPrompt', { date: row.day, label: JSON.stringify(row.description) })
   const r = cleanRoutine({ ...target, name: L('core.documentCatalogue.reminder'), prompt,
     schedule: { date: row.day, days: [], time: '09:00', once: true }, enabled: true }, now)
   const saved = await insertRoutine(db, w.actor.id, r, now)
   await db.update(documentDates).set({ routineId: saved.id }).where(eq(documentDates.id, id))
+  await recordActivity(db, w.actor.id, now, { kind: 'routine.created', target: saved.id, detail: { scope: 'me' } })
   return { routineId: saved.id }
 }

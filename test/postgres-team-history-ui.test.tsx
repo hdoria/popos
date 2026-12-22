@@ -188,6 +188,25 @@ it('keeps ids and arbitrary details out of the text, even for unknown events or 
   expect(log()!.textContent).toContain(L('ui.teamHistory.renewed'))
 })
 
+it('says what happened to team documents and offers their filters', async () => {
+  const about = [
+    ['document.folder_access', { name: 'Finance › Payroll' }, L('ui.people.changedWhoSeesTheFolderNamed', { named: 'Finance › Payroll' })],
+    ['document.folder_access', undefined, L('ui.people.changedWhoSeesAFolderInDocuments')],
+    ['document.to_personal', { folder: 'Finance' }, L('ui.people.tookADocumentFromFolder', { folder: 'Finance' })],
+    ['document.to_personal', undefined, L('ui.people.tookADocumentToTheirPersonal')],
+    ['document.deleted', { name: 'old.txt', folder: 'Finance' }, L('ui.people.deletedTheDocumentNamedFor', { named: 'old.txt', hasFolder: true, folder: 'Finance' })],
+    ['document.deleted', undefined, L('ui.people.deletedADocumentForGood')],
+    ['routine.created', undefined, L('ui.people.createdAPersonalRoutine')]
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail })))
+  await open()
+  about.forEach(([, , words], i) => expect(rows()[i]!.textContent).toContain(words))
+  for (const kind of ['document', 'routine']) {
+    await filter(L('ui.people.kind'), kind)
+    expect(activity).toHaveBeenLastCalledWith({ kind })
+  }
+})
+
 it('paginates within the filters by time and id, then refreshes from the top on an invitation', async () => {
   await open()
   await filter(L('ui.people.person'), departed.id)

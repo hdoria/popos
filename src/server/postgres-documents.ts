@@ -67,7 +67,7 @@ export function serveDocuments(pages: Pick<PostgresChatPages, 'register' | 'tell
   })
   pages.register('docTrash', async ({ person, params, now }) => (await docs.trash(person.id, checked('docTrash', params).id, now)).value)
   pages.register('docRestore', async ({ person, params, now }) => (await docs.restore(person.id, checked('docRestore', params).id, now)).value)
-  pages.register('docPurge', async ({ person, params }) => void (await docs.purge(person.id, checked('docPurge', params).id)))
+  pages.register('docPurge', async ({ person, params, now }) => void (await docs.purge(person.id, checked('docPurge', params).id, now)))
   pages.register('docText', async ({ person, params }) => {
     const p = checked('docText', params)
     return docs.text(person.id, p.id, p.version)
