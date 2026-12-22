@@ -50,6 +50,16 @@ function postgresUrl(setting: string, value: string): PoolConfig {
 
 const where = (connection: PoolConfig): string => `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
 
+// Migrations apply on databases where document search later fails: it needs the collation pg_c_utf8, there from
+// PostgreSQL 17 on and only with UTF8 (docs/server.md). Said before anything is written.
+export async function checkDatabase(admin: Pick<Pool, 'query'>, at: string): Promise<void> {
+  const { rows } = await admin.query<{ number: number; version: string; encoding: string }>(
+    `SELECT current_setting('server_version_num')::int AS number, current_setting('server_version') AS version, current_setting('server_encoding') AS encoding`)
+  const { number, version, encoding } = rows[0]!
+  if (number < 170000) throw new PostgresStartupError('schema', `The database at ${at} runs PostgreSQL ${version}: this server needs 17 or newer (docs/server.md)`)
+  if (encoding !== 'UTF8') throw new PostgresStartupError('schema', `The database at ${at} is encoded in ${encoding}: this server needs UTF8 (docs/server.md)`)
+}
+
 export async function startPostgres(database: PostgresDatabase, { dataDir, key, migrations }: { dataDir: string; key: Uint8Array; migrations: Migration[] }): Promise<Pool> {
   if (restorePending(dataDir)) throw new Error(`A confirmed restore is waiting in ${dataDir}/restore. It restores SQLite files, which this server does not read: move that folder out of the data directory to start`)
   const identity = { ...database.installation, keyFingerprint: keyFingerprint(key) }
@@ -61,6 +71,7 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
     } catch (error) {
       throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(database.migrationConnection)} to migrate it: ${(error as Error).message}`, { cause: error })
     }
+    await checkDatabase(admin, where(database.migrationConnection))
     try {
       const { rows } = await admin.query<{ named: boolean }>(`SELECT to_regclass('meta.installation') IS NOT NULL AS named`)
       const named = rows[0]?.named === true

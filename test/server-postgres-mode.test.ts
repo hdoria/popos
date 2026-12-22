@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { PostgresStartupError } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
-import { activateOwner, OWNER_KEY_FILE, revocationsDir, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
+import { activateOwner, checkDatabase, OWNER_KEY_FILE, revocationsDir, serverDatabase, startPostgres, writeKeyFile, type PostgresDatabase } from '../src/server/postgres-mode'
 
 const DB_URL = 'postgres://chat_app:s3cret@db.internal:6543/chat'
 
@@ -90,6 +91,18 @@ describe('starting on PostgreSQL', () => {
       await expect(starting).rejects.not.toBeInstanceOf(PostgresStartupError)
       expect(readdirSync(join(dataDir, 'restore'))).toEqual([marker])
     }
+  })
+})
+
+describe('what the database must be', () => {
+  const reports = (number: number, version: string, encoding: string) =>
+    checkDatabase({ query: async () => ({ rows: [{ number, version, encoding }] }) } as unknown as Pool, 'db:5432')
+
+  it('takes PostgreSQL 17 or newer in UTF8 and names what it refuses', async () => {
+    await reports(170000, '17.0', 'UTF8')
+    await reports(180007, '18.7', 'UTF8')
+    await expect(reports(160016, '16.16 (Debian)', 'UTF8')).rejects.toThrow('The database at db:5432 runs PostgreSQL 16.16 (Debian): this server needs 17 or newer')
+    await expect(reports(180007, '18.7', 'LATIN1')).rejects.toThrow('The database at db:5432 is encoded in LATIN1: this server needs UTF8')
   })
 })
 
