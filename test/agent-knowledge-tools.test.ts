@@ -75,7 +75,17 @@ describe('knowledge tools', () => {
     const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
     const args = `{ "query": "${escape(query)}", "folder": "${escape(folder)}" }`
     expect(readCall([{ name: 'docs_search', arguments: args }], offered)).toEqual({ name: 'docs_search', query, folder })
-    expect(readCall([{ name: 'docs_search', arguments: args.replace('"query": "', '"query": "x') }], offered)).toBeUndefined()
+    expect(readCall([{ name: 'docs_search', arguments: args.replace('"query": "', `"query": "${'x'.repeat(args.length * 4)}`) }], offered)).toBeUndefined()
+  })
+
+  it('takes the deepest path of Hangul names typed decomposed, as the same path composed', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\uD55C'.repeat(MAX_DOC_NAME)).join('/')
+    const typed = folder.normalize('NFD')
+    expect(typed.length).toBeGreaterThan((MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1))
+    expect(readCall([call('docs_list', { folder: typed })], offered)).toEqual({ name: 'docs_list', folder })
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+    const args = `{ "query": "${escape('\u{1F50E}'.repeat(100))}", "folder": "${escape(typed)}" }`
+    expect(readCall([{ name: 'docs_search', arguments: args }], offered)).toMatchObject({ name: 'docs_search', folder })
   })
 
   it('takes back a folder name with the bidi controls a stored name may hold, without them', () => {

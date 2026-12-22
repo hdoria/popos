@@ -54,13 +54,15 @@ const longest = (key: string): number => {
   if (!Object.hasOwn(LONGEST, key)) throw new Error(`no longest value for argument ${key}`)
   return LONGEST[key as keyof typeof LONGEST]
 }
-// A call's JSON may escape every unit of every value as \uXXXX: six times the largest call's values, plus room for
-// its keys, quotes and spacing.
-const ARGUMENTS_LIMIT = 6 * Math.max(...Object.values(READ_TOOLS).map(t => t.parameters.required.reduce((n, k) => n + longest(k), 0))) + 1024
+// A call's JSON may write every value decomposed (NFD: at most four units for each unit in NFC, Hangul three) and escape
+// every unit as \uXXXX: six times that for the largest call's values, plus room for its keys, quotes and spacing. Each
+// value's own limit is checked after it is composed again.
+const DECOMPOSED = 4
+const ARGUMENTS_LIMIT = 6 * DECOMPOSED * Math.max(...Object.values(READ_TOOLS).map(t => t.parameters.required.reduce((n, k) => n + longest(k), 0))) + 1024
 // A folder as docs_list shows it: a name copied with bidi controls finds the same folder without them.
 const folder = (v: unknown): string | null | undefined => {
   if (v === null) return null
-  const shown = typeof v === 'string' ? v.replace(BIDI_CONTROLS, '').trim() : undefined
+  const shown = typeof v === 'string' ? v.normalize('NFC').replace(BIDI_CONTROLS, '').trim() : undefined
   return value(shown, FOLDER) ? shown : undefined
 }
 
