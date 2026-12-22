@@ -244,6 +244,31 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     expect((await sql.query('SELECT access FROM people WHERE id = $1', [ana])).rows[0].access).toEqual(picked([], [room, mine]))
   }, 60_000)
 
+  it('tells admins alone what each member sees with their teams, beside the selection they edit', async () => {
+    const s = await server()
+    const [bot, room, other] = [await agent(s, 'Somado'), await channel(s, 'somado'), await channel(s, 'so-direto')]
+    const [ana, bia, caio] = [await newcomer(s, picked([], [other])), await newcomer(s, picked([bot], [room])), await newcomer(s, null)]
+    const admin = await newcomer(s, null, 'admin')
+    const id = await team(s, 'Soma', { agents: [bot], channels: [room] }, [ana, bia, caio])
+    const entries = async (reader: string) => new Map((await s.chat.snapshot({ id: reader })).people.map((p) => [p.id, p]))
+    for (const reader of [owner, admin]) {
+      const seen = await entries(reader)
+      expect(seen.get(ana)?.access).toEqual(picked([], [other]))
+      expect(seen.get(ana)?.sees).toMatchObject({ mode: 'picked', agents: [bot] })
+      expect(seen.get(ana)?.sees?.channels.toSorted()).toEqual([room, other].sort())
+      // Nothing added: their own selection already has it, or no one limited them.
+      for (const none of [bia, caio, admin, owner]) expect(seen.get(none)?.sees).toBeUndefined()
+    }
+    const mine = await entries(ana)
+    expect([...mine.values()].filter((p) => p.sees)).toEqual([])
+    expect(mine.get(bia)).not.toHaveProperty('access')
+    // It names no closed channel, and goes when the team does.
+    await s.chat.setChannelPeople({ id: owner }, { id: room, people: [] })
+    expect((await entries(owner)).get(ana)?.sees).toEqual(picked([bot], [other]))
+    await s.teams.deleteTeam(owner, id)
+    expect((await entries(owner)).get(ana)?.sees).toBeUndefined()
+  }, 60_000)
+
   it('takes a grant back at once, from whoever has it from nowhere else', async () => {
     const s = await server()
     const bot = await agent(s, 'Emprestado')

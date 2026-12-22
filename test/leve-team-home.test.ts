@@ -249,4 +249,10 @@ describe('who reads a group', () => {
     expect(groupPeople({ id: 'g', people: [{ id: 'bia', since: 1 }] }, everyone)).toEqual(['bia'])
     expect(groupPeople({ id: 'vendas' }, everyone, 1)).toEqual(['ana'])
   })
+
+  it('counts who reads an open one through a team', () => {
+    const access = { mode: 'picked' as const, sectors: [], agents: [], channels: ['fin'] }
+    const everyone = [{ id: 'dani', role: 'member' as const, access, sees: { ...access, channels: ['fin', 'vendas'] } }, { id: 'edu', role: 'member' as const, access }]
+    expect(groupPeople({ id: 'vendas' }, everyone)).toEqual(['dani'])
+  })
 })

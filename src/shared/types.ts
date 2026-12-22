@@ -553,6 +553,7 @@ export interface Person {
   devices?: number // how many keys (browsers, apps) they have
   picture?: string // their own picture, a small square as a data URL; unset: their initials
   access?: PersonAccess // what they see; unset: everything. Sent to admins and to the person alone
+  sees?: PersonAccess // `access` with what their teams add (PostgreSQL), only while a team adds something. Sent to admins alone: `access` stays the selection their editor writes back, and one's own already has it all
 }
 
 // What a person sees of the team. 'all': everything, as always. 'picked': the agents and channels

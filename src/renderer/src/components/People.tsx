@@ -38,7 +38,7 @@ import {
   type Person,
   type State
 } from '../store'
-import { accessSummary, covers, restricted } from '../../../shared/access'
+import { accessSummary, covers, restricted, withTeams } from '../../../shared/access'
 import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
@@ -177,7 +177,7 @@ export function PeoplePane(): ReactNode {
                   </span>
                 </div>
                 {/* What someone else sees is for admins (and themself) to know: a member isn't told. */}
-                {(admin || p.id === me?.id) && <span className={`access-chip ${restricted(p) ? '' : 'access-chip--all'}`}>{accessSummary(p, agents, conversations.filter((c) => c.kind === 'channel'))}</span>}
+                {(admin || p.id === me?.id) && <span className={`access-chip ${restricted(p) ? '' : 'access-chip--all'}`}>{accessSummary(withTeams(p), agents, conversations.filter((c) => c.kind === 'channel'))}</span>}
                 {manages(me, p) && p.role === 'member' && (
                   <button className="btn btn--sm" onClick={() => setEditing(p)}>
                     {L('ui.people.editAccess')}
