@@ -322,6 +322,13 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     // The same way back leads nowhere a second time, nor for a stranger.
     await tab.goto(back);
     await tab.getByRole("heading", { name: "não foi conectado" }).waitFor();
+    // Said in the browser's language, whatever the server's is.
+    const inEnglish = await tab.context().request.get(back, {
+      headers: { "accept-language": "en-US" },
+    });
+    await expect(inEnglish.text()).resolves.toContain(
+      "Start again from Connectors"
+    );
     await tab.close();
     const stranger = await open(1280);
     const answer = await stranger.goto(back);
@@ -412,6 +419,31 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await expect(owner.locator('[data-state="signin"]').count()).resolves.toBe(
       0
     );
+
+    // One connected with no sign-in whose service now asks for one: there is
+    // no sign-in to do again, so its page says what to do instead.
+    service.auth = "none";
+    await connectService.click();
+    await dialog
+      .getByRole("button", { name: "Conectar pelo endereço" })
+      .click();
+    await address.fill(service.url);
+    await dialog.getByLabel("Nome aqui").fill("Aberto");
+    await dialog.locator("select").selectOption("none");
+    await owner.keyboard.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+    service.auth = { token: TOKEN };
+    await manage(owner, "Aberto");
+    await dialog.getByRole("button", { name: "Conferir" }).click();
+    await dialog.getByText("Remova o conector e conecte").waitFor();
+    await dialog.getByRole("button", { name: "Remover" }).click();
+    await owner
+      .getByRole("dialog")
+      .last()
+      .getByRole("button", { name: "Remover" })
+      .click();
+    await row(owner, "Aberto").waitFor({ state: "detached" });
+    service.auth = "oauth";
 
     // A member sees no connector, and an administrator loses them with the
     // role, along with the token being typed.

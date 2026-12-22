@@ -467,6 +467,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [{ id, state: "ready" }],
       });
+
+      // Codes traded elsewhere now: the app's secret is not sent there unless
+      // someone types it again.
+      fake.oauth.metadata = { token_endpoint: `${fake.origin}/elsewhere` };
+      await expect(
+        s.connectors.reconnect(owner, { id })
+      ).resolves.toStrictEqual({ needsApp: true });
+      const typed = await s.connectors.reconnect(owner, { app, id });
+      expect(pageOf(typed).searchParams.get("client_id")).toBe("our-app");
     }, 60_000);
 
     it("renews a sign-in before it ends or when refused, and says when it is over", async () => {
@@ -739,6 +748,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await expect(rename("Support desk")).resolves.toBe("ok");
       await expect(names()).resolves.toStrictEqual(["Support desk", "Tracker"]);
+      // PostgreSQL and JavaScript lower this letter differently.
+      const dotted = { ...asked, name: "TAKİP" };
+      await s.connectors.connect(owner, dotted);
+      await s.connectors.connect(owner, dotted);
+      await expect(names()).resolves.toStrictEqual(
+        expect.arrayContaining(["TAKİP", "TAKİP 2"])
+      );
+      await expect(rename("TAKİP")).resolves.toBe(L("core.remote.nameTaken"));
     }, 60_000);
 
     it("keeps nothing for an administrator suspended while the service answered", async () => {

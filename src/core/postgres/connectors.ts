@@ -36,11 +36,12 @@ import {
   due,
   finishSignIn,
   renewGrant,
+  sameAuthority,
 } from "../remote-mcp/oauth";
 import type { Grant, OAuthOptions, PendingSignIn } from "../remote-mcp/oauth";
 import { RemoteError, remoteProblem } from "../remote-mcp/problem";
 import type { RemoteProblem } from "../remote-mcp/problem";
-import { INTERNAL_ENV } from "../remote-mcp/reach";
+import { INTERNAL_ENV, reachFrom } from "../remote-mcp/reach";
 import type { RemoteFetch } from "../remote-mcp/reach";
 import { withRemote } from "../remote-mcp/session";
 import type { RemoteSession, RemoteTools } from "../remote-mcp/session";
@@ -55,6 +56,7 @@ import {
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
+import { SaidRefusal } from "./said-refusal";
 import { agents, connectorAccess, connectors, connectorTools } from "./schema";
 import type { Sealer } from "./sealing";
 import { transaction } from "./transaction";
@@ -124,6 +126,7 @@ const PROBLEMS: Record<RemoteProblem, () => string> = {
   insecure: () => L("core.remote.insecure"),
   protocol: () => L("core.remote.notMcp"),
   rejected: () => L("core.remote.notMcp"),
+  stranger: () => L("core.remote.stranger"),
   timeout: () => L("core.remote.timeout"),
   "too-large": () => L("core.remote.tooLarge"),
   unauthorized: () => L("core.remote.unauthorized"),
@@ -135,7 +138,7 @@ const said = (error: unknown): Refusal => {
   if (error instanceof Refusal) {
     return error;
   }
-  return new Refusal(PROBLEMS[remoteProblem(error)]());
+  return new SaidRefusal(PROBLEMS[remoteProblem(error)]);
 };
 
 const isSecret = (v: unknown): v is Secret =>
@@ -196,7 +199,9 @@ const named = async (
     .from(connectors)
     .where(
       and(
-        eq(sql`lower(${connectors.name})`, name.toLowerCase()),
+        // The database's own lower(), on both sides: JavaScript's differs from
+        // it in some letters (İ).
+        sql`lower(${connectors.name}) = lower(${name})`,
         except === undefined ? undefined : ne(connectors.id, except)
       )
     );
@@ -205,8 +210,6 @@ const named = async (
 
 // "GitHub", "GitHub 2"...
 async function freeName(db: Tx, wanted: string): Promise<string> {
-  const rows = await db.select({ name: connectors.name }).from(connectors);
-  const taken = new Set(rows.map((r) => r.name.toLowerCase()));
   const numbered = Array.from(
     { length: CONNECTION_LIMITS.connections },
     (_, i) => {
@@ -214,7 +217,18 @@ async function freeName(db: Tx, wanted: string): Promise<string> {
       return wanted.slice(0, CONNECTION_LIMITS.name - end.length) + end;
     }
   );
-  return numbered.find((n) => !taken.has(n.toLowerCase())) ?? randomUUID();
+  const { rows } = await db.execute<{ name: string }>(sql`
+    SELECT wanted.name
+    FROM jsonb_array_elements_text(${JSON.stringify(numbered)}::jsonb)
+      WITH ORDINALITY AS wanted (name, place)
+    WHERE NOT EXISTS (
+      SELECT FROM ${connectors}
+      WHERE lower(${connectors.name}) = lower(wanted.name)
+    )
+    ORDER BY wanted.place
+    LIMIT 1
+  `);
+  return rows[0]?.name ?? randomUUID();
 }
 
 async function putTools(
@@ -273,9 +287,11 @@ export class PostgresConnectors {
 
   // ---------- the service ----------
 
-  private remote(signal = AbortSignal.timeout(SERVICE_MS)): OAuthOptions {
-    const { fetch, internal, name } = this.o;
-    return { fetch, internal, name, signal };
+  private remote(
+    url: string,
+    signal = AbortSignal.timeout(SERVICE_MS)
+  ): OAuthOptions {
+    return { ...reachFrom(url, this.o), name: this.o.name, signal };
   }
 
   private async ask<T>(
@@ -291,7 +307,7 @@ export class PostgresConnectors {
         url: secret.url,
         ...(readTools === undefined ? {} : { readTools }),
       },
-      this.remote(signal),
+      this.remote(secret.url, signal),
       work
     );
   }
@@ -307,7 +323,7 @@ export class PostgresConnectors {
   ): Promise<T> {
     const secret = this.unseal(row);
     if (secret === undefined) {
-      throw new Refusal(L("core.remote.unreadable"));
+      throw new SaidRefusal(() => L("core.remote.unreadable"));
     }
     if (secret.auth !== "oauth") {
       return await this.lastTry({ row, secret }, work, signal);
@@ -380,7 +396,7 @@ export class PostgresConnectors {
       return found ?? null;
     });
     if (now === null) {
-      throw new Refusal(L("core.remote.gone"));
+      throw new SaidRefusal(() => L("core.remote.gone"));
     }
     if (now.sealed !== row.sealed) {
       const newer = this.unseal(now);
@@ -390,7 +406,7 @@ export class PostgresConnectors {
       throw new RemoteError("unauthorized");
     }
     try {
-      const grant = await renewGrant(kept.grant, this.remote());
+      const grant = await renewGrant(kept.grant, this.remote(kept.url));
       const secret: Secret = { ...kept, grant };
       const sealed = this.seal(row.id, secret);
       await transaction(this.pool, async (c) => {
@@ -502,7 +518,7 @@ export class PostgresConnectors {
     const wanted = this.wanted(p);
     const app = connectionApp(p.app);
     if (app === undefined) {
-      throw new Refusal(L("core.remote.appInvalid"));
+      throw new SaidRefusal(() => L("core.remote.appInvalid"));
     }
     if (wanted.auth === "oauth") {
       return await this.sendToSignIn({
@@ -542,7 +558,7 @@ export class PostgresConnectors {
         ? new URL(url).hostname.slice(0, CONNECTION_LIMITS.name)
         : connectionName(p.name);
     if (name === undefined) {
-      throw new Refusal(
+      throw new SaidRefusal(() =>
         L("core.remote.nameInvalid", { max: CONNECTION_LIMITS.name })
       );
     }
@@ -556,7 +572,7 @@ export class PostgresConnectors {
   private address(typed: unknown): string {
     const text = typeof typed === "string" ? typed.trim() : "";
     if (text.length > CONNECTION_LIMITS.url || !URL.canParse(text)) {
-      throw new Refusal(L("core.remote.addressInvalid"));
+      throw new SaidRefusal(() => L("core.remote.addressInvalid"));
     }
     const url = new URL(text);
     const plain = url.username === "" && url.password === "";
@@ -564,14 +580,18 @@ export class PostgresConnectors {
       !plain ||
       (url.protocol !== "https:" && !this.o.internal.includes(url.origin))
     ) {
-      throw new Refusal(PROBLEMS.insecure());
+      throw new SaidRefusal(PROBLEMS.insecure);
     }
     url.hash = "";
     return url.href;
   }
 
+  // `keptApp`: what the app, taken from the seal and not typed now, was last
+  // used with. It goes nowhere else, or a service could name another place to
+  // sign in at and be handed the company's secret.
   private async sendToSignIn(
-    from: Omit<SignIn, "id" | "pending">
+    from: Omit<SignIn, "id" | "pending">,
+    keptApp?: Grant
   ): Promise<ConnectOutcome> {
     const { app, wanted } = from;
     const own = wanted.entry?.app;
@@ -588,11 +608,14 @@ export class PostgresConnectors {
           ? { extra: { access_type: "offline", prompt: "consent" } }
           : {}),
       },
-      this.remote()
+      this.remote(wanted.url)
     ).catch((error: unknown) => {
       throw said(error);
     });
-    if (begun === "no-registration") {
+    if (
+      begun === "no-registration" ||
+      (keptApp !== undefined && !sameAuthority(keptApp, begun.pending))
+    ) {
       return { needsApp: true };
     }
     this.forgetOld();
@@ -627,16 +650,16 @@ export class PostgresConnectors {
   ): Promise<{ name: string }> {
     const signIn = this.signIns.get(back.state);
     if (signIn === undefined || signIn.personId !== personId) {
-      throw new Refusal(L("core.remote.signInUnknown"));
+      throw new SaidRefusal(() => L("core.remote.signInUnknown"));
     }
     this.signIns.delete(back.state);
     const { app, askedAt, connectorId, pending, wanted } = signIn;
     if (Date.now() - askedAt > SIGN_IN_MS) {
-      throw new Refusal(L("core.remote.signInUnknown"));
+      throw new SaidRefusal(() => L("core.remote.signInUnknown"));
     }
     const { code, iss } = back;
     if (code === null || code === "") {
-      throw new Refusal(L("core.remote.signInDenied"));
+      throw new SaidRefusal(() => L("core.remote.signInDenied"));
     }
     await transaction(this.pool, async (c) => {
       await administrator(c, personId, askedAt);
@@ -644,7 +667,7 @@ export class PostgresConnectors {
     const grant = await finishSignIn(
       pending,
       iss === null ? { code } : { code, iss },
-      this.remote()
+      this.remote(wanted.url)
     ).catch((error: unknown) => {
       throw said(error);
     });
@@ -678,7 +701,7 @@ export class PostgresConnectors {
           .select({ n: count() })
           .from(connectors);
         if (n >= CONNECTION_LIMITS.connections) {
-          throw new Refusal(
+          throw new SaidRefusal(() =>
             L("core.remote.tooMany", {
               max: CONNECTION_LIMITS.connections,
             })
@@ -738,7 +761,7 @@ export class PostgresConnectors {
     const fixed = entry?.url.includes("{") === false ? entry.url : undefined;
     const url = kept?.url ?? fixed;
     if (url === undefined) {
-      throw new Refusal(L("core.remote.unreadable"));
+      throw new SaidRefusal(() => L("core.remote.unreadable"));
     }
     if (row.auth !== "oauth") {
       const secret: Secret =
@@ -750,21 +773,25 @@ export class PostgresConnectors {
     }
     const typed = connectionApp(p.app);
     if (typed === undefined) {
-      throw new Refusal(L("core.remote.appInvalid"));
+      throw new SaidRefusal(() => L("core.remote.appInvalid"));
     }
-    const app = typed ?? (kept?.auth === "oauth" ? kept.app : undefined);
-    return await this.sendToSignIn({
-      askedAt,
-      connectorId: row.id,
-      personId: actorId,
-      wanted: {
-        auth: "oauth",
-        name: row.name,
-        url,
-        ...(entry === undefined ? {} : { entry }),
+    const before = kept?.auth === "oauth" ? kept : undefined;
+    const app = typed ?? before?.app;
+    return await this.sendToSignIn(
+      {
+        askedAt,
+        connectorId: row.id,
+        personId: actorId,
+        wanted: {
+          auth: "oauth",
+          name: row.name,
+          url,
+          ...(entry === undefined ? {} : { entry }),
+        },
+        ...(app === undefined ? {} : { app }),
       },
-      ...(app === undefined ? {} : { app }),
-    });
+      typed === null && app !== undefined ? before?.grant : undefined
+    );
   }
 
   private async replace(
@@ -811,7 +838,7 @@ export class PostgresConnectors {
         return;
       }
     }
-    throw new Refusal(L("core.remote.changed"));
+    throw new SaidRefusal(() => L("core.remote.changed"));
   }
 
   // False, and nothing kept: the connector was signed in again meanwhile, so
@@ -859,7 +886,7 @@ export class PostgresConnectors {
   async rename(actorId: string, id: unknown, typed: unknown): Promise<void> {
     const name = connectionName(typed);
     if (name === undefined) {
-      throw new Refusal(
+      throw new SaidRefusal(() =>
         L("core.remote.nameInvalid", { max: CONNECTION_LIMITS.name })
       );
     }
@@ -869,7 +896,7 @@ export class PostgresConnectors {
         return;
       }
       if (await named(db, name, row.id)) {
-        throw new Refusal(L("core.remote.nameTaken"));
+        throw new SaidRefusal(() => L("core.remote.nameTaken"));
       }
       await db
         .update(connectors)
@@ -917,7 +944,7 @@ export class PostgresConnectors {
               .where(and(eq(agents.id, p.agentId), isNull(agents.archivedAt)))
           : [];
       if (agent === undefined) {
-        throw new Refusal(L("core.remote.agentGone"));
+        throw new SaidRefusal(() => L("core.remote.agentGone"));
       }
       const mine = and(
         eq(connectorAccess.connectorId, connectorId),

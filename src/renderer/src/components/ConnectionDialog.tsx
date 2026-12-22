@@ -227,6 +227,11 @@ export function ConnectionDialog({
 }): ReactNode {
   const [busy, setBusy] = useState(false);
   const state = CONNECTION_STATE[c.state];
+  // Connected with no sign-in, there is none to do again.
+  const hint =
+    c.auth === "none" && c.state === "signin"
+      ? L("ui.connections.nowSignsIn")
+      : state.hint?.();
   const check = async (): Promise<void> => {
     setBusy(true);
     try {
@@ -268,7 +273,7 @@ export function ConnectionDialog({
           {L("ui.connections.checkedOn", { date })}
         </span>
       </p>
-      {state.hint !== undefined && <p className="note">{state.hint()}</p>}
+      {hint !== undefined && <p className="note">{hint}</p>}
       <Access connection={c} />
       <Tools connection={c} />
       <Rename connection={c} key={c.name} />

@@ -58,6 +58,8 @@ const blocks = (ranges: readonly (readonly [string, number])[]): BlockList => {
 // and every IPv6 address that is not global unicast.
 const RESERVED = blocks([
   ["192.0.2.0", 24],
+  // Azure's own, reached from every machine there.
+  ["168.63.129.16", 32],
   ["192.88.99.0", 24],
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
@@ -67,11 +69,21 @@ const RESERVED = blocks([
   ["3fff::", 20],
 ]);
 const GLOBAL_V6 = blocks([["2000::", 3]]);
-// Never reached, whatever the operator allows: the cloud's metadata.
+// Never reached, whatever the operator allows: the clouds' metadata (AWS,
+// Google and most, Alibaba, Oracle, Azure), and the ranges that carry an IPv4
+// address inside, where any of them could hide (NAT64, Teredo, 6to4).
 const METADATA = blocks([
+  ["100.100.100.200", 32],
+  ["168.63.129.16", 32],
   ["169.254.0.0", 16],
-  ["fe80::", 10],
+  ["192.0.0.192", 32],
+  ["64:ff9b::", 96],
+  ["64:ff9b:1::", 48],
+  ["2001::", 32],
+  ["2002::", 16],
   ["fd00:ec2::", 32],
+  ["fd20:ce::254", 128],
+  ["fe80::", 10],
 ]);
 
 export function publicAddress(ip: string): boolean {
@@ -302,5 +314,27 @@ export function remoteFetch(o: ReachOptions = {}): RemoteFetch {
       throw new ReachError("inside");
     }
     return answerOf(await send(at, to, init), max);
+  };
+}
+
+// The way to one connector. What it names on its own (who signs people in,
+// where to trade a code) reaches the company's network only when the connector
+// is there itself: one outside would choose where this server knocks inside.
+export function reachFrom(
+  url: string,
+  o: { fetch: RemoteFetch; internal: readonly string[] }
+): { fetch: RemoteFetch; internal: readonly string[] } {
+  const { fetch, internal } = o;
+  if (internal.includes(new URL(url).origin)) {
+    return { fetch, internal };
+  }
+  return {
+    fetch: async (at, init) => {
+      if (internal.includes(new URL(at).origin)) {
+        throw new ReachError("inside");
+      }
+      return await fetch(at, init);
+    },
+    internal: [],
   };
 }
