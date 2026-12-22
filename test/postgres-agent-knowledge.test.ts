@@ -212,6 +212,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     steps.push(() => read('docs_search', { folder: null, query: 'birch' }))
     await ask()
     expect(result(bodies.at(-1)!).documents).toContainEqual(expect.objectContaining({ id: d.id, excerpt: 'official-birch' }))
+    const draft = await docs.add(actor, { folderId: f.id, name: 'pending.txt', data: data('pending-only') })
+    expect(draft.status).toBe('review')
+    steps.push(() => read('docs_read', { document: f.name + '/' + d.name }), () => read('docs_read', { document: draft.name }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    expect(result(bodies.at(-2)!)).toEqual(result(bodies[3]!))
+    expect(result(bodies.at(-1)!)).toEqual({ available: false })
+    for (const text of ['draft-cedar', 'pending-only']) expect(JSON.stringify(bodies)).not.toContain(text)
   })
 
   // Runs the reads a few at a time (an answer takes at most MAX_READS) and returns what each one sent back.
@@ -375,6 +382,141 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     steps.push(() => read('docs_read', { document: doc.id }))
     expect(await ask()).toMatchObject({ status: 'done' })
     expect(result(bodies.at(-1)!)).toMatchObject({ id: doc.id, text: 'annual report' })
+  })
+
+  describe('docs_read references', () => {
+    const open = (document: string) => () => read('docs_read', { document })
+    const opens = (refs: string[]) => refs.map(document => ['docs_read', { document }] as [string, object])
+    const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
+    const put = (folderId: string, text: string, name = 'Balanço.md') => docs.add(owner, { folderId, name, data: data(text) })
+    const unknown = { available: false }
+    const ambiguous = { available: false, ambiguous: true, use: 'the document id from docs_list or docs_search' }
+
+    it('opens a readable live file by id, whole path or unique name and never guesses between copies', async () => {
+      const { actor, ask, folder } = await setup('ledger')
+      const top = await folder()
+      const area = await child(top.id, 'Operações')
+      const blocked = (await docs.saveFolder(owner, { parentId: top.id, name: 'Restricted', rule: '',
+        access: { ...noAccess(), people: { [actor]: 'view' } } })).value
+      const archive = await child(top.id, 'Archive')
+      const doc = await put(area.id, 'current balance')
+      const hidden = await put(blocked.id, 'hidden balance')
+      const trash = await put(archive.id, 'deleted balance')
+      await docs.trash(owner, trash.id)
+      const path = top.name + '/Operações/Balanço.md'
+      const [byId, ...same] = await readAll(ask, opens([doc.id, path, top.name + '/OPERACOES/bALANCO.MD', path.normalize('NFD'), 'Balanço.md', 'balanco.md']))
+      expect(byId).toMatchObject({ id: doc.id, name: doc.name, path, text: 'current balance' })
+      for (const r of same) expect(r).toEqual(byId)
+
+      // Neither a piece of a path, nor a file the agent can't read or that is in the trash.
+      for (const r of await readAll(ask, opens(['Operações/Balanço.md', path.replaceAll('/', ' › '), 'missing.md', hidden.id, trash.id,
+        top.name + '/Restricted/Balanço.md', top.name + '/Archive/Balanço.md']))) expect(r).toEqual(unknown)
+
+      const other = await put(top.id, 'other balance')
+      const [twice, loosely, stillId, stillPath, second] = await readAll(ask, opens(['Balanço.md', 'balanco.md', doc.id, path, top.name + '/Balanço.md']))
+      expect([twice, loosely]).toEqual([ambiguous, ambiguous])
+      expect([stillId, stillPath]).toEqual([byId, byId])
+      expect(second).toMatchObject({ id: other.id, text: 'other balance' })
+      // Only the ids the test itself typed may appear, never what those files say.
+      for (const value of ['hidden balance', 'deleted balance']) expect(JSON.stringify(bodies)).not.toContain(value)
+    })
+
+    // Every path and name docs_list and docs_search show, copied back as it came, opens that same file or says to use the id.
+    it('opens every file by the path or name it is shown with', async () => {
+      const { ask, folder } = await setup('copy-file')
+      const top = await folder()
+      const places = [top, await child(top.id, 'Q1 › Vendas'), await child(top.id, '\u202e\u202c')]
+      const files = ['Q1 › Vendas.txt', 'a/b.txt', '›.txt', 'Contratos \u202eftp.exe\u202c.txt', '\u202e\u202c.txt', '\u0301.txt', 'caf\u00e9.txt', 'cafe\u200e\u0301.txt']
+      const made: { id: string; name: string }[] = []
+      for (const name of files) made.push(await put(top.id, 'onyx', name))
+      for (const [i, p] of places.slice(1).entries()) made.push(await put(p.id, 'onyx', 'only-' + i + '.txt'), await put(p.id, 'onyx', 'shared.txt'))
+      let at = top.id
+      for (let depth = 1; depth <= MAX_FOLDER_DEPTH; depth++) at = (await child(at, String(depth) + '\u{1F4C1}'.repeat(MAX_DOC_NAME - 1))).id
+      const longest = await put(at, 'onyx', '\u{1F4C4}'.repeat(MAX_DOC_NAME - 4) + '.txt')
+      made.push(longest)
+      expect([...longest.name]).toHaveLength(MAX_DOC_NAME)
+      expect(made.some(d => d.name.includes('\u202e'))).toBe(true)
+
+      const listed = await readAll(ask, [...places.map(p => p.id), at].flatMap(folder =>
+        [['docs_list', { folder }], ['docs_search', { folder, query: 'onyx' }]] as [string, object][]))
+      const shown = new Map<string, { id: string; name: string; path: string }>()
+      for (const l of listed) for (const { id, name, path } of l.documents) {
+        if (shown.has(id)) expect(shown.get(id)).toEqual({ id, name, path })
+        shown.set(id, { id, name, path })
+      }
+      const all = [...shown.values()]
+      expect(all.map(d => d.id).sort()).toEqual(made.map(d => d.id).sort())
+      expect(JSON.stringify(listed)).not.toMatch(/[\u200e\u202a-\u202e\u2066-\u2069]/)
+      expect([...shown.get(longest.id)!.path]).toHaveLength([...top.name].length + (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME + 1))
+      for (const key of ['path', 'name'] as const) {
+        const got = await readAll(ask, opens(all.map(d => d[key])))
+        for (const [i, d] of all.entries()) {
+          const alike = all.filter(o => o[key].normalize('NFC') === d[key].normalize('NFC'))
+          if (alike.length > 1) expect(got[i]).toEqual(ambiguous)
+          else expect(got[i]).toMatchObject({ ...d, text: 'onyx' })
+        }
+        expect(got.filter(r => r.ambiguous)).toHaveLength(key === 'path' ? 2 : 4)
+      }
+      // The stored name, bidi controls and all, does not stop the reply either.
+      const tricky = made.find(d => d.name.startsWith('Contratos'))!
+      const [stored] = await readAll(ask, opens([top.name + '/' + tricky.name]))
+      expect(stored).toMatchObject({ id: tricky.id })
+    }, 120_000)
+
+    it('refuses an id that is also another file’s name, also when it becomes one during the reply', async () => {
+      const { ask, folder } = await setup('impostor')
+      const top = await folder()
+      const doc = await put(top.id, 'real text', 'real.txt')
+      const other = await put(top.id, 'other text', 'other.txt')
+      const rename = () => pool.query('UPDATE documents SET name = $1 WHERE id = $2', [doc.id, other.id])
+      steps.push(open(doc.id), async () => { await rename(); return answer })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(result(bodies[1]!)).toMatchObject({ id: doc.id, text: 'real text' })
+      const [byId, byName] = await readAll(ask, opens([doc.id, 'real.txt']))
+      expect(byId).toEqual(ambiguous)
+      expect(byName).toMatchObject({ id: doc.id })
+    })
+
+    const changes = ['file renamed', 'folder renamed', 'path duplicated', 'name duplicated', 'name taken by another file'] as const
+    it.each(changes.flatMap(change => [[change, 'before a follow-up'], [change, 'before publishing']] as const))('drops the answer when a reference is stale: %s, %s', async (change, when) => {
+      const { ask, folder } = await setup('stale-' + changes.indexOf(change) + (when === 'before publishing' ? 'p' : 'f'))
+      const top = await folder()
+      const area = await child(top.id, 'Revisões')
+      const doc = await put(area.id, 'original balance')
+      const next = when === 'before publishing' ? answer : open(doc.id)()
+      steps.push(open(change === 'name duplicated' ? doc.name : change === 'name taken by another file' ? 'balanco.md' : top.name + '/revisoes/balanco.md'), async () => {
+        if (change === 'folder renamed') await docs.saveFolder(owner, { ...area, name: 'Closed' })
+        else if (change === 'path duplicated') await put(area.id, 'competing balance', 'Balan\u200eço.md')
+        else if (change === 'name duplicated') await put(top.id, 'competing balance')
+        // The exact name now belongs to another file. The one already read keeps its path, version and access.
+        else if (change === 'name taken by another file') await put(top.id, 'competing balance', 'balanco.md')
+        else await docs.rename(owner, doc.id, 'Closed.md')
+        return next
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      expect(bodies).toHaveLength(2)
+      expect(result(bodies[1]!)).toMatchObject({ id: doc.id, text: 'original balance' })
+      const [byId] = await readAll(ask, opens([doc.id]))
+      expect(byId).toMatchObject({ id: doc.id, text: 'original balance' })
+      expect(JSON.stringify(bodies)).not.toContain('competing balance')
+    })
+
+    it('keeps the answer when an unrelated file appears, and drops it when a folder in the shown path is hidden', async () => {
+      const { agent, actor, ask, folder } = await setup('bystander')
+      const top = await folder()
+      const access = { ...noAccess(), people: { [actor]: 'edit' as const }, agents: { [agent.id]: 'read' as const } }
+      const area = (await docs.saveFolder(owner, { parentId: top.id, name: 'Shared', rule: '', access })).value
+      const doc = await put(area.id, 'steady balance')
+      steps.push(open(doc.name), async () => { await put(area.id, 'noise', 'noise.md'); return answer })
+      expect(await ask()).toMatchObject({ status: 'done' })
+      steps.push(open(doc.id), async () => {
+        await docs.saveFolder(owner, { id: top.id, parentId: null, name: top.name, rule: '', access: { ...noAccess(), people: { [actor]: 'edit' } } })
+        return answer
+      })
+      expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
+      const [now] = await readAll(ask, opens([doc.id]))
+      expect(now).toMatchObject({ id: doc.id, path: 'Shared/Balanço.md' })
+    })
   })
 
   it('uses personal documents only for this send in the caller’s DM, including on retry', async () => {

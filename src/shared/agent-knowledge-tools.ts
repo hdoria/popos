@@ -1,10 +1,11 @@
-import { BIDI_CONTROLS, MAX_DOC_NAME, MAX_FOLDER_DEPTH } from './docs'
+import { displayKey, MAX_DOC_NAME, MAX_FOLDER_DEPTH } from './docs'
 
 // These tools read a bounded portion of the installation's knowledge. Identity,
 // permissions, audience and the version to read come from the server.
 const ARGUMENTS = {
   string: { type: 'string' },
   folder: { type: ['string', 'null'], description: 'A folder id or path exactly as docs_list returned it, or null for all available folders.' },
+  document: { type: 'string', description: 'A document id, path or full file name exactly as docs_list or docs_search returned it.' },
   thread: { type: 'string', enum: ['1', '2', '3', '4', '5'], description: 'A result key returned by search_threads in this reply.' }
 }
 function tool<N extends string>(name: N, description: string, args: Record<string, keyof typeof ARGUMENTS>) {
@@ -26,7 +27,7 @@ export const READ_TOOLS = {
   wiki_read: tool('wiki_read', 'Read a team wiki page by its exact title.', { page: 'string' }),
   docs_list: tool('docs_list', 'List the direct files and subfolders of a folder. With null, list visible roots and files across accessible folders.', { folder: 'folder' }),
   docs_search: tool('docs_search', 'Search available files by words in their name or readable text, including readable subfolders.', { query: 'string', folder: 'folder' }),
-  docs_read: tool('docs_read', 'Read text from a document by id from docs_list or docs_search.', { document: 'string' })
+  docs_read: tool('docs_read', 'Read text from a document by its id, path or file name from docs_list or docs_search. The id always works when a path or name is ambiguous.', { document: 'document' })
 }
 
 export type ReadTool = keyof typeof READ_TOOLS
@@ -48,8 +49,10 @@ const value = (s: unknown, limit: number): s is string =>
 // The longest display path (folderDisplayPath): a name at every level a folder can be, each of its characters outside
 // the BMP (two UTF-16 units), with a / between them.
 const FOLDER = (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1)
+// The longest document display path (documentDisplayPaths): the folder's, a / and the file's name.
+const DOCUMENT = FOLDER + MAX_DOC_NAME * 2
 // The longest value each argument may take, in UTF-16 units.
-const LONGEST = { query: 200, folder: FOLDER, thread: 1, skill: 40, page: 240, document: 128 }
+const LONGEST = { query: 200, folder: FOLDER, thread: 1, skill: 40, page: 240, document: DOCUMENT }
 const longest = (key: string): number => {
   if (!Object.hasOwn(LONGEST, key)) throw new Error(`no longest value for argument ${key}`)
   return LONGEST[key as keyof typeof LONGEST]
@@ -59,12 +62,12 @@ const longest = (key: string): number => {
 // value's own limit is checked after it is composed again.
 const DECOMPOSED = 4
 const ARGUMENTS_LIMIT = 6 * DECOMPOSED * Math.max(...Object.values(READ_TOOLS).map(t => t.parameters.required.reduce((n, k) => n + longest(k), 0))) + 1024
-// A folder as docs_list shows it: a name copied with bidi controls finds the same folder without them.
-const folder = (v: unknown): string | null | undefined => {
-  if (v === null) return null
-  const shown = typeof v === 'string' ? v.normalize('NFC').replace(BIDI_CONTROLS, '').trim() : undefined
-  return value(shown, FOLDER) ? shown : undefined
+// A folder or a document as an agent is shown it: a name copied with bidi controls finds the same one without them.
+const shown = (v: unknown, limit: number): string | undefined => {
+  const key = typeof v === 'string' ? displayKey(v) : undefined
+  return value(key, limit) ? key : undefined
 }
+const folder = (v: unknown): string | null | undefined => v === null ? null : shown(v, LONGEST.folder)
 
 export function readCall(calls: readonly { name: string; arguments: string }[], offered: readonly ReadTool[]): ReadCall | undefined {
   if (calls.length !== 1) return
@@ -94,6 +97,9 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
       const f = folder(args.folder)
       return f !== undefined && value(args.query, LONGEST.query) ? { name, folder: f, query: args.query.trim() } : undefined
     }
-    case 'docs_read': return value(args.document, LONGEST.document) ? { name, document: args.document.trim() } : undefined
+    case 'docs_read': {
+      const document = shown(args.document, LONGEST.document)
+      return document !== undefined ? { name, document } : undefined
+    }
   }
 }

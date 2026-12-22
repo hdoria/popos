@@ -4,7 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
-import { folderDisplayPath, resolveDocFolder, shownFolderName, type DocFolder } from '../../shared/docs'
+import { documentDisplayPaths, folderDisplayPath, resolveDocFolder, resolveDocument, shownName, type DocFolder } from '../../shared/docs'
 import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
 import { rankMemories } from '../memory-search'
 import type { Asked } from './agent-access'
@@ -33,7 +33,7 @@ const ITEMS = 16
 const TEXT = 8000
 
 type Page = { key: string; hash: string }
-type File = { id: string; folder: string; name: string; version: number }
+type File = { id: string; folder: string; name: string; path: string; version: number }
 type Folder = Pick<DocFolder, 'id' | 'name'> & { path: string }
 
 export interface KnowledgeRead {
@@ -74,6 +74,7 @@ const missing = JSON.stringify({ available: false })
 const missingFolder = JSON.stringify({ available: false })
 // More than one readable folder shows that path: the id docs_list gave for each always works.
 const ambiguousFolder = JSON.stringify({ available: false, ambiguous: true, use: 'the folder id from docs_list' })
+const ambiguousDocument = JSON.stringify({ available: false, ambiguous: true, use: 'the document id from docs_list or docs_search' })
 
 // The service receives no recipe until it asks. Store only server-side
 // revision pointers alongside the result so an intervening edit revokes it.
@@ -134,6 +135,14 @@ function visibleParent(folder: DocFolder, allowed: Set<string>): string | undefi
   return folder.parentId && allowed.has(folder.parentId) ? folder.parentId : undefined
 }
 
+// Every document the agent may read, by its metadata alone. A reference is matched here before any body is loaded, so
+// neither a draft, a trashed file nor an ambiguous match sends text to the service.
+async function readableDocuments(db: Tx, allowed: Set<string>) {
+  const rows = await db.select(versionColumns).from(files).leftJoin(old, official)
+    .where(and(inArray(files.folderId, [...allowed]), isNull(files.trashedAt), readable))
+  return rows.filter(row => readableVersion(row)).map(({ id, name, folder }) => ({ id, name, folderId: folder }))
+}
+
 async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCall, { name: 'docs_list' | 'docs_search' | 'docs_read' }>): Promise<KnowledgeRead> {
   const ref = call.name === 'docs_read' ? null : call.folder
   const allowed = new Set(folders.map(f => f.id))
@@ -141,6 +150,10 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   if (found === 'ambiguous') return { call, output: ambiguousFolder }
   if (ref && !found) return { call, output: missingFolder }
   const selectedFolder = found?.id
+  const pathOf = documentDisplayPaths(folders, allowed)
+  const named = call.name === 'docs_read' ? resolveDocument(call.document, await readableDocuments(db, allowed), pathOf) : undefined
+  if (named === 'ambiguous') return { call, output: ambiguousDocument }
+  if (call.name === 'docs_read' && !named) return { call, output: missing }
   const ids = !selectedFolder ? [...allowed]
     : call.name === 'docs_list' ? [selectedFolder] : [...subtree(folders, selectedFolder)]
   // Choose the readable version BEFORE filtering by text. A draft must not
@@ -151,7 +164,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   const scope = and(
     inArray(files.folderId, ids), isNull(files.trashedAt),
     readable,
-    call.name === 'docs_read' ? eq(files.id, call.document) : undefined,
+    named ? eq(files.id, named.id) : undefined,
     q ? or(ilike(files.name, q), ilike(summary, q), ilike(body, q)) : undefined
   )
   const rows = await db.select({
@@ -168,7 +181,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
     const version = readableVersion(row)
     if (!version) return []
     const { status, officialVersion, trashedAt, ...source } = row
-    return [{ ...source, version }]
+    return [{ ...source, name: shownName(row.name), path: pathOf({ folderId: row.folder, name: row.name }), version }]
   })
   if (call.name === 'docs_read') return { call, documents, output: documents[0] ? JSON.stringify(documents[0]) : missing }
   if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents }) }
@@ -176,7 +189,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   // call may give back to name it (resolveDocFolder).
   const children = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
     .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS)
-    .map(({ id, name }) => ({ id, name: shownFolderName(name), path: folderDisplayPath(folders, id, allowed) }))
+    .map(({ id, name }) => ({ id, name: shownName(name), path: folderDisplayPath(folders, id, allowed) }))
   return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
 }
 
@@ -190,7 +203,14 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
   }
   const visible = new Map(folders.map(f => [f.id, f]))
   const allowed = new Set(visible.keys())
+  const pathOf = documentDisplayPaths(folders, allowed)
+  let metadata: ReturnType<typeof readableDocuments> | undefined
+  const live = () => metadata ??= readableDocuments(db, allowed)
   for (const { call, selectedFolder, documents, folders: children } of reads) {
+    if (call.name === 'docs_read' && documents?.[0]) {
+      const now = resolveDocument(call.document, await live(), pathOf)
+      if (typeof now !== 'object' || now.id !== documents[0].id) return false
+    }
     if (call.name !== 'docs_list' && call.name !== 'docs_search') continue
     if (selectedFolder) {
       const now = call.folder ? resolveDocFolder(call.folder, allowed, folders) : undefined
@@ -203,7 +223,7 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
     }
     for (const child of children ?? []) {
       const current = visible.get(child.id)
-      if (!current || shownFolderName(current.name) !== child.name || folderDisplayPath(folders, child.id, allowed) !== child.path
+      if (!current || shownName(current.name) !== child.name || folderDisplayPath(folders, child.id, allowed) !== child.path
         || visibleParent(current, allowed) !== selectedFolder) return false
     }
   }
@@ -215,7 +235,7 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
   const now = new Map(rows.map(r => [r.id, r]))
   return used.every(d => {
     const row = now.get(d.id)
-    return row && row.folder === d.folder && row.name === d.name && readableVersion(row) === d.version
+    return row && row.folder === d.folder && pathOf({ folderId: row.folder, name: row.name }) === d.path && readableVersion(row) === d.version
   })
 }
 

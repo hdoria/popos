@@ -3,7 +3,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentFolderIds, agentMay, agentMayFor, approvalNeeded, cleanFolderAccess, effectiveAccess, mayApprove, personMay, visibleFolderIds, type Who } from '../src/shared/doc-access'
-import { acceptsDoc, DOC_EXTENSIONS, docKind, folderDisplayPath, folderPath, folderPathWithin, MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess, parseActor, resolveDocFolder, type DocFolder, type FolderAccess } from '../src/shared/docs'
+import { acceptsDoc, DOC_EXTENSIONS, docKind, documentDisplayPaths, folderDisplayPath, folderPath, folderPathWithin, MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess, parseActor, resolveDocFolder, resolveDocument, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import { cleanFileName, cleanName, isInside, looseName, plain, safeJoin, uniqueName } from '../src/core/docs-fs'
 
 type Lite = Pick<DocFolder, 'id' | 'parentId' | 'access' | 'privateTo'>
@@ -345,6 +345,11 @@ describe('resolveDocFolder', () => {
     expect(at('rwX', writable, cafes, readable)).toBe('rwX')
   })
 
+  it('never opens the composed name for one shown with the accent apart', () => {
+    const split = [folder('composed', null, 'caf\u00e9'), folder('split', null, 'cafe\u200e\u0301')]
+    for (const f of split) expect(at(folderDisplayPath(split, f.id, idsOf(split)), idsOf(split), split)).toBe('ambiguous')
+  })
+
   it('calls an id that is also another folder\'s path ambiguous', () => {
     const clash = [...tree, folder('Assinados', null, 'Outro'), folder('sneaky', null, 'reports')]
     const ids = idsOf(clash)
@@ -401,6 +406,76 @@ describe('resolveDocFolder', () => {
     expect(at('operacoes/VENDAS', casedIds, cased)).toBe('ambiguous')
     // With only one of them allowed there is nothing to choose between.
     expect(resolveDocFolder('Público', new Set(['pubA']), twins)).toBe(twins.find(f => f.id === 'pubA'))
+  })
+})
+
+describe('resolveDocument', () => {
+  const folder = (id: string, parentId: string | null, name: string) => ({ id, parentId, name })
+  const file = (id: string, folderId: string, name: string) => ({ id, folderId, name })
+  const folders = [folder('ops', null, 'Operações'), folder('q1', 'ops', 'Q1 › Vendas'), folder('odd', 'ops', '\u202e\u202c')]
+  const everyone = new Set(folders.map(f => f.id))
+  const at = (ref: string, docs: ReturnType<typeof file>[], tree = folders, readable = new Set(tree.map(f => f.id))) => {
+    const found = resolveDocument(ref, docs, documentDisplayPaths(tree, readable))
+    return typeof found === 'object' ? found.id : found
+  }
+  const plan = file('plan', 'ops', 'Balanço.md')
+
+  it('takes an id, the whole path or the whole name, in any form, case or accents, and never a piece', () => {
+    for (const ref of [' plan ', 'Operações/Balanço.md', 'Balanço.md', 'operacoes/BALANCO.md', 'balanco.md',
+      'Operações/Balanço.md'.normalize('NFD'), 'Opera\u2066ções/Balan\u202eço.md']) expect(at(ref, [plan])).toBe('plan')
+    for (const ref of ['', 'Balanço', 'ções/Balanço.md', '/Balanço.md', 'Operações › Balanço.md', 'Operações > Balanço.md',
+      'Operações/Balanço.md/', 'Outra/Balanço.md', 'Operações']) expect(at(ref, [plan])).toBeUndefined()
+    const nested = file('nested', 'q1', 'a.md')
+    expect(at('Q1 › Vendas/a.md', [nested])).toBeUndefined()
+    expect(at('Q1 › Vendas/a.md', [nested], folders, new Set(['q1']))).toBe('nested')
+  })
+
+  it('opens every document by its shown path, and by its shown name or an ambiguous answer', () => {
+    const longest = '\u{1F4C4}'.repeat(MAX_DOC_NAME - 4) + '.txt'
+    const names = ['Q1 › Vendas.md', '›.md', 'a/b.md', 'b/›.md', '\u202eftp.exe\u202c.md', '\u202e.md', '\u0301.md', 'cafe\u200e\u0301.txt', longest]
+    const tree = [...folders]
+    for (let depth = 0; depth <= MAX_FOLDER_DEPTH; depth++)
+      tree.push(folder(`deep${depth}`, depth ? `deep${depth - 1}` : null, String(depth) + '\u{1F4C1}'.repeat(MAX_DOC_NAME - 1)))
+    const docs = [...['ops', 'q1', 'odd'].flatMap(f => names.map((n, i) => file(`${f}-${i}`, f, n))),
+      file('deepest', `deep${MAX_FOLDER_DEPTH}`, '1' + longest.slice(2)), plan]
+    const pathOf = documentDisplayPaths(tree, new Set(tree.map(f => f.id)))
+    for (const d of docs) {
+      expect(at(pathOf(d), docs, tree)).toBe(d.id)
+      expect(at(pathOf(d).normalize('NFD'), docs, tree)).toBe(d.id)
+      expect(at(d.name.replace(/[\u200e\u202a-\u202e]/g, ''), docs, tree)).toBe(d.id.includes('-') ? 'ambiguous' : d.id)
+    }
+  })
+
+  it('refuses what more than one document shows, each still answering to its id', () => {
+    const twins = [file('a', 'ops', 'Nota.md'), file('b', 'q1', 'Nota.md'), file('c', 'ops', 'No\u202eta.md')]
+    expect(at('Nota.md', twins)).toBe('ambiguous')
+    expect(at('Operações/Nota.md', twins)).toBe('ambiguous')
+    expect(at('Operações/Q1 › Vendas/Nota.md', twins)).toBe('b')
+    for (const id of ['a', 'b', 'c']) expect(at(id, twins)).toBe(id)
+    // A path of one that is the name of another names both.
+    expect(at('Operações/Nota.md', [file('a', 'ops', 'Nota.md'), file('b', 'q1', 'Operações/Nota.md')])).toBe('ambiguous')
+    // An accent split from its letter by a control still reads as the composed name.
+    expect(at('caf\u00e9.md', [file('a', 'ops', 'caf\u00e9.md'), file('b', 'q1', 'cafe\u200e\u0301.md')])).toBe('ambiguous')
+  })
+
+  it('prefers the exact name over one that only matches without case or accents', () => {
+    const cased = [file('upper', 'ops', 'Nota.md'), file('lower', 'q1', 'nota.md')]
+    expect(at('Nota.md', cased)).toBe('upper')
+    expect(at('nota.md', cased)).toBe('lower')
+    expect(at('NOTA.md', cased)).toBe('ambiguous')
+  })
+
+  it('calls an id that is also another document\'s name or path ambiguous, but not its own', () => {
+    expect(at('plan', [plan, file('other', 'q1', 'plan')])).toBe('ambiguous')
+    expect(at('Operações/Nota.md', [file('Operações/Nota.md', 'q1', 'x.md'), file('other', 'ops', 'Nota.md')])).toBe('ambiguous')
+    expect(at('self.md', [file('self.md', 'ops', 'self.md')])).toBe('self.md')
+  })
+
+  it('shows and takes a path only from the folders that are readable', () => {
+    const doc = file('d', 'q1', 'a.md')
+    expect(documentDisplayPaths(folders, everyone)(doc)).toBe('Operações/Q1 › Vendas/a.md')
+    expect(documentDisplayPaths(folders, new Set(['q1']))(doc)).toBe('Q1 › Vendas/a.md')
+    expect(documentDisplayPaths(folders, new Set())(doc)).toBe('a.md')
   })
 })
 

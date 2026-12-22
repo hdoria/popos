@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAll, visibleFolderIds, type Requester } from '../shared/doc-access'
-import { actorOfAgent, actorOfPerson, docKind, folderDisplayPath, folderPath, folderPathKey, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
+import { actorOfAgent, actorOfPerson, docKind, displayKey, documentDisplayPaths, folderDisplayPath, folderPath, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { FolderAccessInput, Params } from '../shared/rpc'
@@ -409,7 +409,7 @@ export class Docs extends DocsFiling {
   }
   private withPath = (folders: DocFolder[], f: DocFolder, readable: Set<string>): AgentFolder => ({ ...f, path: folderDisplayPath(folders, f.id, readable) })
   private pathIn = (folders: DocFolder[], d: Pick<Doc, 'folderId' | 'name'>, readable: Set<string>): string =>
-    readable.has(d.folderId) ? `${folderDisplayPath(folders, d.folderId, readable)}/${d.name}` : d.name
+    documentDisplayPaths(folders, readable)(d)
   // A newest version nobody approved yet (or a draft): its summary and indexed text are the unapproved one's, so an agent is not shown them.
   private unapproved = (d: Doc): boolean => (d.status === 'review' || d.status === 'draft') && d.officialVersion !== d.version
 
@@ -431,7 +431,7 @@ export class Docs extends DocsFiling {
     const live = this.index.docs().filter((d) => !d.trashedAt && allowedIds.has(d.folderId))
     const byId = live.find((d) => d.id === text)
     if (byId) return byId
-    const path = folderPathKey(text)
+    const path = displayKey(text)
     const cut = path.lastIndexOf('/')
     const name = looseName(path.slice(cut + 1))
     if (!name) return undefined

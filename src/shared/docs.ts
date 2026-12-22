@@ -222,35 +222,56 @@ export function folderPathWithin(folders: Pick<DocFolder, 'id' | 'parentId' | 'n
 export const MAX_DOC_NAME = 120
 export const MAX_FOLDER_DEPTH = 8
 
-// Bidi controls reorder how a name looks without being seen. An agent never reads them in a folder's name and they
-// never tell two names apart, so a name an agent copies back finds the same folder.
+// Bidi controls reorder how a name looks without being seen. An agent never reads them in a folder's or a file's name
+// and they never tell two names apart, so a name an agent copies back finds the same one.
 export const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
-export const shownFolderName = (name: string): string => name.replace(BIDI_CONTROLS, '')
+export const shownName = (name: string): string => name.replace(BIDI_CONTROLS, '')
 
 // A folder's path as an agent is shown it: the names it may read from the top down, each as shown, joined by /. A
 // stored name never holds / (cleanName), but nothing here relies on it: a path is only ever compared whole.
 export const folderDisplayPath = (folders: Pick<DocFolder, 'id' | 'parentId' | 'name'>[], folderId: string | null, readable: Set<string>): string =>
-  folderPathWithin(folders, folderId, readable).map(shownFolderName).join('/')
+  folderPathWithin(folders, folderId, readable).map(shownName).join('/')
 
-// A folder path, typed or shown, as it is compared: one way of writing its letters, no bidi controls, no spaces around it.
-export const folderPathKey = (path: string): string => shownFolderName(path.normalize('NFC')).trim()
+// Gives each document's path as an agent is shown it: its folder's display path, / and its own shown name (the name
+// alone in a folder the agent can't read). What the agent sees and what resolveDocument compares both come from here.
+export function documentDisplayPaths(folders: Pick<DocFolder, 'id' | 'parentId' | 'name'>[], readable: Set<string>): (d: Pick<Doc, 'folderId' | 'name'>) => string {
+  const prefixes = new Map<string, string>()
+  return ({ folderId, name }) => {
+    let prefix = prefixes.get(folderId)
+    if (prefix === undefined) prefixes.set(folderId, prefix = readable.has(folderId) ? `${folderDisplayPath(folders, folderId, readable)}/` : '')
+    return prefix + shownName(name)
+  }
+}
+
+// A path or a name, typed or shown, as it is compared: no bidi controls, one way of writing its letters, no spaces
+// around it. The controls go first: one between a letter and its accent would keep the two from being composed.
+export const displayKey = (path: string): string => shownName(path).normalize('NFC').trim()
 // The same with case, accents and runs of spaces gone, for a path typed by hand. Still the whole string, never its pieces.
-const loosePathKey = (key: string): string => key.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ')
+const looseKey = (key: string): string => key.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ')
+
+// What an agent named among `seen`, by id or by one of the strings each item is shown as, compared whole: first the
+// items shown as the same string once both go through displayKey, and only when there are none, through looseKey as
+// well. Never a piece of a path or a suffix. The round that matched decides: one item is the answer if it is allowed,
+// more than one is 'ambiguous', and so is an id that is also what another item is shown as. Undefined when nothing matches.
+function resolveShown<T extends { id: string }>(ref: string, seen: T[], shownAs: (item: T) => string[], allowed: (item: T) => boolean): T | 'ambiguous' | undefined {
+  const want = displayKey(ref)
+  const loose = looseKey(want)
+  const keyed = seen.map((item) => ({ item, keys: shownAs(item).map(displayKey) }))
+  let named = keyed.filter((x) => x.keys.includes(want))
+  if (!named.length) named = keyed.filter((x) => x.keys.some((k) => looseKey(k) === loose))
+  const byId = seen.find((item) => item.id === ref.trim() && allowed(item))
+  if (named.length > 1 || (byId && named[0] && named[0].item !== byId)) return 'ambiguous'
+  return byId ?? (named[0] && allowed(named[0].item) ? named[0].item : undefined)
+}
 
 // The folder an agent named, among `allowedIds`, by id or by its display path (read through `pathIds`, what the agent
-// may read), compared whole: first the readable folders whose path is the same string once both go through
-// folderPathKey, and only when there are none, through loosePathKey as well. Never a piece of a path or a suffix. The
-// round that matched decides: one folder is the answer if it is allowed (a folder the agent only reads is never swapped
-// for an allowed lookalike), more than one is 'ambiguous', each still answering to its id. A path docs_list showed,
-// copied back, therefore names its own folder or none; so does an id, which is 'ambiguous' too when it is also another
-// folder's path. Undefined when nothing matches.
-export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | 'ambiguous' | undefined {
-  const want = folderPathKey(ref)
-  const seen = folders.filter((f) => allowedIds.has(f.id) || pathIds.has(f.id)).map((f) => ({ f, key: folderPathKey(folderDisplayPath(folders, f.id, pathIds)) }))
-  let named = seen.filter((x) => x.key === want)
-  if (!named.length) named = seen.filter((x) => loosePathKey(x.key) === loosePathKey(want))
-  const byPath = named.length > 1 ? 'ambiguous' : named[0] && allowedIds.has(named[0].f.id) ? named[0].f : undefined
-  const byId = folders.find((f) => f.id === ref.trim() && allowedIds.has(f.id))
-  if (!byId) return byPath
-  return named.length && (named.length > 1 || named[0]!.f !== byId) ? 'ambiguous' : byId
+// may read). A folder the agent only reads is never swapped for an allowed lookalike. A path docs_list showed, copied
+// back, therefore names its own folder or none.
+export const resolveDocFolder = (ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | 'ambiguous' | undefined =>
+  resolveShown(ref, folders.filter((f) => allowedIds.has(f.id) || pathIds.has(f.id)), (f) => [folderDisplayPath(folders, f.id, pathIds)], (f) => allowedIds.has(f.id))
+
+// The document an agent named by id, by its display path or by its shown name alone. `docs` holds only what the agent
+// may read, trashed ones left out, so nothing here can tell that another one exists.
+export function resolveDocument<T extends Pick<Doc, 'id' | 'folderId' | 'name'>>(ref: string, docs: T[], pathOf: (d: T) => string): T | 'ambiguous' | undefined {
+  return resolveShown(ref, docs, (d) => [pathOf(d), shownName(d.name)], () => true)
 }

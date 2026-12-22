@@ -96,6 +96,35 @@ describe('knowledge tools', () => {
     expect(readCall([call('docs_list', { folder: 'a\nb' })], offered)).toBeUndefined()
   })
 
+  describe('a document reference', () => {
+    const open = (document: unknown) => readCall([call('docs_read', { document })], offered)
+    const deepest = (letter: string) => Array.from({ length: MAX_FOLDER_DEPTH + 2 }, () => letter.repeat(MAX_DOC_NAME)).join('/')
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+
+    it('takes the deepest folder path plus the longest file name and not one unit more', () => {
+      const document = deepest('\u{1F4C1}')
+      expect(document).toHaveLength((MAX_FOLDER_DEPTH + 2) * (MAX_DOC_NAME * 2 + 1) - 1)
+      expect(open(' ' + document + ' ')).toEqual({ name: 'docs_read', document })
+      expect(readCall([{ name: 'docs_read', arguments: `{ "document": "${escape(document)}" }` }], offered)).toEqual({ name: 'docs_read', document })
+      expect(open(document + 'a')).toBeUndefined()
+    })
+
+    it('measures it composed and without bidi controls', () => {
+      const document = deepest('\uD55C')
+      const typed = document.normalize('NFD')
+      expect(typed.length).toBeGreaterThan((MAX_FOLDER_DEPTH + 2) * (MAX_DOC_NAME * 2 + 1))
+      expect(readCall([{ name: 'docs_read', arguments: `{ "document": "${escape(typed)}" }` }], offered)).toEqual({ name: 'docs_read', document })
+      expect(open('\u202e'.repeat(3000) + 'a.txt')).toEqual({ name: 'docs_read', document: 'a.txt' })
+    })
+
+    it('takes a stored name with bidi controls as it is shown, one between a letter and its accent included', () => {
+      expect(open('Contratos/\u202eftp.exe\u202c \u2066Q1\u2069\u200f.txt')).toEqual({ name: 'docs_read', document: 'Contratos/ftp.exe Q1.txt' })
+      expect(open('cafe\u200e\u0301.txt')).toEqual({ name: 'docs_read', document: 'caf\u00e9.txt' })
+      expect(open('  A › B/c › d.txt ')).toEqual({ name: 'docs_read', document: 'A › B/c › d.txt' })
+      for (const document of ['\u202e\u202c', 'folder/\nfile.md', 'a\u2028b.md', '\ud800.md', '', null]) expect(open(document)).toBeUndefined()
+    })
+  })
+
   it('trims folder ids consistently when listing and searching', () => {
     expect(readCall([call('docs_search', { folder: ' f1 ', query: ' txt ' })], offered)).toEqual({ name: 'docs_search', folder: 'f1', query: 'txt' })
   })
