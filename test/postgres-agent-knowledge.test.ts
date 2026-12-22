@@ -484,12 +484,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       const area = await child(top.id, 'Revisões')
       const doc = await put(area.id, 'original balance')
       const next = when === 'before publishing' ? answer : open(doc.id)()
-      steps.push(open(change.startsWith('name') ? doc.name : top.name + '/revisoes/balanco.md'), async () => {
+      steps.push(open(change === 'name duplicated' ? doc.name : change === 'name taken by another file' ? 'balanco.md' : top.name + '/revisoes/balanco.md'), async () => {
         if (change === 'folder renamed') await docs.saveFolder(owner, { ...area, name: 'Closed' })
         else if (change === 'path duplicated') await put(area.id, 'competing balance', 'Balan\u200eço.md')
         else if (change === 'name duplicated') await put(top.id, 'competing balance')
+        // The exact name now belongs to another file. The one already read keeps its path, version and access.
+        else if (change === 'name taken by another file') await put(top.id, 'competing balance', 'balanco.md')
         else await docs.rename(owner, doc.id, 'Closed.md')
-        if (change === 'name taken by another file') await put(top.id, 'competing balance')
         return next
       })
       expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
