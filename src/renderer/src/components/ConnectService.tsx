@@ -325,6 +325,9 @@ function About({ entry }: { entry: CatalogEntry | undefined }): ReactNode {
   );
 }
 
+// A sign-in under way: the service's page, and its name on the server.
+type SignIn = Extract<ConnectOutcome, { page: string }>;
+
 function ServiceForm({
   callback,
   onBack,
@@ -336,7 +339,7 @@ function ServiceForm({
   // Unset: there is nothing before this step.
   onBack?: () => void;
   onDone: () => void;
-  onPage: (page: string) => void;
+  onPage: (at: SignIn) => void;
   target: Target;
 }): ReactNode {
   const entry = target === "address" ? undefined : target.entry;
@@ -361,7 +364,7 @@ function ServiceForm({
         return;
       }
       if ("page" in outcome) {
-        onPage(outcome.page);
+        onPage(outcome);
         return;
       }
       setError(asksApp ? L("ui.connections.appMissing") : null);
@@ -505,7 +508,7 @@ function Catalog({ onPick }: { onPick: (target: Target) => void }): ReactNode {
 }
 
 // The service's page opens from a click of the person's, so no browser takes it
-// for a pop-up. The connector showing up in the list closes this.
+// for a pop-up. The server saying this sign-in ended closes it.
 function SignInStep({
   onClose,
   page,
@@ -552,35 +555,18 @@ const titleOf = (target: Target | null): string => {
     : L("ui.connections.connectNamed", { name: target.entry.name });
 };
 
-// Which connectors a sign-in for `target` could end in, as they are now. One
-// that is new, or signed in again, is the sign-in that landed.
-const landings = (
-  target: Target | null,
-  connections: ConnectionView[]
-): string[] => {
-  if (target === null) {
-    return [];
-  }
-  if (target !== "address" && "again" in target) {
-    return connections
-      .filter((c) => c.id === target.again.id && c.state === "ready")
-      .map((c) => `${c.id} ${c.checkedAt}`);
-  }
-  const catalog = target === "address" ? undefined : target.entry.id;
-  return connections.filter((c) => c.catalog === catalog).map((c) => c.id);
-};
-
 export function ConnectServiceDialog({
   again,
   callback,
-  connections,
   onClose,
+  signedIn,
 }: {
   // Unset: a new one, from the catalog.
   again?: ConnectionView;
   callback: string;
-  connections: ConnectionView[];
   onClose: () => void;
+  // ConnectionsView's: the sign-ins that ended.
+  signedIn: string[];
 }): ReactNode {
   const [target, setTarget] = useState<Target | null>(() => {
     if (again === undefined) {
@@ -589,13 +575,8 @@ export function ConnectServiceDialog({
     const entry = remoteEntry(again.catalog);
     return { again, ...(entry === undefined ? {} : { entry }) };
   });
-  const there = landings(target, connections);
-  const [signIn, setSignIn] = useState<{
-    page: string;
-    there: string[];
-  } | null>(null);
-  const back =
-    signIn !== null && there.some((one) => !signIn.there.includes(one));
+  const [signIn, setSignIn] = useState<SignIn | null>(null);
+  const back = signIn !== null && signedIn.includes(signIn.signIn);
   useEffect(() => {
     if (back) {
       onClose();
@@ -619,8 +600,8 @@ export function ConnectServiceDialog({
               : undefined
           }
           onDone={onClose}
-          onPage={(page) => {
-            setSignIn({ page, there });
+          onPage={(at) => {
+            setSignIn(at);
           }}
           target={target}
         />

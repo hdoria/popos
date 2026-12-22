@@ -86,6 +86,9 @@ const pageOf = (outcome: ConnectOutcome): URL => {
   return new URL(outcome.page);
 };
 
+const signInOf = (outcome: ConnectOutcome): string =>
+  "page" in outcome ? outcome.signIn : "";
+
 const byToken = (fake: FakeRemote, name = "Tracker", token = TOKEN) => ({
   auth: "token",
   name,
@@ -286,6 +289,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toStrictEqual({
         callback: CALLBACK,
         connections: [],
+        signedIn: [],
       });
 
       const id = idOf(await s.connectors.connect(owner, byToken(fake)));
@@ -414,6 +418,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [],
       });
+    }, 60_000);
+
+    it("tells whoever signed in, and no one else, which sign-in ended", async () => {
+      const fake = await service({ auth: "oauth" });
+      const s = await server(fake);
+      const other = await s.joins("admin");
+      const ended = async (personId: string) => {
+        const { signedIn } = await s.connectors.list(personId);
+        return signedIn;
+      };
+      const asked = { auth: "oauth", name: "Tracker", url: fake.url };
+      const first = await s.connectors.connect(owner, asked);
+      const second = await s.connectors.connect(owner, asked);
+      await s.connectors.finish(owner, await signInAt(pageOf(first)));
+      const { connections } = await s.connectors.list(owner);
+      await expect(ended(owner)).resolves.toStrictEqual([signInOf(first)]);
+      // One refused did not end, and neither a check nor someone else's says so.
+      const denied = await signInAt(pageOf(second));
+      await expect(
+        refusal(s.connectors.finish(owner, { ...denied, code: null }))
+      ).resolves.toBe(L("core.remote.signInDenied"));
+      await s.connectors.check(owner, connections[0]?.id);
+      await expect(ended(owner)).resolves.toStrictEqual([signInOf(first)]);
+      await expect(ended(other)).resolves.toStrictEqual([]);
     }, 60_000);
 
     it("asks for the company's own app where the service registers none", async () => {
