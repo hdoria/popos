@@ -537,6 +537,47 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect(wrong).toEqual([])
   }, 120_000)
 
+  it('keeps no file or link still being read when the account was suspended, even once it is open again', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null, 'admin')
+    let reads = 0
+    let release!: () => void
+    const slow = async (): Promise<string> => {
+      const wait = new Promise<void>((resolve) => void (release = resolve))
+      reads++
+      await wait
+      return 'Texto atrasado'
+    }
+    const pdf = (text: string): string => b64(`%PDF-1.4 ${text}`)
+    const docs = new PostgresDocuments(s.pool, { extract: slow })
+    const wiki = new PostgresWikiSources(s.pool, { extract: slow, readLink: async () => ({ title: 'Pagina', text: await slow() }) })
+    const folder = (await docs.saveFolder(owner, { parentId: null, name: `Plantas ${++n}`, rule: '', access: { people: {}, everyone: 'view', agents: {} } })).value
+    const adding = docs.add(owner, { folderId: folder.id, name: 'planta.pdf', data: pdf('um') })
+    await waitFor('the first read', () => reads === 1)
+    release()
+    const doc = await adding
+    const count = async (): Promise<unknown> => one('SELECT (SELECT count(*) FROM documents) AS files, (SELECT max(version) FROM documents WHERE id = $1) AS version, (SELECT count(*) FROM wiki_sources) AS sources', [doc.id])
+    const before = await count()
+    const work: Record<string, () => Promise<unknown>> = {
+      'a file': () => docs.add(bia, { folderId: folder.id, name: 'outra.pdf', data: pdf('dois') }),
+      'a version': () => docs.addVersion(bia, { id: doc.id, expectedVersion: 1, folderId: folder.id, name: 'planta.pdf', data: pdf('tres') }),
+      'a wiki file': () => wiki.addFile(bia, { name: 'nota.pdf', data: pdf('quatro') }),
+      'a wiki link': () => wiki.addLink(bia, { url: 'https://example.com/obra' })
+    }
+    const answered: string[] = []
+    for (const [what, ask] of Object.entries(work)) {
+      const seen = reads
+      const asking = fails(ask())
+      await waitFor(`${what} to be read`, () => reads === seen + 1)
+      await s.admin.suspendPerson(owner, bia)
+      await s.admin.reactivatePerson(owner, bia)
+      release()
+      if (!(await asking)) answered.push(what)
+    }
+    expect(answered).toEqual([])
+    expect(await count()).toEqual(before)
+  }, 60_000)
+
   it('gives no file whose read was still going when the account was suspended', async () => {
     const s = await server()
     const [room, bia] = [await channel(s, 'leitura'), await newcomer(s, null)]
