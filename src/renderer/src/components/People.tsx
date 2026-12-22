@@ -4,6 +4,7 @@ import qrcode from 'qrcode-generator'
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { productName } from '../brand'
+import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
 import {
   accountEnabled,
@@ -305,8 +306,6 @@ function InviteBack({ person, owner, onDone }: { person: Person; owner: boolean;
 
 // ---------- Conectar um celular ----------
 
-type PairCode = { code: string; link: string; browser: string; expiresAt: number }
-
 // A server's page in a browser, not in the desktop app (which has its own way back, openLending).
 export const inBrowser = (): boolean => windowless() && !window.tucano?.openLending
 
@@ -315,7 +314,7 @@ export const inBrowser = (): boolean => windowless() && !window.tucano?.openLend
 // Without the app installed the browser does nothing, so the way by hand is said too.
 export function openInApp(): void {
   void fetch('./pair/new', { method: 'POST' })
-    .then((r) => (r.ok ? (r.json() as Promise<PairCode>) : Promise.reject(new Error(String(r.status)))))
+    .then((r) => (r.ok ? (r.json() as Promise<PairingLink>) : Promise.reject(new Error(String(r.status)))))
     .then((c) => {
       location.href = c.link
       toast(
@@ -346,7 +345,7 @@ export function Qr({ text }: { text: string }): ReactNode {
 // Each phone gets a key of its own; removing someone ends all of theirs.
 function PhoneCard(): ReactNode {
   const me = useStore(youPerson)
-  const [code, setCode] = useState<PairCode | null>(null)
+  const [code, setCode] = useState<PairingLink | null>(null)
   const [now, setNow] = useState(Date.now())
   const [error, setError] = useState('')
   const devices = me?.devices ?? 0
@@ -364,7 +363,7 @@ function PhoneCard(): ReactNode {
     setError('')
     setBefore(devices)
     void fetch('./pair/new', { method: 'POST' })
-      .then((r) => (r.ok ? (r.json() as Promise<PairCode>) : Promise.reject(new Error(String(r.status)))))
+      .then((r) => (r.ok ? (r.json() as Promise<PairingLink>) : Promise.reject(new Error(String(r.status)))))
       .then((c) => (setCode(c), setNow(Date.now())))
       .catch(() => setError(L('ui.people.iCouldntMakeTheCodeTryAgain')))
   }

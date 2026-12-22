@@ -17,9 +17,10 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { lockAdministration, PostgresAdministration, validInvite } from './administration'
+import { linkStands, lockAdministration, PostgresAdministration, shareAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
+import { openSince } from './person-suspension'
 import { drizzleOn } from './drizzle'
 import { workspacePicture } from './schema'
 import { transaction } from './transaction'
@@ -88,13 +89,13 @@ export class PostgresPeople {
 
   // Everyone with access now (no one removed), oldest first.
   async people(): Promise<Person[]> {
-    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE active ORDER BY created_at, name')
     return rows.map(toPerson)
   }
 
   // Someone with access now (not a removed person).
   async person(id: string): Promise<Person | undefined> {
-    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND removed_at IS NULL', [id])
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active', [id])
     return rows[0] && toPerson(rows[0])
   }
 
@@ -103,7 +104,7 @@ export class PostgresPeople {
     if (typeof key !== 'string' || !KEY.test(key)) return undefined
     const { rows } = await this.pool.query<PersonRow>(
       `UPDATE person_keys k SET last_seen = $2 FROM people p
-        WHERE k.hash = $1 AND p.id = k.person_id AND p.removed_at IS NULL
+        WHERE k.hash = $1 AND p.id = k.person_id AND p.active
         RETURNING p.id, p.name, p.role, p.about, effective_access(p.id, p.access) AS access`,
       [hashSecret(key), now]
     )
@@ -119,15 +120,23 @@ export class PostgresPeople {
 
   // A key for one more device of this person (null or unset: the owner), as a pairing code is spent: someone
   // removed, or no one, gets none. The person is held until the key is written, so a removal waits for it and
-  // then takes the key with everything else.
-  async deviceKey(personId: unknown, label: unknown, now = Date.now()): Promise<{ person: Person; key: string } | undefined> {
+  // then takes the key with everything else; so does a suspension. `madeAt`: when the code was made. An account that was
+  // reactivated opens only to codes made after that, so none from before the suspension comes back. `by`: whoever made
+  // the code for someone else, as a reactivation does. It opens nothing once they may not do that any more.
+  async deviceKey(personId: unknown, label: unknown, now = Date.now(), madeAt?: unknown, by?: unknown): Promise<{ person: Person; key: string } | undefined> {
     if (personId !== undefined && personId !== null && typeof personId !== 'string') return undefined
     const key = newKey()
+    const made = typeof madeAt === 'number' ? madeAt : 0
     return transaction(this.pool, async (c) => {
+      if (by !== undefined) {
+        // Before the person's row, in the order a suspension takes them.
+        await shareAdministration(c)
+        if (typeof personId !== 'string' || !(await linkStands(c, by, personId, made))) return undefined
+      }
       const { rows } =
         typeof personId === 'string'
-          ? await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
-          : await c.query<PersonRow>("SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE role = 'owner' AND removed_at IS NULL FOR SHARE")
+          ? await c.query<PersonRow>(`SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND active AND ${openSince('$2')} FOR SHARE`, [personId, made])
+          : await c.query<PersonRow>("SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE role = 'owner' AND active FOR SHARE")
       const person = rows[0]
       if (!person) return undefined
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person.id, typeof label === 'string' && label ? label.slice(0, 120) : 'aparelho', now])
@@ -201,7 +210,7 @@ export class PostgresPeople {
       if (!invite) return {}
       const [workspace] = await drizzleOn(c).select({ picture: workspacePicture.picture }).from(workspacePicture)
       const { rows } = await c.query<{ name: string; role: Role; by: boolean }>(
-        'SELECT name, role, id = $1 AS by FROM people WHERE removed_at IS NULL ORDER BY created_at, name',
+        'SELECT name, role, id = $1 AS by FROM people WHERE active ORDER BY created_at, name',
         [invite.created_by]
       )
       const by = rows.find((r) => r.by)?.name
@@ -240,7 +249,7 @@ export class PostgresPeople {
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       if (await nameTaken(c, clean)) return 'nameTaken'
       const about = typeof more.about === 'string' ? more.about.trim().slice(0, 500) : invite.about
-      const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND removed_at IS NULL', [invite.created_by])).rows[0]
+      const by = (await c.query<{ name: string }>('SELECT name FROM people WHERE id = $1 AND active', [invite.created_by])).rows[0]
       const view = await this.viewModeOf(c, invite.created_by)
       // They start on the welcome, once, see the chat as whoever invited them does (Leve or Completo), in the
       // language they read the invite in, as on SQLite.
@@ -326,7 +335,7 @@ async function firstChannel(c: PoolClient, now: number): Promise<void> {
   await c.query(
     `INSERT INTO conversations (id, kind, name, created_by, created_at)
      SELECT $1, 'channel', $2, id, $3 FROM people
-     WHERE role = 'owner' AND removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM conversations)`,
+     WHERE role = 'owner' AND active AND NOT EXISTS (SELECT 1 FROM conversations)`,
     [randomUUID(), L('core.people.generalChannel'), now]
   )
 }

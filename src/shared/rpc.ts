@@ -20,6 +20,7 @@ import type { TucaLeave, Task, TaskInput, Os, Account, AccountEngine, ActivityEn
 import type { AccountState } from './account'
 import type { AccessView, PendingInvite, Permission, RoleView } from './administration'
 import type { PeopleAndRoles, Theme } from './people-view'
+import type { PairingLink } from './servers'
 import type { SocialLinks } from './social'
 import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
 import type { EffectiveAccess, TeamLosses, TeamView } from './teams'
@@ -50,7 +51,7 @@ export interface Snapshot {
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
   demoServer?: { command: string; args: string[] } // the bundled demo connector, when available
   people: Person[] // everyone with access now (no keys)
-  former?: Pick<Person, 'id' | 'name'>[] // those who left: their names, for what they wrote before
+  former?: Pick<Person, 'id' | 'name'>[] // those without access any more: their names, for what they wrote before (on PostgreSQL, only who appears in what this person reads)
   you: string // the person this connection is
   needsName?: boolean // a server's first access: the owner hasn't said their name yet (setMyName)
   inbox: Inbox // what waits on this person: approvals they can decide, questions to them
@@ -431,6 +432,8 @@ export interface Api {
   deleteRole(p: { id: string }): void // taken from everyone who held it
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now
   setMemberPermissions(p: { add: Permission[]; remove: Permission[] }): void // the owner's: what every member holds without a role, turned on and off
+  suspendPerson(p: { id: string }): void // all access ends at once and everything of theirs stays (docs/postgres-suspension.md)
+  reactivatePerson(p: { id: string }): PairingLink // access opens again, only with this new one-time link
   // Teams of people (src/shared/teams.ts), PostgreSQL's too. Every page reads its teams again when the people change.
   teams(): TeamView[] // every team for whoever administers; for anyone else, the ones they manage
   saveTeam(p: { id?: string; name: string; wasName?: string }): TeamView // an admin's: a new one, or a new name, refused if it changed since it was read
@@ -532,7 +535,7 @@ export type CoreEvent =
   | { type: 'docs' } // a folder or a document changed: each page reads docs() again (it gets only what it may see)
   | { type: 'workspace_picture'; picture: string | null }
   | { type: 'person_picture'; id: string; picture: string | null } // one changed picture, never a roster refresh
-  | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name
+  | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)

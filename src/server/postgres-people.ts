@@ -20,6 +20,7 @@ import { isPersonalFold, isTheme } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
+import type { PairingLink } from '../shared/servers'
 import type { Person } from '../shared/types'
 import type { PostgresChatPages } from './postgres-chat'
 import { serveDevices } from './postgres-devices'
@@ -38,9 +39,14 @@ export const REFUSED: Record<RefusalCode, () => string> = {
   changed: () => L('server.postgresPeople.thatChangedWhileYouWereEditing')
 }
 
+// A day, as for the links that let people back in after a restore.
+const REACTIVATION_MINUTES = 24 * 60
+
 type Answer<M extends Method> = (person: Person, params: Params<M>, now: number) => Promise<Result<M>>
 
-export function servePeople(pages: PostgresChatPages, pool: Pool): void {
+// `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
+// account can be opened again, so none is suspended.
+export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (personId: string, minutes: number, by: string) => PairingLink): void {
   const admin = new PostgresAdministration(pool)
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
@@ -66,7 +72,8 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   const after = (effects: Effects, { invites, leaving }: { invites?: boolean; leaving?: boolean } = {}): void => {
     if (effects.reopenFor) pages.reopenPerson(effects.reopenFor)
     for (const id of effects.reopen ?? []) pages.reopenPerson(id)
-    for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
+    if (effects.stopped) for (const { id } of effects.notices) pages.suspendPerson(id, effects.stopped)
+    else for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
       // The removal already committed. A failed refresh is recovered by the next opening.
@@ -127,6 +134,17 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   on('purgePerson', async (person, p, now) => after(await admin.purgePerson(person.id, p.id, now)))
   on('removePerson', async (person, p, now) => after(await admin.removePerson(person.id, p.id, now)))
 
+  if (pairing) {
+    on('suspendPerson', async (person, p, now) => after(await admin.suspendPerson(person.id, p.id, now)))
+    // No old key opens the account, so whoever reactivates it hands the person this link.
+    on('reactivatePerson', async (person, p, now) => {
+      const effects = await admin.reactivatePerson(person.id, p.id, now)
+      pages.welcomeBack(p.id)
+      after(effects)
+      return pairing(p.id, REACTIVATION_MINUTES, person.id)
+    })
+  }
+
   // A person's settings, as a write of their row returned them: each write counts up `themeRev` under the row's lock
   // (display settings here, a name in renameSelf), so writes of one person are numbered in the order they committed, and
   // their pages never hear an older write's settings after a newer one's, however late its answer comes back.
@@ -178,7 +196,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
     const { rows } = await pool.query<{ name: string; prefs: Record<string, unknown> }>(
       `UPDATE people SET prefs = prefs || ${patch} || jsonb_build_object('themeRev',
          CASE WHEN jsonb_typeof(prefs->'themeRev') = 'number' THEN (prefs->>'themeRev')::bigint ELSE 0 END + 1)
-       WHERE id = $1 AND removed_at IS NULL RETURNING name, prefs`,
+       WHERE id = $1 AND active RETURNING name, prefs`,
       mark ? [id, change.key, change.marked] : [id, change]
     )
     settingsOf(id, rows[0] ?? refuse('not-allowed'))

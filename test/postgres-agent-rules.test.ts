@@ -81,7 +81,7 @@ describe('an agent as a page reads it', () => {
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0054_ai_providers.sql`, 'utf8')
+    const sql = readFileSync(`${MIGRATIONS_DIR}0055_ai_providers.sql`, 'utf8')
     const reasons = /CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
     expect(reasons).toEqual([...REPLY_FAILURES])
     const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')

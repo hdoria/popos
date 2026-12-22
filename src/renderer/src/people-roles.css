@@ -76,6 +76,18 @@
   }
 }
 
+/* The one-time link of a reactivated account (components/Suspension.tsx). */
+.people-roles__link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.people-roles__link input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 /* Teams (components/Teams.tsx) and where a person's access comes from (components/AccessOrigins.tsx). The team's window
    keeps one size: its people and grants scroll inside it, so the tabs and the actions stay in reach on a long list. */
 .modal__card.team-dialog {

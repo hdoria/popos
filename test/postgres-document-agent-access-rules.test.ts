@@ -38,6 +38,7 @@ const world = (actor: Person, rows: FolderRow[], grants: Record<string, string[]
       ['ana', { id: 'ana', role: 'member' }],
       ['restrita', { id: 'restrita', role: 'member' }]
     ]),
+    active: new Set(['dono', 'ana', 'restrita']),
     agents: new Set(['agente-financeiro', 'agente-juridico'])
   }
 }

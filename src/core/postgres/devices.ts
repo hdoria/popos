@@ -42,7 +42,7 @@ export class PostgresDevices {
   async list(personId: string, current?: string): Promise<Device[]> {
     const { rows } = await this.pool.query<KeyRow>(
       `SELECT k.hash, k.label, k.created_at, k.last_seen FROM person_keys k JOIN people p ON p.id = k.person_id
-        WHERE k.person_id = $1 AND p.removed_at IS NULL ORDER BY k.created_at DESC, k.hash`,
+        WHERE k.person_id = $1 AND p.active ORDER BY k.created_at DESC, k.hash`,
       [personId]
     )
     return rows.map((r) => {
@@ -56,7 +56,7 @@ export class PostgresDevices {
   async remove(personId: string, id: unknown, now = Date.now()): Promise<boolean> {
     if (!isDeviceId(id)) return false
     return transaction(this.pool, async (c) => {
-      const held = await c.query('SELECT 1 FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
+      const held = await c.query('SELECT 1 FROM people WHERE id = $1 AND active FOR SHARE', [personId])
       if (!held.rows.length) return false
       const { rows } = await c.query<{ hash: string }>('SELECT hash FROM person_keys WHERE person_id = $1 ORDER BY hash FOR UPDATE', [personId])
       const hash = rows.find((r) => deviceIdFromHash(r.hash) === id)?.hash

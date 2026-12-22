@@ -72,6 +72,7 @@ export class DocumentQuestions {
 
   async ask(person: string, p: Question): Promise<DocAnswer> {
     const question = questionOf(p)
+    const askedAt = Date.now()
     if (this.services.state() === 'unavailable') throw new Refusal(L('core.docsBrain.answeringQuestionsNeedsA'))
     if (this.busy.has(person)) throw new Refusal(L('core.docsBrain.imStillAnsweringThePrevious'))
     this.busy.add(person)
@@ -98,7 +99,7 @@ export class DocumentQuestions {
       // Any excerpt might have influenced the result, including one the provider did not cite.
       return await transaction(this.pool, async c => {
         await authorize(c, person)
-        if (!await stillReadable(c, person, p, started.used)) throw new Refusal(L('core.documentQuestions.changed'))
+        if (!await stillReadable(c, person, p, started.used, askedAt)) throw new Refusal(L('core.documentQuestions.changed'))
         return answer
       })
     } finally {

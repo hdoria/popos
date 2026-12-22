@@ -83,7 +83,7 @@ async function change(c: PoolClient, owner: string, action: MemoryChange, now: n
   await shareAdministration(c)
   const db = drizzleOn(c)
   const [who] = await db.select({ id: people.id }).from(people)
-    .where(and(eq(people.id, owner), sql`${people.removedAt} IS NULL`)).for('no key update')
+    .where(and(eq(people.id, owner), people.active)).for('no key update')
   if (!who) denied()
   if ('text' in action && (!action.text.trim() || action.text.includes('\0') || action.text.length > 5000)) invalid()
   if (action.op === 'add' && action.scope !== 'me' && action.scope !== personScope(owner)) denied()

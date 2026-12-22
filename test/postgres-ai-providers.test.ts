@@ -71,7 +71,7 @@ const GEMINI: AiChoice = {
   model: AI_CATALOG.gemini.models[0].id,
   provider: "gemini",
 };
-const MIGRATION = 54;
+const MIGRATION = 55;
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 

@@ -99,3 +99,13 @@ it('says that its only person sets it aside', async () => {
   await click(button('Guardar o canal')!)
   expect(left).toHaveBeenCalledWith('alone', undefined)
 })
+
+it('lets someone who does not look after it leave even when they see no one else in it', async () => {
+  served('leaveChannel', 'passChannel')
+  state.conversations = [{ ...alone, id: 'waiting', people: [{ id: 'bia', since: 0 }] }]
+  const html = await show('waiting', 'bia')
+  expect(html).not.toContain('Só você está aqui')
+  expect(button('Guardar o canal')).toBeUndefined()
+  await click(button('Sair do canal')!)
+  expect(left).toHaveBeenCalledWith('waiting', undefined)
+})

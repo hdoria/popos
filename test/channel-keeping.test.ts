@@ -63,6 +63,13 @@ describe('leaving a closed channel', () => {
     expect(leaving(closed([ana.id], { archived: true }), ana.id, undefined, OWNER)).toEqual({ kind: 'nothing' })
   })
 
+  it('waits for whoever is suspended: the last one here leaves it, unless they look after it', () => {
+    expect(leaving(closed([bia.id]), bia.id, undefined, OWNER, true)).toEqual({ kind: 'leave', stay: [] })
+    expect(leaving(closed([ana.id]), ana.id, undefined, OWNER, true)).toEqual({ kind: 'set-aside' })
+    // Alone for good, whoever they are: as before.
+    expect(leaving(closed([bia.id]), bia.id, undefined, OWNER)).toEqual({ kind: 'set-aside' })
+  })
+
   it("refuses alike an open channel, a pair, a DM, one they aren't in and one that isn't there", () => {
     const refused = [
       closed([ana.id, bia.id], { people: undefined }),

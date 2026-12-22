@@ -28,7 +28,7 @@ export class PostgresWikiReview extends PostgresWiki {
     return this.write(actorId, async (db, person) => {
       if (!isAdmin(person)) return refuse(adminError())
       // The owner's name is excluded even when another administrator runs the review.
-      const [owner] = await db.select({ name: people.name }).from(people).where(and(eq(people.role, 'owner'), isNull(people.removedAt)))
+      const [owner] = await db.select({ name: people.name }).from(people).where(and(eq(people.role, 'owner'), people.active))
       const found = lintPages(await readPages(db), pageKey, owner?.name)
       await replaceFindings(db, found)
       await db.insert(wikiReviewState).values({ at: now }).onConflictDoUpdate({ target: wikiReviewState.singleton, set: { at: now } })

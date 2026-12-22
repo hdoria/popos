@@ -119,6 +119,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
 // What was taken away again, by name, for whoever restores to read.
 export interface Lowered {
   removed: string[]
+  suspended: string[] // suspended again
+  noSuspended: boolean // whether the list couldn't tell who was
+  stillSuspended: string[] // in the copy, and reactivated since
   purged: string[]
   demoted: string[]
   agents: string[] // archived again
@@ -137,7 +140,7 @@ export interface Lowered {
   }[]
 }
 
-// Everything taken away after the copy, taken away again: removals, purges and demotions by the owner under the usual
+// Everything taken away after the copy, taken away again: removals, suspensions, purges and demotions by the owner under the usual
 // rules, then every grant the later list lacks. It never gives anyone more than the copy did. Run after reconcile, so
 // what these change is already closed.
 export async function applyStanding(admin: Pool, sent: AccessList): Promise<Lowered> {
@@ -148,7 +151,7 @@ export async function applyStanding(admin: Pool, sent: AccessList): Promise<Lowe
   const name = (id: string): string => names.get(id) || id
   const then = new Map(later.people.map((p) => [p.id, p]))
   const owner = people.find((p) => p.role === 'owner' && !p.removed)
-  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: !!later.noTeams, members: [], cut: [] }
+  const out: Lowered = { removed: [], suspended: [], noSuspended: !!later.noSuspended, stillSuspended: [], purged: [], demoted: [], agents: [], teams: [], noTeams: !!later.noTeams, members: [], cut: [] }
   const administration = new PostgresAdministration(admin)
   for (const here of people) {
     const to = then.get(here.id)
@@ -162,6 +165,11 @@ export async function applyStanding(admin: Pool, sent: AccessList): Promise<Lowe
       await administration.purgePerson(owner.id, here.id)
       out.purged.push(name(here.id))
     }
+    if (to.suspended && !here.suspended && !here.removed && !to.removed) {
+      await administration.suspendPerson(owner.id, here.id)
+      out.suspended.push(name(here.id))
+    }
+    if (here.suspended && !to.suspended && !to.removed && !later.noSuspended) out.stillSuspended.push(name(here.id))
     if (!to.removed && !here.removed && here.role === 'admin' && to.role === 'member') {
       await administration.setBaseRole(owner.id, here.id, 'member')
       out.demoted.push(name(here.id))

@@ -32,6 +32,7 @@ import type { AgentServiceState, BoardReplyProgress } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { dmOwner, peopleFor } from '../people-rules'
 import { permissionsIn } from './administration'
+import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
 import { transaction } from './transaction'
@@ -45,6 +46,7 @@ export interface Opening {
   summaryFloor?: number
   you: string
   people: Person[]
+  former: Pick<Person, 'id' | 'name'>[] // who no longer has access and appears in what this person reads (former-names.ts)
   conversations: Conversation[]
   messages: Message[]
   // Per conversation with older messages outside threads to page back to: from when its opening is whole.
@@ -119,15 +121,15 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
   return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
-// The roster in an opening and in a people event. Only pair labels need former members' names.
+// The roster in an opening and in a people event. Only pair labels need the names of those without access.
 // Keep pictures off the hot path: sending a message reads access, never the team's image data.
 export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
-  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; removed: boolean }>(
+  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; active: boolean }>(
     `WITH p AS MATERIALIZED (
        SELECT id, name, role, about, effective_access(id, access) AS access, access AS chosen, created_at,
-              CASE WHEN removed_at IS NULL THEN picture END AS picture, removed_at IS NOT NULL AS removed
-         FROM people WHERE removed_at IS NULL OR $1)
-     SELECT id, name, role, about, access, chosen, picture, removed,
+              CASE WHEN active THEN picture END AS picture, active
+         FROM people WHERE active OR $1)
+     SELECT id, name, role, about, access, chosen, picture, active,
             ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
                     CASE WHEN jsonb_typeof(p.access->'channels') = 'array' THEN p.access->'channels' ELSE '[]'::jsonb END
                   ) grant_id
@@ -136,7 +138,7 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
        FROM p ORDER BY created_at, name`,
     [includeFormerNames]
   )
-  const everyone = rows.filter((r) => !r.removed).map((r): Person => ({
+  const everyone = rows.filter((r) => r.active).map((r): Person => ({
     id: r.id, name: r.name, role: r.role, about: r.about,
     ...(r.picture ? { picture: r.picture } : {}),
     ...(r.access ? { access: r.access } : {})
@@ -217,7 +219,8 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const seen = new Set(agents.map((a) => a.id))
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
-  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: rosterFor(person), conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  const former = (await formerNames(db, [person], ownerId))(person)
+  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: rosterFor(person), former, conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as

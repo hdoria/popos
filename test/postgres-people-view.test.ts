@@ -16,7 +16,8 @@ const people: PersonAdmin[] = [
   { id: 'g', name: 'Davi', role: 'member', roles: ['r2'], permissions: [...MEMBER_DEFAULTS, 'manage_members', 'manage_roles'] },
   { id: 'p', name: 'Eva', role: 'member', roles: [], permissions: [...MEMBER_DEFAULTS] }
 ]
-const everything = { people, roles: [managing, recruiting], members: [...MEMBER_DEFAULTS] }
+const suspended: PersonAdmin[] = [{ id: 's', name: 'Fabi Suspensa', role: 'member', roles: ['r1'], permissions: [...MEMBER_DEFAULTS] }]
+const everything = { people, suspended, roles: [managing, recruiting], members: [...MEMBER_DEFAULTS] }
 const accessOf = (id: string): AccessView => {
   const p = people.find((x) => x.id === id)!
   return { id, role: p.role, roles: everything.roles.filter((r) => p.roles.includes(r.id)).map((r) => ({ id: r.id, name: r.name })), permissions: p.permissions }
@@ -42,6 +43,8 @@ describe('what each reader sees of the people', () => {
     // Their own role, without who else holds it; no other role.
     expect(seen.roles).toEqual([{ ...recruiting, holders: ['m'] }])
     expect(seen.members).toEqual([...MEMBER_DEFAULTS])
+    // Nor that anyone is suspended.
+    expect(seen).not.toHaveProperty('suspended')
     expect(JSON.stringify(readableBy(accessOf('p'), everything))).not.toMatch(/manage_members|Gestão|Recrutamento/)
   })
 })

@@ -66,7 +66,7 @@ message or author IDs. Migration `0052_thread_lookups.sql` lets receipts record 
 
 ## AI providers
 
-The owner and administrators connect providers in **People and roles**, under **AI providers**. The code is in `src/core/ai/` (one module per API), `src/core/postgres/ai-connections.ts` and `src/server/postgres-ai.ts`. The list of providers and models is `src/shared/ai-providers.ts`. Migration `0054_ai_providers.sql` creates the tables. The [decision](adr/0010-provedores-de-ia-e-chaves.md) explains the choices.
+The owner and administrators connect providers in **People and roles**, under **AI providers**. The code is in `src/core/ai/` (one module per API), `src/core/postgres/ai-connections.ts` and `src/server/postgres-ai.ts`. The list of providers and models is `src/shared/ai-providers.ts`. Migration `0055_ai_providers.sql` creates the tables. The [decision](adr/0010-provedores-de-ia-e-chaves.md) explains the choices.
 
 | Provider | API | Pictures and PDFs |
 | --- | --- | --- |

@@ -178,7 +178,7 @@ function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
 // The person, while they have access, the owner and the history limit.
 async function reader(c: PoolClient, personId: string): Promise<Reader> {
   const { rows } = await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
-    `SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL AND (id = $1 OR role = 'owner')`,
+    `SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE active AND (id = $1 OR role = 'owner')`,
     [personId]
   )
   const row = rows.find((q) => q.id === personId)
@@ -225,7 +225,6 @@ async function messageAt(c: PoolClient, id: string): Promise<Message | undefined
 
 interface SearchNames {
   people: Map<string, string>
-  anyone: Map<string, string>
   agents: Map<string, string>
   routines: Map<string, string>
 }
@@ -244,12 +243,11 @@ async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversa
   }
   const visible = [...ids].filter(id => !allowed || allowed.has(id))
   const authors = visible.length ? await drizzleOn(c).select({ id: agents.id, name: agents.name }).from(agents).where(inArray(agents.id, visible)) : []
-  const everyone = (await c.query<{ id: string; name: string; removed: boolean }>('SELECT id, name, removed_at IS NOT NULL AS removed FROM people')).rows
+  const everyone = (await c.query<{ id: string; name: string }>('SELECT id, name FROM people')).rows
   const routines = routineIds.length ? (await c.query<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ANY($1)', [routineIds])).rows : []
   return {
-    // As Db.person: an author who left goes unnamed.
-    people: new Map(everyone.filter((q) => !q.removed).map((q) => [q.id, q.name])),
-    anyone: new Map(everyone.map((q) => [q.id, q.name])),
+    // Whoever wrote it, with access or not: the message is there to read, and its page names them too (former-names.ts).
+    people: new Map(everyone.map((q) => [q.id, q.name])),
     agents: new Map(authors.map(a => [a.id, a.name])),
     routines: new Map(routines.map((q) => [q.id, q.name]))
   }
@@ -266,7 +264,7 @@ function authorOf(m: Message, names: SearchNames): string {
 function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
   if (conv.pair) {
     const other = conv.people?.find((q) => q.id !== r.person.id)?.id
-    return (other && names.anyone.get(other)) || ''
+    return (other && names.people.get(other)) || ''
   }
   return conv.kind === 'channel' ? `#${conv.label || conv.name}` : names.agents.get(conv.name) ?? ''
 }

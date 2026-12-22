@@ -534,6 +534,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect((await ask(domain[beta]!, '/readyz')).status).toBe(404)
     await docker('stop', `popos-${beta}-server-1`)
     expect((await ask(domain[beta]!, `/?code=${tag}secretcode`)).status).toBe(502)
+    // The pairing page's form says where it was sent from.
+    expect((await ask(domain[beta]!, '/pair', { json: {}, headers: { referer: `https://${domain[beta]!}/?code=${tag}secretcode` } })).status).toBe(502)
     await docker('start', `popos-${beta}-server-1`)
     const { stdout, stderr } = await run('docker', ['logs', `${proxy}-caddy-1`], { env: dockerEnv(process.env), maxBuffer: 1 << 24 })
     expect(stdout + stderr).toContain('/?hidden')

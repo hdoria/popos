@@ -3,7 +3,7 @@
 // people or roles (manage_members, manage_roles: the owner and admins hold both) reads everyone else's. What a page
 // offers follows the reader's permissions as the server last said them, never their base role alone. The server
 // decides again on every change (src/core/postgres/administration.ts).
-import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, type RoleView, targetRefusal } from './administration'
+import { type AccessView, grantRefusal, type Holder, PERMISSIONS, type Permission, type PersonAdmin, reactivationRefusal, type RoleView, targetRefusal } from './administration'
 import type { Role } from './types'
 
 export const THEMES = ['system', 'light', 'dark'] as const
@@ -19,14 +19,15 @@ export type PersonView = Pick<PersonAdmin, 'id' | 'name' | 'role'> & Partial<Pic
 
 export interface PeopleAndRoles {
   people: PersonView[]
+  suspended?: PersonAdmin[] // accounts without access until reactivated, only for whoever oversees
   roles: RoleView[] // every role for whoever oversees; for anyone else only their own, with no other holder
   members: Permission[] // what every member holds without a role
 }
 
 export const oversees = (a: Pick<Holder, 'permissions'>): boolean => a.permissions.includes('manage_members') || a.permissions.includes('manage_roles')
 
-export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
-  if (oversees(reader)) return { people: all.people, roles: all.roles, members: all.members }
+export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; suspended?: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
+  if (oversees(reader)) return { people: all.people, suspended: all.suspended ?? [], roles: all.roles, members: all.members }
   const own = all.people.find((p) => p.id === reader.id)
   return {
     people: all.people.map((p) => (p.id === reader.id ? p : { id: p.id, name: p.name, role: p.role })),
@@ -60,6 +61,10 @@ export function abilities(a: AccessView): Abilities {
 export function mayAct(a: AccessView, target: PersonView, need: 'manage_members' | 'manage_roles'): boolean {
   if (!target.permissions) return false
   return !targetRefusal(a, { id: target.id, role: target.role, permissions: target.permissions }, need)
+}
+
+export function mayReactivate(a: AccessView, target: PersonView): boolean {
+  return !!target.permissions && !reactivationRefusal(a, { id: target.id, role: target.role, permissions: target.permissions })
 }
 
 export const mayChangeBaseRole = (a: AccessView, target: { id: string; role: Role }): boolean => a.role === 'owner' && target.role !== 'owner' && target.id !== a.id

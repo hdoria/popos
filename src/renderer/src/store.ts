@@ -141,7 +141,7 @@ export interface State {
   me: { name: string; initials: string }
   you: string // the person this window is (snapshot.you)
   people: Person[]
-  former: Pick<Person, 'id' | 'name'>[] // those who left: their names, for what they wrote before
+  former: Pick<Person, 'id' | 'name'>[] // those without access any more: their names, for what they wrote before
   inbox: Inbox // what waits on me: approvals I can decide, questions to me, (admins) cards members sent, documents to approve and dates coming up
   delegations: Delegation[] // work handed down the tree (src/shared/org.ts): open, or ended in the last day
   leaves: TucaLeave[] // what I let the Tuca do himself (src/core/tuca-leave.ts)
@@ -1370,7 +1370,7 @@ export const pendingMemories = (s: State): Memory[] => s.memories.filter((m) => 
 // A message of this window's person (one from before people has no id to compare, and was the owner's: theirs too).
 export const isMine = (s: Pick<State, 'you'>, a: Message['author']): boolean => a.kind === 'person' && (!s.you || a.id === s.you)
 // Another person's name, as the conversation shows it.
-// Someone who left keeps their name on what they wrote, marked as gone.
+// Someone without access any more keeps their name on what they wrote. Why they lost it is not said.
 export const personName = (s: Pick<State, 'you' | 'people' | 'me'> & { former?: State['former'] }, id: string): string => {
   if (id === s.you) return s.me.name
   const here = s.people.find((p) => p.id === id)?.name

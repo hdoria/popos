@@ -3,7 +3,7 @@
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AccessView, Permission } from '../src/shared/administration'
+import type { AccessView, Permission, PersonAdmin } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { Method, Params } from '../src/shared/rpc'
 import type { EffectiveAccess, TeamLosses, TeamView } from '../src/shared/teams'
@@ -43,13 +43,15 @@ const teamLosses = vi.fn(async (_p: Params<'teamLosses'>) => lost)
 const change = vi.fn(async (_method: Method, _params: unknown): Promise<unknown> => undefined)
 // What peopleAndRoles waits for.
 const personLists = vi.fn(async (): Promise<unknown> => undefined)
+let suspended: PersonAdmin[] = []
+let holds: Record<string, Permission[]> = {}
 const toast = vi.fn()
 const confirmDialog = vi.fn(async (_o: { title: string; body?: string; danger?: boolean }) => true)
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, params: unknown) => {
     const me = state.people[0]!
     if (method === 'myAccess') return Promise.resolve({ id: me.id, role: me.role, permissions, roles: [] } satisfies AccessView)
-    if (method === 'peopleAndRoles') return personLists().then(() => ({ people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions: [] })), roles: [], members: [] }))
+    if (method === 'peopleAndRoles') return personLists().then(() => ({ people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions: holds[p.id] ?? [] })), suspended, roles: [], members: [] }))
     if (method === 'teams') return teams()
     if (method === 'effectiveAccess') return effectiveAccess(params as Params<'effectiveAccess'>)
     if (method === 'teamLosses') return teamLosses(params as Params<'teamLosses'>)
@@ -140,6 +142,8 @@ beforeEach(() => {
   state.coreDown = false
   permissions = ['manage_members', 'manage_roles', 'manage_agents']
   list = [sales]
+  suspended = []
+  holds = {}
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -711,4 +715,78 @@ it('keeps what someone sees open, and its link in place, while the people are re
   state.people = [{ ...reader, role: 'member' }, ...state.people.slice(1)]
   await draw()
   expect(link()?.textContent ?? '').not.toMatch(/1.*2/)
+})
+
+const SUSPENSION: Method[] = ['suspendPerson', 'reactivatePerson']
+const iris: PersonAdmin = { id: 'iris', name: 'Iris Fictícia', role: 'member', roles: [], permissions: [] }
+
+it('shows nothing of suspensions on a server that does not serve both methods', async () => {
+  suspended = [iris]
+  for (const methods of [[], ['suspendPerson'], ['reactivatePerson']] as Method[][]) {
+    await draw(methods)
+    expect(button(L('ui.suspension.suspend'))).toBeUndefined()
+    expect(document.body.textContent).not.toContain(iris.name)
+  }
+})
+
+it('offers suspending only where the server would allow it, and says what stops and what stays before it', async () => {
+  const boss: Person = { id: 'boss', name: 'Rui Fictício', role: 'admin', about: '' }
+  const keeper: Person = { ...lia, id: 'keeper', name: 'Zoe Fictícia' }
+  holds = { boss: ['manage_members'], keeper: ['manage_members'] }
+  suspended = [iris, { ...iris, id: 'leader', name: 'Teo Fictício', role: 'admin', permissions: ['manage_members'] }]
+  const offered = (label: string): string[] => state.people.map((p) => p.name).concat(suspended.map((p) => p.name)).filter((name) => {
+    const row = document.querySelector(`[data-person="${name}"], [data-suspended="${name}"]`)
+    return row && button(label, row)
+  })
+  state.people = [reader, boss, keeper, noa]
+  await draw(SUSPENSION)
+  expect(offered(L('ui.suspension.suspend'))).toEqual([boss.name, keeper.name, noa.name])
+  expect(offered(L('ui.dialogs.reactivate'))).toEqual([iris.name, 'Teo Fictício'])
+  state.people = [{ ...reader, role: 'admin' }, boss, keeper, noa]
+  await draw(SUSPENSION)
+  expect(offered(L('ui.suspension.suspend'))).toEqual([noa.name])
+  expect(offered(L('ui.dialogs.reactivate'))).toEqual([iris.name])
+
+  const row = document.querySelector(`[data-person="${noa.name}"]`)!
+  confirmDialog.mockResolvedValueOnce(false)
+  await click(L('ui.suspension.suspend'), row)
+  const asked = confirmDialog.mock.calls[0]![0]
+  for (const line of [L('ui.suspension.accessEnds', { name: noa.name }), L('ui.suspension.workStops'), L('ui.suspension.kept')]) expect(asked.body).toContain(line)
+  expect(change).not.toHaveBeenCalled()
+  change.mockRejectedValueOnce(new Error('Não pode'))
+  await click(L('ui.suspension.suspend'), row)
+  expect(change).toHaveBeenCalledExactlyOnceWith('suspendPerson', { id: noa.id })
+  expect(toast).toHaveBeenCalledExactlyOnceWith('Não pode')
+})
+
+it('lets someone with a role that manages members suspend, and says who reactivates', async () => {
+  state.people = [{ ...reader, role: 'member' }, noa]
+  permissions = ['manage_members']
+  suspended = [iris]
+  await draw(SUSPENSION)
+  const away = document.querySelector(`[data-suspended="${iris.name}"]`)!
+  expect(button(L('ui.dialogs.reactivate'), away)).toBeUndefined()
+  expect(button(L('ui.people.remove'), away)).toBeDefined()
+  expect(document.body.textContent).toContain(L('ui.suspension.whoReactivates'))
+  confirmDialog.mockResolvedValueOnce(false)
+  await click(L('ui.suspension.suspend'), document.querySelector(`[data-person="${noa.name}"]`)!)
+  expect(confirmDialog.mock.calls[0]![0].body).toContain(L('ui.suspension.whoReactivates'))
+})
+
+it('hands over the new link once, and says the routines stay paused', async () => {
+  suspended = [iris]
+  await draw(SUSPENSION)
+  change.mockResolvedValueOnce({ code: 'c', link: 'app://c', browser: 'https://pomar.example.test/?code=c', expiresAt: Date.UTC(2026, 0, 2) })
+  await click(L('ui.dialogs.reactivate'))
+  expect(change).toHaveBeenCalledExactlyOnceWith('reactivatePerson', { id: iris.id })
+  expect(dialog()!.querySelector('input')!.getAttribute('value')).toBe('https://pomar.example.test/?code=c')
+  expect(dialog()!.textContent).toContain(L('ui.suspension.routinesPaused', { name: iris.name }))
+  // The account left the list as it opened: the window with its only link stays.
+  suspended = []
+  state.people = [...state.people]
+  await draw(SUSPENSION)
+  expect(document.querySelector('[data-suspended]')).toBeNull()
+  expect(dialogs()).toHaveLength(1)
+  await click(L('ui.invite.done'), dialog())
+  expect(dialogs()).toEqual([])
 })

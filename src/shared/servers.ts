@@ -44,6 +44,14 @@ export function parsePairing(link: string): Pairing | null {
   return token !== null ? { origin: server.origin, token } : { origin: server.origin, code: code! }
 }
 
+// A one-time code as a page shows it: the link a phone opens, and the browser's.
+export interface PairingLink {
+  code: string
+  link: string
+  browser: string
+  expiresAt: number
+}
+
 // The link that pairs it: with the server's token (`server.js link`), or with a one-time code
 // (`server.js pair`, Settings › Pessoas › Conectar um celular) that the phone trades for a key of its own.
 // The old home network bridge used `fp` to pin its certificate. Server links omit it.

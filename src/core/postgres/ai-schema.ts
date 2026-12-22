@@ -17,7 +17,7 @@ export const AI_MODEL_CHECK = `'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'::text`;
 export const oneOfProviders = (column: string) =>
   sql.raw(`(${column} = ANY (${PROVIDERS}))`);
 
-// 0054: a provider's key, sealed under the server's own (ai-keys.ts).
+// 0055: a provider's key, sealed under the server's own (ai-keys.ts).
 export const aiConnections = pgTable(
   "ai_connections",
   {
@@ -46,7 +46,7 @@ export const aiConnections = pgTable(
   ]
 );
 
-// 0054: what answers for whoever has no choice of their own.
+// 0055: what answers for whoever has no choice of their own.
 export const aiDefault = pgTable(
   "ai_default",
   {

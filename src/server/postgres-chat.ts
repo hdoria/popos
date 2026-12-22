@@ -40,8 +40,11 @@ import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
+import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { readProfiles, type Opening } from '../core/postgres/opening'
+import type { Stopped } from '../core/postgres/person-suspension'
 import { readersOfTeams } from '../core/postgres/teams'
+import { transaction } from '../core/postgres/transaction'
 import { Refusal } from '../core/postgres/refusal'
 import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
@@ -94,6 +97,8 @@ interface Line {
   // How many openings are on their way to the page, and the events held until the last of them was sent.
   holding: number
   held: CoreEvent[]
+  // Who its page was last told has no access any more, by id (former-names.ts).
+  former: string
 }
 
 // An opening, and the line's `access` when its read began.
@@ -107,6 +112,9 @@ interface Read {
 // whoever sees everything changes neither. Restoring a channel isn't one: only a closed channel is ever set aside, and
 // no team gives those.
 const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'createChannel', 'setChannelPeople', 'deleteConversation'])
+
+// Calls after which someone may read what a person without access left there, and so need their name.
+const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', 'docFolderSave', 'docFolderRemove', 'docMove'])
 
 // How many times an opening is read again while its person keeps losing conversations meanwhile.
 const OPENING_TRIES = 5
@@ -126,7 +134,7 @@ export class PostgresChatPages {
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
   private readonly methods = new Map<Method, PostgresMethod>()
-  // People removed while this server ran (closePerson): a request whose sign-in was checked just before the removal
+  // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
   private readonly gone = new Set<string>()
   // Devices their person disconnected while this server ran (closeDevice), the same way: their keys are refused at
@@ -249,7 +257,8 @@ export class PostgresChatPages {
   handle(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
     // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
     if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
-    if (this.gone.has(person.id) || (device !== undefined && this.goneDevices.has(device))) return void res.writeHead(401, BASE_HEADERS).end()
+    const still = (): boolean => !this.gone.has(person.id) && (device === undefined || !this.goneDevices.has(device))
+    if (!still()) return void res.writeHead(401, BASE_HEADERS).end()
     const events = url.pathname === '/events' && req.method === 'GET'
     if (this.stopping) {
       // Authentication may have started before server.close(). A non-200
@@ -260,8 +269,8 @@ export class PostgresChatPages {
     if (events) return this.events(req, res, person, device)
     if (url.pathname === '/rpc' && req.method === 'POST') return this.rpc(req, res, url, person, device)
     if (url.pathname === '/viewing' && req.method === 'POST') return this.viewing(req, res, url, person, device)
-    if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, (error) => this.log('document', error))
-    if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, (error) => this.log('attachment', error))
+    if (isDocumentPath(url.pathname)) return serveDocument(this.documents, req, res, url, person, still, (error) => this.log('document', error))
+    if (isAttachmentPath(url.pathname)) return serveAttachment(this.chat, req, res, url, person, still, (error) => this.log('attachment', error))
     res.writeHead(405, BASE_HEADERS).end()
   }
 
@@ -285,11 +294,11 @@ export class PostgresChatPages {
       forgetAgentAccess(line)
     }
     try {
-      const { everyone, rosterFor } = await this.readRoster()
+      const { everyone, formerFor, rosterFor } = await this.readRoster()
       if (!current()) return
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
+        if (viewer) tellPeople(line, rosterFor(viewer), formerFor(viewer))
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {
@@ -299,27 +308,37 @@ export class PostgresChatPages {
   }
 
   // What teams give changed with an agent or a channel, and nobody's rights did: only the pages of whoever reads teams
-  // hear the people again. Everyone else hears of the agent or the channel itself, when they see it.
-  private teamsChanged(): Promise<void> {
+  // hear the people again. Everyone else hears of the agent or the channel itself, when they see it, and the people only
+  // when it shows them something of someone who no longer has access. `toReaders`: false when nothing teams give changed.
+  private teamsChanged(toReaders = true): Promise<void> {
     return (this.teamNews = this.teamNews.then(async () => {
       // After any news of access under way, which may have read before this change.
       for (let news; news !== this.accessNews; ) await (news = this.accessNews)
       const revision = this.accessRevision
       // The roster last: only while it is read does it take in a picture changed meanwhile.
-      const readers = await readersOfTeams(this.pool)
-      const { everyone, rosterFor } = await this.readRoster()
+      const readers = toReaders ? await readersOfTeams(this.pool) : new Set<string>()
+      const { everyone, formerFor, rosterFor } = await this.readRoster()
       if (revision !== this.accessRevision) return // the news of access that began meanwhile read later than this
       for (const line of this.lines.values()) {
-        const viewer = readers.has(line.person) && everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
+        const viewer = everyone.find((p) => p.id === line.person)
+        if (!viewer) continue
+        const former = formerFor(viewer)
+        if (readers.has(line.person) || idsOf(former) !== line.former) tellPeople(line, rosterFor(viewer), former)
       }
     }).catch((error: unknown) => this.log('people', error)))
   }
 
-  private async readRoster(): ReturnType<typeof readProfiles> {
+  // The people, and who no longer has access for each of the people with a page open. Someone
+  // suspended or reactivated between the two reads is told right by the news of that change, which comes after.
+  private async readRoster(): Promise<Awaited<ReturnType<typeof readProfiles>> & { formerFor: (viewer: Person) => FormerName[] }> {
     const changed = this.picturesDuringRoster = new Map<string, string | null>()
     try {
-      const read = await readProfiles(this.pool)
+      const profiles = await readProfiles(this.pool)
+      const { everyone } = profiles
+      const open = new Set([...this.lines.values()].map((line) => line.person))
+      const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
+      const formerFor = await transaction(this.pool, (c) => formerNames(c, everyone.filter((p) => open.has(p.id)), ownerId), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const read = { ...profiles, formerFor }
       // A picture event may have reached the page while this older roster was being read.
       for (const p of read.roster) {
         const picture = changed.get(p.id)
@@ -338,7 +357,7 @@ export class PostgresChatPages {
     const read = {}
     this.pictureReads.set(id, read)
     try {
-      const { rows } = await this.pool.query<{ picture: string | null }>('SELECT picture FROM people WHERE id = $1 AND removed_at IS NULL', [id])
+      const { rows } = await this.pool.query<{ picture: string | null }>('SELECT picture FROM people WHERE id = $1 AND active', [id])
       if (!rows[0] || this.pictureReads.get(id) !== read || this.gone.has(id)) return
       const { picture } = rows[0]
       this.picturesDuringRoster?.set(id, picture)
@@ -383,6 +402,20 @@ export class PostgresChatPages {
     }
   }
 
+  // This person's account was suspended: their lines end, the calls made for them stop, and nothing asked with one of
+  // their devices is answered any more, even once the account is open again.
+  suspendPerson(personId: string, stopped: Stopped): void {
+    for (const device of stopped.devices) this.goneDevices.add(device)
+    this.closePerson(personId)
+    this.replies.archived(stopped.replies)
+    if (stopped.routines) this.tell({ type: 'routines_changed' })
+  }
+
+  // Reactivated: requests of a new device are answered again.
+  welcomeBack(personId: string): void {
+    this.gone.delete(personId)
+  }
+
   // One device of this person was disconnected (its key's removal committed): its lines hear nothing more from now
   // on and end right after, once an answer already on its way down them went out (the removal's own, when the page
   // disconnected the device it is on). Its requests are refused from now on, like a removed person's.
@@ -423,7 +456,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [] }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [], former: '' }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -448,6 +481,9 @@ export class PostgresChatPages {
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, RPC_MAX_BODY).then(
       (text) => {
+        // Let in before the account was suspended or the device revoked: what arrives after that runs nothing, even once
+        // the account is open again.
+        if (line.muted) return void res.writeHead(401, BASE_HEADERS).end()
         let call: { id?: unknown; method?: unknown; params?: unknown }
         try {
           call = JSON.parse(text) as typeof call
@@ -486,6 +522,7 @@ export class PostgresChatPages {
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
     body(req, VIEWING_MAX_BODY).then(
       async (text) => {
+        if (line.muted) return void res.writeHead(401, BASE_HEADERS).end()
         let conversationId: unknown
         try {
           conversationId = (JSON.parse(text) as { conversationId?: unknown } | null)?.conversationId
@@ -521,7 +558,10 @@ export class PostgresChatPages {
       for (let tries = 0; tries < OPENING_TRIES; tries++) {
         const got = await this.read(line, person, params)
         if (line.muted) return
-        if (got.access === line.access) return line.send({ id, result: got.value })
+        if (got.access === line.access) {
+          line.former = idsOf((got.value as Pick<Snapshot, 'former'>).former ?? [])
+          return line.send({ id, result: got.value })
+        }
       }
       throw new Error('The opening kept changing while it was read')
     } catch (error) {
@@ -540,7 +580,8 @@ export class PostgresChatPages {
     this.active.add(pending)
     try {
       const result = await pending
-      if (CHANGES_WHO_SEES.has(method) && (method !== 'createChannel' || restricted(person))) void this.teamsChanged()
+      const changesWhoSees = CHANGES_WHO_SEES.has(method) && (method !== 'createChannel' || restricted(person))
+      if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees)
       return result
     } finally {
       this.active.delete(pending)
@@ -590,6 +631,13 @@ const about = (e: CoreEvent, conversationId: string): boolean =>
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
+const idsOf = (people: Pick<Person, 'id'>[]): string => people.map((p) => p.id).sort().join(' ')
+
+function tellPeople(line: Line, people: Person[], former: FormerName[]): void {
+  line.former = idsOf(former)
+  tell(line, { type: 'people', people, former })
+}
+
 function tell(line: Line, event: CoreEvent): void {
   // Its device was disconnected: the line ends in a moment and hears nothing more.
   if (line.muted) return
@@ -667,6 +715,7 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     packaged: true,
     isolatedComputers: false,
     people: opening.people,
+    ...(opening.former.length ? { former: opening.former } : {}),
     you: opening.you,
     inbox: { approvals: [], questions: [] },
     delegations: [],
