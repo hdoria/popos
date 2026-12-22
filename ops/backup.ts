@@ -279,7 +279,9 @@ async function copyRegistry(slug: string, layout: Layout, settings: Settings, ag
   const registry = checkRegistry(text, own, `of ${slug}`)
   const mark = { id: registry.registry, ...markOf(registry.entries) }
   const last = listCopies(home, 'registry').find(isGood)
-  if (last && last.index.registry.id === mark.id && last.index.registry.count > mark.count) throw new Error(`The revocation registry of ${slug} has ${mark.count} entries and an earlier copy has ${last.index.registry.count}. It lost some: find out why before anything else`)
+  if (last && (last.index.registry.id !== mark.id || last.index.registry.count > mark.count || last.index.registry.sha256 !== markOf(registry.entries, last.index.registry.count).sha256)) {
+    throw new Error(`The revocation registry of ${slug} is not a later one of its last copy, ${last.dir}. It lost entries or was replaced: find out why before anything else`)
+  }
   const content = createHash('sha256').update(JSON.stringify([text, people ?? null])).digest('hex')
   if (!force && last?.index.content === content && at - last.index.takenAt < HOUR) return undefined
   return publish(home, 'registry', at, async (dir) => {
@@ -324,26 +326,38 @@ function prune(slug: string, settings: Settings, kind: Kind, c: Context): void {
   for (const copy of copies) if (copy.problem) c.say(`WARNING: ${copy.dir} is damaged: ${copy.problem}. It is kept for you to look at`)
 }
 
+// Another installation once had this slug: a restore would find both and refuse, so it's said now.
+function onlyThisOnes(home: string, id: string): void {
+  const other = (['backups', 'registry'] as const).flatMap((kind) => listCopies(home, kind)).find((copy) => copy.index && copy.index.installation !== id)
+  if (other) throw new Error(`${home} has copies of another installation, ${other.index!.installation}. Move them somewhere else and run this again`)
+}
+
 const size = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`)
 
 // True when the copies were made and, with a destination set, all of them are off this host.
 export async function runBackup(slug: string, root: string, c: Context): Promise<boolean> {
   const layout = installed(root, slug)
   const settings = readSettings(layout, slug)
+  onlyThisOnes(join(settings.dir, slug), readIdentity(layout.identity).id)
   const age = await Age.ready()
   const made = await backUp(slug, layout, settings, age, c)
   c.say(`Backup of ${slug} made and checked: ${made.dir} (${size(Object.values(made.index.files).reduce((n, f) => n + f.bytes, 0))})`)
-  const registry = await copyRegistry(slug, layout, settings, age, c, true)
-  c.say(`Revocation registry copied: ${registry!.dir}`)
+  // The backup is good whatever happens to the registry's copy, so it still leaves the host.
+  const registry = await copyRegistry(slug, layout, settings, age, c, true).catch((error: Error) => {
+    c.signal.throwIfAborted()
+    c.say(`The revocation registry was NOT copied: ${error.message}`)
+  })
+  if (registry) c.say(`Revocation registry copied: ${registry.dir}`)
   const sent = await send(slug, settings, ['backups', 'registry'], c)
   prune(slug, settings, 'backups', c)
   prune(slug, settings, 'registry', c)
-  return sent
+  return sent && !!registry
 }
 
 export async function runRegistry(slug: string, root: string, c: Context): Promise<boolean> {
   const layout = installed(root, slug)
   const settings = readSettings(layout, slug)
+  onlyThisOnes(join(settings.dir, slug), readIdentity(layout.identity).id)
   const made = await copyRegistry(slug, layout, settings, await Age.ready(), c, false)
   c.say(made ? `Revocation registry copied: ${made.dir}` : 'The revocation registry has not changed since the last copy')
   const sent = await send(slug, settings, ['registry'], c)

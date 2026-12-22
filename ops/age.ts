@@ -34,7 +34,7 @@ export function start(command: string, args: string[], signal: AbortSignal, env:
   child.stdin.on('error', () => undefined)
   child.done = new Promise((resolve, reject) => {
     child.once('error', (error) => reject(signal.aborted ? new Error('Interrupted') : new Error(`Cannot run ${command}: ${error.message}`)))
-    child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`${[command.split('/').at(-1), args.find((a) => /^(?:exec|run|pg_\w+)$/.test(a))].filter(Boolean).join(' ')} failed: ${said.trim() || `exit code ${code}`}`))))
+    child.once('close', (code) => (code === 0 ? resolve() : code === null ? reject(new Error('Interrupted')) : reject(new Error(`${[command.split('/').at(-1), args.find((a) => /^(?:exec|run|pg_\w+)$/.test(a))].filter(Boolean).join(' ')} failed: ${said.trim() || `exit code ${code}`}`))))
   })
   child.done.catch(() => undefined)
   return child
@@ -101,7 +101,7 @@ export class Age {
     mkdirSync(cache, { recursive: true, mode: 0o700 })
     const temp = join(cache, `.age-${randomBytes(6).toString('hex')}`)
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(120_000) }).catch((error: Error) => { throw new Error(`Cannot download age from ${url}: ${error.message}`, { cause: error }) })
+      const response = await fetch(url, { signal: AbortSignal.timeout(120_000) }).catch((error: Error) => { throw new Error(`Cannot download age from ${url}: ${error.message}. On a host without internet, put its age and age-keygen in ${dir}`, { cause: error }) })
       if (!response.ok) throw new Error(`Cannot download age from ${url}: it answered ${response.status}`)
       const file = Buffer.from(await response.arrayBuffer())
       if (createHash('sha256').update(file).digest('hex') !== digest) throw new Error(`What ${url} gave is not age ${VERSION}: its digest differs. Nothing was installed`)
