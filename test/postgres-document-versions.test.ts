@@ -72,6 +72,55 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document versions on Pos
     await docs.purge(member, doc.id)
   })
 
+  it('reads an identical upload again only when the current file has no text', async () => {
+    let reading: string | undefined
+    const flaky = new PostgresDocuments(pool, { extract: async () => reading ?? Promise.reject(new Error('unreadable')) })
+    const pdf = data('%PDF-1.4 fictitious quarterly report')
+    const again = (doc: Doc) => flaky.addVersion(member, { id: doc.id, folderId: doc.folderId, expectedVersion: doc.version, name: 'report.pdf', data: pdf })
+    const folderId = (await docs.tree(member)).folders.find((f) => f.privateTo === member)!.id
+    const unread = await flaky.add(member, { folderId, name: 'report.pdf', data: pdf }, 100)
+    await expect(flaky.text(member, unread.id)).rejects.toBeInstanceOf(Refusal)
+    const before = await flaky.history(member, unread.id)
+
+    // The first read failed; the same bytes read now give the file its text, and nothing else moves.
+    reading = 'Fictitious quarterly figures'
+    const read = await again(unread)
+    // Only the text marker the reading pane keys on, and the empty summary, move.
+    expect(unread.textless).toBe(true)
+    const { textless: _unread, ...readMeta } = unread
+    expect(read).toEqual({ ...readMeta, summary: 'Fictitious quarterly figures' })
+    expect(await flaky.text(member, unread.id)).toEqual({ text: 'Fictitious quarterly figures' })
+    expect((await flaky.search(member, 'quarterly figures')).map((h) => h.doc.id)).toEqual([unread.id])
+    expect(await flaky.history(member, unread.id)).toEqual(before)
+
+    // Text already there stays, whether the next read differs or fails.
+    reading = 'Another reading'
+    expect(await again(read)).toEqual(read)
+    reading = undefined
+    expect(await again(read)).toEqual(read)
+    expect(await flaky.text(member, unread.id)).toEqual({ text: 'Fictitious quarterly figures' })
+    expect(await flaky.history(member, unread.id)).toEqual(before)
+    await flaky.trash(member, unread.id)
+    await flaky.purge(member, unread.id)
+  })
+
+  it('fills the text of a file waiting for approval without approving it', async () => {
+    let reading: string | undefined
+    const flaky = new PostgresDocuments(pool, { extract: async () => reading ?? Promise.reject(new Error('unreadable')) })
+    const pdf = data('%PDF-1.4 fictitious contract')
+    const folder = (await docs.saveFolder(owner, { parentId: null, name: 'Signed contracts', rule: '', needsApproval: true, access: { ...noAccess(), people: { [member]: 'edit' } } })).value
+    const pending = await flaky.add(member, { folderId: folder.id, name: 'contract.pdf', data: pdf }, 100)
+    expect(pending).toMatchObject({ version: 1, status: 'review', officialVersion: null })
+    const before = await flaky.history(owner, pending.id)
+    reading = 'Fictitious contract terms'
+    const read = await flaky.addVersion(owner, { id: pending.id, folderId: folder.id, expectedVersion: 1, name: 'contract.pdf', data: pdf })
+    const { textless: _pending, ...pendingMeta } = pending
+    expect(read).toEqual({ ...pendingMeta, summary: 'Fictitious contract terms' })
+    expect(await flaky.text(member, pending.id)).toEqual({ text: 'Fictitious contract terms' })
+    expect(await flaky.history(owner, pending.id)).toEqual(before)
+    expect((await flaky.waitingFor(owner)).map((w) => w.doc.id)).toContain(pending.id)
+  })
+
   it('rejects stale and wrong-kind updates, counts history against storage and serializes editors', async () => {
     const folderId = (await docs.tree(owner)).folders.find((f) => f.privateTo === owner)!.id
     const limited = new PostgresDocuments(pool, { limits: { totalBytes: 8 } })

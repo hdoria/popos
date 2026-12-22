@@ -246,7 +246,7 @@ function LeveDoc({ tree, doc, folder }: { tree: DocsTree; doc: Doc; folder: DocF
       {doc.status && <DocStatusBanner doc={doc} tree={tree} />}
       <div className="lv-card lv-doc__paper">
         <FileViewer
-          key={`${doc.id}-${doc.version}-${doc.name}`}
+          key={`${doc.id}-${doc.version}-${doc.name}-${doc.textless ? 'textless' : 'read'}`}
           url={docUrl(doc)}
           kind={doc.kind}
           name={doc.name}
