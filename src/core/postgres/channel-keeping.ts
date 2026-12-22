@@ -20,12 +20,15 @@ export type Leaving = { kind: 'nothing' } | { kind: 'set-aside' } | { kind: 'lea
 export const keeperOf = (conv: Pick<Conversation, 'createdBy'>, ownerId: string): string => conv.createdBy ?? ownerId
 
 // The caller out of a closed channel they are in. Whoever looks after it names who does next (`to`, one of the
-// others); someone else just leaves. Its only person sets it aside instead, and keeps reading it.
-export function leaving(conv: Channel | undefined, personId: string, to: string | undefined, ownerId: string): Leaving {
+// others); someone else just leaves. Its only person sets it aside instead, and keeps reading it. `waited`: suspended
+// people are in it too. The channel is theirs as well, so the last one with access leaves it for them, unless it is the
+// keeper, who has no one to hand it to.
+export function leaving(conv: Channel | undefined, personId: string, to: string | undefined, ownerId: string, waited = false): Leaving {
   if (conv?.kind !== 'channel' || conv.pair || !conv.people || !inChannel(conv, personId)) throw new Refusal(L('core.index.youCanOnlyLeaveAClosedGroup'))
   const stay = conv.people.map((p) => p.id).filter((id) => id !== personId)
-  if (!stay.length) return conv.archived ? { kind: 'nothing' } : { kind: 'set-aside' }
-  if (keeperOf(conv, ownerId) !== personId) return { kind: 'leave', stay }
+  const keeps = keeperOf(conv, ownerId) === personId
+  if (!stay.length && (keeps || !waited)) return conv.archived ? { kind: 'nothing' } : { kind: 'set-aside' }
+  if (!keeps) return { kind: 'leave', stay }
   if (!to || !stay.includes(to)) throw new Refusal(L('core.index.beforeLeavingPickWhoLooks'))
   return { kind: 'leave', stay, keeper: to }
 }

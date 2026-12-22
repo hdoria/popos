@@ -4,7 +4,7 @@
 // is in it, leaving it (and who looks after it next) and setting it aside.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../../../../shared/lang'
-import { serves } from '../../../served'
+import { onPostgres, serves } from '../../../served'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -560,8 +560,9 @@ function LeaveGroup({ conv, onClose, pass }: { conv: Conversation; onClose: () =
     navigate({ kind: 'conversas' })
   }
 
-  // The only person there: the group is set aside, nothing is deleted.
-  if (!pass && others.length === 0)
+  // The only person there: the group is set aside, nothing is deleted. On PostgreSQL only its keeper does that: anyone
+  // else leaves it, even when they see no one else in it.
+  if (!pass && others.length === 0 && (keeper || !onPostgres()))
     return (
       <Sheet title={L('ui.leve.team.group.leaveTheGroupName', { name })} lead={L('ui.leve.team.group.youAreTheOnlyOneInThisGroup')} onClose={onClose}>
         <div className="lvt-points">

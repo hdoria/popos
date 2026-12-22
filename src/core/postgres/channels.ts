@@ -182,14 +182,16 @@ export class PostgresChannels {
   }
 
   // Out of a closed channel the caller is in (channel-keeping.ts). Whoever looks after it names who does next (`to`),
-  // said in the channel; its only person sets it aside instead, and keeps reading it. Whoever leaves hears the line
+  // said in the channel; its only person sets it aside instead, and keeps reading it, unless someone suspended is in
+  // it too and the keeper is another. Whoever leaves hears the line
   // naming the next keeper, then that it is gone; the others hear the channel as it is now.
   leaveChannel(who: Pick<Person, 'id'>, p: { id: string; to?: string }, now = Date.now()): Promise<void> {
     return this.chat.changeMembership(p.id, async (c, revoke) => {
       await shareAdministration(c)
       const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
       const at = await present(c, who.id)
-      const plan = leaving(currentGroup(conv, at), at.person.id, p.to, at.ownerId)
+      const waiting = await suspendedAmong(c, conv?.people?.map((q) => q.id) ?? [])
+      const plan = leaving(currentGroup(conv, at), at.person.id, p.to, at.ownerId, waiting.length > 0)
       if (plan.kind === 'nothing') return []
       const id = conv!.id
       if (plan.kind === 'set-aside') {
@@ -206,7 +208,7 @@ export class PostgresChannels {
       const gone: ChatDelivery = { to: at.person.id, event: { type: 'conversation_removed', id, for: at.person.id } }
       const events = [...said, gone, ...(await madeFor(c, at, id))]
       // Last before the commit: recorded where a copy restored later finds it.
-      const members = [...plan.stay, ...(await suspendedAmong(c, conv!.people!.map((q) => q.id)))]
+      const members = [...plan.stay, ...waiting]
       await revoke({ conversationId: id, removed: [at.person.id], members, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
       return events
     })
