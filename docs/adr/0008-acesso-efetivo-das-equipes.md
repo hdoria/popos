@@ -14,6 +14,6 @@ Mais de dez lugares leem o acesso: chat, abertura, busca, agentes, resumos, mem�
 ## Consequências
 
 - `test/postgres-access-reads.test.ts` procura no código toda leitura de `people.access` fora da função. Ele falha se aparecer uma em arquivo não listado, ou uma a mais num arquivo listado. As exceções editam a seleção direta ou mostram a origem do acesso.
-- O envio de mensagem usa `access_in(person, direct, conversation)`, que dá a mesma resposta para uma conversa só e nega todo o resto. As duas funções ficam na mesma migração, e `test/postgres-teams.test.ts` falha se discordarem.
+- O envio de mensagem usa `access_in(person, direct, conversation)`, que dá a mesma resposta para uma conversa só e para os agentes fixados nela, e nega todo o resto. As duas funções ficam na mesma migração, e `test/postgres-teams.test.ts` falha se discordarem.
 - Quem está em `all`, é dono ou administrador, ou não tem equipe recebe o valor guardado sem alteração. Uma instalação sem equipes se comporta como antes.
 - O custo cresce com o número de pessoas com seleção que estão em equipes. A abertura e as mudanças de canal leem o acesso de todos. As [medidas](../postgres-teams.md#custo) mostram quando isso passa a pesar.

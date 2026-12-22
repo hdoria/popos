@@ -66,14 +66,21 @@ RETURN CASE
        WHERE t.person_id = person)))
 END;
 
--- The same answer about one conversation only, for a send, which asks it about everyone here: what they see of the rest
--- is left out, not built, so nothing but this conversation is ever allowed by it. The conditions on the channel are
+-- The same answer about one conversation only, for a send, which asks it about everyone here: whether they see it, and
+-- which of the agents pinned in it, since the event each gets names those. What they see of the rest is left out, not
+-- built, so nothing else is ever allowed by it. The conditions on the channel are
 -- those above; test/postgres-teams.test.ts holds the two together.
 CREATE FUNCTION access_in(person text, direct jsonb, conversation text) RETURNS jsonb
 LANGUAGE sql STABLE STRICT PARALLEL SAFE
 RETURN CASE
   WHEN direct->>'mode' IS DISTINCT FROM 'picked' THEN direct
-  ELSE jsonb_build_object('mode', 'picked', 'sectors', '[]'::jsonb, 'agents', '[]'::jsonb, 'channels', CASE
+  ELSE jsonb_build_object('mode', 'picked', 'sectors', '[]'::jsonb, 'agents', to_jsonb(ARRAY(
+      SELECT pinned.id FROM conversations here CROSS JOIN unnest(here.agent_ids) AS pinned(id)
+       WHERE here.id = conversation AND ((jsonb_typeof(direct->'agents') = 'array' AND direct->'agents' ? pinned.id) OR EXISTS (
+         SELECT 1 FROM team_people t
+           JOIN team_agents g ON g.team_id = t.team_id AND g.agent_id = pinned.id
+           JOIN agents a ON a.id = g.agent_id AND a.archived_at IS NULL
+          WHERE t.person_id = person)))), 'channels', CASE
     WHEN (jsonb_typeof(direct->'channels') = 'array' AND direct->'channels' ? conversation) OR EXISTS (
       SELECT 1 FROM team_people t
         JOIN team_channels g ON g.team_id = t.team_id AND g.conversation_id = conversation

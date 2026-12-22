@@ -108,13 +108,15 @@ O número de consultas não mudou: 13 para o administrador e 14 para os outros. 
 
 No segundo caso, o tempo vai para montar 36 mil ids.
 
-**Envio de uma mensagem.** O envio só pergunta, sobre cada pessoa além do autor, se ela vê aquela conversa. `access_in` responde isso sem montar o resto. Medianas de 60 envios com 200 pessoas em `picked`, 3 equipes por pessoa, 10 agentes e cerca de 50 canais por equipe.
+**Envio de uma mensagem.** O envio só pergunta, sobre cada pessoa além do autor, se ela vê aquela conversa e quais dos agentes fixados nela. `access_in` responde isso sem montar o resto. Medianas de 60 envios com 200 pessoas em `picked`, 3 equipes por pessoa, 10 agentes e 50 canais por equipe, 4 agentes fixados no canal. Cada caso foi medido duas vezes, alternando as funções.
 
 | Envio | Com `effective_access` para todos | Com `access_in` |
 |---|---|---|
-| Sem equipes | 5,95 ms | 4,98 ms |
-| Num canal que só o dono lê | 21,81 ms | 6,09 ms |
-| Num canal que os 200 leem | 25,17 ms | 9,44 ms |
+| Sem equipes | 6,1 e 6,4 ms | 8,4 e 8,5 ms |
+| Num canal que só o dono lê | 35,7 e 36,2 ms | 15,3 e 14,5 ms |
+| Num canal que os 200 leem | 41,9 e 46,4 ms | 19,3 e 23,1 ms |
+
+Sem equipes, conferir os agentes fixados custa cerca de 2 ms a mais.
 
 As três últimas tabelas vieram de testes temporários, que não estão no repositório.
 

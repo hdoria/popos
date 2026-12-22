@@ -474,10 +474,26 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     }
   }, 90_000)
 
+  it('names the same pinned agents in the event of a send as in the opening', async () => {
+    const s = await server()
+    const [given, own, hidden] = [await agent(s, 'Dado'), await agent(s, 'Proprio'), await agent(s, 'Oculto')]
+    const room = await channel(s, 'fixados', [given, own, hidden])
+    const ana = await newcomer(s, picked([own]))
+    await team(s, 'Fixados', { agents: [given], channels: [room] }, [ana])
+    const before = (await s.chat.snapshot({ id: ana })).conversations.find((c) => c.id === room)!.members
+    expect(before.toSorted()).toEqual([given, own].sort())
+    s.heard.length = 0
+    await s.chat.sendMessage({ id: owner }, { conversationId: room, text: 'Bom dia' })
+    const told = s.heard.flatMap((d) => (d.to === ana && d.event.type === 'conversation' ? [d.event.conversation] : []))
+    expect(told.length).toBeGreaterThan(0)
+    for (const c of told) expect(c.members).toEqual(before)
+    await s.settle()
+  }, 60_000)
+
   it('says the same in effectiveAccess as the database enforces, over many mixes', async () => {
     const s = await server()
     const bots = [await agent(s, 'M'), await agent(s, 'N'), await agent(s, 'O')]
-    const rooms = [await channel(s, 'm'), await channel(s, 'n'), await channel(s, 'o')]
+    const rooms = [await channel(s, 'm', bots), await channel(s, 'n', bots.slice(0, 1)), await channel(s, 'o')]
     const teams = [await team(s, 'M', {}), await team(s, 'N', {}), await team(s, 'O', {})]
     const people = [await newcomer(s), await newcomer(s), await newcomer(s)]
     let seed = 7
@@ -501,12 +517,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
       // What a send reads of everyone about one conversation, whatever that conversation is now.
       if (round === 6) await sql.query('UPDATE conversations SET closed = true WHERE id = $1', [rooms[0]])
       if (round === 9) await sql.query("UPDATE people SET access = '{\"mode\":\"picked\",\"channels\":\"m\"}' WHERE id = $1", [people[0]])
-      const { rows } = await sql.query<{ alike: boolean; bare: boolean }>(
+      const { rows } = await sql.query<{ alike: boolean; pinned: boolean; bare: boolean }>(
         `SELECT coalesce(effective_access(p.id, p.access)->'channels' ? c.id AND jsonb_typeof(effective_access(p.id, p.access)->'channels') = 'array', false) = (access_in(p.id, p.access, c.id)->'channels' ? c.id) AS alike,
-           access_in(p.id, p.access, c.id)->'agents' = '[]' AND access_in(p.id, p.access, c.id)->'channels' <@ jsonb_build_array(c.id) AS bare
+           ARRAY(SELECT jsonb_array_elements_text(access_in(p.id, p.access, c.id)->'agents') ORDER BY 1)
+             = ARRAY(SELECT a FROM unnest(c.agent_ids) a WHERE jsonb_typeof(effective_access(p.id, p.access)->'agents') = 'array' AND effective_access(p.id, p.access)->'agents' ? a ORDER BY 1) AS pinned,
+           access_in(p.id, p.access, c.id)->'channels' <@ jsonb_build_array(c.id) AS bare
          FROM people p CROSS JOIN conversations c WHERE p.id = ANY($1)`, [people])
       expect(rows.length).toBeGreaterThan(8)
-      expect(rows.every((r) => r.alike && r.bare)).toBe(true)
+      expect(rows.every((r) => r.alike && r.pinned && r.bare)).toBe(true)
       if (round === 6) await sql.query('UPDATE conversations SET closed = false WHERE id = $1', [rooms[0]])
       if (round === 9) await sql.query('UPDATE people SET access = $2 WHERE id = $1', [people[0], JSON.stringify(picked())])
     }
