@@ -16,10 +16,12 @@ import { PostgresAdministration } from '../src/core/postgres/administration'
 import { documentContains, documentSnippet } from '../src/core/postgres/document-search'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { drizzleOn } from '../src/core/postgres/drizzle'
+import { loadMigrations } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { extractFile } from '../src/core/wiki-extract'
 import type { PostgresMethod } from '../src/server/postgres-chat'
+import { startPostgres } from '../src/server/postgres-mode'
 import { DOCUMENT_METHODS, serveDocuments } from '../src/server/postgres-documents'
 import type { Doc, DocFolder, DocsTree } from '../src/shared/docs'
 import { setLang } from '../src/shared/lang'
@@ -238,6 +240,22 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
       if (locale) await sql.query(`DROP DATABASE ${database}`)
     }
   }, 60_000)
+
+  it('does not start on a database whose encoding has no such search, and leaves it empty', async () => {
+    await sql.query(`CREATE DATABASE search_latin TEMPLATE template0 ENCODING 'LATIN1' LOCALE 'C'`)
+    const latin = { ...connection(alpha, 'admin'), database: 'search_latin' }
+    const pool = new pg.Pool({ ...latin, max: 1 })
+    try {
+      const starting = startPostgres({ connection: latin, migrationConnection: latin, installation: { id: 'latin', name: 'Latin' } },
+        { dataDir: mkdtempSync(join(tmpdir(), 'pg-latin-')), key: Buffer.alloc(32, 1), migrations: loadMigrations() })
+      await expect(starting).rejects.toMatchObject({ reason: 'schema', message: expect.stringContaining('encoded in LATIN1') })
+      const { rows } = await pool.query(`SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public')`)
+      expect(rows).toEqual([])
+    } finally {
+      await pool.end()
+      await sql.query('DROP DATABASE search_latin')
+    }
+  })
 
   it('renames, moves, trashes, restores and purges, with a history of each', async () => {
     const s = await server(alpha)
