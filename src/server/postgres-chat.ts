@@ -320,17 +320,17 @@ export class PostgresChatPages {
     }).catch((error: unknown) => this.log('people', error)))
   }
 
-  // The people, and who no longer has access for each of the people with a page open, on one snapshot.
+  // The people, and who no longer has access for each of the people with a page open. Someone
+  // suspended or reactivated between the two reads is told right by the news of that change, which comes after.
   private async readRoster(): Promise<Awaited<ReturnType<typeof readProfiles>> & { formerFor: (viewer: Person) => FormerName[] }> {
     const changed = this.picturesDuringRoster = new Map<string, string | null>()
     try {
-      const read = await transaction(this.pool, async (c) => {
-        const profiles = await readProfiles(c)
-        const { everyone } = profiles
-        const open = new Set([...this.lines.values()].map((line) => line.person))
-        const viewers = everyone.filter((p) => open.has(p.id))
-        return { ...profiles, formerFor: await formerNames(c, viewers, everyone.find((p) => p.role === 'owner')?.id ?? '') }
-      }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const profiles = await readProfiles(this.pool)
+      const { everyone } = profiles
+      const open = new Set([...this.lines.values()].map((line) => line.person))
+      const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
+      const formerFor = await transaction(this.pool, (c) => formerNames(c, everyone.filter((p) => open.has(p.id)), ownerId), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      const read = { ...profiles, formerFor }
       // A picture event may have reached the page while this older roster was being read.
       for (const p of read.roster) {
         const picture = changed.get(p.id)
