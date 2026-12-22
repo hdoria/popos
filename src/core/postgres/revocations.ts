@@ -182,11 +182,22 @@ export class RevocationLog {
   }
 }
 
+function refuseRegistry(name: string, why: string, cause?: unknown): never {
+  throw new Error(`The revocation registry ${name} cannot be used: ${why}`, cause ? { cause } : undefined)
+}
+
+// How far a registry goes: its first `count` revocations. A registry only grows, so a later one of the same
+// installation has every earlier one's mark.
+export interface RegistryMark {
+  count: number
+  sha256: string
+}
+
+export const markOf = (entries: Revocation[], count = entries.length): RegistryMark => ({ count, sha256: sha256(JSON.stringify(entries.slice(0, count))) })
+
 // The registry's lines (without the closing one), its id and revocations, or why it can't be used.
-function check(path: string, identity: InstallationIdentity): { lines: string[]; registry: string; entries: Revocation[] } {
-  const refuse = (why: string, cause?: unknown): never => {
-    throw new Error(`The revocation registry ${path} cannot be used: ${why}`, cause ? { cause } : undefined)
-  }
+function check(path: string, identity: InstallationIdentity): CheckedRegistry {
+  const refuse = (why: string, cause?: unknown): never => refuseRegistry(path, why, cause)
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!stat) refuse('it is missing')
   if (!stat!.isFile()) refuse('it is not a file')
@@ -196,6 +207,18 @@ function check(path: string, identity: InstallationIdentity): { lines: string[];
   } catch (error) {
     refuse(`it cannot be read (${(error as NodeJS.ErrnoException).code ?? 'error'})`, error)
   }
+  return checkRegistry(text, identity, path)
+}
+
+export interface CheckedRegistry {
+  lines: string[]
+  registry: string
+  entries: Revocation[]
+}
+
+// The same for a registry's text, wherever it came from. `name` is what a refusal calls it.
+export function checkRegistry(text: string, identity: InstallationIdentity, name: string): CheckedRegistry {
+  const refuse = (why: string, cause?: unknown): never => refuseRegistry(name, why, cause)
   if (!text.endsWith('\n')) refuse('it is empty or ends in a partial line')
   const all = text.slice(0, -1).split('\n')
   const parse = (n: number): Record<string, unknown> => {

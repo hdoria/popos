@@ -1,0 +1,48 @@
+// `server.js reconcile`: the last step before a restored installation may open (docs/backup.md). ops/restore.ts runs
+// it once, in a container of its own, on a database just restored that no server has used. Standard input says what
+// the copy holds and, when the registry copy brought it, each person's later standing.
+import pg from 'pg'
+import { type DatabaseState, databaseState, stateDifference } from '../core/postgres/database-state'
+import { keyFingerprint } from '../core/postgres/installation'
+import { migrate, type Migration } from '../core/postgres/migrations'
+import { applyStanding, type Lowered, reconcile, type Standing } from '../core/postgres/restore'
+import { RevocationLog } from '../core/postgres/revocations'
+import { holdInstanceLock } from './instance-lock'
+import { checkDatabase, type PostgresDatabase } from './postgres-mode'
+
+export interface ReconcileInput {
+  state: DatabaseState
+  registry: string
+  people?: Standing[]
+}
+
+export interface ReconcileReport {
+  migrated: number[]
+  revocations: number
+  keys: number
+  invites: number
+  people: Lowered
+}
+
+// A database that differs from the copy is refused, so running this on an installation in use changes nothing.
+export async function reconcileRestored(database: PostgresDatabase, o: { key: Uint8Array; migrations: Migration[]; revocations: string; input: ReconcileInput }): Promise<ReconcileReport> {
+  const { state, registry, people = [] } = o.input
+  const lock = await holdInstanceLock(database.connection, { onLost: (error) => { throw error } })
+  const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
+  admin.on('error', () => undefined)
+  try {
+    await checkDatabase(admin, 'the restored installation')
+    const log = RevocationLog.open(o.revocations, { ...database.installation, keyFingerprint: keyFingerprint(o.key) })
+    const differs = stateDifference(await databaseState(admin), state)
+    if (differs) throw new Error(`The restored database is not the copy: ${differs}`)
+    const named = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
+    if (named !== registry || log.registry !== registry) throw new Error('The database, the copy and the revocation registry name different registries')
+    const migrated = await migrate(admin, o.migrations)
+    const done = await reconcile(admin, log, Date.now())
+    const lowered = await applyStanding(admin, people)
+    return { migrated, revocations: done.reapplied.length, keys: done.keysRevoked, invites: done.invitesRevoked, people: lowered }
+  } finally {
+    await admin.end().catch(() => undefined)
+    await lock.release()
+  }
+}

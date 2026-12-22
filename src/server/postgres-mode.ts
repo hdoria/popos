@@ -188,3 +188,16 @@ export async function activateOwner(database: PostgresDatabase, o: { dataDir: st
     await pool.end().catch(() => undefined)
   }
 }
+
+// The id of the person with this id or name, while they have access. Names are unique (person-names.ts).
+export async function personHere(database: PostgresDatabase, who: string): Promise<string> {
+  const pool = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.connection })
+  pool.on('error', () => undefined)
+  try {
+    const { rows } = await pool.query<{ id: string }>('SELECT id FROM people WHERE removed_at IS NULL AND (id = $1 OR lower(name) = lower($1))', [who])
+    if (rows.length !== 1) throw new Error(`Nobody with access here is called ${who}. No link was made`)
+    return rows[0]!.id
+  } finally {
+    await pool.end().catch(() => undefined)
+  }
+}
