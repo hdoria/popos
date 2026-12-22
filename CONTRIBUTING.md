@@ -33,13 +33,40 @@ To try connectors without any account, add the demo server in **Connectors → A
 ## Checks
 
 ```bash
-npm run typecheck
+npm run standard:check
 npm test
 ```
 
-Both must pass, and GitHub runs them (plus the build) on macOS, Linux and Windows for every pull request. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
+Both must pass, and GitHub runs them (plus the build) on Linux and Windows for every pull request, and on macOS too after the merge. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
 
 For UI changes, attach a screenshot of the affected screen to the pull request. For desktop chat, run `npm run build` and then `node scripts/screens.mjs server-chat`. This pairs a temporary Electron profile with a [loopback server](docs/desktop-client.md#capturing-the-chat) that serves fixed messages without a database. On Linux, use a disposable, unlocked Secret Service keyring.
+
+## Coding standard
+
+New code follows the house standard, checked by tools: [oxlint](https://oxc.rs/docs/guide/usage/linter) and [oxfmt](https://oxc.rs/docs/guide/usage/formatter) with the [Ultracite](https://www.ultracite.ai/) presets for TypeScript, React and Vitest, including the rules that read types. The format is the preset with no option changed. The rules this project sets are in `oxlint.config.ts`, each with its reason.
+
+```bash
+npm run standard:check   # format, lint, baselines and types, as CI checks them
+npm run format           # formats every file that is not listed as legacy
+```
+
+`npm ci` also installs the git hooks (`lefthook.yml`). They check the format, the code and the message of each commit and change nothing (`npm run format` does), and they need `node_modules`, so run `npm ci` in every new worktree. After `npm ci --ignore-scripts`, install them with `npx lefthook install`.
+
+Most of the code is older than the standard. Two files record that, and they only shrink:
+
+- `oxlint-suppressions.json` holds how many findings of each rule each file had. A new finding fails, in a new file or an old one. When you fix some, `npx oxlint --prune-suppressions` takes them out, and the hook does it for you.
+- `oxfmt-legacy.json` lists the files that keep their old format, so a merge from Tucano doesn't conflict on every line. When you edit one, keep its style. To adopt the format, take the file off the list and run `npm run format` in a commit of its own. Do it for files Tucano doesn't have.
+
+Never add an entry to pass a check, even when oxlint suggests `--suppress-all`: change the code. Don't run `oxlint --fix` or `ultracite fix` on an old file: they rewrite all of it, and some fixes break the code. If a rule is wrong for a case, disable it on that line with the reason, and say so in the pull request.
+
+What else can happen to these files:
+
+- **You rename a legacy file:** change its name in both.
+- **You delete one:** take its line out of `oxfmt-legacy.json` and run `npx oxlint --prune-suppressions`.
+- **They conflict in a merge:** take the version from `main`, make your own renames and removals again, then prune.
+- **The lint fails on `main` with "suppressions that do not occur anymore":** two pull requests fixed findings in the same file. Prune in a pull request of its own.
+
+A merge from upstream brings code written elsewhere. Label that pull request `upstream`, which lets the baselines grow (run the `Coding standard` job again if you add the label later), run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.
 
 ## How the code is laid out
 
@@ -66,7 +93,7 @@ No agent work runs in the window or the main process: everything goes through th
 - **Comments** say why, not what, in plain sentences.
 - **macOS, Linux and Windows.** What differs between them lives in `src/core/platform.ts` (finding and spawning CLIs, the agents' shell, stopping process trees, terminals, Chrome); the window reads the system from `snapshot.platform`. Use `path.join`/`dirname` for file paths, never `'/'` string handling, and run commands through `spawnable`/`shellCommand` rather than spawning `/bin/bash` or a bare `.cmd`.
 - **Small and direct.** Prefer the simple version that works over infrastructure for cases that don't exist yet. New dependencies need a reason.
-- **Commits** are small and focused, with a message in the imperative ("Add …", "Fix …").
+- **Commits** are small and focused, with a [Conventional Commits](https://www.conventionalcommits.org/) message in the imperative: `fix(web): keep the draft`, up to 72 characters, with no full stop.
 
 ## Pull requests
 
