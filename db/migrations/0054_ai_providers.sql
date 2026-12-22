@@ -1,4 +1,4 @@
--- AI providers an administrator connects (src/core/postgres/ai-connections.ts, docs/adr/0009): their keys, sealed
+-- AI providers an administrator connects (src/core/postgres/ai-connections.ts, docs/adr/0010): their keys, sealed
 -- under the server's own key, which the database never holds; what agents use by default; and what each agent uses.
 -- With no row here, agents answer through the server's own settings exactly as before.
 
