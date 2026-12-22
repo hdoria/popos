@@ -9,12 +9,12 @@ import {
   ResultSchema,
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { classify, floorOf } from "../../shared/classify";
 import { RemoteError, remoteProblem } from "./problem";
 import type { RemoteProblem } from "./problem";
 import type { RemoteFetch } from "./reach";
+import { readsOnly } from "./reads";
 
 export interface RemoteTarget {
   url: string;
@@ -60,28 +60,16 @@ export const TOOL_LIMITS = {
   tools: 500,
 } as const;
 const TOOL_NAME = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+// PostgreSQL's jsonb takes no NUL and no half of a surrogate pair, which is
+// all that JSON.stringify writes this way. A backslash of the text's own comes
+// doubled.
+const NOT_JSONB = /(?<!\\)(?:\\\\)*\\u(?:0000|d[89a-f][\da-f]{2})/u;
+// What one conversation may make this server send. A service can ask for
+// answers of its own (a ping), each a request on a new connection.
+export const SENT_LIMITS = { atOnce: 8, inAll: 100 } as const;
 const GOODBYE_MS = 1000;
 // How long after a stream ends its last answer may take to be read.
 const LAST_WORD_MS = 100;
-
-// A tool reads only on a clear sign: it says so and says nothing against it,
-// or the catalog knows it does. A name alone never decides, and neither does a
-// tool that runs whatever it is handed.
-export function readsOnly(tool: Tool, known: readonly string[] = []): boolean {
-  const floor = floorOf({ _meta: tool._meta, name: tool.name });
-  if (floor !== undefined && floor !== "read") {
-    return false;
-  }
-  if (known.includes(tool.name)) {
-    return true;
-  }
-  return (
-    tool.annotations?.readOnlyHint === true &&
-    tool.annotations.destructiveHint !== true &&
-    classify({ annotations: { readOnlyHint: true }, name: tool.name }) ===
-      "read"
-  );
-}
 
 // One tool as offered, or nothing when it is malformed: one bad entry costs
 // itself, not the service.
@@ -98,8 +86,7 @@ function kept(
   if (
     !TOOL_NAME.test(name) ||
     Buffer.byteLength(schema) > TOOL_LIMITS.schemaBytes ||
-    // PostgreSQL's jsonb takes no NUL.
-    schema.includes(String.raw`\u0000`)
+    NOT_JSONB.test(schema)
   ) {
     return undefined;
   }
@@ -107,7 +94,8 @@ function kept(
     description: (tool.description ?? tool.title ?? "")
       .replaceAll("\0", "")
       .trim()
-      .slice(0, TOOL_LIMITS.description),
+      .slice(0, TOOL_LIMITS.description)
+      .replaceAll(/\p{Surrogate}/gu, ""),
     inputSchema,
     name,
     reads: readsOnly(tool, known),
@@ -153,6 +141,10 @@ class Session implements RemoteSession {
   private readonly target: RemoteTarget;
   private readonly o: SessionOptions;
   private waiting: Waiting = { lost: new AbortController(), settled: true };
+  // Aborted once the service made this server send too much.
+  private readonly over = new AbortController();
+  private sent = 0;
+  private sending = 0;
 
   constructor(target: RemoteTarget, o: SessionOptions) {
     this.target = target;
@@ -174,6 +166,11 @@ class Session implements RemoteSession {
     if (init?.method === "GET") {
       return new Response(null, { status: 405 });
     }
+    this.sent += 1;
+    if (this.sent > SENT_LIMITS.inAll || this.sending >= SENT_LIMITS.atOnce) {
+      this.over.abort(new RemoteError("protocol"));
+    }
+    this.over.signal.throwIfAborted();
     const { waiting } = this;
     const headers = new Headers(init?.headers);
     headers.set(
@@ -186,15 +183,25 @@ class Session implements RemoteSession {
     ) {
       headers.set("authorization", `Bearer ${this.target.token}`);
     }
-    const stops = [this.o.signal, ...(init?.signal ? [init.signal] : [])];
+    const stops = [
+      this.o.signal,
+      this.over.signal,
+      ...(init?.signal ? [init.signal] : []),
+    ];
     if (init?.method === "DELETE") {
       stops.push(AbortSignal.timeout(GOODBYE_MS));
     }
-    const answer = await this.o.fetch(url, {
-      ...init,
-      headers,
-      signal: AbortSignal.any(stops),
-    });
+    this.sending += 1;
+    let answer: Response;
+    try {
+      answer = await this.o.fetch(url, {
+        ...init,
+        headers,
+        signal: AbortSignal.any(stops),
+      });
+    } finally {
+      this.sending -= 1;
+    }
     if (
       answer.body === null ||
       !(answer.headers.get("content-type") ?? "").includes("event-stream")
@@ -226,10 +233,15 @@ class Session implements RemoteSession {
     const waiting: Waiting = { lost, settled: false };
     this.waiting = waiting;
     try {
-      return await work(AbortSignal.any([this.o.signal, lost.signal]));
+      return await work(
+        AbortSignal.any([this.o.signal, this.over.signal, lost.signal])
+      );
     } catch (error) {
       if (this.o.signal.aborted) {
         throw new RemoteError("timeout");
+      }
+      if (this.over.signal.aborted) {
+        throw new RemoteError("protocol");
       }
       throw new RemoteError(
         remoteProblem(lost.signal.aborted ? lost.signal.reason : error)
