@@ -11,6 +11,7 @@ import {
   settle,
   THINKING_ROOM,
   turnsOf,
+  wordIn,
 } from "./service";
 import type {
   AgentService,
@@ -36,6 +37,8 @@ interface Dialect {
   choices: "auto and none" | "auto" | "none documented";
   // What else goes in every request.
   extra: Record<string, unknown>;
+  // How it is asked to think little.
+  effort: (thinks: boolean) => Record<string, unknown>;
 }
 
 const DIALECTS: Record<ChatProvider, Dialect> = {
@@ -43,38 +46,43 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     choices: "auto and none",
     // With thinking on, it refuses a tool round unless every earlier answer
     // comes back with its reasoning, which a conversation doesn't keep.
-    extra: { thinking: { type: "disabled" } },
+    effort: () => ({ thinking: { type: "disabled" } }),
+    extra: {},
     limit: "max_tokens",
     url: "https://api.deepseek.com/chat/completions",
   },
   minimax: {
     choices: "none documented",
-    extra: { reasoning_effort: "low" },
+    effort: () => ({ reasoning_effort: "low" }),
+    extra: {},
     limit: "max_completion_tokens",
     url: "https://api.minimax.io/v1/chat/completions",
   },
   moonshot: {
     choices: "auto and none",
-    extra: { reasoning_effort: "low" },
+    effort: () => ({ reasoning_effort: "low" }),
+    extra: {},
     limit: "max_completion_tokens",
     url: "https://api.moonshot.ai/v1/chat/completions",
   },
   openrouter: {
     choices: "auto and none",
+    // Every model on the list that thinks takes "low". The others take "none".
+    effort: (thinks) => ({ reasoning: { effort: thinks ? "low" : "none" } }),
     // Only to providers behind it that don't keep what they are sent, and a
     // PDF only to the model itself, never to a separate reader.
     extra: {
       parallel_tool_calls: false,
       plugins: [{ id: "file-parser", pdf: { engine: "native" } }],
       provider: { data_collection: "deny" },
-      reasoning: { effort: "low" },
     },
     limit: "max_tokens",
     url: "https://openrouter.ai/api/v1/chat/completions",
   },
   zai: {
     choices: "auto",
-    extra: { reasoning_effort: "low" },
+    effort: () => ({ reasoning_effort: "low" }),
+    extra: {},
     limit: "max_tokens",
     url: "https://api.z.ai/api/paas/v4/chat/completions",
   },
@@ -140,13 +148,14 @@ const ENDS: Record<string, Answer["end"]> = {
 };
 
 // MiniMax says what failed inside an HTTP 200.
-const BASE_FAILURES: Record<number, ServiceFailure> = {
+const BASE_FAILURES: Record<string, ServiceFailure> = {
   1002: "rate-limited",
   1004: "rejected",
   1008: "rejected",
   1027: "refusal",
   1039: "incomplete",
   2013: "rejected",
+  2049: "rejected",
 };
 
 function failureOf(
@@ -156,7 +165,8 @@ function failureOf(
   if (provider === "minimax" && isRecord(body.base_resp)) {
     const code = Number(body.base_resp.status_code ?? 0);
     if (code !== 0) {
-      return { ok: false, reason: BASE_FAILURES[code] ?? "unavailable" };
+      const reason = wordIn(BASE_FAILURES, code) ?? "unavailable";
+      return { ok: false, reason };
     }
   }
   // OpenRouter does the same for the provider behind it.
@@ -181,7 +191,7 @@ function answerOf(body: Record<string, unknown>): Answer {
     end:
       refused && text === ""
         ? "refused"
-        : (ENDS[String(choice.finish_reason)] ?? "failed"),
+        : (wordIn(ENDS, choice.finish_reason) ?? "failed"),
     items: [message],
     text,
   };
@@ -203,6 +213,7 @@ export function chatService(
         {
           body: {
             ...dialect.extra,
+            ...dialect.effort(model.thinks),
             [dialect.limit]:
               request.maxOutputTokens + (model.thinks ? THINKING_ROOM : 0),
             messages: [
@@ -232,6 +243,6 @@ export function chatService(
         }
       );
     },
-    takes: { image: model.images, pdf: model.pdfs },
+    takes: model,
   };
 }

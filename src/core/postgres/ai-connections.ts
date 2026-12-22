@@ -30,6 +30,7 @@ import type {
 } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
 import { checkKey, serviceFor } from "../ai/providers";
+import type { KeyCheck } from "../ai/providers";
 import { fetchTransport } from "../ai/service";
 import type { AgentService, Probe, Transport } from "../ai/service";
 import { isAdmin } from "../policy-people";
@@ -65,6 +66,15 @@ export interface AiConnectionsOptions {
   transport?: Transport;
   probe?: Probe;
 }
+
+const REFUSALS: Record<
+  Exclude<KeyCheck, "ok">,
+  (provider: string) => string
+> = {
+  outdated: (provider) => L("core.ai.checkOutdated", { provider }),
+  refused: () => L("core.ai.keyRefused"),
+  unreachable: () => L("core.ai.checkFailed"),
+};
 
 async function administrator(c: PoolClient, actorId: string): Promise<void> {
   if (!isAdmin(await actorOf(c, actorId))) {
@@ -426,9 +436,7 @@ export class PostgresAiConnections implements AiServices {
     const signal = AbortSignal.timeout(CHECK_MS);
     const found = await checkKey(provider, key, signal, this.probe);
     if (found !== "ok") {
-      throw new Refusal(
-        found === "refused" ? L("core.ai.keyRefused") : L("core.ai.checkFailed")
-      );
+      throw new Refusal(REFUSALS[found](AI_CATALOG[provider].name));
     }
   }
 

@@ -11,6 +11,7 @@ import {
   settle,
   THINKING_ROOM,
   turnsOf,
+  wordIn,
 } from "./service";
 import type {
   AgentService,
@@ -98,7 +99,7 @@ function answerOf(body: Record<string, unknown>): Answer {
     calls: steps
       .filter((s) => s.type === "function_call")
       .map((s) => ({ arguments: s.arguments, id: s.id, name: s.name })),
-    end: ENDS[String(body.status)] ?? "failed",
+    end: wordIn(ENDS, body.status) ?? "failed",
     items: steps,
     text: steps
       .filter((s) => s.type === "model_output")
@@ -135,6 +136,6 @@ export function geminiService(
         }
       );
     },
-    takes: { image: model.images, pdf: model.pdfs },
+    takes: model,
   };
 }

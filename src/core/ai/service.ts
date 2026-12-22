@@ -6,7 +6,7 @@
 import type { AgentFileKind } from "../../shared/agent-files";
 import { READ_TOOLS } from "../../shared/agent-knowledge-tools";
 import type { ReplyFailure } from "../../shared/agents";
-import type { AiProvider } from "../../shared/ai-providers";
+import type { AiModel, AiProvider } from "../../shared/ai-providers";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 
 // A picture or PDF that goes with a turn, as the store read it: what
@@ -74,8 +74,8 @@ export interface AgentService {
   // Unset only by a test's own service.
   readonly provider?: AiProvider;
   readonly model: string;
-  // The files its model takes. Unset: pictures and PDFs.
-  readonly takes?: Readonly<Record<AgentFileKind, boolean>>;
+  // The files its model takes. Unset: every picture and PDF a message sends.
+  readonly takes?: Pick<AiModel, "images" | "pdfs" | "pictures">;
   // Settles once, whatever the provider does; never rejects. `signal` ends the
   // call: it then comes back as a timeout.
   reply: (request: ReplyRequest, signal: AbortSignal) => Promise<ReplyOutcome>;
@@ -83,7 +83,10 @@ export interface AgentService {
 
 export interface HttpAnswer {
   status: number;
+  // Its body, or a rejection: not JSON, or longer than any answer here.
   json: () => Promise<unknown>;
+  // Lets go of a body nobody will read; never rejects.
+  drop?: () => Promise<void>;
 }
 
 interface Sent {
@@ -97,11 +100,28 @@ export type Transport = (
   init: Sent & { method: "POST"; body: string }
 ) => Promise<HttpAnswer>;
 
-// The same for the check of a key, which reads only the status.
+// The same for the check of a key.
 export type Probe = (
   url: string,
   init: Sent & { method: "GET" | "POST"; body?: string }
-) => Promise<Pick<HttpAnswer, "status">>;
+) => Promise<HttpAnswer>;
+
+// Far above the longest answer asked for, its thinking included.
+const MAX_BODY = 4 * 1024 * 1024;
+
+// Leaving the loop early closes the connection.
+async function jsonOf(res: Response): Promise<unknown> {
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  for await (const piece of res.body ?? []) {
+    size += piece.length;
+    if (size > MAX_BODY) {
+      throw new Error("the answer is too long");
+    }
+    pieces.push(piece);
+  }
+  return JSON.parse(Buffer.concat(pieces).toString("utf-8")) as unknown;
+}
 
 export const fetchTransport = async (
   url: string,
@@ -109,7 +129,14 @@ export const fetchTransport = async (
 ): Promise<HttpAnswer> => {
   const res = await fetch(url, { ...init, redirect: "error" });
   return {
-    json: async () => await (res.json() as Promise<unknown>),
+    drop: async () => {
+      try {
+        await res.body?.cancel();
+      } catch {
+        // The connection is gone already.
+      }
+    },
+    json: async () => await jsonOf(res),
     status: res.status,
   };
 };
@@ -125,6 +152,14 @@ const isTokens = (v: unknown): v is number =>
 
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+// What a table says of a provider's own word. Never what every object has,
+// such as "constructor".
+export const wordIn = <T>(
+  table: Readonly<Record<string, T>>,
+  word: unknown
+): T | undefined =>
+  Object.hasOwn(table, String(word)) ? table[String(word)] : undefined;
 
 export const records = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter(isRecord) : [];
@@ -147,6 +182,16 @@ export interface Exchange {
   body: unknown;
 }
 
+function failureOf(status: number): ServiceFailure | undefined {
+  if (status === 429) {
+    return "rate-limited";
+  }
+  if (status === 408 || status >= 500) {
+    return "unavailable";
+  }
+  return status < 200 || status >= 300 ? "rejected" : undefined;
+}
+
 // One request and its answer as an outcome. `read` reads a 2xx body; a body
 // that is not JSON is the provider failing.
 export async function exchange(
@@ -166,14 +211,10 @@ export async function exchange(
   } catch {
     return { ok: false, reason: signal.aborted ? "timeout" : "network" };
   }
-  if (answer.status === 429) {
-    return { ok: false, reason: "rate-limited" };
-  }
-  if (answer.status === 408 || answer.status >= 500) {
-    return { ok: false, reason: "unavailable" };
-  }
-  if (answer.status < 200 || answer.status >= 300) {
-    return { ok: false, reason: "rejected" };
+  const failure = failureOf(answer.status);
+  if (failure !== undefined) {
+    await answer.drop?.();
+    return { ok: false, reason: failure };
   }
   try {
     const { outcome, tokens } = read(await answer.json());

@@ -12,6 +12,7 @@ import {
   THINKING_ROOM,
   tokenSum,
   turnsOf,
+  wordIn,
 } from "./service";
 import type {
   AgentService,
@@ -82,12 +83,10 @@ function answerOf(body: Record<string, unknown>): Answer {
   const reason = String(body.stop_reason);
   // Only this reason says the calls are whole.
   const whole = uses.length === 0 || reason === "tool_use";
+  const end = wordIn(ENDS, reason) ?? "failed";
   return {
     calls: uses.map((b) => ({ arguments: b.input, id: b.id, name: b.name })),
-    end:
-      whole || ENDS[reason] !== "completed"
-        ? (ENDS[reason] ?? "failed")
-        : "failed",
+    end: end === "completed" && !whole ? "failed" : end,
     items: content,
     text: content
       .filter((b) => b.type === "text" && typeof b.text === "string")
@@ -148,6 +147,6 @@ export function anthropicService(
         }
       );
     },
-    takes: { image: model.images, pdf: model.pdfs },
+    takes: model,
   };
 }

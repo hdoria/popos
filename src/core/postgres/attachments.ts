@@ -113,6 +113,9 @@ function pictureName(name: string, ext: string): string {
   return `${base}.${ext}`
 }
 
+// What a kept picture is, from the extension its name was given for its bytes.
+export const mimeOfPicture = (name: string): string => IMAGES.find((i) => name.endsWith(`.${i.ext}`))?.mime ?? ''
+
 // The name a refusal says: what the person picked, cut short and without what could make it look like something else.
 const shownName = (name: string): string => fileName(name).slice(0, 60)
 

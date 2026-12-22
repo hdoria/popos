@@ -10,6 +10,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -101,6 +102,7 @@ const responses = (text: string): unknown => ({
   ],
   status: "completed",
 });
+const openaiHello = (): unknown => responses("Hello");
 const geminiSays = (text: string): unknown => ({
   status: "completed",
   steps: [{ content: [{ text, type: "text" }], type: "model_output" }],
@@ -253,6 +255,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [replyId]
       );
       return rows;
+    };
+
+    // Whether a change waits for whoever reads the keys, as every call does.
+    const waits = async (change: () => Promise<void>): Promise<boolean> => {
+      const reader = await sql.connect();
+      try {
+        await reader.query("BEGIN");
+        await shareAdministration(reader);
+        const changing = change();
+        const waiting = async (): Promise<boolean> => {
+          const { rows } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          return rows.length > 0;
+        };
+        const until = Date.now() + 5000;
+        let found = await waiting();
+        while (!found && Date.now() < until) {
+          await delay(20);
+          found = await waiting();
+        }
+        await reader.query("COMMIT");
+        await changing;
+        return found;
+      } finally {
+        reader.release();
+      }
     };
 
     beforeAll(async () => {
@@ -635,8 +664,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         TUCANO_OPENAI_API_KEY: ENV_KEY,
         TUCANO_OPENAI_MODEL: "gpt-5.5",
       };
-      const answer = () => responses("Hello");
-      const s = await server({ answer, env });
+      const s = await server({ answer: openaiHello, env });
       const agent = await s.agents.create(FIXTURE.owner, {
         handle: "saved-first",
         name: "Saved",
@@ -667,7 +695,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nor is the server's key used when the saved one can't be read, by
       // default or for an agent that chose OpenAI itself.
       const other = await server({
-        answer,
+        answer: openaiHello,
         env,
         serverKey: Buffer.alloc(32, 7),
       });
@@ -702,14 +730,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const who = { id: FIXTURE.member };
       const dm = await s.agents.openDm(who.id, agent.id);
-      const root = await s.chat.sendMessage(who, {
+      const asked = await s.chat.sendMessage(who, {
         conversationId: dm.id,
         text: "A private question",
       });
       await s.replies.idle();
       await new ThreadSummaries(s.pool, s.ai).summarize(
         who.id,
-        root?.id ?? ""
+        asked?.id ?? ""
       );
       expect(s.sent.map((x) => new URL(x.url).host)).toStrictEqual([
         "generativelanguage.googleapis.com",
@@ -773,27 +801,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       ];
       for (const change of changes) {
-        const reader = await sql.connect();
-        try {
-          await reader.query("BEGIN");
-          await shareAdministration(reader);
-          let settled = false;
-          const changing = change().then(() => {
-            settled = true;
-          });
-          await expect
-            .poll(async () => {
-              const { rows } = await sql.query(
-                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
-              );
-              return settled ? "went ahead" : rows.length;
-            })
-            .toBe(1);
-          await reader.query("COMMIT");
-          await changing;
-        } finally {
-          reader.release();
-        }
+        await expect(waits(change)).resolves.toBeTruthy();
       }
     }, 60_000);
 
@@ -841,6 +849,45 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         L("core.ai.filesUnsupported", { name: "Reader" })
       );
       expect(s.sent).toStrictEqual([]);
+    }, 60_000);
+
+    it("refuses before sending a picture its provider doesn't take, and says why", async () => {
+      const s = await server();
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "zai" });
+      const agent = await s.agents.create(FIXTURE.owner, {
+        ai: { model: AI_CATALOG.zai.models[0].id, provider: "zai" },
+        handle: "strict-pictures",
+        name: "Strict",
+      });
+      const who = { id: FIXTURE.member };
+      const dm = await s.agents.openDm(who.id, agent.id);
+      const send = async (bytes: Buffer): Promise<string> =>
+        await refusal(
+          answerRpc(s.chat, who, "sendMessage", {
+            conversationId: dm.id,
+            // What a page says of a file proves nothing.
+            images: [
+              {
+                data: bytes.toString("base64"),
+                mime: "image/png",
+                name: "a.png",
+              },
+            ],
+            shareFiles: true,
+            text: "Look",
+          })
+        );
+      const png = Buffer.from(PNG, "base64");
+      await expect(send(Buffer.from("GIF89a fictional"))).resolves.toBe(
+        L("core.ai.pictureFormat", { formats: "JPEG, PNG", name: "Strict" })
+      );
+      await expect(
+        send(Buffer.concat([png, Buffer.alloc(5_000_000)]))
+      ).resolves.toBe(L("core.ai.pictureSize", { mb: 5, name: "Strict" }));
+      expect(s.sent).toStrictEqual([]);
+      await expect(send(png)).resolves.toBe("ok");
+      await s.replies.idle();
+      expect(s.sent).toHaveLength(1);
     }, 60_000);
 
     it("comes back after a restart, and stops clearly under another server key", async () => {

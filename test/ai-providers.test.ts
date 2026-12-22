@@ -3,11 +3,14 @@
 // the test's own: nothing here reaches a provider or uses a real key.
 
 /* oxlint-disable no-await-in-loop -- one case at a time, so a failure names its own */
-import { describe, expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { RequestListener } from "node:http";
+
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { checkKey, serviceFor } from "../src/core/ai/providers";
 import type { KeyCheck } from "../src/core/ai/providers";
-import { isRecord, records } from "../src/core/ai/service";
+import { fetchTransport, isRecord, records } from "../src/core/ai/service";
 import type {
   HttpAnswer,
   Probe,
@@ -21,6 +24,8 @@ import {
   AI_PROVIDERS,
   aiChoice,
   aiKey,
+  filesRefusal,
+  modelOf,
 } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
 
@@ -337,6 +342,25 @@ describe.each(AI_PROVIDERS)("%s", (provider) => {
     });
   });
 
+  it("takes no name every object has for the end of an answer", async () => {
+    for (const end of ["constructor", "toString", "__proto__"]) {
+      const { ask } = serving(provider, async () => {
+        const whole = await says(provider, { text: "Hi" }).json();
+        const [choice] = isRecord(whole) ? records(whole.choices) : [];
+        return ok({
+          ...(isRecord(whole) ? whole : {}),
+          choices: [{ ...choice, finish_reason: end }],
+          status: end,
+          stop_reason: end,
+        });
+      });
+      await expect(ask()).resolves.toMatchObject({
+        ok: false,
+        reason: "unavailable",
+      });
+    }
+  });
+
   it("leaves usage unknown when the provider does not report it", async () => {
     const { ask } = serving(provider, async () => {
       const whole = await says(provider, { text: "Hi" }).json();
@@ -356,9 +380,9 @@ describe.each(AI_PROVIDERS)("%s", (provider) => {
         () => says(provider, { text: "Seen" }),
         model.id
       );
-      expect(service.takes ?? { image: true, pdf: true }).toStrictEqual({
-        image: model.images,
-        pdf: model.pdfs,
+      expect(service.takes ?? { images: true, pdfs: true }).toMatchObject({
+        images: model.images,
+        pdfs: model.pdfs,
       });
       const files = [
         ...(model.images
@@ -411,7 +435,7 @@ describe("the conversation", () => {
   });
 });
 
-const failedInside = async (status_code: number) =>
+const failedInside = async (status_code: unknown) =>
   await serving("minimax", () => ok({ base_resp: { status_code } })).ask();
 
 describe("what one provider does its own way", () => {
@@ -461,16 +485,227 @@ describe("what one provider does its own way", () => {
       ok: false,
       reason: "rejected",
     });
-    await expect(failedInside(9999)).resolves.toStrictEqual({
+    await expect(failedInside(2049)).resolves.toStrictEqual({
       ok: false,
-      reason: "unavailable",
+      reason: "rejected",
     });
+    for (const odd of [9999, "constructor"]) {
+      await expect(failedInside(odd)).resolves.toStrictEqual({
+        ok: false,
+        reason: "unavailable",
+      });
+    }
+  });
+
+  it("asks a model behind OpenRouter only for an effort it lists", async () => {
+    for (const { id } of AI_CATALOG.openrouter.models) {
+      const { ask, sent } = serving(
+        "openrouter",
+        () => says("openrouter", { text: "Hi" }),
+        id
+      );
+      await ask();
+      // Mistral Large 4 lists only "high" and "none".
+      const effort = id.startsWith("mistralai/") ? "none" : "low";
+      expect(sent[0]?.body).toMatchObject({
+        max_tokens: effort === "none" ? 500 : 4596,
+        reasoning: { effort },
+      });
+    }
+  });
+});
+
+const picture = (mime: string, size = 1000) => ({
+  kind: "image" as const,
+  mime,
+  size,
+});
+const refusalOf = (
+  provider: AiProvider,
+  model: string,
+  ...files: Parameters<typeof filesRefusal>[1][number][]
+) => filesRefusal(modelOf({ model, provider }), files);
+
+describe("the pictures a model takes", () => {
+  it("are held to the formats and the size its provider documents", () => {
+    for (const [provider, model] of [
+      ["zai", "glm-5.4"],
+      ["openrouter", "z-ai/glm-5.4"],
+    ] as const) {
+      expect(
+        refusalOf(
+          provider,
+          model,
+          picture("image/png"),
+          picture("image/jpeg", 4_999_999)
+        )
+      ).toBeUndefined();
+      for (const mime of ["image/gif", "image/webp"]) {
+        expect(
+          refusalOf(provider, model, picture("image/png"), picture(mime))
+        ).toBe("format");
+      }
+      expect(refusalOf(provider, model, picture("image/png", 5_000_000))).toBe(
+        "size"
+      );
+    }
+    const grok = ["openrouter", "x-ai/grok-4.7"] as const;
+    expect(refusalOf(...grok, picture("image/gif"))).toBe("format");
+    expect(refusalOf(...grok, picture("image/webp"))).toBeUndefined();
+    expect(
+      refusalOf("anthropic", "claude-sonnet-5-6", picture("image/gif", 5_242_880))
+    ).toBeUndefined();
+    expect(refusalOf("zai", "glm-5.3", picture("image/png"))).toBe("kind");
+    expect(
+      refusalOf("zai", "glm-5.4", {
+        kind: "pdf",
+        mime: "application/pdf",
+        size: 10,
+      })
+    ).toBe("kind");
+  });
+});
+
+// A server of the test's own on this machine, and how a call reaches it.
+const reaching = async (listener: RequestListener): Promise<string> => {
+  const server = createServer(listener);
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("no port");
+  }
+  return `http://127.0.0.1:${address.port}`;
+};
+
+const post = async (url: string): Promise<HttpAnswer> =>
+  await fetchTransport(url, {
+    body: "{}",
+    headers: { authorization: `Bearer ${KEY}` },
+    method: "POST",
+    signal: AbortSignal.timeout(20_000),
+  });
+
+const MB = 1024 * 1024;
+
+// Sends for as long as someone reads, and counts what went.
+const endless = async (status = 200) => {
+  const counted = { closed: false, sent: 0 };
+  const url = await reaching((_req, res) => {
+    const piece = Buffer.alloc(MB / 4, " ");
+    res.writeHead(status, { "content-type": "application/json" });
+    res.on("close", () => {
+      counted.closed = true;
+    });
+    const more = (): void => {
+      while (!res.destroyed && counted.sent < 200 * MB) {
+        counted.sent += piece.length;
+        if (!res.write(piece)) {
+          res.once("drain", more);
+          return;
+        }
+      }
+      res.end();
+    };
+    more();
+  });
+  return { counted, url };
+};
+
+describe("the way out", () => {
+  it("never follows a redirect, nor takes the key along", async () => {
+    const asked: string[] = [];
+    const url = await reaching((req, res) => {
+      asked.push(req.url ?? "");
+      if (req.url === "/elsewhere") {
+        res.end("{}");
+      } else {
+        res.writeHead(307, { location: "/elsewhere" }).end();
+      }
+    });
+    await expect(post(url)).rejects.toThrow("fetch failed");
+    expect(asked).toStrictEqual(["/"]);
+  });
+
+  it("reads an answer whole, however it was cut on the way", async () => {
+    const body = Buffer.from(JSON.stringify({ text: "maçã" }));
+    const url = await reaching((_req, res) => {
+      const middle = body.indexOf("ç") + 1;
+      res.write(body.subarray(0, middle));
+      setTimeout(() => {
+        res.end(body.subarray(middle));
+      }, 20);
+    });
+    const answer = await post(url);
+    await expect(answer.json()).resolves.toStrictEqual({ text: "maçã" });
+  });
+
+  it("stops reading an answer that has no end", async () => {
+    const { counted, url } = await endless();
+    const service = serviceFor(
+      { model: firstModel("anthropic"), provider: "anthropic" },
+      KEY,
+      async (_url, init) => await fetchTransport(url, init)
+    );
+    await expect(
+      service?.reply(
+        {
+          input: [{ role: "user", text: "Hello" }],
+          instructions: "Be brief.",
+          maxOutputTokens: 500,
+        },
+        AbortSignal.timeout(20_000)
+      )
+    ).resolves.toStrictEqual({ ok: false, reason: "unavailable" });
+    await expect.poll(() => counted.closed).toBeTruthy();
+    expect(counted.sent).toBeLessThan(40 * MB);
+  });
+
+  it("drops the body of an error and of a check", async () => {
+    const failing = await endless(500);
+    const service = serviceFor(
+      { model: firstModel("anthropic"), provider: "anthropic" },
+      KEY,
+      async (_url, init) => await fetchTransport(failing.url, init)
+    );
+    await service?.reply(
+      {
+        input: [{ role: "user", text: "Hello" }],
+        instructions: "Be brief.",
+        maxOutputTokens: 500,
+      },
+      AbortSignal.timeout(20_000)
+    );
+    await expect.poll(() => failing.counted.closed).toBeTruthy();
+    const { counted, url } = await endless();
+    await expect(
+      checkKey(
+        "anthropic",
+        KEY,
+        AbortSignal.timeout(20_000),
+        async (_url, init) => await fetchTransport(url, init)
+      )
+    ).resolves.toBe("ok");
+    await expect.poll(() => counted.closed).toBeTruthy();
+    expect(failing.counted.sent + counted.sent).toBeLessThan(40 * MB);
   });
 });
 
 const down: Probe = async () => {
   throw new Error("no route");
 };
+
+const answering =
+  (status: number, body: unknown): Probe =>
+  async () => ({ json: async () => body, status });
+
+const checked = async (provider: AiProvider, probe: Probe): Promise<KeyCheck> =>
+  await checkKey(provider, KEY, AbortSignal.timeout(5000), probe);
 
 describe("a key", () => {
   it("opens only where it was sealed, unchanged and under the same server key", () => {
@@ -501,7 +736,6 @@ describe("a key", () => {
   it("is checked with a request that generates nothing", async () => {
     const answers: [number, KeyCheck][] = [
       [200, "ok"],
-      [400, "refused"],
       [401, "refused"],
       [403, "refused"],
       [429, "unreachable"],
@@ -514,7 +748,7 @@ describe("a key", () => {
           urls.push(url);
           expect(JSON.stringify(init.headers)).toContain(KEY);
           expect(init.body ?? "").not.toContain(KEY);
-          return { status };
+          return { json: async () => ({}), status };
         };
         const signal = AbortSignal.timeout(5000);
         await expect(checkKey(provider, KEY, signal, probe)).resolves.toBe(
@@ -525,10 +759,40 @@ describe("a key", () => {
         expect(urls[0]).not.toContain(KEY);
       }
     }
-    const signal = AbortSignal.timeout(5000);
-    await expect(checkKey("openai", KEY, signal, down)).resolves.toBe(
-      "unreachable"
-    );
+    await expect(checked("openai", down)).resolves.toBe("unreachable");
+  });
+
+  it("is told apart from a check its provider no longer takes", async () => {
+    for (const provider of AI_PROVIDERS) {
+      // Google answers a bad key with 400. For Z.ai it is a model or an API
+      // that is gone (1211, 1221).
+      await expect(
+        checked(provider, answering(400, { error: { code: "1211" } }))
+      ).resolves.toBe(provider === "gemini" ? "refused" : "outdated");
+      await expect(checked(provider, answering(404, {}))).resolves.toBe(
+        "outdated"
+      );
+    }
+  });
+
+  it("is refused by what MiniMax says inside a 200", async () => {
+    const inside = async (status_code: unknown) =>
+      await checked("minimax", answering(200, { base_resp: { status_code } }));
+    await expect(inside(0)).resolves.toBe("ok");
+    await expect(inside(1004)).resolves.toBe("refused");
+    await expect(inside(2049)).resolves.toBe("refused");
+    await expect(inside(1002)).resolves.toBe("unreachable");
+    await expect(
+      checked("minimax", answering(200, { data: [] }))
+    ).resolves.toBe("ok");
+    await expect(
+      checked("minimax", async () => ({
+        json: async () => {
+          throw new Error(KEY);
+        },
+        status: 200,
+      }))
+    ).resolves.toBe("unreachable");
   });
 
   it("is taken only whole and printable, and a choice only from the list", () => {

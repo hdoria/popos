@@ -65,7 +65,9 @@ import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledg
 import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questionOf, type QuestionLimits } from '../../shared/agent-questions'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
-import type { Memory, Message } from '../../shared/types'
+import type { Artifact, Memory, Message } from '../../shared/types'
+import { filesRefusal } from '../../shared/ai-providers'
+import { mimeOfPicture } from './attachments'
 import { shareAdministration } from './administration'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
@@ -148,9 +150,15 @@ export const refuseAgentFiles = (reason: AgentFilesRefusal): never => {
   throw new Refusal(L(AGENT_FILES_REFUSALS[reason], { max: AGENT_FILES.count, mb: AGENT_FILES.bytes / 1024 / 1024, total: AGENT_FILES.total / 1024 / 1024 }))
 }
 
-// Whether the model behind this service takes these files; only the kinds agentFiles lets through get here.
-const takesFiles = (service: AgentService, files: readonly { kind: string }[]): boolean =>
-  files.every((f) => service.takes?.[f.kind === 'pdf' ? 'pdf' : 'image'] !== false)
+// Refuses a message whose files the agent's model doesn't take, before anything leaves. Only the kinds agentFiles lets
+// through get here.
+function refuseUntaken(service: AgentService, files: readonly Artifact[], name: string): void {
+  const refusal = filesRefusal(service.takes, files.map((f) => ({ kind: f.kind === 'pdf' ? 'pdf' : 'image', mime: mimeOfPicture(f.name), size: f.size })))
+  if (!refusal) return
+  const { formats = [], below = 0 } = service.takes?.pictures ?? {}
+  if (refusal === 'format') throw new Refusal(L('core.ai.pictureFormat', { name, formats: formats.map((f) => f.replace('image/', '').toUpperCase()).join(', ') }))
+  throw new Refusal(refusal === 'size' ? L('core.ai.pictureSize', { name, mb: below / 1_000_000 }) : L('core.ai.filesUnsupported', { name }))
+}
 
 const toView = (r: ReplyRow): AgentReplyView => ({
   id: r.id,
@@ -219,7 +227,7 @@ export class AgentReplies implements ChatAgents {
       const files = agentFiles(s.message.attachments ?? [])
       if (!files.ok) return refuseAgentFiles(files.reason)
       const service = await this.services.resolve(drizzleOn(c), agents[0]!.ai ?? null)
-      if (typeof service !== 'string' && !takesFiles(service, files.files)) throw new Refusal(L('core.ai.filesUnsupported', { name: agents[0]!.name ?? '' }))
+      if (typeof service !== 'string') refuseUntaken(service, files.files, agents[0]!.name ?? '')
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
     // send for a question no longer waiting refuses the message. Recorded even without a service: it was answered.
@@ -562,7 +570,7 @@ export class AgentReplies implements ChatAgents {
       const built = await this.request(c, row, a, notes?.prompt)
       if (!built) return undefined
       const { sent, ...request } = built
-      if (!takesFiles(service, request.input.flatMap((t) => t.files ?? []))) return 'files-unsupported' as const
+      if (filesRefusal(service.takes, request.input.flatMap((t) => t.files ?? []).map((f) => ({ ...f, size: f.data.length })))) return 'files-unsupported' as const
       // A stateless follow-up would replay the preceding context. Never repeat
       // a removed attachment or a memory the person has since forgotten.
       if (state.initial && !isDeepStrictEqual(state.initial, request)) return undefined

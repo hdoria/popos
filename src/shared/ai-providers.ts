@@ -19,10 +19,19 @@ export type AiProvider = (typeof AI_PROVIDERS)[number];
 export const isAiProvider = (v: unknown): v is AiProvider =>
   (AI_PROVIDERS as readonly unknown[]).includes(v);
 
+// What its provider documents for a picture, where that is less than a message
+// may carry (agent-files.ts).
+export interface PictureLimits {
+  formats: readonly string[];
+  // Each picture smaller than this, in bytes.
+  below?: number;
+}
+
 export interface AiModel {
   id: string;
   name: string;
   images: boolean;
+  pictures?: PictureLimits;
   pdfs: boolean;
   // Whether it thinks before it answers. Thinking counts toward the output
   // limit, so these are asked for little of it and given room for it.
@@ -33,14 +42,23 @@ const model = (
   id: string,
   name: string,
   takes: "all" | "images" | "text",
-  thinks = true
+  { thinks = true, pictures }: Partial<AiModel> = {}
 ): AiModel => ({
   id,
   images: takes !== "text",
   name,
   pdfs: takes === "all",
   thinks,
+  ...(pictures === undefined ? {} : { pictures }),
 });
+
+const ZAI: PictureLimits = {
+  below: 5_000_000,
+  formats: ["image/jpeg", "image/png"],
+};
+const XAI: PictureLimits = {
+  formats: ["image/jpeg", "image/png", "image/webp"],
+};
 
 export const AI_CATALOG: Record<
   AiProvider,
@@ -58,8 +76,8 @@ export const AI_CATALOG: Record<
   deepseek: {
     // Asked not to think: see chat-completions.ts.
     models: [
-      model("deepseek-flash", "DeepSeek Flash", "images", false),
-      model("deepseek-v4-pro", "DeepSeek V4 Pro", "text", false),
+      model("deepseek-flash", "DeepSeek Flash", "images", { thinks: false }),
+      model("deepseek-v4-pro", "DeepSeek V4 Pro", "text", { thinks: false }),
     ],
     name: "DeepSeek",
   },
@@ -91,7 +109,7 @@ export const AI_CATALOG: Record<
   },
   openai: {
     models: [
-      model("gpt-5.4-mini", "GPT-5.4 mini", "all", false),
+      model("gpt-5.4-mini", "GPT-5.4 mini", "all", { thinks: false }),
       model("gpt-6.3-astra", "GPT-6.3 Astra", "all"),
       model("gpt-6.2-sol", "GPT-6.2 Sol", "all"),
       model("gpt-6.1-terra", "GPT-6.1 Terra", "all"),
@@ -105,10 +123,10 @@ export const AI_CATALOG: Record<
       model("anthropic/claude-opus-5.6", "Claude Opus 5.6", "all"),
       model("openai/gpt-6.2-sol", "GPT-6.2 Sol", "all"),
       model("google/gemini-helium", "Gemini Helium", "all"),
-      model("x-ai/grok-4.7", "Grok 4.7", "all"),
-      model("mistralai/mistral-large-4-0", "Mistral Large 4", "images"),
+      model("x-ai/grok-4.7", "Grok 4.7", "all", { pictures: XAI }),
+      model("mistralai/mistral-large-4-0", "Mistral Large 4", "images", { thinks: false }),
       model("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
-      model("z-ai/glm-5.4", "GLM-5.4", "images"),
+      model("z-ai/glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
       model("minimax/minimax-m4", "MiniMax M4", "images"),
       model("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "images"),
     ],
@@ -116,9 +134,9 @@ export const AI_CATALOG: Record<
   },
   zai: {
     models: [
-      model("glm-5.4", "GLM-5.4", "images"),
-      model("glm-5.3-flash", "GLM-5.3 Flash", "images"),
-      model("glm-5.3-flashx", "GLM-5.3 FlashX", "images"),
+      model("glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
+      model("glm-5.3-flash", "GLM-5.3 Flash", "images", { pictures: ZAI }),
+      model("glm-5.3-flashx", "GLM-5.3 FlashX", "images", { pictures: ZAI }),
       model("glm-5.3", "GLM-5.3", "text"),
     ],
     name: "Z.ai",
@@ -134,6 +152,28 @@ export interface AiChoice {
 
 export const modelOf = (c: AiChoice): AiModel | undefined =>
   AI_CATALOG[c.provider].models.find((m) => m.id === c.model);
+
+export type FilesRefusal = "kind" | "format" | "size";
+
+// Why a model doesn't take these files: a kind it doesn't read, or a picture
+// its provider refuses for its format or its size.
+export function filesRefusal(
+  takes: Pick<AiModel, "images" | "pdfs" | "pictures"> | undefined,
+  files: readonly { kind: "image" | "pdf"; mime: string; size: number }[]
+): FilesRefusal | undefined {
+  if (takes === undefined) {
+    return undefined;
+  }
+  if (files.some((f) => !(f.kind === "pdf" ? takes.pdfs : takes.images))) {
+    return "kind";
+  }
+  const pictures = files.filter((f) => f.kind === "image");
+  const { formats, below = Infinity } = takes.pictures ?? {};
+  if (pictures.some((f) => formats?.includes(f.mime) === false)) {
+    return "format";
+  }
+  return pictures.some((f) => f.size >= below) ? "size" : undefined;
+}
 
 // A choice on the list, or undefined. Extra fields are not a choice.
 export function aiChoice(v: unknown): AiChoice | undefined {
