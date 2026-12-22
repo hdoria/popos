@@ -73,7 +73,7 @@ test("a new file cannot enter a baseline, even when it does not grow", () => {
   const { status, stderr } = run("baseline.ts", "HEAD");
 
   expect(status).toBe(1);
-  expect(stderr).toContain("new.ts was not there");
+  expect(stderr).toContain("new.ts was not listed at the base");
 });
 
 test("findings cannot move to another file or rule under the same total", () => {
@@ -104,7 +104,7 @@ test("a file cannot take another's place among the unformatted ones", () => {
   const { status, stderr } = run("baseline.ts", "HEAD");
 
   expect(status).toBe(1);
-  expect(stderr).toContain("clean.ts was not there");
+  expect(stderr).toContain("clean.ts was not listed at the base");
 });
 
 test("a renamed file takes its entries along", () => {
@@ -120,6 +120,18 @@ test("a line for a file that is gone is refused", () => {
   rmSync(path.join(repo, "old.ts"));
 
   expect(run("baseline.ts", "HEAD").stderr).toContain("old.ts is gone");
+});
+
+test("what the base fixed after the branch left is not growth", () => {
+  git("switch", "-c", "feature");
+  commit("feat: start a branch");
+  git("switch", "main");
+  write("oxfmt-legacy.json", []);
+  write("oxlint-suppressions.json", {});
+  commit("style: adopt the standard in old.ts");
+  git("switch", "feature");
+
+  expect(run("baseline.ts", "main")).toStrictEqual({ status: 0, stderr: "" });
 });
 
 test("a base from before the standard has nothing to compare", () => {

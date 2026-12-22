@@ -1,14 +1,16 @@
 # Git hooks, installed with the dependencies. CI runs the same checks on the whole tree, so a skipped hook only
 # postpones them. A file listed in oxfmt-legacy.json keeps its format here too.
 pre-commit:
-  # Both tools may write the same file, so they run in this order.
   parallel: false
+  # What a merge brings in was checked where it was written.
+  skip:
+    - merge
   commands:
     lint:
       priority: 1
       glob: "*.{ts,tsx,mts,cts,js,mjs,cjs}"
-      run: npm exec --no -- oxlint --fix --max-warnings 0 --prune-suppressions --no-error-on-unmatched-pattern {staged_files} && git add oxlint-suppressions.json
-      stage_fixed: true
+      # No --fix: it would rewrite the frozen findings of an old file too, and some of its fixes break the code.
+      run: npm exec --no -- oxlint --max-warnings 0 --prune-suppressions --no-error-on-unmatched-pattern {staged_files} && git add oxlint-suppressions.json
     format:
       priority: 2
       glob: "*.{ts,tsx,mts,cts,js,mjs,cjs,json,jsonc,css,html,md,yml,yaml}"

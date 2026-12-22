@@ -6,7 +6,6 @@ import { existsSync, readFileSync } from "node:fs";
 
 const LINT = "oxlint-suppressions.json";
 const FORMAT = "oxfmt-legacy.json";
-const base = process.argv[2] ?? "origin/main";
 
 function git(...args: string[]): string {
   return execFileSync("git", args, {
@@ -14,6 +13,9 @@ function git(...args: string[]): string {
     maxBuffer: 64 * 1024 * 1024,
   });
 }
+
+// Where this branch left the base, so what the base did since then is not taken for a change made here.
+const base = git("merge-base", process.argv[2] ?? "origin/main", "HEAD").trim();
 
 function textAtBase(path: string): string | null {
   const found = git("ls-tree", "--name-only", base, "--", path);
@@ -74,7 +76,9 @@ if (legacyText !== null && findingsText !== null) {
   const renames = readRenames();
   for (const file of legacy) {
     if (!legacyBefore.has(renames.get(file) ?? file)) {
-      problems.push(`${FORMAT}: ${file} was not there, format it instead`);
+      problems.push(
+        `${FORMAT}: ${file} was not listed at the base, format it instead`
+      );
     }
   }
   for (const [file, rules] of findings) {
@@ -82,7 +86,9 @@ if (legacyText !== null && findingsText !== null) {
     for (const [rule, count] of rules) {
       const allowed = before?.get(rule) ?? 0;
       if (!(count <= allowed)) {
-        problems.push(`${LINT}: ${file} had ${allowed} ${rule}, now ${count}`);
+        problems.push(
+          `${LINT}: ${file} had ${allowed} ${rule}, now ${count}: fix the code`
+        );
       }
     }
   }
@@ -90,6 +96,5 @@ if (legacyText !== null && findingsText !== null) {
 
 if (problems.length > 0) {
   console.error(problems.join("\n"));
-  console.error("Fix the code instead of adding it to a baseline.");
   process.exitCode = 1;
 }

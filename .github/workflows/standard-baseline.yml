@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
+      UPSTREAM: ${{ contains(github.event.pull_request.labels.*.name, 'upstream') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,5 +28,5 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - if: ${{ !contains(github.event.pull_request.labels.*.name, 'upstream') }}
-        run: node scripts/standard/baseline.ts "$BASE"
+      # With the label it still says what grew.
+      - run: node scripts/standard/baseline.ts "$BASE" || [ "$UPSTREAM" = true ]

@@ -37,7 +37,7 @@ npm run standard:check
 npm test
 ```
 
-Both must pass, and GitHub runs them (plus the build) on macOS, Linux and Windows for every pull request. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
+Both must pass, and GitHub runs them (plus the build) on Linux and Windows for every pull request, and on macOS too after the merge. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
 
 For UI changes, attach a screenshot of the affected screen to the pull request. For desktop chat, run `npm run build` and then `node scripts/screens.mjs server-chat`. This pairs a temporary Electron profile with a [loopback server](docs/desktop-client.md#capturing-the-chat) that serves fixed messages without a database. On Linux, use a disposable, unlocked Secret Service keyring.
 
@@ -46,20 +46,27 @@ For UI changes, attach a screenshot of the affected screen to the pull request. 
 New code follows the house standard, checked by tools: [oxlint](https://oxc.rs/docs/guide/usage/linter) and [oxfmt](https://oxc.rs/docs/guide/usage/formatter) with the [Ultracite](https://www.ultracite.ai/) presets for TypeScript, React and Vitest, including the rules that read types. The format is the preset with no option changed. The rules this project sets are in `oxlint.config.ts`, each with its reason.
 
 ```bash
-npm run standard:check   # format, lint and types, as CI checks them
-npm run format           # formats what is not listed as legacy
+npm run standard:check   # format, lint, baselines and types, as CI checks them
+npm run format           # formats every file that is not listed as legacy
 ```
 
-Installing the dependencies also installs the git hooks (`lefthook.yml`): they fix and format the files of each commit and check its message.
+`npm ci` also installs the git hooks (`lefthook.yml`). They format the new files of each commit and check the code and the message, and they need `node_modules`, so run `npm ci` in every new worktree. After `npm ci --ignore-scripts`, install them with `npx lefthook install`.
 
 Most of the code is older than the standard. Two files record that, and they only shrink:
 
 - `oxlint-suppressions.json` holds how many findings of each rule each file had. A new finding fails, in a new file or an old one. When you fix some, `npx oxlint --prune-suppressions` takes them out, and the hook does it for you.
 - `oxfmt-legacy.json` lists the files that keep their old format, so a merge from Tucano doesn't conflict on every line. When you edit one, keep its style. To adopt the format, take the file off the list and run `npm run format` in a commit of its own. Do it for files Tucano doesn't have.
 
-Never add an entry to pass a check: change the code. If a rule is wrong for a case, disable it on that line with the reason, and say so in the pull request. If the suppressions file conflicts in a merge, take the version from `main`, then prune.
+Never add an entry to pass a check, even when oxlint suggests `--suppress-all`: change the code. Don't run `oxlint --fix` or `ultracite fix` on an old file: they rewrite all of it, and some fixes break the code. If a rule is wrong for a case, disable it on that line with the reason, and say so in the pull request.
 
-A merge from upstream brings code written elsewhere. Label that pull request `upstream`, run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.
+What else can happen to these files:
+
+- **You rename a legacy file:** change its name in both.
+- **You delete one:** take its line out of `oxfmt-legacy.json` and run `npx oxlint --prune-suppressions`.
+- **They conflict in a merge:** take the version from `main`, then prune.
+- **The lint fails on `main` with "suppressions that do not occur anymore":** two pull requests fixed findings in the same file. Prune in a pull request of its own.
+
+A merge from upstream brings code written elsewhere. Label that pull request `upstream`, which lets the baselines grow, run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.
 
 ## How the code is laid out
 
