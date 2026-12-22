@@ -1,0 +1,302 @@
+// One conversation with a connector over MCP's streamable HTTP (docs/adr/0011):
+// open it, list its tools, call one, close it. Nothing stays open between
+// uses, and no request is sent twice: a call whose answer was lost may have
+// happened.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  CallToolResultSchema,
+  ListToolsResultSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
+
+import { classify, floorOf } from "../../shared/classify";
+import { RemoteError, remoteProblem } from "./problem";
+import type { RemoteProblem } from "./problem";
+import type { RemoteFetch } from "./reach";
+
+export interface RemoteTarget {
+  url: string;
+  // A bearer token; it goes to this address's origin and no other.
+  token?: string;
+  // Tools the catalog knows only read, whatever they say of themselves.
+  readTools?: readonly string[];
+}
+
+export interface RemoteTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  reads: boolean;
+}
+export interface RemoteTools {
+  tools: RemoteTool[];
+  // How many it offers that could not be kept: past a limit or malformed.
+  leftOut: number;
+}
+
+export interface RemoteSession {
+  tools: () => Promise<RemoteTools>;
+  call: (
+    name: string,
+    args: Record<string, unknown>
+  ) => Promise<CallToolResult>;
+}
+
+export interface SessionOptions {
+  fetch: RemoteFetch;
+  // What this server calls itself to the service.
+  name: string;
+  signal: AbortSignal;
+}
+
+export const TOOL_LIMITS = {
+  description: 1000,
+  name: 128,
+  pages: 20,
+  schemaBytes: 16_000,
+  tools: 500,
+} as const;
+const TOOL_NAME = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+const GOODBYE_MS = 1000;
+// How long after a stream ends its last answer may take to be read.
+const LAST_WORD_MS = 100;
+
+// A tool reads only on a clear sign: it says so and says nothing against it,
+// or the catalog knows it does. A name alone never decides, and neither does a
+// tool that runs whatever it is handed.
+export function readsOnly(tool: Tool, known: readonly string[] = []): boolean {
+  const floor = floorOf({ _meta: tool._meta, name: tool.name });
+  if (floor !== undefined && floor !== "read") {
+    return false;
+  }
+  if (known.includes(tool.name)) {
+    return true;
+  }
+  return (
+    tool.annotations?.readOnlyHint === true &&
+    tool.annotations.destructiveHint !== true &&
+    classify({ annotations: { readOnlyHint: true }, name: tool.name }) ===
+      "read"
+  );
+}
+
+function kept(tool: Tool, known?: readonly string[]): RemoteTool | undefined {
+  const { inputSchema, name } = tool;
+  if (
+    !TOOL_NAME.test(name) ||
+    Buffer.byteLength(JSON.stringify(inputSchema)) > TOOL_LIMITS.schemaBytes
+  ) {
+    return undefined;
+  }
+  return {
+    description: (tool.description ?? tool.title ?? "")
+      .trim()
+      .slice(0, TOOL_LIMITS.description),
+    inputSchema,
+    name,
+    reads: readsOnly(tool, known),
+  };
+}
+
+// The body as it arrives, telling when it ended or failed.
+function watched(
+  body: ReadableStream<Uint8Array>,
+  tell: { ended: () => void; failed: (reason: unknown) => void }
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async cancel(reason) {
+      await reader.cancel(reason);
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          tell.ended();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        tell.failed(error);
+        controller.error(error);
+      }
+    },
+  });
+}
+
+// The request being answered: aborted once its answer can no longer come.
+interface Waiting {
+  lost: AbortController;
+  settled: boolean;
+}
+
+class Session implements RemoteSession {
+  private readonly client: Client;
+  private readonly transport: StreamableHTTPClientTransport;
+  private readonly target: RemoteTarget;
+  private readonly o: SessionOptions;
+  private waiting: Waiting = { lost: new AbortController(), settled: true };
+
+  constructor(target: RemoteTarget, o: SessionOptions) {
+    this.target = target;
+    this.o = o;
+    this.client = new Client({ name: o.name, version: "1.0.0" });
+    this.transport = new StreamableHTTPClientTransport(new URL(target.url), {
+      fetch: async (url, init) => await this.send(url, init),
+      reconnectionOptions: {
+        initialReconnectionDelay: 1000,
+        maxReconnectionDelay: 1000,
+        maxRetries: 0,
+        reconnectionDelayGrowFactor: 1,
+      },
+    });
+  }
+
+  private async send(url: string | URL, init?: RequestInit): Promise<Response> {
+    // The stream a server may speak first on: nothing here listens to it.
+    if (init?.method === "GET") {
+      return new Response(null, { status: 405 });
+    }
+    const { waiting } = this;
+    const headers = new Headers(init?.headers);
+    headers.set(
+      "user-agent",
+      this.o.name.replaceAll(/[^\w .-]/gu, "") || "mcp"
+    );
+    if (
+      this.target.token !== undefined &&
+      new URL(url).origin === new URL(this.target.url).origin
+    ) {
+      headers.set("authorization", `Bearer ${this.target.token}`);
+    }
+    const stops = [this.o.signal, ...(init?.signal ? [init.signal] : [])];
+    if (init?.method === "DELETE") {
+      stops.push(AbortSignal.timeout(GOODBYE_MS));
+    }
+    const answer = await this.o.fetch(url, {
+      ...init,
+      headers,
+      signal: AbortSignal.any(stops),
+    });
+    if (
+      answer.body === null ||
+      !(answer.headers.get("content-type") ?? "").includes("event-stream")
+    ) {
+      return answer;
+    }
+    const lose = (problem: RemoteProblem): void => {
+      if (!waiting.settled) {
+        waiting.lost.abort(new RemoteError(problem));
+      }
+    };
+    const body = watched(answer.body, {
+      ended: () => {
+        setTimeout(lose, LAST_WORD_MS, "unreachable").unref();
+      },
+      failed: (reason) => {
+        lose(remoteProblem(reason));
+      },
+    });
+    return new Response(body, {
+      headers: answer.headers,
+      status: answer.status,
+    });
+  }
+
+  // One request, with every way it can end told by kind.
+  private async ask<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const lost = new AbortController();
+    const waiting: Waiting = { lost, settled: false };
+    this.waiting = waiting;
+    try {
+      return await work(AbortSignal.any([this.o.signal, lost.signal]));
+    } catch (error) {
+      if (this.o.signal.aborted) {
+        throw new RemoteError("timeout");
+      }
+      throw new RemoteError(
+        remoteProblem(lost.signal.aborted ? lost.signal.reason : error)
+      );
+    } finally {
+      waiting.settled = true;
+    }
+  }
+
+  async open(): Promise<void> {
+    await this.ask(async (signal) => {
+      await this.client.connect(this.transport, { signal });
+    });
+  }
+
+  async close(): Promise<void> {
+    try {
+      await this.transport.terminateSession();
+    } catch {
+      // The service forgets a session on its own.
+    }
+    await this.client.close();
+  }
+
+  async tools(): Promise<RemoteTools> {
+    const found = new Map<string, RemoteTool>();
+    let seen = 0;
+    let cursor: string | undefined;
+    for (let page = 0; page < TOOL_LIMITS.pages; page += 1) {
+      const params = cursor === undefined ? {} : { cursor };
+      // oxlint-disable-next-line eslint/no-await-in-loop -- a page's cursor comes with the one before it
+      const list = await this.ask(
+        async (signal) =>
+          await this.client.request(
+            { method: "tools/list", params },
+            ListToolsResultSchema,
+            { signal }
+          )
+      );
+      for (const tool of list.tools) {
+        seen += 1;
+        const one = kept(tool, this.target.readTools);
+        // A name given twice says nothing certain of either.
+        if (one !== undefined && found.has(one.name)) {
+          found.set(one.name, { ...one, reads: false });
+        } else if (one !== undefined && found.size < TOOL_LIMITS.tools) {
+          found.set(one.name, one);
+        }
+      }
+      cursor = list.nextCursor;
+      if (cursor === undefined || seen >= TOOL_LIMITS.tools) {
+        break;
+      }
+    }
+    return { leftOut: seen - found.size, tools: [...found.values()] };
+  }
+
+  async call(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<CallToolResult> {
+    return await this.ask(
+      async (signal) =>
+        await this.client.request(
+          { method: "tools/call", params: { arguments: args, name } },
+          CallToolResultSchema,
+          { signal }
+        )
+    );
+  }
+}
+
+export async function withRemote<T>(
+  target: RemoteTarget,
+  o: SessionOptions,
+  work: (session: RemoteSession) => Promise<T>
+): Promise<T> {
+  const session = new Session(target, o);
+  try {
+    await session.open();
+    return await work(session);
+  } finally {
+    await session.close();
+  }
+}
