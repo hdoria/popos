@@ -21,9 +21,9 @@
 // were queued, without waiting for the listener: a slow listener delays only the later events of the same
 // conversation. `idle` waits for everything queued.
 //
-// Each change that takes someone out of a channel or deletes an agent goes to the installation's registry
-// (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations or agent_revocations before it commits. A
-// registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
+// Each change that takes someone out of a channel, closes one, hands a closed one on or deletes an agent goes to the
+// installation's registry (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations or
+// agent_revocations before it commits. A registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
 // away again what the registry holds and the copy doesn't (docs/postgres-restore.md).
 //
 // Someone taken out of a closed channel loses it with the change's commit: what is written there afterwards,
@@ -46,8 +46,9 @@
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
 // (announce). Leaving a closed channel, passing it on and bringing one back that was set aside are there too; a
-// change that takes someone out goes through changeMembership, so it is recorded and dropped from their pages as
-// setChannelPeople's is. Nothing is written in a channel set aside, by a person or an agent, until it comes back.
+// change that takes someone out, or hands a channel on, goes through changeMembership, so it is recorded, and dropped
+// from the pages of whoever left, as setChannelPeople's is. Nothing is written in a channel set aside, by a person or
+// an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
 // its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
 // (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
@@ -258,7 +259,10 @@ export class PostgresChat {
       const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
       const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
       // Last before the commit: recorded where a copy restored later finds it.
-      if (removed.length) await revoke({ conversationId: conv.id, removed, members: next, at: now })
+      // Closed with everyone still in it takes no one out now, but whoever comes later never reads it.
+      if (removed.length || !conv.people || keeper !== made) {
+        await revoke({ conversationId: conv.id, removed, members: next, ...(keeper === made ? {} : { keeper }), ...(removed.length || conv.people ? {} : { closed: true }), at: now })
+      }
       return events
     })
   }

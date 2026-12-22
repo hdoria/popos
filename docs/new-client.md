@@ -104,7 +104,7 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 **Domain.** Run it with the new `--domain`. The old address stops answering. Browsers and devices are tied to the address, so each one signs in again with a new link. Keys and data stay.
 
-**Limits, language and time zone.** Edit `settings.env` and run the command again. Write each setting as `NAME=value`, with nothing else on the line. A line that Compose would read another way, such as one starting with `export`, is refused. The server and the database start with 1 CPU and 1 GB each (`POPOS_SERVER_CPUS`, `POPOS_SERVER_MEMORY`, `POPOS_DATABASE_CPUS`, `POPOS_DATABASE_MEMORY`). These are starting points and have not been measured under load. `POPOS_LOCALE` names the first channel, so set it to `en` before activating the owner if the company works in English.
+**Limits, language and time zone.** Edit `settings.env` and run the command again. Write each setting as `NAME=value`, with nothing else on the line. A line that Compose would read another way, such as one starting with `export`, is refused. Each run reads the settings of every installation in the root, to see that no two share a domain, so such a line in one stops the others too. The error names the file and the line. The server and the database start with 1 CPU and 1 GB each (`POPOS_SERVER_CPUS`, `POPOS_SERVER_MEMORY`, `POPOS_DATABASE_CPUS`, `POPOS_DATABASE_MEMORY`). These are starting points and have not been measured under load. `POPOS_LOCALE` names the first channel, so set it to `en` before activating the owner if the company works in English.
 
 **OpenAI key.** Put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
 

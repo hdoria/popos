@@ -65,7 +65,7 @@ When the only person in a closed channel leaves, the channel is set aside instea
 
 ## Handing a closed channel on
 
-`passChannel({ id, to })` makes `to` the keeper of a closed channel. The caller stays in it.
+`passChannel({ id, to })` makes `to` the keeper of a closed channel. The caller stays in it. The [revocation registry](postgres-restore.md#the-revocation-registry) records it before the commit, so a restored copy doesn't give the channel back to the caller.
 
 - Only the keeper hands it on, to someone else in the channel. Someone in it who isn't the keeper, admins included, gets "Only whoever created the channel or an admin changes its name, topic, agents and settings." Naming themselves or someone outside the channel gets "Pick someone who's in the group."
 - A closed channel the caller doesn't read and an id that doesn't exist get "That channel isn't available to you." An open channel, a pair or the caller's DM change nothing and send nothing.

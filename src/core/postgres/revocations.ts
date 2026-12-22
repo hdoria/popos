@@ -1,6 +1,6 @@
 // The revocation registry of an installation whose data lives in PostgreSQL (docs/postgres-restore.md): every
-// change that took people out of a conversation or deleted an agent, written outside the installation's directory
-// and apart from its copies, before the change commits. A copy holds the database at one point; the registry
+// change that took people out of a conversation, closed a channel, handed a closed one on or deleted an agent,
+// written outside the installation's directory and apart from its copies, before the change commits. A copy holds the database at one point; the registry
 // holds what was taken away since, so restoring the copy can take it away again even when the original is gone.
 //
 // The file is <dir>/<installation id>.revocations.jsonl, one JSON object per line: first the installation it
@@ -24,6 +24,8 @@ import { transaction } from './transaction'
 const MEMBERSHIP_FORMAT = 1
 const DELETION_FORMAT = 2
 const AGENT_DELETION_FORMAT = 3
+// An entry that takes no one out: a channel closed to everyone then here, or a closed one handed on.
+const NO_ONE_OUT_FORMAT = 4
 export const INSTALLATION_ID = /^[A-Za-z0-9-]{1,64}$/
 const REGISTRY = /^[0-9a-f]{16}$/
 
@@ -35,7 +37,8 @@ export interface ChannelRevocation {
   removed: string[]
   members: string[]
   deleted?: true // erase the whole conversation on restore, including an agent DM
-  keeper?: string // successor chosen on departure, when there was a handover
+  keeper?: string // who looks after it from then on, when that changed
+  closed?: true // an open channel closed with no one left out, so whoever comes later doesn't read it
   at: number
 }
 
@@ -48,7 +51,7 @@ export interface AgentDeletion {
 
 export type Revocation = ChannelRevocation | AgentDeletion
 
-const formatFor = (r: Revocation): number => 'agentId' in r ? AGENT_DELETION_FORMAT : r.deleted ? DELETION_FORMAT : MEMBERSHIP_FORMAT
+const formatFor = (r: Revocation): number => 'agentId' in r ? AGENT_DELETION_FORMAT : r.deleted ? DELETION_FORMAT : r.removed.length ? MEMBERSHIP_FORMAT : NO_ONE_OUT_FORMAT
 
 interface Header {
   format: number
@@ -75,7 +78,9 @@ function validRevocation(r: unknown): r is Revocation {
   // An entry must have exactly one meaning, even when read from a damaged registry.
   if ('agentId' in v) return typeof v.agentId === 'string' && v.agentId.trim().length > 0 && Number.isSafeInteger(v.at) &&
     Object.keys(v).every((key) => key === 'agentId' || key === 'id' || key === 'at')
-  return typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && v.removed.length > 0 && strings(v.members) &&
+  return typeof v.conversationId === 'string' && v.conversationId.length > 0 && strings(v.removed) && strings(v.members) &&
+    (v.removed.length > 0 || (!v.deleted && v.members.length > 0 && (v.closed === true || v.keeper !== undefined))) &&
+    (v.closed === undefined || (v.closed === true && !v.deleted)) &&
     (v.deleted === undefined || (v.deleted === true && !v.members.length && v.keeper === undefined)) &&
     (v.keeper === undefined || (v.members.includes(v.keeper) && !v.removed.includes(v.keeper)))
 }
@@ -237,7 +242,7 @@ export function checkRegistry(text: string, identity: InstallationIdentity, name
   if (end.end !== lines.length - 1) refuse(`it holds ${lines.length - 1} revocations, not the ${String(end.end)} its closing line counts`)
   if (end.sha256 !== sha256(lines.map((l) => l + '\n').join(''))) refuse('its checksum does not match: it was damaged')
   const header = parse(0) as Partial<Header>
-  if (header.format !== MEMBERSHIP_FORMAT && header.format !== DELETION_FORMAT && header.format !== AGENT_DELETION_FORMAT) refuse(`its format ${String(header.format)} is unknown`)
+  if (header.format !== MEMBERSHIP_FORMAT && header.format !== DELETION_FORMAT && header.format !== AGENT_DELETION_FORMAT && header.format !== NO_ONE_OUT_FORMAT) refuse(`its format ${String(header.format)} is unknown`)
   if (typeof header.registry !== 'string' || !REGISTRY.test(header.registry)) refuse('it names no registry id')
   const own = header.installation
   if (own?.id !== identity.id || own.name !== identity.name || own.keyFingerprint !== identity.keyFingerprint) {
@@ -249,7 +254,7 @@ export function checkRegistry(text: string, identity: InstallationIdentity, name
     const entry = parse(n) as Partial<Entry>
     if (entry.seq !== n) refuse(`line ${n + 1} is numbered ${String(entry.seq)}, not ${n}`)
     if (!validRevocation(entry.revocation)) refuse(`line ${n + 1} is not a complete revocation`)
-    if (formatFor(entry.revocation!) > header.format!) refuse('its format does not support deletions')
+    if (formatFor(entry.revocation!) > header.format!) refuse(`its format does not support line ${n + 1}`)
     if (seen.has(entry.revocation!.id)) refuse(`revocation ${entry.revocation!.id} is there twice`)
     seen.add(entry.revocation!.id)
     entries.push(entry.revocation!)
