@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
-  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity, parsePort,
+  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, checkTunnel, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity, parsePort,
   privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
@@ -301,6 +301,7 @@ export async function install(options: Options, root: string, { docker: run, say
   const httpsPort = proxySettings['POPOS_HTTPS_PORT'] ?? '443'
   parsePort(httpPort, 'POPOS_HTTP_PORT')
   const https = parsePort(httpsPort, 'POPOS_HTTPS_PORT')
+  const tunnel = checkTunnel(proxySettings.POPOS_TUNNEL, [httpPort, httpsPort])
 
   const givenDomain = options.domain ?? settings['POPOS_DOMAIN']
   const givenBrand = options.brand ?? settings['POPOS_BRAND_DIR']
@@ -310,8 +311,9 @@ export async function install(options: Options, root: string, { docker: run, say
   envPath(brand.dir)
   const taken = domainTaken(layout.root, slug, domain)
   if (taken) throw new Error(`${domain} already belongs to installation ${taken}`)
-  const tls: Tls = options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
-  const url = `https://${domain}${https.port === 443 ? '' : `:${https.port}`}`
+  // Behind a tunnel Cloudflare has the public certificate and the public port.
+  const tls: Tls = tunnel ? 'internal' : (options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public'))
+  const url = `https://${domain}${tunnel || https.port === 443 ? '' : `:${https.port}`}`
 
   const network = networkName(slug)
   const ours = new Set(VOLUMES.map((v) => volumeName(slug, v)))
@@ -347,7 +349,8 @@ export async function install(options: Options, root: string, { docker: run, say
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.some((s) => s.project === project) ? `. It leaves ${proxyName}, which it shared` : ''}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
-  say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"}`)
+  const certificates = tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"
+  say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tunnel ? `behind Cloudflare's tunnel, ${certificates}` : certificates}`)
   if (existsSync(layout.report)) {
     say(readFileSync(layout.report, 'utf8').trim())
     say(`That is ${layout.report}. Delete it once everyone is back in`)
@@ -407,7 +410,7 @@ export async function install(options: Options, root: string, { docker: run, say
   const left = sharing.filter((s) => s.project !== project)
   if (left.length) say(`Still sharing the network ${proxyName}, where they reach each other: ${left.map((s) => s.name).join(', ')}. Run new-client for each`)
 
-  writeFile(layout.site, siteText(slug, domain, tls), 0o644)
+  writeFile(layout.site, siteText(slug, domain, tls, tunnel), 0o644)
   await proxy(['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
   saveSettings({ POPOS_INSTALLED: 'yes' })
 
@@ -446,12 +449,17 @@ export async function install(options: Options, root: string, { docker: run, say
     const ca = tls === 'internal' ? await proxy(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']).catch(() => undefined) : undefined
     const problem = await askHttps({ ...https, domain, name: brand.name, ca })
     if (!problem) {
-      say(`${url} answers over HTTPS with the brand ${brand.name}`)
+      if (tunnel) {
+        say(`The proxy answers for ${domain} on this host with the brand ${brand.name}. ${url} was not tried. In the tunnel, publish ${domain} with:`)
+        say(`  service https://${httpsPort}, Origin Server Name ${domain}, No TLS Verify on`)
+      } else {
+        say(`${url} answers over HTTPS with the brand ${brand.name}`)
+      }
       warnApart()
       return true
     }
     if (Date.now() >= deadline) {
-      say(`The installation is up, but ${url} does not answer over HTTPS yet: ${problem}`)
+      say(`The installation is up, but ${tunnel ? `the proxy on ${httpsPort}` : url} does not answer over HTTPS yet: ${problem}`)
       if (tls === 'public') say(`Let's Encrypt needs ${domain} to point at this host and ports 80 and 443 open to the internet. Then run this command again`)
       warnApart()
       return false

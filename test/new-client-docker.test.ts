@@ -298,6 +298,15 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       expect(said).not.toContain(got['x-forwarded-for'])
       expect(got['x-forwarded-host']).toMatch(/^echo\.example\.test/)
       expect(got['x-forwarded-proto']).toBe('https')
+
+      // Behind Cloudflare's tunnel the visitor is the one Cloudflare names, and only that one.
+      writeFileSync(site, siteText(echo, 'echo.example.test', 'internal', true), { mode: 0o644 })
+      await reload()
+      const visitor = '198.51.100.7'
+      await expect.poll(async () => {
+        const { text } = await ask('echo.example.test', '/', { headers: { ...headers, 'cf-connecting-ip': visitor } })
+        return text
+      }, { interval: 250, timeout: 30_000 }).toContain(`"x-forwarded-for":"${visitor}"`)
     } finally {
       rmSync(site, { force: true })
       await docker('rm', '--force', `popos-${echo}`)

@@ -397,14 +397,30 @@ export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has 
 import sites/*.caddy
 `
 
-export function siteText(slug: string, domain: string, tls: Tls): string {
+// Behind a tunnel every request comes from this host, and who asked is in Cloudflare's own header.
+export function siteText(slug: string, domain: string, tls: Tls, tunnel = false): string {
   return `${domain} {
 ${tls === 'internal' ? '\ttls internal\n' : ''}	respond /readyz 404
 	reverse_proxy popos-${slug}:7337 {
 		flush_interval -1
-	}
+${tunnel ? '\t\theader_up X-Forwarded-For {header.Cf-Connecting-Ip}\n' : ''}	}
 }
 `
+}
+
+// Whether Cloudflare's tunnel, running on this host, is the only way in. The ports have to stay on this host: anyone
+// who reached them could write Cloudflare's header and pass for another visitor.
+export function checkTunnel(value: string | undefined, ports: string[]): boolean {
+  if (value === undefined || value === '') {
+    return false
+  }
+  if (value !== 'cloudflare') {
+    throw new Error(`POPOS_TUNNEL is cloudflare or nothing, not "${value}"`)
+  }
+  if (!ports.every((port) => port.startsWith('127.0.0.1:'))) {
+    throw new Error('With POPOS_TUNNEL, POPOS_HTTP_PORT and POPOS_HTTPS_PORT must be on 127.0.0.1, such as 127.0.0.1:8443')
+  }
+  return true
 }
 
 // "443", or "127.0.0.1:8443" to publish on one address only.

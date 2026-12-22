@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { checkDomain, checkRoot, checkSlug, layoutOf, networkName, parseEnv, parsePort, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
+import { beforeEach, describe, expect, it, test } from 'vitest'
+import { checkDomain, checkRoot, checkSlug, checkTunnel, layoutOf, networkName, parseEnv, parsePort, readEnv, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
 import { type Docker, dockerEnv, failure, newClient, parseOptions, UsageError } from '../ops/new-client'
 import { POSTGRES_IMAGE } from './helpers/postgres-proof'
 
@@ -35,6 +35,17 @@ describe('what new-client accepts', () => {
     expect(parsePort('443', 'P')).toEqual({ host: '127.0.0.1', port: 443 })
     expect(parsePort('10.0.0.5:8443', 'P')).toEqual({ host: '10.0.0.5', port: 8443 })
     for (const port of ['', '0', '70000', 'https', '443:443:443']) expect(() => parsePort(port, 'P'), port).toThrow(/P must be a port/)
+  })
+
+  it('takes a tunnel only with ports nobody outside this host reaches', () => {
+    const local = ['127.0.0.1:8080', '127.0.0.1:8443']
+    expect(checkTunnel(undefined, ['80', '443'])).toBeFalsy()
+    expect(checkTunnel('', ['80', '443'])).toBeFalsy()
+    expect(checkTunnel('cloudflare', local)).toBeTruthy()
+    for (const ports of [['80', '443'], ['127.0.0.1:8080', '8443'], ['80', '127.0.0.1:8443'], ['0.0.0.0:8080', '0.0.0.0:8443'], ['10.0.0.5:8080', '10.0.0.5:8443']]) {
+      expect(() => checkTunnel('cloudflare', ports)).toThrow('must be on 127.0.0.1')
+    }
+    expect(() => checkTunnel('yes', local)).toThrow('POPOS_TUNNEL is cloudflare or nothing')
   })
 
   it("keeps the shell's own settings out of Compose", () => {
@@ -67,6 +78,11 @@ it('asks for its own certificate only when told to, and never serves the health 
   expect(siteText('acme', 'chat.acme.com', 'public')).not.toContain('tls')
   expect(siteText('acme', 'chat.acme.com', 'internal')).toContain('tls internal')
   expect(siteText('acme', 'chat.acme.com', 'public')).toContain('respond /readyz 404')
+})
+
+test("reads Cloudflare's word on who is visiting only behind its tunnel", () => {
+  expect(siteText('acme', 'chat.acme.com', 'internal')).not.toContain('Cf-Connecting-Ip')
+  expect(siteText('acme', 'chat.acme.com', 'internal', true)).toContain('header_up X-Forwarded-For {header.Cf-Connecting-Ip}')
 })
 
 it('runs the PostgreSQL the proof ran', () => {
@@ -493,6 +509,27 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     // Later runs stay on that image, whatever this checkout is at.
     await run('acme')
     expect(parseEnv(readFileSync(join(root, 'acme', 'settings.env'), 'utf8'))['POPOS_IMAGE']).toBe('registry.example/popos:2')
+  })
+
+  it('moves behind a tunnel: no port in the address, its own certificate, and the visitor from Cloudflare', async () => {
+    await install('--tls', 'public')
+    const settings = join(root, '_proxy', 'settings.env')
+    writeFileSync(settings, 'POPOS_HTTP_PORT=80\nPOPOS_HTTPS_PORT=127.0.0.1:1\nPOPOS_TUNNEL=cloudflare\n')
+    calls = []
+    await expect(run('acme')).rejects.toThrow('must be on 127.0.0.1')
+    expect(changes()).toStrictEqual([])
+
+    writeFileSync(settings, 'POPOS_HTTP_PORT=127.0.0.1:2\nPOPOS_HTTPS_PORT=127.0.0.1:1\nPOPOS_TUNNEL=cloudflare\n')
+    said = []
+    await expect(run('acme')).resolves.toBeFalsy()
+    expect(said.join('\n')).toContain("behind Cloudflare's tunnel")
+    // Let's Encrypt has no part in it.
+    expect(said.join('\n')).not.toContain('Encrypt')
+    const layout = layoutOf(checkRoot(root), 'acme')
+    expect(readEnv(layout.settings)).toMatchObject({ POPOS_TLS: 'internal', POPOS_URL: 'https://chat.acme.com' })
+    expect(readFileSync(layout.site).toString()).toContain('Cf-Connecting-Ip')
+    // Kept for the runs that follow.
+    expect(readEnv(settings).POPOS_TUNNEL).toBe('cloudflare')
   })
 
   it.each(['installation.env', 'postgres-password'])('refuses to make another %s over existing data', async (file) => {
