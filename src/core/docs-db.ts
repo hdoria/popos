@@ -108,7 +108,7 @@ export class DocsIndex {
     `)
     // A docs.db made before these columns existed gets them here (rows read back as null / false / '').
     this.ensureColumn('folders', 'needs_approval', 'INTEGER NOT NULL DEFAULT 0')
-    for (const [c, t] of [['status', 'TEXT'], ['official_version', 'INTEGER'], ['status_by', 'TEXT'], ['status_at', 'INTEGER'], ['status_note', "TEXT NOT NULL DEFAULT ''"], ['routine_id', 'TEXT'], ['cataloged_at', 'INTEGER'], ['filing', 'TEXT'], ['summary_auto', 'INTEGER NOT NULL DEFAULT 0']] as const) this.ensureColumn('docs', c, t)
+    for (const [c, t] of [['status', 'TEXT'], ['official_version', 'INTEGER'], ['status_by', 'TEXT'], ['status_at', 'INTEGER'], ['status_note', "TEXT NOT NULL DEFAULT ''"], ['routine_id', 'TEXT'], ['cataloged_at', 'INTEGER'], ['filing', 'TEXT']] as const) this.ensureColumn('docs', c, t)
     // The time on disk of a file read and found to be the bytes on record (see docs-scan.ts).
     this.ensureColumn('docs', 'disk_at', 'INTEGER')
     this.ensureColumn('docs', 'disk_signature', 'TEXT')
@@ -166,42 +166,15 @@ export class DocsIndex {
   setDiskSignature(id: string, signature: string): void {
     this.db.prepare('UPDATE docs SET disk_signature = ? WHERE id = ?').run(signature, id)
   }
-  // Whether a document's summary is the automatic first-characters one (the cataloguer may replace it).
-  summaryAuto(id: string): boolean {
-    return Number((this.db.prepare('SELECT summary_auto AS a FROM docs WHERE id = ?').get(id) as Row | undefined)?.['a'] ?? 0) === 1
-  }
-  setSummaryAuto(id: string, auto: boolean): void {
-    this.db.prepare('UPDATE docs SET summary_auto = ? WHERE id = ?').run(auto ? 1 : 0, id)
-  }
-  // Not yet looked at by the cataloguer, oldest first (the caller filters by kind and trash).
-  uncataloged(limit: number): Doc[] {
-    return (this.db.prepare("SELECT * FROM docs WHERE cataloged_at IS NULL AND trashed_at IS NULL AND kind NOT IN ('image') ORDER BY created_at, id LIMIT ?").all(limit) as Row[]).map(toDoc)
-  }
-  // The text kept for the search, for answering from it.
+  // The text kept for the search.
   body(docId: string): string {
     return String((this.db.prepare('SELECT body FROM fts WHERE doc_id = ?').get(docId) as Row | undefined)?.['body'] ?? '')
   }
 
   // ---------- dates found in documents ----------
-  dates(docId: string): DocDate[] {
-    return (this.db.prepare('SELECT * FROM dates WHERE doc_id = ? ORDER BY date, id').all(docId) as Row[]).map(toDate)
-  }
-  date(id: string): DocDate | undefined {
-    const r = this.db.prepare('SELECT * FROM dates WHERE id = ?').get(id) as Row | undefined
-    return r ? toDate(r) : undefined
-  }
   // Open and reminded ones, soonest first (the caller filters by who sees the document).
   liveDates(): DocDate[] {
     return (this.db.prepare("SELECT * FROM dates WHERE state IN ('open', 'reminded') ORDER BY date, id").all() as Row[]).map(toDate)
-  }
-  openDates(): DocDate[] {
-    return (this.db.prepare("SELECT * FROM dates WHERE state = 'open' ORDER BY date, id").all() as Row[]).map(toDate)
-  }
-  putDate(d: DocDate): void {
-    this.db.prepare('INSERT INTO dates (id, doc_id, date, what, state, routine_id) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET date = excluded.date, what = excluded.what, state = excluded.state, routine_id = excluded.routine_id').run(d.id, d.docId, d.date, d.what, d.state, d.routineId)
-  }
-  dropOpenDates(docId: string): void {
-    this.db.prepare("DELETE FROM dates WHERE doc_id = ? AND state = 'open'").run(docId)
   }
   // A document and everything kept about it, gone for good.
   dropDoc(id: string): void {

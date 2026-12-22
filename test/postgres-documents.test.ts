@@ -3,8 +3,8 @@
 // path; a file's kind agreeing with its bytes; the text kept for reading and search; rename, move, trash, restore and
 // purge with their history; the limits counted under the documents' turn; someone removed refused from the commit on,
 // the download included; each installation apart; and the person's own pages told only after the commit. Every file
-// and name is made up, and no text reader or AI service runs. These tests start real PostgreSQL servers in Docker, so
-// they run only with POSTGRES_PROOF=1.
+// and name is made up. The ZIP test runs the file reader. No AI service runs. These tests start real PostgreSQL
+// servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,12 +18,14 @@ import { PostgresDocuments } from '../src/core/postgres/documents'
 import { drizzleOn } from '../src/core/postgres/drizzle'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
+import { extractFile } from '../src/core/wiki-extract'
 import type { PostgresMethod } from '../src/server/postgres-chat'
 import { DOCUMENT_METHODS, serveDocuments } from '../src/server/postgres-documents'
 import type { Doc, DocFolder, DocsTree } from '../src/shared/docs'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
+import { oversizedWordFile } from './helpers/word-file'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 
@@ -144,6 +146,18 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
     expect(await s.docs.search(bia, '%')).toEqual([])
     expect((await s.docs.search(bia, 'plano', top)).map((h) => h.doc.id).sort()).toEqual([md.id, again.id].sort())
     expect(await why(s.docs.search(FIXTURE.member, 'plano', top))).toBe("That folder doesn't exist, or you don't have access to it.")
+  })
+
+  it('keeps the original file private and downloadable when the Word reader refuses its ZIP size', async () => {
+    const s = await server(alpha, { extract: extractFile })
+    const who = await newcomer(s)
+    const folderId = personal(await s.docs.tree(who)).id
+    const bytes = await oversizedWordFile()
+    const doc = await s.docs.add(who, { folderId, name: 'arquivo.docx', data: b64(bytes) })
+    expect(await why(s.docs.text(who, doc.id))).toBe('I could not read any text from this file.')
+    expect(await s.docs.search(who, 'pangolim')).toEqual([])
+    expect((await s.docs.file(who, doc.id))?.data).toEqual(bytes)
+    expect(await s.docs.file(FIXTURE.owner, doc.id)).toBeUndefined()
   })
 
   it('finds Portuguese words with or without accents and shows the matching text at its original spelling', async () => {

@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
-import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { extractFile, extractLink, extractPublicPage, parseCsv } from '../src/core/wiki-extract'
+import { wordFile } from './helpers/word-file'
 
 // The smallest PDF with one line of text (pdf.js rebuilds the missing cross-reference table).
 const pdf = (line: string): Buffer => {
@@ -10,14 +10,6 @@ const pdf = (line: string): Buffer => {
     `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${stream.length}>>stream\n${stream}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`,
     'latin1'
   )
-}
-// A Word file with two paragraphs.
-const docx = async (paras: string[]): Promise<Buffer> => {
-  const zip = new JSZip()
-  zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
-  zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-  zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paras.map((p) => `<w:p><w:r><w:t>${p}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`)
-  return zip.generateAsync({ type: 'nodebuffer' })
 }
 
 describe('reading files and links', () => {
@@ -30,7 +22,7 @@ describe('reading files and links', () => {
 
   it('reads a PDF, a Word file, a spreadsheet, a CSV and text', async () => {
     expect(await extractFile('contrato.pdf', pdf('Contrato Silva e Souza'))).toContain('Contrato Silva e Souza')
-    expect(await extractFile('contrato.docx', await docx(['Cliente: Silva & Souza', 'Valor: R$ 4.800']))).toBe('Cliente: Silva &amp; Souza\n\nValor: R$ 4.800'.replace('&amp;', '&'))
+    expect(await extractFile('contrato.docx', await wordFile(['Cliente: Silva & Souza', 'Valor: R$ 4.800']))).toBe('Cliente: Silva & Souza\n\nValor: R$ 4.800')
     const book = new ExcelJS.Workbook()
     const sheet = book.addWorksheet('Gastos')
     sheet.addRow(['Mês', 'Mercado'])

@@ -4,6 +4,8 @@ On an installation whose data lives in PostgreSQL, Documentos holds two kinds of
 
 The server handles all 24 document methods. The local test core refuses these calls and no longer opens `docs.db`, scans the documents directory or starts the local cataloguer. It leaves existing files and indexes untouched. This change does not import them into PostgreSQL. The SQLite comparisons below refer to the historical implementation that some tests still exercise directly.
 
+The server asks for consent before catalogue suggestions and before answering a question. The older automatic filing and reminder rules are available for reference in revision `2b9f57af`. Only the remaining local storage tests use the directory and SQLite index directly.
+
 ## What it covers
 
 | Method | What it does on PostgreSQL |

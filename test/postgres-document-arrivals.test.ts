@@ -305,6 +305,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     ])
   })
 
+  it('keeps a dismissed date away after an identical upload, a restore from the trash and a new revision', async () => {
+    const { call, calls, arrive } = client()
+    const doc = await arrive('dismissed.txt')
+    await call(member, 'docDateDismiss', { id: (await date(member, doc.id))!.id })
+    const gone = async () => {
+      expect(await date(member, doc.id)).toBeUndefined()
+      expect(await upcoming(member, doc.id)).toBeUndefined()
+    }
+    const revision = { id: doc.id, name: doc.name, folderId: doc.folderId, expectedVersion: doc.version }
+    expect(await call(member, 'docAddVersion', { ...revision, data })).toEqual(doc)
+    await gone()
+    await docs.trash(member, doc.id, now)
+    await docs.restore(member, doc.id, now)
+    await gone()
+    await call(member, 'docAddVersion', { ...revision, data: Buffer.from(body + ' again').toString('base64') })
+    await gone()
+    expect(calls).toHaveLength(1)
+  })
+
   it('dismisses an open date and refuses to schedule it from a stale page', async () => {
     const { call, arrive } = client()
     const doc = await arrive('dismiss.txt')
