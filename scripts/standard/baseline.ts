@@ -71,6 +71,13 @@ const findingsText = textAtBase(LINT);
 for (const file of legacy.filter((path) => !existsSync(path))) {
   problems.push(`${FORMAT}: ${file} is gone, remove its line`);
 }
+// oxlint and oxfmt skip what .gitignore matches, even a file that is in the repository.
+const skipped = git("ls-files", "-c", "-i", "--exclude-standard");
+for (const file of skipped.split("\n").filter((name) => name !== "")) {
+  problems.push(
+    `${file} matches .gitignore, so nothing checks it: fix the rule`
+  );
+}
 // A base from before the standard has nothing to compare with.
 if (legacyText !== null && findingsText !== null) {
   const legacyBefore = new Set(readLegacy(legacyText));

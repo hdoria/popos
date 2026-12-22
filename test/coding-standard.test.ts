@@ -154,6 +154,14 @@ test("a base from before the standard has nothing to compare", () => {
   expect(run("baseline.ts", "HEAD")).toStrictEqual({ status: 0, stderr: "" });
 });
 
+test("a file in the repository that .gitignore hides is refused", () => {
+  write(".gitignore", "old*\n");
+
+  expect(run("baseline.ts", "HEAD").stderr).toContain(
+    "old.ts matches .gitignore"
+  );
+});
+
 test("a base that does not exist fails instead of passing", () => {
   expect(run("baseline.ts", "nowhere").status).not.toBe(0);
 });

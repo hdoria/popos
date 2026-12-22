@@ -11766,6 +11766,29 @@
       "count": 1
     }
   },
+  "src/core/result-card.ts": {
+    "curly": {
+      "count": 6
+    },
+    "require-unicode-regexp": {
+      "count": 3
+    },
+    "typescript/dot-notation": {
+      "count": 10
+    },
+    "typescript/no-unnecessary-type-assertion": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 3
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 4
+    },
+    "unicorn/prefer-string-replace-all": {
+      "count": 1
+    }
+  },
   "src/core/router.ts": {
     "curly": {
       "count": 27
@@ -52754,6 +52777,23 @@
     },
     "vitest/valid-expect": {
       "count": 2
+    }
+  },
+  "test/result-card.test.ts": {
+    "no-script-url": {
+      "count": 1
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 3
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 1
+    },
+    "unicorn/import-style": {
+      "count": 1
+    },
+    "vitest/prefer-strict-equal": {
+      "count": 4
     }
   },
   "test/retry-history.test.ts": {
