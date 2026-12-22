@@ -36,9 +36,13 @@ export default defineConfig({
       // Without the plugin named here, oxlint ignores the vitest rules below.
       plugins: ["vitest"],
       rules: {
+        // A promise the test settles by hand decides when things happen.
         "promise/avoid-new": "off",
+        // A stand-in for an async function is async even with nothing to wait for.
         "require-await": "off",
+        // A missing value fails the test, which is what it is for.
         "typescript/no-non-null-assertion": "off",
+        // One journey may check many things, and a file about one subject needs no wrapper.
         "vitest/max-expects": "off",
         "vitest/require-top-level-describe": "off",
       },

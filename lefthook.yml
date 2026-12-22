@@ -14,8 +14,8 @@ pre-commit:
     format:
       priority: 2
       glob: "*.{ts,tsx,mts,cts,js,mjs,cjs,json,jsonc,css,html,md,yml,yaml}"
-      run: npm exec --no -- oxfmt --no-error-on-unmatched-pattern {staged_files}
-      stage_fixed: true
+      # It checks and never writes: with part of a file staged, a format here would put the rest back in the wrong lines.
+      run: npm exec --no -- oxfmt --check --no-error-on-unmatched-pattern {staged_files}
 commit-msg:
   commands:
     conventional:

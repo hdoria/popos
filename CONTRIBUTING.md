@@ -50,7 +50,7 @@ npm run standard:check   # format, lint, baselines and types, as CI checks them
 npm run format           # formats every file that is not listed as legacy
 ```
 
-`npm ci` also installs the git hooks (`lefthook.yml`). They format the new files of each commit and check the code and the message, and they need `node_modules`, so run `npm ci` in every new worktree. After `npm ci --ignore-scripts`, install them with `npx lefthook install`.
+`npm ci` also installs the git hooks (`lefthook.yml`). They check the format, the code and the message of each commit and change nothing (`npm run format` does), and they need `node_modules`, so run `npm ci` in every new worktree. After `npm ci --ignore-scripts`, install them with `npx lefthook install`.
 
 Most of the code is older than the standard. Two files record that, and they only shrink:
 
@@ -63,7 +63,7 @@ What else can happen to these files:
 
 - **You rename a legacy file:** change its name in both.
 - **You delete one:** take its line out of `oxfmt-legacy.json` and run `npx oxlint --prune-suppressions`.
-- **They conflict in a merge:** take the version from `main`, then prune.
+- **They conflict in a merge:** take the version from `main`, make your own renames and removals again, then prune.
 - **The lint fails on `main` with "suppressions that do not occur anymore":** two pull requests fixed findings in the same file. Prune in a pull request of its own.
 
 A merge from upstream brings code written elsewhere. Label that pull request `upstream`, which lets the baselines grow (run the `Coding standard` job again if you add the label later), run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.

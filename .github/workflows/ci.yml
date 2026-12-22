@@ -121,12 +121,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        # HEAD is the merge GitHub made for the pull request, so its first parent is the main it was made on.
         run: |
           upstream=$(gh api "$PULL" --jq 'any(.labels[]; .name == "upstream")')
           if [ "$upstream" = true ]; then
-            node scripts/standard/baseline.ts "$BASE" --allow-growth
+            node scripts/standard/baseline.ts HEAD^1 --allow-growth
           else
-            node scripts/standard/baseline.ts "$BASE"
+            node scripts/standard/baseline.ts HEAD^1
           fi
 
   # Keep the required check stable when the number of shards changes.
