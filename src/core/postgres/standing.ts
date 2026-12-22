@@ -115,7 +115,9 @@ export function lesser(here: AccessList, later: AccessList): AccessList {
   if (missing.length) throw new Error(`The list of who may do what lacks ${missing.length} of the people in the copy. It is not a later one`)
   // Someone who joined after the copy isn't in it, so no grant can name them.
   const present = new Set(here.people.filter((p) => !p.removed && !then.get(p.id)!.removed).map((p) => p.id))
-  const admins = new Set([...present].filter((id) => then.get(id)!.role !== 'member'))
+  // Only someone promoted after the copy had everything later. Who was an admin already loses nothing by a cut now, and
+  // must not be left with grants they never had for the day they are made a member.
+  const promoted = new Set(here.people.filter((p) => p.role === 'member' && present.has(p.id) && then.get(p.id)!.role !== 'member').map((p) => p.id))
   const roles = new Map(later.roles.map((r) => [r.id, r.permissions]))
 
   type Grants = Pick<FolderGrants, 'everyone' | 'people'>
@@ -128,9 +130,9 @@ export function lesser(here: AccessList, later: AccessList): AccessList {
   const [grantsHere, grantsLater] = [grantsIn(here), grantsIn(later)]
   const cut = new Map(here.folders.map((f) => {
     const [a, b] = [grantsHere(f.id)!, grantsLater(f.id)]
-    const named = new Set([...Object.keys(a.people), ...Object.keys(b?.people ?? {}), ...(b ? admins : [])])
+    const named = new Set([...Object.keys(a.people), ...Object.keys(b?.people ?? {}), ...(b ? promoted : [])])
     const people = Object.fromEntries([...named].map((id) => {
-      const theirs = !b ? null : admins.has(id) ? 'edit' : most(b.everyone, b.people[id] ?? null)
+      const theirs = !b ? null : promoted.has(id) ? 'edit' : most(b.everyone, b.people[id] ?? null)
       return [id, least(most(a.everyone, a.people[id] ?? null), theirs)]
     }))
     return [f.id, { was: plain(a.everyone, a.people), is: plain(least(a.everyone, b?.everyone ?? null), people), approval: a.approval || !!b?.approval }]
@@ -141,8 +143,7 @@ export function lesser(here: AccessList, later: AccessList): AccessList {
     format: 1,
     people: here.people.map((p) => {
       const t = then.get(p.id)!
-      // An admin may do and see everything, whatever roles and selection are kept for them.
-      if (t.role !== 'member') return p
+      if (promoted.has(p.id)) return p
       return { ...p, roles: both(p.roles, t.roles), access: narrower(p.access, t.access) }
     }),
     members: both(here.members, later.members),

@@ -92,6 +92,17 @@ describe('what a restore takes away', () => {
     expect(cuts).toBeGreaterThan(500)
   })
 
+  it('leaves an admin nothing for later: made a member, they hold no more than they would have', () => {
+    const as = (l: AccessList, role: 'admin' | 'member'): AccessList => ({ ...l, people: l.people.map((p) => (p.id === 'bia' ? { ...p, role } : p)) })
+    for (let n = 0; n < 3_000; n++) {
+      const [here, later] = [as(list(), 'admin'), as(list(), 'admin')]
+      const [was, then, now] = [here, later, lesser(here, later)].map((l) => as(l, 'member')) as [AccessList, AccessList, AccessList]
+      for (const f of here.folders) expect(level(now, 'bia', f.id), `${n} ${f.id}`).toBe(Math.min(level(was, 'bia', f.id), level(then, 'bia', f.id)))
+      for (const what of seen(now, 'bia')) expect(seen(was, 'bia').includes(what) && seen(then, 'bia').includes(what)).toBe(true)
+      for (const p of permissionsOf(now, 'bia')) expect(permissionsOf(was, 'bia').includes(p) && permissionsOf(then, 'bia').includes(p)).toBe(true)
+    }
+  })
+
   it('refuses a list that lacks someone in the copy, or of another version', () => {
     const here = list()
     expect(() => lesser(here, { ...here, people: here.people.slice(1) })).toThrow(/lacks 1 of the people/)
