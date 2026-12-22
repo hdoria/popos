@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
 import { reconcile } from '../src/core/postgres/restore'
-import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, type ProofInstallation, revocationsOf } from './helpers/postgres-proof'
+import { PostgresTeams } from '../src/core/postgres/teams'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf } from './helpers/postgres-proof'
 
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a copy', () => {
   let root = ''
@@ -38,10 +39,16 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
     alpha = loadProof(root)[0]!
     original = pool()
     for (const id of ['ana', 'bia', 'caio', 'davi']) await original.query("INSERT INTO people (id, name, role, created_at) VALUES ($1, initcap($1) || ' Ficticia', 'member', 1)", [id])
+    // Eva reads the channel 'closed' only through her team.
+    await original.query(`INSERT INTO people (id, name, role, created_at, access) VALUES ('eva', 'Eva Ficticia', 'member', 1, '{"mode":"picked","sectors":[],"agents":[],"channels":[]}')`)
     let s = serve(original)
     ids.handed = await s.channels.createChannel({ id: 'ana' }, { name: 'handed', people: ['bia', 'caio'] })
     ids.late = await s.channels.createChannel({ id: 'ana' }, { name: 'late', people: ['bia'] })
     ids.closed = await s.channels.createChannel({ id: 'ana' }, { name: 'closed' })
+    const teams = new PostgresTeams(original)
+    const { id: team } = (await teams.createTeam(FIXTURE.owner, { name: 'Vendas' })).team
+    await teams.setPeople(FIXTURE.owner, team, { add: ['eva'], remove: [] })
+    await teams.setGrants(FIXTURE.owner, team, { agents: { add: [], remove: [] }, channels: { add: [ids.closed], remove: [] } })
     ids.left = await s.channels.createChannel({ id: 'ana' }, { name: 'left' })
     ids.retried = await s.channels.createChannel({ id: 'ana' }, { name: 'retried', people: ['bia', 'caio'] })
     // Handed to Bia, recorded, and lost before it committed; then handed to Caio.
@@ -93,7 +100,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
     const now = await room(copy, ids.closed)
     expect(now).toEqual(await room(original, ids.closed))
     expect(now).toMatchObject({ closed: true, keeper: 'ana' })
-    expect(now.people).toEqual(expect.arrayContaining(['ana', 'bia', 'caio', 'davi']))
+    expect(now.people).toEqual(expect.arrayContaining(['ana', 'bia', 'caio', 'davi', 'eva']))
     expect(await room(copy, ids.left)).toEqual({ closed: true, keeper: 'ana', people: ['ana', 'bia'] })
   })
 

@@ -361,10 +361,12 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
       ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
       ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
       ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
+      ...(people.teams.length ? [`deleted teams: ${list(people.teams)}`] : []),
       ...(people.members.length ? [`every member may no longer: ${list(people.members)}`] : []),
       ...people.cut.map((p) => `${p.name}: ${[
         ...(p.permissions.length ? [`may no longer ${list(p.permissions)}`] : []),
         ...(p.sees ? ['sees fewer agents and channels'] : []),
+        ...(p.teams.length ? [`teams ${list(p.teams.map((t) => `${t.name} (${t.in ? 'no longer manages' : 'left'})`))}`] : []),
         ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
       ].join('; ')}${p.more.length ? `. They still had ${list(p.more)} another way, so give it back if it is right` : ''}`)
     ]
@@ -375,6 +377,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
       '  people who were removed, and admins who were made members',
       '  permissions cut from a role, from a person or from every member',
       '  agents and channels a member stopped seeing',
+      '  people taken out of a team, managers who stopped managing one, what a team stopped giving, and deleted teams',
       '  folders closed to someone or to everyone',
       '  agents that were archived'
     )

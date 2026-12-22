@@ -258,17 +258,17 @@ describe('what a restore says was taken away', () => {
 
   it('is each person by name, and what was cut beyond what they lost', () => {
     const text = reportText({
-      removed: ['Ana', 'Davi'], purged: ['Davi'], demoted: ['Bia'], agents: ['Leo'], members: ['create_channels'],
-      cut: [{ name: 'Caio\u001b[2J', permissions: ['invite_members', 'manage_members'], more: ['invite_members'], sees: true, folders: [{ path: 'Contracts', now: null }, { path: 'Plans/2026', now: 'view' }] }]
+      removed: ['Ana', 'Davi'], purged: ['Davi'], demoted: ['Bia'], agents: ['Leo'], teams: ['Vendas'], members: ['create_channels'],
+      cut: [{ name: 'Caio\u001b[2J', permissions: ['invite_members', 'manage_members'], more: ['invite_members'], sees: true, teams: [{ name: 'Suporte', in: true }, { name: 'Campo', in: false }], folders: [{ path: 'Contracts', now: null }, { path: 'Plans/2026', now: 'view' }] }]
     }, at)
-    expect(text).toContain('  removed: Ana, Davi\n  personal data erased: Davi\n  no longer admins: Bia\n  archived agents: Leo\n  every member may no longer: create_channels\n')
-    expect(text).toContain('Caio[2J: may no longer invite_members, manage_members; sees fewer agents and channels; folders Contracts (closed now), Plans/2026 (only views now). They still had invite_members another way')
+    expect(text).toContain('  removed: Ana, Davi\n  personal data erased: Davi\n  no longer admins: Bia\n  archived agents: Leo\n  deleted teams: Vendas\n  every member may no longer: create_channels\n')
+    expect(text).toContain('Caio[2J: may no longer invite_members, manage_members; sees fewer agents and channels; teams Suporte (no longer manages), Campo (left); folders Contracts (closed now), Plans/2026 (only views now). They still had invite_members another way')
     expect(text).not.toContain('CHECK')
   })
 
   it('is that nobody knows, and what to look at, without a list of who may do what', () => {
     const text = reportText(undefined, { ...at, people: undefined })
-    for (const kind of [/CHECK before letting anyone in/, /removed/, /admins/, /permissions cut from a role/, /stopped seeing/, /folders closed/, /archived/, /moved to a narrower folder/]) expect(text).toMatch(kind)
+    for (const kind of [/CHECK before letting anyone in/, /removed/, /admins/, /permissions cut from a role/, /stopped seeing/, /out of a team/, /folders closed/, /archived/, /moved to a narrower folder/]) expect(text).toMatch(kind)
   })
 })
 

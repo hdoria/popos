@@ -71,9 +71,9 @@ A migração `0053_teams.sql` só acrescenta: as tabelas `teams`, `team_people`,
 
 ### Restauração de uma cópia
 
-**Uma cópia antiga traz de volta vínculos e concessões retirados depois dela.** É o que já acontece com a [seleção individual](postgres-member-access.md#persistência-e-verificação) e o papel base. O [registro externo de revogações](postgres-restore.md) cobre a saída de canais fechados e a exclusão de conversas e agentes. Ele não registra saídas de equipe nem concessões retiradas. Antes de emitir novas chaves na instalação restaurada, um administrador precisa conferir as equipes, seus gestores e suas concessões.
+[`npm run restore`](backup.md#who-gets-in-afterwards) retira de novo o que mudou depois da cópia: quem saiu de uma equipe, quem deixou de ser gestor, o que ela deixou de conceder e as equipes apagadas. Ele usa a lista de quem pode fazer o quê, guardada com cada cópia do registro. Nunca põe ninguém numa equipe nem devolve uma concessão. O relatório diz o nome de cada equipe e de quem perdeu algo.
 
-O [PR #108](https://github.com/hdoria/popos/pull/108), ainda aberto nesta data, guarda ao lado de cada cópia uma lista de quem pode o quê e, na restauração, corta o que a lista mais nova não tem. Isso passa a cobrir a seleção individual, mas não as equipes. Quem entrar por último na `main` precisa incluir as equipes nessa lista: os vínculos, a marca de gestor e as concessões. O teste daquele PR que confere todas as tabelas falha até alguém classificar as quatro novas.
+**Sem essa lista, ou com uma anterior à cópia, vínculos e concessões retirados depois dela voltam.** O [registro de revogações](postgres-restore.md) não os guarda. O relatório começa com `CHECK`, e um administrador precisa conferir as equipes antes de emitir novas chaves.
 
 ## Custo
 

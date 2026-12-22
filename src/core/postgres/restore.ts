@@ -10,7 +10,7 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
-import { ACCESS_SQL, type AccessList, folderLevels, lesser, permissionsOf } from './standing'
+import { ACCESS_SQL, type AccessList, folderLevels, lesser, permissionsOf, seenBy } from './standing'
 import { transaction } from './transaction'
 
 export interface Reconciled {
@@ -66,9 +66,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
           await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [r.conversationId])
           await c.query(
             `INSERT INTO conversation_people (conversation_id, person_id, joined_at)
-              SELECT $1, p.id, $3 FROM people p
+              SELECT $1, p.id, $3 FROM (SELECT id, role, removed_at, effective_access(id, access) AS sees FROM people) p
                WHERE p.id = ANY($2) AND NOT p.id = ANY($4) AND p.removed_at IS NULL
-                 AND (p.role <> 'member' OR p.access IS NULL OR p.access->>'mode' IS DISTINCT FROM 'picked' OR coalesce(p.access->'channels', '[]') ? $1)`,
+                 AND (p.role <> 'member' OR p.sees IS NULL OR p.sees->>'mode' IS DISTINCT FROM 'picked' OR coalesce(p.sees->'channels', '[]') ? $1)`,
             [r.conversationId, r.members, r.at, r.removed]
           )
           await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
@@ -120,6 +120,7 @@ export interface Lowered {
   purged: string[]
   demoted: string[]
   agents: string[] // archived again
+  teams: string[] // deleted again
   members: string[] // the permissions every member had and no longer has
   cut: {
     name: string
@@ -127,6 +128,7 @@ export interface Lowered {
     // Of those, the ones they still had later, through another role: cut because this can't tell how to keep them.
     more: string[]
     sees: boolean // whether the agents and channels they see were narrowed
+    teams: { name: string; in: boolean }[] // left again, or, still in, no longer managed
     folders: { path: string; now: 'view' | null }[]
   }[]
 }
@@ -138,11 +140,11 @@ const accessList = async (db: Pick<Pool, 'query'>): Promise<AccessList> => (awai
 // what these change is already closed.
 export async function applyStanding(admin: Pool, later: AccessList): Promise<Lowered> {
   const people = (await accessList(admin)).people
-  const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents')).rows.map((r) => [r.id, r.name]))
+  const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents UNION ALL SELECT id, name FROM teams')).rows.map((r) => [r.id, r.name]))
   const name = (id: string): string => names.get(id) || id
   const then = new Map(later.people.map((p) => [p.id, p]))
   const owner = people.find((p) => p.role === 'owner' && !p.removed)
-  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], members: [], cut: [] }
+  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], teams: [], members: [], cut: [] }
   const administration = new PostgresAdministration(admin)
   for (const here of people) {
     const to = then.get(here.id)
@@ -196,10 +198,18 @@ async function cutAccess(c: PoolClient, before: AccessList, after: AccessList): 
       [f.id, JSON.stringify(f.people), at]
     )
   }
+  await c.query('DELETE FROM teams WHERE NOT id = ANY($1)', [after.teams.map((t) => t.id)])
+  for (const t of after.teams) {
+    if (isDeepStrictEqual(t, before.teams.find((b) => b.id === t.id))) continue
+    await c.query('DELETE FROM team_people WHERE team_id = $1 AND NOT person_id = ANY($2)', [t.id, t.people])
+    await c.query('UPDATE team_people SET manager = false WHERE team_id = $1 AND manager AND NOT person_id = ANY($2)', [t.id, t.managers])
+    await c.query('DELETE FROM team_agents WHERE team_id = $1 AND NOT agent_id = ANY($2)', [t.id, t.agents])
+    await c.query('DELETE FROM team_channels WHERE team_id = $1 AND NOT conversation_id = ANY($2)', [t.id, t.channels])
+  }
   await c.query('UPDATE agents SET archived_at = $2, updated_at = $2 WHERE archived_at IS NULL AND NOT id = ANY($1)', [after.agents, at])
 }
 
-async function lowered(c: PoolClient, before: AccessList, after: AccessList, later: AccessList, name: (id: string) => string): Promise<Pick<Lowered, 'agents' | 'members' | 'cut'>> {
+async function lowered(c: PoolClient, before: AccessList, after: AccessList, later: AccessList, name: (id: string) => string): Promise<Pick<Lowered, 'agents' | 'teams' | 'members' | 'cut'>> {
   const less = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x))
   const folders = new Map((await c.query<{ id: string; parent_id: string | null; name: string }>('SELECT id, parent_id, name FROM document_folders WHERE team')).rows.map((f) => [f.id, f]))
   const path = (id: string): string => {
@@ -216,10 +226,17 @@ async function lowered(c: PoolClient, before: AccessList, after: AccessList, lat
       name: name(p.id),
       permissions,
       more: permissions.filter((x) => permissionsOf(later, p.id).includes(x)),
-      sees: !isDeepStrictEqual(p.access, after.people[i]!.access),
+      sees: !isDeepStrictEqual(p.access, after.people[i]!.access) || !isDeepStrictEqual(seenBy(before, p.id), seenBy(after, p.id)),
+      // A deleted team is said once, for everyone.
+      teams: before.teams.flatMap((t) => {
+        const now = after.teams.find((a) => a.id === t.id)
+        if (!now || !t.people.includes(p.id)) return []
+        const left = !now.people.includes(p.id)
+        return left || (t.managers.includes(p.id) && !now.managers.includes(p.id)) ? [{ name: name(t.id), in: !left }] : []
+      }),
       folders: before.folders.filter((f) => had(f.id, p.id) !== has(f.id, p.id)).map((f) => ({ path: path(f.id), now: has(f.id, p.id) === 'view' ? 'view' as const : null }))
     }
-    return lost.permissions.length || lost.sees || lost.folders.length ? [lost] : []
+    return lost.permissions.length || lost.sees || lost.teams.length || lost.folders.length ? [lost] : []
   })
-  return { agents: less(before.agents, after.agents).map(name), members: less(before.members, after.members), cut }
+  return { agents: less(before.agents, after.agents).map(name), teams: less(before.teams.map((t) => t.id), after.teams.map((t) => t.id)).map(name), members: less(before.members, after.members), cut }
 }

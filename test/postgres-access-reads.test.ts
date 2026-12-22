@@ -16,6 +16,8 @@ const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/opening.ts': { reads: 1, why: 'the roster whoever edits the selection reads' },
   'src/core/postgres/people.ts': { reads: 1, why: 'a join writes the selection of its invite' },
   'src/core/postgres/person-purge.ts': { reads: 1, why: 'erases the selection of someone gone' },
+  'src/core/postgres/restore.ts': { reads: 1, why: 'narrows the selection of a restored copy; teams are cut apart' },
+  'src/core/postgres/standing.ts': { reads: 1, why: 'lists the selection and the teams apart, for a restore' },
   'src/core/postgres/teams.ts': { reads: 2, why: 'says which access is direct, and picks out who has a selection' }
 }
 
