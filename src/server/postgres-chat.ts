@@ -237,6 +237,11 @@ export class PostgresChatPages {
     void this.peopleChanged()
   }
 
+  // A service agents may use was connected, changed or removed, or its sign-in ended.
+  connectionsChanged(): void {
+    this.tell({ type: 'connections' })
+  }
+
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
     this.stopping = true

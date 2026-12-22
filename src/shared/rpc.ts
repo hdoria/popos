@@ -1,5 +1,6 @@
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
+import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -456,6 +457,21 @@ export interface Api {
   removeAiProvider: (p: { provider: AiProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // The outside services agents may use (src/shared/connections.ts), PostgreSQL's. The owner's and administrators' alone.
+  // What signs in to one goes in and is never given back. Pages read them again on 'connections'.
+  connections: () => ConnectionsView
+  // From the catalog, with what it asks for, or by its address. Asked for its tools, then kept; or the service's page
+  // to sign in at, which comes back to the server's own address.
+  connectService: (p: { catalog?: string; values?: Record<string, string>; url?: string; name?: string; auth?: ConnectionAuth; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  // The same service, signed in to again. Which agents use it stays.
+  reconnectService: (p: { id: string; token?: string; app?: ConnectionApp }) => ConnectOutcome
+  // Asked for its tools again. What a restored copy waits for.
+  checkConnection: (p: { id: string }) => void
+  renameConnection: (p: { id: string; name: string }) => void
+  // What signs in to it forgotten, and every agent's access with it.
+  removeConnection: (p: { id: string }) => void
+  connectionTools: (p: { id: string }) => ConnectionTool[]
+  setConnectionAccess: (p: { id: string; agentId: string; level: ConnectionLevel }) => void
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
@@ -514,6 +530,8 @@ export type CoreEvent =
   | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
   // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again.
   | { type: 'ai' }
+  // PostgreSQL: a service was connected, changed or removed, or its sign-in ended: read connections() again.
+  | { type: 'connections' }
   | { type: 'conversation'; conversation: Conversation }
   | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }
@@ -549,7 +567,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'person_picture', 'workspace_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

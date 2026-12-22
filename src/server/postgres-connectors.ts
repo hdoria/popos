@@ -1,0 +1,140 @@
+// The outside services agents may use, as a signed-in page asks for them
+// (docs/postgres-connectors.md). Each call goes to PostgresConnectors with the
+// id the sign-in found, which decides who may do what. No answer, event,
+// refusal or log line here carries a secret, a code or a state.
+import type { ServerResponse } from "node:http";
+
+import type { PostgresConnectors } from "../core/postgres/connectors";
+import { Refusal } from "../core/postgres/refusal";
+import { AdministrationRefusal } from "../shared/administration";
+import { L } from "../shared/lang";
+import type { Method, Params, Result } from "../shared/rpc";
+import { limitError, paramsError } from "../shared/rpc-shapes";
+import type { PageBrand } from "./brand";
+import { htmlPage, shell } from "./pair-http";
+import { esc } from "./people";
+import type { PostgresChatPages } from "./postgres-chat";
+import { REFUSED } from "./postgres-people";
+
+// Where a service sends a person back to after they sign in there.
+export const CONNECTOR_CALLBACK = "/connectors/callback";
+
+type Pages = Pick<PostgresChatPages, "connectionsChanged" | "register">;
+
+const inWords = (error: unknown): unknown =>
+  error instanceof AdministrationRefusal
+    ? new Refusal(REFUSED[error.code](), error.code)
+    : error;
+
+export function serveConnectors(
+  pages: Pages,
+  connectors: PostgresConnectors
+): void {
+  const on = <M extends Method>(
+    method: M,
+    answer: (actorId: string, params: Params<M>) => Promise<Result<M>>
+  ): void => {
+    pages.register(method, async ({ params, person }) => {
+      const wrong = paramsError(method, params) ?? limitError(method, params);
+      if (wrong !== undefined) {
+        throw new Refusal(wrong);
+      }
+      try {
+        return await answer(person.id, params ?? {});
+      } catch (error) {
+        throw inWords(error);
+      }
+    });
+  };
+
+  on("connections", async (actorId) => await connectors.list(actorId));
+  on(
+    "connectionTools",
+    async (actorId, p) => await connectors.tools(actorId, p.id)
+  );
+  on("connectService", async (actorId, p) => {
+    const outcome = await connectors.connect(actorId, { ...p });
+    if ("id" in outcome) {
+      pages.connectionsChanged();
+    }
+    return outcome;
+  });
+  on("reconnectService", async (actorId, p) => {
+    const outcome = await connectors.reconnect(actorId, p);
+    if ("id" in outcome) {
+      pages.connectionsChanged();
+    }
+    return outcome;
+  });
+  on("checkConnection", async (actorId, p) => {
+    await connectors.check(actorId, p.id);
+    pages.connectionsChanged();
+  });
+  on("renameConnection", async (actorId, p) => {
+    await connectors.rename(actorId, p.id, p.name);
+    pages.connectionsChanged();
+  });
+  on("removeConnection", async (actorId, p) => {
+    await connectors.remove(actorId, p.id);
+    pages.connectionsChanged();
+  });
+  on("setConnectionAccess", async (actorId, p) => {
+    await connectors.setAccess(actorId, p);
+    pages.connectionsChanged();
+  });
+}
+
+const page = (title: string, text: string, brand: PageBrand): string =>
+  shell(
+    `<h2>${esc(title)}</h2><p>${esc(text)}</p><a class="go" href="/">${esc(L("server.connectors.back", { app: brand.name }))}</a>`,
+    brand
+  );
+
+// The way back from a service's sign-in, for whoever is signed in here. Another
+// site sends them, so the state alone says it is a sign-in this person started.
+export async function signedInAtService(
+  o: { brand: PageBrand; connectors: PostgresConnectors; pages: Pages },
+  res: ServerResponse,
+  url: URL,
+  personId: string
+): Promise<void> {
+  try {
+    const { name } = await o.connectors.finish(personId, {
+      code: url.searchParams.get("code"),
+      iss: url.searchParams.get("iss"),
+      state: url.searchParams.get("state") ?? "",
+    });
+    o.pages.connectionsChanged();
+    htmlPage(
+      res,
+      page(
+        L("server.connectors.done", { name }),
+        L("server.connectors.doneHint"),
+        o.brand
+      )
+    );
+  } catch (error) {
+    const said = inWords(error);
+    if (!(said instanceof Refusal)) {
+      throw error;
+    }
+    htmlPage(
+      res,
+      page(L("server.connectors.failed"), said.message, o.brand),
+      400
+    );
+  }
+}
+
+// Back from a service in a browser no one is signed in on.
+export const nobodyHere = (res: ServerResponse, brand: PageBrand): void => {
+  htmlPage(
+    res,
+    page(
+      L("server.connectors.failed"),
+      L("server.connectors.nobodyHere"),
+      brand
+    ),
+    401
+  );
+};

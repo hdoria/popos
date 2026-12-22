@@ -40,6 +40,10 @@ import { answerServer } from '../core/postgres/server-messages'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { serveAi } from './postgres-ai'
+import { PostgresConnectors } from '../core/postgres/connectors'
+import { sealer } from '../core/postgres/sealing'
+import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
+import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
 import { type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
@@ -112,6 +116,14 @@ const revocations = (() => {
     return refuseToStart(error)
   }
 })()
+// The services inside the company's network the operator lets agents reach (docs/postgres-connectors.md).
+const internal = (() => {
+  try {
+    return internalOrigins(process.env[INTERNAL_ENV])
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 
 // A file only this user reads, made once: the server's key.
@@ -173,6 +185,7 @@ if (process.argv[2] === 'reconcile') {
 let checkDatabase: () => Promise<unknown>
 let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
+let connectors: PostgresConnectors | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
 // failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>): Promise<T | undefined> {
@@ -317,6 +330,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
+      if (url.pathname === CONNECTOR_CALLBACK) {
+        nobodyHere(res, brand.page)
+        return
+      }
       res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))
     })
     .catch((e: unknown) => {
@@ -394,8 +411,13 @@ function pairing(personId: string, minutes?: number, by?: string): PairingLink {
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
 // (/pair/new), the app's page and its files, and the chat (postgres-chat.ts: /events, /rpc and /viewing, each only
 // for this person's own line). The rest needs the desktop's core and answers 503.
-const signedInPath = (path: string): boolean => path === '/session' || path === '/pair/new' || path === '/tucano-web.js' || !!postgresChat?.handles(path) || appFileAt(path) !== undefined
+const signedInPath = (path: string): boolean => path === '/session' || path === CONNECTOR_CALLBACK || path === '/pair/new' || path === '/tucano-web.js' || !!postgresChat?.handles(path) || appFileAt(path) !== undefined
 function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
+  // Back from a service's sign-in: another site's page sends them here, by its nature.
+  if (url.pathname === CONNECTOR_CALLBACK && req.method === 'GET' && connectors && postgresChat) {
+    signedInAtService({ brand: brand.page, connectors, pages: postgresChat }, res, url, person.id).catch(unavailable(req, res))
+    return
+  }
   // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.
   if ((url.pathname === '/session' || url.pathname === '/pair/new') && !sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
   // Connecting a phone: a one-time code for whoever asks (their own person), as the link the phone opens and as
@@ -730,6 +752,15 @@ try {
   await service.load()
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service } })
   serveAi(postgresChat, service)
+  connectors = new PostgresConnectors(pool, {
+    sealer: sealer(key, database.installation.id, 'connectors v1'),
+    fetch: remoteFetch({ internal }),
+    internal,
+    callback: `${publicUrl}${CONNECTOR_CALLBACK}`,
+    name: product,
+    changed: () => postgresChat?.connectionsChanged()
+  })
+  serveConnectors(postgresChat, connectors)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool, pairing)
