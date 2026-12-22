@@ -84,9 +84,6 @@
   max-height: none;
   overflow: hidden;
 }
-.team-dialog .modal__head strong,
-.team-delete .modal__head strong,
-.access-dialog .modal__head strong,
 .teams__name {
   min-width: 0;
   overflow-wrap: anywhere;
