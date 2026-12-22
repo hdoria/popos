@@ -24,7 +24,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants']
+const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants']
 
 interface Watch {
   methods: Set<string>
@@ -295,12 +295,30 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await inTeam.getByRole('button', { name: 'Adicionar pessoas' }).click()
     await inTeam.getByRole('checkbox', { name: /Bruno Ficticio/ }).check()
     await inTeam.getByRole('button', { name: 'Adicionar 1 pessoa' }).click()
+    const focused = (): Promise<string> => owner.evaluate(() => (document.activeElement as HTMLElement).innerText.split('\n')[0]!.trim())
+    await expect.poll(focused).toBe('Adicionar pessoas')
     await inTeam.getByRole('button', { name: 'Tornar gestor' }).click()
     await inTeam.getByRole('button', { name: 'Tirar da gestão' }).waitFor()
+    await expect.poll(focused).toBe('Tirar da gestão')
+    for (const [open, back] of [['Renomear', 'Cancelar'], ['Excluir equipe', 'Cancelar'], ['Tirar', 'Cancelar']] as const) {
+      await inTeam.getByRole('button', { name: open === 'Tirar' ? /^Tirar Bruno/ : open }).first().click()
+      await owner.locator('.modal').last().getByRole('button', { name: back }).click()
+      await expect.poll(focused, { message: open }).toBe(open)
+    }
     await inTeam.getByRole('tab', { name: /O que a equipe dá/ }).click()
     await inTeam.getByRole('checkbox', { name: '#geral' }).check()
+    // The server away, as a browser meets it: the window stays, with what was ticked, and says so.
+    await owner.route('**/rpc?*', (route) => (['setTeamGrants', 'teams'].includes(route.request().postDataJSON()?.method) ? route.abort() : route.fallback()))
+    await inTeam.getByRole('button', { name: 'Salvar' }).click()
+    await inTeam.getByText('O servidor não confirmou a mudança.').waitFor()
+    await inTeam.getByText('O servidor não está respondendo.').waitFor()
+    expect(await inTeam.getByRole('checkbox', { name: '#geral' }).isChecked()).toBe(true)
+    expect(await inTeam.getByRole('button', { name: 'Salvar' }).isEnabled()).toBe(false)
+    await owner.unroute('**/rpc?*')
+    await inTeam.getByRole('button', { name: 'Tentar de novo' }).click()
     await inTeam.getByRole('button', { name: 'Salvar' }).click()
     await inTeam.getByRole('tab', { name: 'O que a equipe dá (1)' }).waitFor()
+    await expect.poll(() => owner.evaluate(() => document.activeElement?.id)).toBe('team-panel')
     await inTeam.getByRole('button', { name: 'Fechar' }).click()
     await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"] .teams__link').click()
     await expect.poll(() => editor.getByRole('listitem').filter({ hasText: '#geral' }).locator('.tag').allInnerTexts()).toEqual(['Direto', 'Vendas'])

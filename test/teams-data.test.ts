@@ -1,16 +1,7 @@
-// What the teams screen works out before it sends anything: differences against a list others change too, and who
-// loses what.
+// What the teams screen works out before it sends anything: differences against a list others change too, and what
+// someone sees from one team alone.
 import { describe, expect, it } from 'vitest'
-import { changes, flip, found, losses, NO_CHANGE, rebase, ticked } from '../src/renderer/src/components/teams-data'
-import type { TeamView } from '../src/shared/teams'
-import type { Agent, Person, PersonAccess } from '../src/shared/types'
-
-const picked = (agents: string[] = [], channels: string[] = []): PersonAccess => ({ mode: 'picked', sectors: [], agents, channels })
-const person = (id: string, access?: PersonAccess, role: Person['role'] = 'member'): Person => ({ id, name: id, role, about: '', ...(access ? { access } : {}) })
-const team = (id: string, people: string[], agents: string[], channels: string[]): TeamView => ({
-  id, name: id, people: people.map((p) => ({ id: p, manager: false })), agents, channels, right: 'edit', createdAt: 0, updatedAt: 0
-})
-const agents = [{ id: 'proposals' }, { id: 'stock' }] as Agent[]
+import { changes, flip, found, NO_CHANGE, onlyFrom, rebase, ticked } from '../src/renderer/src/components/teams-data'
 
 describe('what someone ticked', () => {
   const all = ['a', 'b', 'c', 'd']
@@ -38,21 +29,15 @@ it('finds a name without its accents', () => {
   expect(found('Operações', 'vendas')).toBe(false)
 })
 
-describe('who loses what', () => {
-  const sales = team('sales', ['both', 'direct', 'only', 'all', 'admin'], ['proposals'], ['general', 'deals'])
-  const operations = team('operations', ['both'], ['stock'], ['general'])
-  const people = [person('both', picked()), person('direct', picked(['proposals'], ['deals'])), person('only', picked()), person('all'), person('admin', picked(), 'admin')]
-
-  it('counts members with a selection, and only what comes from nowhere else', () => {
-    expect(losses(sales, [sales, operations], people, agents)).toEqual({
-      people: ['both', 'direct', 'only'],
-      agents: [{ id: 'proposals', people: 2 }],
-      channels: [{ id: 'deals', people: 2 }, { id: 'general', people: 2 }]
-    })
-  })
-
-  it('answers for one person leaving', () => {
-    expect(losses(sales, [sales, operations], people, agents, 'both')).toEqual({ people: ['both'], agents: [{ id: 'proposals', people: 1 }], channels: [{ id: 'deals', people: 1 }] })
-    expect(losses(sales, [sales, operations], people, agents, 'all').people).toEqual([])
+describe('what someone sees from one team alone', () => {
+  const sales = { from: 'team' as const, id: 'sales', name: 'Vendas' }
+  const operations = { from: 'team' as const, id: 'operations', name: 'Operações' }
+  it('leaves out what a selection, a role or another team gives too', () => {
+    const read = {
+      personId: 'ana',
+      agents: [{ id: 'alone', origins: [sales] }, { id: 'both', origins: [operations, sales] }, { id: 'other', origins: [operations] }],
+      channels: [{ id: 'direct', origins: [{ from: 'direct' as const }, sales] }, { id: 'open', origins: [{ from: 'all' as const }, sales] }, { id: 'room', origins: [sales] }]
+    }
+    expect(onlyFrom(read, 'sales')).toEqual({ agents: ['alone'], channels: ['room'] })
   })
 })

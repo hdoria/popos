@@ -1,8 +1,6 @@
 // What the teams screen works out from the lists it reads (docs/postgres-teams.md). Nothing here decides who may do
 // what: src/shared/teams.ts does, and the server applies it again.
-import { restricted, seesChannel, visibleAgentIds } from '../../../shared/access'
-import type { TeamView } from '../../../shared/teams'
-import type { Agent, Person } from '../../../shared/types'
+import type { AccessGrant, EffectiveAccess } from '../../../shared/teams'
 
 // What someone ticked and unticked, against the list as it is now. Never a whole list: another administrator's
 // change made meanwhile stays, and what they already did is no longer a change of this one.
@@ -27,34 +25,11 @@ export const ticked = (d: Delta, current: readonly string[], id: string): boolea
 const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 export const found = (name: string, q: string): boolean => plain(name).includes(plain(q.trim()))
 
-export interface Loss {
-  id: string
-  people: number
-}
-export interface Losses {
-  people: string[]
-  agents: Loss[]
-  channels: Loss[]
+// What someone sees from this team alone, read from where each part comes from (`effectiveAccess`).
+export const onlyFrom = (read: EffectiveAccess, teamId: string): { agents: string[]; channels: string[] } => {
+  const alone = (grants: AccessGrant[]): string[] => grants.filter((g) => g.origins.every((o) => o.from === 'team' && o.id === teamId)).map((g) => g.id)
+  return { agents: alone(read.agents), channels: alone(read.channels) }
 }
 
-// Who loses what if these people leave the team, or if it goes: only members with a selection, and only what neither
-// that selection nor another of their teams gives. For the owner and admins, who are sent everyone's selection.
-export function losses(team: TeamView, teams: readonly TeamView[], people: readonly Person[], agents: Agent[], leaving?: string): Losses {
-  const others = teams.filter((t) => t.id !== team.id)
-  const losing = new Set<string>()
-  const lost = { agents: new Map<string, number>(), channels: new Map<string, number>() }
-  for (const { id } of team.people) {
-    const person = people.find((p) => p.id === id)
-    if (!person || !restricted(person) || (leaving && leaving !== id)) continue
-    const rest = others.filter((t) => t.people.some((p) => p.id === id))
-    const direct = visibleAgentIds(person, agents)!
-    const count = (kind: 'agents' | 'channels', given: string): void => {
-      losing.add(id)
-      lost[kind].set(given, (lost[kind].get(given) ?? 0) + 1)
-    }
-    for (const a of team.agents) if (!direct.has(a) && !rest.some((t) => t.agents.includes(a))) count('agents', a)
-    for (const c of team.channels) if (!seesChannel(person, c) && !rest.some((t) => t.channels.includes(c))) count('channels', c)
-  }
-  const list = (m: Map<string, number>): Loss[] => [...m].map(([id, n]) => ({ id, people: n }))
-  return { people: [...losing], agents: list(lost.agents), channels: list(lost.channels) }
-}
+// A name as the server keeps it, to know one's own change again.
+export const keptName = (name: string): string => name.normalize('NFKC').replace(/\s+/g, ' ').trim()

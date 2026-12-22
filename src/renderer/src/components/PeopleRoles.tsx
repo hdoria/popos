@@ -61,7 +61,12 @@ export function PeopleRolesPage(): ReactNode {
     let live = true
     void Promise.all([call('myAccess'), call('peopleAndRoles')]).then(
       ([access, view]) => live && (setLoaded({ access, view, people }), setError(false)),
-      () => live && (setLoaded(null), setError(true))
+      () => {
+        if (!live) return
+        // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
+        setLoaded((last) => (last && people.some((p) => p.id === last.access.id && p.role === last.access.role) ? last : null))
+        setError(true)
+      }
     )
     return () => {
       live = false
@@ -72,6 +77,8 @@ export function PeopleRolesPage(): ReactNode {
   const down = useStore((s) => s.coreDown)
   const verified = loaded?.people === people && !!me && me.id === access?.id && me.role === access.role
   const admin = verified && (me.role === 'owner' || me.role === 'admin')
+  // While the list is read again, what everyone saw in the last one; a demotion empties it at once.
+  const seen = loaded && me?.id === access?.id && me?.role === access?.role && access?.role !== 'member' ? loaded.people : []
   const mayScope = admin && serves('setPersonAccess')
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
@@ -109,7 +116,7 @@ export function PeopleRolesPage(): ReactNode {
         {access && view && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
-            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={admin ? people : []} />
+            <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} />
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
             {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
