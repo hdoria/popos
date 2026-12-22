@@ -6,6 +6,7 @@ import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentReplyView } from '../src/shared/agents'
+import { L } from '../src/shared/lang'
 import type { ToolProposalView } from '../src/shared/tool-approvals'
 import type { Agent } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
@@ -36,6 +37,7 @@ const { AgentReplyStatus } = await import('../src/renderer/src/components/Postgr
 
 const proposal = (more: Partial<Extract<ToolProposalView, { tool: 'create_channel' }>> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
+const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 describe('a proposal over the field on PostgreSQL', () => {
@@ -89,5 +91,39 @@ describe('a proposal over the field on PostgreSQL', () => {
     await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply(proposal())] }))
     await act(async () => root.render(<AgentReplyStatus conversationId="dm" key="again" />))
     expect(document.querySelector('[data-proposal]')).toBeNull()
+  })
+
+  it('shows a service call as it goes, and how each decision ended', async () => {
+    const call: ToolProposalView = { id: 'p2', tool: 'service_propose', service: 'Tracker', call: 'create_issue', arguments: '{\n  "title": "<b>Pear</b>"\n}', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2 }
+    stored = [reply(call)]
+    setAgentAccess({ service: 'available', manage: false })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
+    expect(serviceCard()?.textContent).toContain('create_issue')
+    expect(serviceCard()?.textContent).toContain('Tracker')
+    expect(serviceCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    const ends = [
+      ['running', 'serviceRunning'],
+      ['done', 'serviceDone'],
+      ['refused', 'serviceRefused'],
+      ['expired', 'serviceExpired'],
+      ['revoked', 'serviceRevoked'],
+      ['changed', 'serviceChanged'],
+      ['failed', 'serviceFailed'],
+      ['unknown', 'serviceUnknown']
+    ] as const
+    for (const [status, key] of ends) {
+      act(() => {
+        agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status })] })
+      })
+      expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
+      expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
+    }
   })
 })
