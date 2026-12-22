@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
@@ -75,7 +75,7 @@ function installed(root: string, slug: string): Layout {
 
 const inside = (path: string, dir: string): boolean => {
   const to = relative(dir, path)
-  return !to.startsWith('..') && !isAbsolute(to)
+  return to !== '..' && !to.startsWith(`..${sep}`) && !isAbsolute(to)
 }
 
 export function checkRecipient(text: string): string {
@@ -366,14 +366,17 @@ export async function runRegistry(slug: string, root: string, c: Context): Promi
   return sent
 }
 
+// True when every copy is recent and whole, here and off the host. Without a destination it never is: what an earlier
+// one took only grows old.
 export function runStatus(slug: string, root: string, maxHours: number, c: Pick<Context, 'say' | 'now'>): boolean {
   const layout = installed(root, slug)
   const settings = readSettings(layout, slug)
   const now = c.now()
   const rows = freshness(join(settings.dir, slug), { now, maxHours })
   for (const row of rows) c.say(`${row.ok ? 'ok   ' : 'STALE'} ${row.what.padEnd(23)} ${row.at === undefined ? 'never' : `${((now - row.at) / HOUR).toFixed(1)} h ago (${copyName(row.at)})`}`)
+  for (const { damaged } of rows) if (damaged) c.say(`WARNING: ${damaged.dir}, the newest copy, is damaged: ${damaged.problem}`)
   if (!settings.send) c.say(NOT_SENT)
-  return rows.every((row) => row.ok)
+  return !!settings.send && rows.every((row) => row.ok)
 }
 
 // Runs one command until it ends or is told to stop. Stopping removes what was half made before leaving.

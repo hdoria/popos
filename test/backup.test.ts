@@ -2,7 +2,7 @@
 // sent and called fresh, and that no private key is taken where it doesn't belong. The whole path is in
 // backup-docker.test.ts.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -142,7 +142,20 @@ describe.skipIf(WINDOWS)('status', () => {
     expect(ok()).toEqual([true, true, true, true, false])
   })
 
-  it('says and fails when no destination off the host is set', async () => {
+  it('is not well when the newest copy is damaged, though a whole one is recent', async () => {
+    for (const kind of ['backups', 'registry'] as const) markSent(await make(kind, NOW - HOUR), NOW)
+    expect(ok()).toEqual([true, true, true, true, true])
+    const cut = [await make('backups', NOW), await make('registry', NOW)] as const
+    truncateSync(join(cut[0].dir, 'database.dump.age'), 1)
+    expect(ok()).toEqual([false, true, true, true, true])
+    writeFileSync(join(cut[1].dir, 'index.json'), 'cut')
+    expect(ok()).toEqual([false, true, false, true, true])
+    // Older than a whole one, it is only something to look at.
+    for (const kind of ['backups', 'registry'] as const) markSent(await make(kind, NOW + 1), NOW)
+    expect(ok(NOW + 1)).toEqual([true, true, true, true, true])
+  })
+
+  it('says and fails when no destination off the host is set, even after copies were sent', async () => {
     const root = join(home, 'root')
     const copies = join(home, 'copies')
     const layout = layoutOf(root, 'acme')
@@ -154,10 +167,13 @@ describe.skipIf(WINDOWS)('status', () => {
     expect(status).toThrow(/not set up/)
     writeFileSync(join(layout.dir, 'backup.env'), `POPOS_BACKUP_RECIPIENTS='age1${'q'.repeat(58)}'\nPOPOS_BACKUP_DIR='${copies}'\n`)
     home = join(copies, 'acme')
-    await make('backups', NOW - HOUR)
-    await make('registry', NOW - HOUR)
+    const made = [await make('backups', NOW - HOUR), await make('registry', NOW - HOUR)]
     expect(status()).toBe(false)
     expect(said).toContain(NOT_SENT)
+    for (const copy of made) markSent(copy, NOW)
+    expect(status()).toBe(false)
+    appendFileSync(join(layout.dir, 'backup.env'), "POPOS_BACKUP_SEND='/usr/local/bin/send-copy'\n")
+    expect(status()).toBe(true)
     home = join(home, '..', '..')
   })
 })
@@ -301,6 +317,12 @@ describe('keys and folders', () => {
     const root = join(home, 'root')
     mkdirSync(join(root, 'acme'), { recursive: true })
     expect(() => checkDir(join(root, 'acme'), root)).toThrow(/cannot share/)
+    for (const name of ['..copies', 'copies']) {
+      mkdirSync(join(root, name))
+      expect(() => checkDir(join(root, name), root), name).toThrow(/cannot share/)
+      mkdirSync(join(home, name))
+      expect(checkDir(join(home, name), root)).toBe(join(home, name))
+    }
     expect(() => checkDir('copies', root)).toThrow(/full path/)
     expect(() => checkDir(join(home, 'gone'), root)).toThrow(/exists/)
     mkdirSync(join(home, 'repo', '.git'), { recursive: true })

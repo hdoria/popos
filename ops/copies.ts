@@ -140,24 +140,32 @@ export interface Freshness {
   what: string
   at: number | undefined
   ok: boolean
+  // A damaged copy newer than every whole one.
+  damaged?: Copy
 }
 
 // An unchanged registry is copied again after an hour, by a timer that runs every 5 minutes. The backup copies it too,
 // twice a day, so a wider limit would hide a registry timer that stopped.
 const REGISTRY_HOURS = 2
 
-// How old the newest usable one of each is, and whether the newest registry copy says who may do what.
+// How old the newest usable one of each is, and whether the newest registry copy says who may do what. A damaged one
+// newer than it is never well: a restore refuses to skip it by itself, and the disk may be failing.
 export function freshness(home: string, o: { now: number; maxHours: number }): Freshness[] {
-  const all = (['backups', 'registry'] as const).map((kind) => listCopies(home, kind).filter(isGood))
+  const listed = (['backups', 'registry'] as const).map((kind) => listCopies(home, kind))
+  const all = listed.map((copies) => copies.filter(isGood))
   const row = (what: string, copy: GoodCopy | undefined, hours = o.maxHours): Freshness => ({ what, at: copy?.index.takenAt, ok: !!copy && o.now - copy.index.takenAt <= hours * 3_600_000 })
+  const here = (kind: 0 | 1, r: Freshness): Freshness => {
+    const newest = listed[kind]![0]
+    return newest && !isGood(newest) ? { ...r, ok: false, damaged: newest } : r
+  }
   const often = Math.min(o.maxHours, REGISTRY_HOURS)
   const [registry] = all[1]!
-  const listed = all[1]!.find((c) => PEOPLE_FILE in c.index.files)
+  const withPeople = all[1]!.find((c) => PEOPLE_FILE in c.index.files)
   return [
-    row('backup', all[0]![0]),
+    here(0, row('backup', all[0]![0])),
     row('backup off the host', all[0]!.find((c) => c.sentAt)),
-    row('registry copy', registry, often),
+    here(1, row('registry copy', registry, often)),
     row('registry off the host', all[1]!.find((c) => c.sentAt), often),
-    { ...row('who may do what', listed, often), ...(listed === registry ? {} : { ok: false }) }
+    { ...row('who may do what', withPeople, often), ...(withPeople === registry ? {} : { ok: false }) }
   ]
 }

@@ -44,7 +44,7 @@ systemctl enable --now popos-backup@acme.timer popos-registry@acme.timer
 
 The backup runs twice a day, so one failed run still leaves a copy less than 24 hours old. The [registry copy](#the-registry-copy) runs every 5 minutes.
 
-**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, and when the newest registry copy lacks the list of who may do what. An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering.
+**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, when the newest copy of either is damaged, when no destination off the host is set, and when the newest registry copy lacks the list of who may do what. An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering.
 
 ## What a copy holds
 
