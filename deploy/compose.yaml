@@ -1,0 +1,121 @@
+# One company's installation: its PostgreSQL, its server and nothing else. ops/new-client.ts makes the volumes,
+# the settings and the secrets this file asks for, and runs it (docs/new-client.md). HTTPS is the shared
+# proxy's (deploy/proxy.yaml), so nothing here publishes a port.
+name: popos-${POPOS_SLUG:?Run ops/new-client.ts}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+services:
+  database:
+    # The version the proof runs (test/helpers/postgres-proof.ts). test/new-client.test.ts keeps them the same.
+    image: postgres:18.7-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    secrets: [postgres-password]
+    volumes:
+      - database:/var/lib/postgresql
+    networks: [database]
+    # Over TCP: the image's first start answers on the local socket before it is done setting up.
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+    cpus: ${POPOS_DATABASE_CPUS:-1}
+    mem_limit: ${POPOS_DATABASE_MEMORY:-1g}
+    pids_limit: 256
+    shm_size: 128m
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/run/postgresql:size=1m,mode=1777
+    # What the image's entrypoint needs to own its data directory and then become the postgres user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+
+  server:
+    image: ${POPOS_IMAGE:?Run ops/new-client.ts}
+    init: true
+    restart: unless-stopped
+    # The server takes up to 20 seconds to drain and release its database lock.
+    stop_grace_period: 30s
+    depends_on:
+      database:
+        condition: service_healthy
+    env_file:
+      # The operator's own settings, such as TUCANO_OPENAI_API_KEY. Read first, so it can't replace the identity.
+      - path: ${POPOS_DIR:?Run ops/new-client.ts}/server.env
+        required: false
+      - path: ${POPOS_DIR}/installation.env
+    environment:
+      TZ: ${POPOS_TZ:-UTC}
+      TUCANO_LOCALE: ${POPOS_LOCALE:-pt}
+      TUCANO_URL: ${POPOS_URL:?Run ops/new-client.ts}
+      TUCANO_TRUST_PROXY: '1'
+      BRAND_DIR: /etc/popos-brand
+    volumes:
+      - state:/state
+      - revocations:/revocations
+      - type: bind
+        source: ${POPOS_BRAND_DIR:?Run ops/new-client.ts}
+        target: /etc/popos-brand
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      database: {}
+      sites:
+        aliases: ['popos-${POPOS_SLUG}']
+    # The image's own check, asked more often while the server starts.
+    healthcheck:
+      start_period: 60s
+      start_interval: 2s
+    labels:
+      # The server reads the brand once, at start: a brand with other content makes another container.
+      popos.brand: ${POPOS_BRAND_DIGEST:-}
+    cpus: ${POPOS_SERVER_CPUS:-1}
+    mem_limit: ${POPOS_SERVER_MEMORY:-1g}
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+
+networks:
+  # Only this installation's two services. Isolated: the bridge has no address, so not even the host reaches it.
+  database:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  sites:
+    name: ${POPOS_PROXY:?Run ops/new-client.ts}
+    external: true
+
+# External, so neither a missing volume starts a blank installation nor `docker compose down -v` takes a full one.
+volumes:
+  database:
+    name: popos-${POPOS_SLUG}-database
+    external: true
+  state:
+    name: popos-${POPOS_SLUG}-state
+    external: true
+  revocations:
+    name: popos-${POPOS_SLUG}-revocations
+    external: true
+
+secrets:
+  postgres-password:
+    file: ${POPOS_DIR}/postgres-password

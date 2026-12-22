@@ -12,6 +12,7 @@
     "build": "electron-vite build && node scripts/check-runtime.mjs",
     "start": "electron-vite preview",
     "server": "node out/main/server.js",
+    "new-client": "npx -y tsx@4.23.16 ops/new-client.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "dist": "sh scripts/dist.sh",
