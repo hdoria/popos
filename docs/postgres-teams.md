@@ -72,6 +72,8 @@ A migração `0053_teams.sql` só acrescenta: as tabelas `teams`, `team_people`,
 
 **Uma cópia antiga traz de volta vínculos e concessões retirados depois dela.** É o que já acontece com a [seleção individual](postgres-member-access.md#persistência-e-verificação) e o papel base. O [registro externo de revogações](postgres-restore.md) cobre a saída de canais fechados e a exclusão de conversas e agentes. Ele não registra saídas de equipe nem concessões retiradas. Antes de emitir novas chaves na instalação restaurada, um administrador precisa conferir as equipes, seus gestores e suas concessões.
 
+O [PR #108](https://github.com/hdoria/popos/pull/108), ainda aberto nesta data, guarda ao lado de cada cópia uma lista de quem pode o quê e, na restauração, corta o que a lista mais nova não tem. Isso passa a cobrir a seleção individual, mas não as equipes. Quem entrar por último na `main` precisa incluir as equipes nessa lista: os vínculos, a marca de gestor e as concessões. O teste daquele PR que confere todas as tabelas falha até alguém classificar as quatro novas.
+
 ## Custo
 
 Medido em 22/12/2026 num Apple M5 Max com Node.js 26.14 e PostgreSQL 18.7 em Docker. O projeto pede Node.js 24.
@@ -109,6 +111,7 @@ O primeiro comando não precisa de banco. O segundo cobre o exemplo de Vendas e 
 
 ## Ainda não existe
 
+- A soma das equipes nas telas atuais. A lista de pessoas mostra ao administrador só a seleção direta de cada membro, porque o editor grava o que recebe. Os rostos de um canal aberto, na interface leve, também seguem a seleção direta. Para ver o total, use `effectiveAccess`.
 - As telas de equipes e as frases próprias no histórico da equipe. Até lá, o histórico mostra o texto genérico de alteração.
 - Convites que já põem a pessoa em equipes.
 - Suspensão e reativação de contas.

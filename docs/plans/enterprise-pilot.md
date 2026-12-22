@@ -35,7 +35,7 @@ Esse é o teste do piloto. A primeira entrega cobre a web, com uma instalação 
 |---|---|---|
 | Dono da empresa | Nomeia administradores, define identidade, integrações e políticas. | Preservar um dono ativo. Transferência exige confirmação e registro. |
 | Administrador | Convida e suspende membros, cria equipes, designa gestores e libera canais e agentes para cada equipe. | Só o dono administra outros administradores. Restringir alterações de conectores e aprovações globais ao dono no piloto. |
-| Gestor de equipe | É membro com função local. Inclui e remove membros existentes da sua equipe e distribui os recursos liberados para ela. | Não promove pessoas, não altera integrações e não concede recursos de outra equipe. |
+| Gestor de equipe | É membro com função local. Inclui e remove membros existentes da sua equipe. Quem entra recebe os recursos que o dono ou um administrador liberou para ela. | Não promove pessoas, não altera integrações e não concede recursos de outra equipe. |
 | Membro | Conversa, inicia e atende chamadas nos espaços permitidos, usa agentes e solicita acessos. | Não ganha poderes administrativos ao receber uma tarefa ou uma aprovação delegada. |
 
 **Exemplo de aceite.** Uma pessoa está em Vendas e Operações. Ao sair de Vendas, perde o agente de propostas e mantém o canal geral concedido pelas duas equipes. A tela mostra a origem de cada permissão. Nem o dono entra numa conversa privada da qual não participa.
