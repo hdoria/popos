@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { browserName, CODE_MINUTES, codeMinutes, deviceLabel, MAX_CODE_MINUTES, PairCodes } from '../src/server/pair-codes'
+import { askedMinutes, browserName, CODE_MINUTES, codeMinutes, deviceLabel, MAX_CODE_MINUTES, PairCodes } from '../src/server/pair-codes'
 import { pairingLink, parsePairing } from '../src/shared/servers'
 
 const file = (): string => join(mkdtempSync(join(tmpdir(), 'tucano-pair-')), 'pair-codes.json')
@@ -46,6 +46,7 @@ describe('one-time pairing codes', () => {
   })
 
   it('last whole minutes, one to a week', () => {
+    expect([undefined, '30', '10080', 'abc', '0', '-5', '1e3', '10081'].map(askedMinutes)).toEqual([CODE_MINUTES, 30, 10_080, undefined, undefined, undefined, undefined, undefined])
     expect(codeMinutes(undefined)).toBe(CODE_MINUTES)
     expect(codeMinutes('abc')).toBe(CODE_MINUTES)
     expect(codeMinutes('0')).toBe(CODE_MINUTES)

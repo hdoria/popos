@@ -121,6 +121,17 @@ describe.skipIf(!existsSync(BUILT))('the built server refusing to start', () => 
     expect(r.left).toEqual([])
   })
 
+  // A name typed where the minutes go once made a link for the owner, and nothing said so.
+  it('makes no link when `pair` is given anything but minutes first', () => {
+    for (const first of ['Ana Ficticia', '0', '-5', '1.5', '10081', '10 ', '']) {
+      const r = start({ TUCANO_DATABASE_URL: DB, TUCANO_INSTALLATION_ID: 'acme-1', TUCANO_REVOCATIONS: '<root>/registry' }, ['pair', first])
+      expect(r.code, first).toBe(1)
+      expect(r.out, first).toContain(`${JSON.stringify(first)} is not a whole number of minutes from 1 to 10080`)
+      expect(r.out, first).not.toMatch(/code=/)
+      expect(r.left.filter((f) => f.includes('pair-codes')), first).toEqual([])
+    }
+  })
+
   it('refuses a brand with a problem before writing anything', () => {
     const root = mkdtempSync(join(tmpdir(), 'server-pg-only-brand-'))
     mkdirSync(join(root, 'brand'))

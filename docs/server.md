@@ -148,7 +148,9 @@ node out/main/server.js pair 1440     # good for a day instead of 10 minutes (up
 node out/main/server.js pair 1440 "Ana Souza"   # for another person, by name or id, such as after a restore
 ```
 
-Open the first line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The second line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
+The first line it prints says whose link it is. The minutes always come before a name: anything else in their place is refused, and no link is made.
+
+Open the `tucano://` line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The `https://` line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
 Someone you invite can also open the invite link in the app: one page shows the team, who invited them and their name already filled in, and they're in.
 
