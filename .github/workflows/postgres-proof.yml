@@ -53,6 +53,10 @@ on:
       - 'electron.vite.config.ts'
       - 'Dockerfile'
       - 'docker-compose.yml'
+      - 'deploy/**'
+      - 'ops/**'
+      - 'test/new-client*.test.ts'
+      - 'config/product.json'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/postgres-proof.yml'
@@ -112,3 +116,23 @@ jobs:
       - name: Remove the proof
         if: always()
         run: $PROOF clean
+
+  # The command that makes a company's installation (docs/new-client.md), with the real image, PostgreSQL and
+  # proxy. Beside the proof, so neither waits for the other. No certificate is asked for outside the runner.
+  new-client:
+    name: Two companies from one command
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install both, interrupt, repeat, change and restart them
+        run: npx vitest run test/new-client.test.ts test/new-client-docker.test.ts --maxWorkers=1
+        env:
+          NEW_CLIENT_PROOF: '1'
