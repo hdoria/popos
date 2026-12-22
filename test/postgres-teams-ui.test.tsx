@@ -213,6 +213,26 @@ it('closes the window and says why when the team is deleted elsewhere', async ()
   expect(toast).toHaveBeenCalledExactlyOnceWith(L('ui.teams.teamIsGone'))
 })
 
+it('still says so when it is a team the person left before and can read', async () => {
+  state.people = [{ ...reader, role: 'member' }, noa]
+  permissions = ['manage_members']
+  list = [{ ...sales, right: 'people', people: [{ id: 'reader', manager: true }, { id: 'noa', manager: false }] }]
+  await draw()
+  await manage()
+  change.mockImplementationOnce(async () => { list = [{ ...sales, right: 'read', people: [{ id: 'noa', manager: false }] }] })
+  await click(L('ui.teams.leave'), dialog())
+  expect(dialogs()).toEqual([])
+  await click(L('ui.teams.view'), card()!)
+  toast.mockClear()
+  await heard([])
+  expect(dialogs()).toEqual([])
+  expect(toast).toHaveBeenCalledExactlyOnceWith(L('ui.teams.teamIsGone'))
+})
+
+it('separates what a pending change adds from what it takes, one of each included', () => {
+  expect([[1, 1], [2, 1], [1, 0], [0, 1]].map(([add, remove]) => L('ui.teams.pending', { add: add!, remove: remove! }).includes(', '))).toEqual([true, true, false, false])
+})
+
 it('blocks changes while the server is away', async () => {
   state.coreDown = true
   await draw()

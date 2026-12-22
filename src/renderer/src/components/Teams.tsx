@@ -100,7 +100,7 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
                     <span className="muted small">{line(t)}</span>
                   </div>
                   <div className="people-roles__actions">
-                    <button className="btn btn--sm" onClick={() => setOpen(t.id)}>
+                    <button className="btn btn--sm" onClick={() => ((expected.current = null), setOpen(t.id))}>
                       {t.right === 'read' ? L('ui.teams.view') : L('ui.teams.manage')}
                       <span className="sr-only"> {t.name}</span>
                     </button>
