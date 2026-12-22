@@ -34,7 +34,7 @@ The slug names the containers, the volumes and the folder. It can't change later
 | `--owner "Name"` | Activates the first owner if the installation has nobody. With someone already there, it changes nothing. If an earlier activation was cut short, its unused key is renamed first. |
 | `--dry-run` | Checks and reports only. |
 | `--root <folder>` | Where the installations keep their files. The default is `~/.config/popos/installations`. It can't be inside a Git checkout. |
-| `--image <ref>` | Runs that image instead of building one. |
+| `--image <ref>` | Runs that image instead of building one. See [published images](#published-images). |
 | `--build` | Builds the image from this checkout and moves the installation to it. |
 | `--tls internal` | Uses certificates from the proxy's own authority, for tests and private networks. Browsers don't trust them. `--tls public` goes back to Let's Encrypt. |
 
@@ -112,10 +112,25 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
 
+## Published images
+
+Without `--image`, each host builds its own image. To run the same one everywhere, publish it once with the **Server image** workflow, by hand and from `main`:
+
+```bash
+gh workflow run docker.yml --ref main
+```
+
+It builds for x64 and ARM64 and publishes `ghcr.io/<owner>/popos-server:<version>-<commit>`. The run's summary gives the reference with its digest. Pass that one, since a tag can be moved in the registry and a digest can't:
+
+```bash
+npm run new-client -- acme --image ghcr.io/<owner>/popos-server:<version>-<commit>@sha256:<digest>
+```
+
+Clone the repository at the same commit on the host: `new-client` and the deploy files come from the clone, not from the image. The first published image is private, so either make the package public on GitHub or sign the host in with `docker login ghcr.io` and a token that only reads packages. There is no `latest`, and the workflow refuses a tag that already exists.
+
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- Published images. Each host builds its own unless you pass `--image`.
 - Calls, corporate sign-in and monitoring.
 - A command that removes an installation. Do that by hand, on purpose.
 

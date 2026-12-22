@@ -1,31 +1,58 @@
-# The server image (Dockerfile, docs/server.md) on GitHub's registry: ghcr.io/eduwxyz/tucano, tagged
-# with the version and `latest`, for x64 and ARM64. It's built when a release is published, each
-# architecture on a runner of its own (no emulation), then joined under one tag. Run it by hand to
-# build an existing release again (`ref` builds it from another commit, for a release from before the image).
-name: Docker image
+# The server image (Dockerfile) on GitHub's registry: ghcr.io/<owner>/popos-server, for x64 and ARM64, each built on a
+# runner of its own (no emulation) and joined under one tag. Published by hand, from main only (docs/new-client.md).
+# The tag is the version and the commit, as `new-client` names what it builds. It is never moved, and there is no
+# `latest`: an installation changes version when someone decides so. A pull request that touches this builds both and
+# publishes nothing.
+name: Server image
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'The release tag to build (v0.2.35)'
-        required: true
-      ref:
-        description: 'What to build it from, when not the tag itself (main)'
-        required: false
+  pull_request:
+    paths: ['.github/workflows/docker.yml', 'Dockerfile', '.dockerignore']
 
 permissions:
   contents: read
-  packages: write
+
+concurrency:
+  group: server-image-${{ github.ref }}
 
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/tucano
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  IMAGE: ghcr.io/${{ github.repository_owner }}/popos-server
 
 jobs:
+  tag:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: |
+          tag="$(node -p "require('./package.json').version")-${GITHUB_SHA::12}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Never over an image already published
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REF: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+        run: |
+          if docker buildx imagetools inspect "$REF" > /dev/null 2>&1; then
+            echo "::error::$REF is already published"
+            exit 1
+          fi
+
   build:
+    needs: tag
     strategy:
       matrix:
         include:
@@ -35,34 +62,40 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || env.TAG }}
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - if: github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push ${{ matrix.arch }}
+      - name: Build ${{ matrix.arch }}
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
-          push: true
+          push: ${{ github.event_name == 'workflow_dispatch' }}
           provenance: false
-          tags: ${{ env.IMAGE }}:${{ env.TAG }}-${{ matrix.arch }}
+          tags: ${{ env.IMAGE }}:${{ needs.tag.outputs.tag }}-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ env.TAG }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.tag.outputs.tag }}
             org.opencontainers.image.licenses=Apache-2.0
-            org.opencontainers.image.title=Tucano
-            org.opencontainers.image.description=Tucano on a server: a team of AI agents you use from a browser or the phone apps
+            org.opencontainers.image.title=PopOS server
 
-  manifest:
-    needs: build
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [tag, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
     steps:
       - uses: docker/login-action@v3
         with:
@@ -70,7 +103,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: One tag for both architectures
+        env:
+          REF: ${{ env.IMAGE }}:${{ needs.tag.outputs.tag }}
         run: |
-          v="${TAG#v}"
-          docker buildx imagetools create -t "$IMAGE:$v" -t "$IMAGE:latest" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
-          docker buildx imagetools inspect "$IMAGE:$v"
+          docker buildx imagetools create --tag "$REF" "$REF-amd64" "$REF-arm64"
+          digest="$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' | jq -r .digest)"
+          case "$digest" in sha256:*) ;; *) echo "::error::No digest for $REF"; exit 1 ;; esac
+          {
+            echo '### Published'
+            echo
+            echo 'Run an installation on exactly this image with:'
+            echo
+            echo '```'
+            echo "--image $REF@$digest"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
