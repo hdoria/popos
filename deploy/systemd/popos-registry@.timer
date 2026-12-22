@@ -1,0 +1,10 @@
+# What people lost access to since the last run is what a restore could give back.
+[Unit]
+Description=Revocation registry copies of the PopOS installation %i
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

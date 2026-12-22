@@ -21,9 +21,9 @@
 // were queued, without waiting for the listener: a slow listener delays only the later events of the same
 // conversation. `idle` waits for everything queued.
 //
-// Each change that takes someone out of a channel or deletes an agent goes to the installation's registry
-// (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations or agent_revocations before it commits. A
-// registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
+// Each change that takes someone out of a channel, closes one, hands a closed one on or deletes an agent goes to the
+// installation's registry (src/core/postgres/revocations.ts) and, by the same id, to channel_revocations or
+// agent_revocations before it commits. A registry that can't be written, or that isn't this installation's, refuses the change. A restored copy takes
 // away again what the registry holds and the copy doesn't (docs/postgres-restore.md).
 //
 // Someone taken out of a closed channel loses it with the change's commit: what is written there afterwards,
@@ -46,8 +46,9 @@
 //
 // Making a channel or a conversation between two people is src/core/postgres/channels.ts; it hands its events here
 // (announce). Leaving a closed channel, passing it on and bringing one back that was set aside are there too; a
-// change that takes someone out goes through changeMembership, so it is recorded and dropped from their pages as
-// setChannelPeople's is. Nothing is written in a channel set aside, by a person or an agent, until it comes back.
+// change that takes someone out, or hands a channel on, goes through changeMembership, so it is recorded, and dropped
+// from the pages of whoever left, as setChannelPeople's is. Nothing is written in a channel set aside, by a person or
+// an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
 // its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
 // (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
@@ -259,7 +260,10 @@ export class PostgresChat {
       const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
       const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
       // Last before the commit: recorded where a copy restored later finds it.
-      if (removed.length) await revoke({ conversationId: conv.id, removed, members: next, at: now })
+      // Closed with everyone still in it takes no one out now, but whoever comes later never reads it.
+      if (removed.length || !conv.people || keeper !== made) {
+        await revoke({ conversationId: conv.id, removed, members: next, ...(keeper === made ? {} : { keeper }), ...(removed.length || conv.people ? {} : { closed: true }), at: now })
+      }
       return events
     })
   }
@@ -669,12 +673,13 @@ export class PostgresChat {
 
 // Record the change in its transaction by id in the corresponding table, then in the
 // registry, forced to disk. Refused, and so rolled back, when the registry isn't the one this installation's
-// database names, or can't be written. If the commit fails after this, the registry holds a revocation the
-// database doesn't: a restore takes it away, which leaves less access, never more.
+// database names, or can't be written. If the commit fails after this, the registry holds an entry the database
+// doesn't. A restore repeats it: who it takes out loses access, and a handover makes the person named the keeper,
+// unless the copy holds a later change of that channel.
 async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation): Promise<void> {
   const own = (await c.query<{ id: string; key_fingerprint: string; registry: string | null }>('SELECT i.id, i.key_fingerprint, r.registry FROM meta.installation i LEFT JOIN meta.revocation_registry r ON true')).rows[0]
   if (own?.id !== log.identity.id || own.key_fingerprint !== log.identity.keyFingerprint || own.registry !== log.registry) {
-    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel or delete an agent`)
+    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel, close one, hand one on or delete an agent`)
   }
   if ('agentId' in revocation) {
     await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.agentId, revocation.at])

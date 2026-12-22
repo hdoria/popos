@@ -15,13 +15,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
+import { databaseState } from '../src/core/postgres/database-state'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { RevocationLog } from '../src/core/postgres/revocations'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import { L } from '../src/shared/lang'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { MessageHit, Person } from '../src/shared/types'
-import { backupInstallation, databaseState, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
+import { backupInstallation, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
 import {
   cleanProof,
   connection,

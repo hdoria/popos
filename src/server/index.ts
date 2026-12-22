@@ -6,7 +6,8 @@
 //
 //   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_REVOCATIONS)
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
-//   node out/main/server.js pair [minutes]   a one-time link for the owner's phone (or a browser)
+//   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
+//   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
 import { randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -14,11 +15,12 @@ import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, clientIp, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn } from './guard'
-import { codeMinutes, PairCodes } from './pair-codes'
+import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf } from '../core/postgres/devices'
-import { activateOwner, claimRevocations, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
+import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
+import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
@@ -123,10 +125,18 @@ const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || 
 // One-time codes that sign a device in as a person (pair-codes.ts).
 const pairCodes = new PairCodes(join(dataDir, 'pair-codes.json'))
 
-// `server.js pair [minutes]`: a one-time code for the owner, as the link the phone opens (or a QR
-// code of it) and as the browser's. Good once, for 10 minutes unless asked otherwise (up to a week).
+// `server.js pair [minutes] [person]`: a one-time code for the owner, as the link the phone opens (or a QR
+// code of it) and as the browser's. Good once, for 10 minutes unless asked otherwise (up to a week). With a name
+// or id, for that person: how the others come back after a restore, when no key opens anything (docs/backup.md).
 if (process.argv[2] === 'pair') {
-  const { code } = pairCodes.make(null, codeMinutes(process.argv[3]))
+  const minutes = askedMinutes(process.argv[3])
+  if (minutes === undefined) refuseToStart(new Error(`${JSON.stringify(process.argv[3])} is not a whole number of minutes from 1 to ${MAX_CODE_MINUTES}. The minutes come first, also for another person: \`server.js pair 1440 "Their Name"\`. No link was made`))
+  const asked = process.argv.slice(4).join(' ').trim()
+  // An empty name, as from a variable that isn't set, is not the owner's.
+  if (!asked && process.argv.length > 4) refuseToStart(new Error('The person\'s name is empty. For the owner\'s link, give only the minutes. No link was made'))
+  const person = await personHere(database, asked).catch(refuseToStart)
+  const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
+  console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
   console.log(pairingLink({ origin: publicUrl, code }))
   console.log(`${publicUrl}/?code=${code}`)
   process.exit(0)
@@ -141,6 +151,16 @@ if (process.argv[2] === 'owner') {
     const { person, file } = await activateOwner(database, { dataDir, key, migrations, name: process.argv.slice(3).join(' '), revocations })
     console.log(`${person.name} is the owner of installation ${database.installation.id}. Keep their key in ${file} private.`)
     console.log('To sign a browser in as the owner, open the link `server.js pair` prints. Keep the key somewhere safe, then delete the file.')
+    process.exit(0)
+  } catch (error) {
+    refuseToStart(error)
+  }
+}
+
+if (process.argv[2] === 'reconcile') {
+  try {
+    const input = JSON.parse(readFileSync(0, 'utf8')) as ReconcileInput
+    console.log(JSON.stringify(await reconcileRestored(database, { key, migrations, revocations, input })))
     process.exit(0)
   } catch (error) {
     refuseToStart(error)

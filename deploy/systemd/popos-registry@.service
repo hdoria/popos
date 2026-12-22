@@ -1,0 +1,15 @@
+# The revocation registry of one installation, copied when it changed (docs/backup.md).
+# Set User and WorkingDirectory as in popos-backup@.service.
+[Unit]
+Description=Revocation registry copy of the PopOS installation %i
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=popos
+WorkingDirectory=/opt/popos
+ExecStart=/usr/bin/env npm run --silent backup -- registry %i
+UMask=0077
+TimeoutStartSec=15min
+TimeoutStopSec=1min

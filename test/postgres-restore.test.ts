@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAgents } from '../src/core/postgres/agents'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
+import { databaseState } from '../src/core/postgres/database-state'
 import type { Opening } from '../src/core/postgres/opening'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { linkSchema, provisionLink } from '../src/core/postgres/whatsapp-session'
@@ -22,7 +23,7 @@ import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import { PostgresTasks } from '../src/core/postgres/tasks'
 import type { CoreEvent } from '../src/shared/rpc'
-import { backupInstallation, type BackupManifest, checkBackup, databaseState, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
+import { backupInstallation, type BackupManifest, checkBackup, discardBackup, reissueKey, restoreBackup, type RestoreReport } from './helpers/postgres-backup'
 import { cleanProof, connection, defaultRevocations, discardRevocations, docker, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation, startServer, stopServer, verifyProof } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -53,7 +54,7 @@ function handMadeCopy(): string {
   writeFileSync(join(dir, 'database.dump'), 'not really a dump')
   writeFileSync(join(dir, 'secrets.json'), JSON.stringify({ adminPassword: 'a', appPassword: 'b', serverKey: key.toString('base64') }))
   const manifest = {
-    format: 1,
+    format: 2,
     installation: { id: 'installation-id', name: 'alpha', keyFingerprint: createHash('sha256').update(key).digest('hex') },
     migrations: [],
     tables: {},

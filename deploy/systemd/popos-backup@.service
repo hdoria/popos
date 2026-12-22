@@ -1,0 +1,17 @@
+# A backup of one installation (docs/backup.md): systemctl enable --now popos-backup@acme.timer
+# Set User and WorkingDirectory to the user who runs new-client and to the checkout it runs from.
+[Unit]
+Description=Backup of the PopOS installation %i
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=popos
+WorkingDirectory=/opt/popos
+ExecStart=/usr/bin/env npm run --silent backup -- run %i
+UMask=0077
+TimeoutStartSec=3h
+TimeoutStopSec=1min
+Nice=10
+IOSchedulingClass=idle

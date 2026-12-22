@@ -49,6 +49,16 @@ it('upgrades the registry with the first deletion and keeps earlier membership e
     RevocationLog.open(dir, identity).record(later)
     expect(header().format).toBe(3)
     expect(log.read()).toEqual([left, deletion, last, retired, later])
+
+    // No one out: only a closing or a handover says that, and an older reader refuses it.
+    const handed = { id: 'sixth', at: 4, conversationId: 'one', removed: [], members: ['member', 'owner'], keeper: 'member' }
+    const { keeper, ...said } = handed
+    for (const wrong of [said, { ...handed, keeper: 'other' }, { ...said, members: [], closed: true as const }, { ...said, members: [], deleted: true as const }]) expect(() => log.record(wrong)).toThrow(/incomplete/)
+    expect(header().format).toBe(3)
+    log.record(handed)
+    log.record({ ...said, id: 'seventh', closed: true as const })
+    expect(header()).toMatchObject({ format: 4, registry: log.registry })
+    expect(log.read().at(-2)).toEqual({ ...said, keeper })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -67,7 +77,7 @@ it('rejects an agent deletion under an older format even with a valid checksum',
       const body = JSON.stringify({ ...current, format }) + '\n' + entry + '\n'
       const sha256 = createHash('sha256').update(body).digest('hex')
       writeFileSync(log.path, body + JSON.stringify({ end: 1, sha256 }) + '\n')
-      expect(() => RevocationLog.open(dir, identity)).toThrow(/format does not support deletions/)
+      expect(() => RevocationLog.open(dir, identity)).toThrow(/format does not support line 2/)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
