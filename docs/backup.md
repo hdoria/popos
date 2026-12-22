@@ -50,7 +50,7 @@ The backup runs twice a day, so one failed run still leaves a copy less than 24 
 
 | File | |
 |---|---|
-| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. |
+| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys in it are encrypted under `server.key`, which goes in the other file. |
 | `installation.json.age` | `installation.env`, `postgres-password`, `settings.env`, `server.env`, `server.key`, the brand, and what the database should hold after a restore: its identity, migrations, and the number of rows and a digest of each table. |
 | `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, and the size and SHA-256 of the other files. |
 
@@ -146,7 +146,7 @@ Then make one for each person, here good for a day. The minutes come first, and 
 docker exec popos-acme-server-1 node out/main/server.js pair 1440 "Their Name"
 ```
 
-The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, and pending approvals expire. 
+The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, AI providers wait for an administrator to check their keys, and pending approvals expire. 
 What the list of who may do what no longer has is taken away:
 
 - people removed or purged since the backup are removed or purged again, and admins made members are members;

@@ -144,7 +144,7 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 **Limits, language and time zone.** Edit `settings.env` and run the command again. Write each setting as `NAME=value`, with nothing else on the line. A line that Compose would read another way, such as one starting with `export`, is refused. Each run reads the settings of every installation in the root, to see that no two share a domain, so such a line in one stops the others too. The error names the file and the line. The server and the database start with 1 CPU and 1 GB each (`POPOS_SERVER_CPUS`, `POPOS_SERVER_MEMORY`, `POPOS_DATABASE_CPUS`, `POPOS_DATABASE_MEMORY`). These are starting points and have not been measured under load. `POPOS_LOCALE` names the first channel, so set it to `en` before activating the owner if the company works in English.
 
-**OpenAI key.** Put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
+**AI providers.** The owner connects them in the app, under [AI providers](postgres-agents.md#ai-providers). To give the server an OpenAI key of its own instead, put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
 
 **Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.
 
