@@ -352,6 +352,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
 
 // What was taken away again and what may be back, for the operator to read before letting anyone in. Names in it come
 // from the copy, so nothing in them reaches the terminal as a command to it.
+// The image that repeated it can be older than this checkout (--image), and then says nothing of `teams` or `still`.
 export function reportText(people: Lowered | undefined, at: { backup: number; registry: number; people: number | undefined }): string {
   const list = (names: string[]): string => names.join(', ')
   const lines = [`Restored from the backup of ${when(at.backup)}, with the revocation registry of ${when(at.registry)}.`]
@@ -361,14 +362,14 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
       ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
       ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
       ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
-      ...(people.teams.length ? [`deleted teams: ${list(people.teams)}${people.noTeams ? '. The list was made by a checkout from before teams, so it cannot tell whether they still existed: make them again if they did' : ''}`] : []),
+      ...(people.teams?.length ? [`deleted teams: ${list(people.teams)}${people.noTeams ? '. The list was made by a checkout from before teams, so it cannot tell whether they still existed: make them again if they did' : ''}`] : []),
       ...(people.members.length ? [`every member may no longer: ${list(people.members)}`] : []),
       ...people.cut.map((p) => `${p.name}: ${[
         ...(p.permissions.length ? [`may no longer ${list(p.permissions)}`] : []),
         ...(p.sees ? ['sees fewer agents and channels'] : []),
-        ...(p.teams.length ? [`teams ${list(p.teams.map((t) => `${t.name} (${t.in ? 'no longer manages' : 'left'})`))}`] : []),
+        ...(p.teams?.length ? [`teams ${list(p.teams.map((t) => `${t.name} (${t.in ? 'no longer manages' : 'left'})`))}`] : []),
         ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
-      ].join('; ')}${p.more.length + p.still.length ? `. They still had ${list([...p.more, ...p.still])} another way, so give it back if it is right` : ''}`)
+      ].join('; ')}${p.more.length + (p.still?.length ?? 0) ? `. They still had ${list([...p.more, ...(p.still ?? [])])} another way, so give it back if it is right` : ''}`)
     ]
     lines.push(each.length ? `Taken away again, because the list of who may do what of ${when(at.people)} no longer has it:` : `The list of who may do what of ${when(at.people)} takes nothing else away.`, ...each.map((l) => `  ${l}`))
   } else {

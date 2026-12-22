@@ -198,6 +198,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     }
     const [sales, support, field] = [await give('Vendas', ['fabi', 'gil', 'hugo'], ['gil', 'hugo']), await give('Suporte', ['gil'], ['gil']), await give('Campo', ['fabi'], [])]
 
+    // Closed, whatever a team gives: nobody is said to still have it.
+    await original.query("INSERT INTO conversations (id, kind, name, label, created_at, closed) VALUES ('shut', 'channel', 'fechado', 'fechado', 1, true)")
     // Sees everything in the copy, and later only what a team gives.
     await original.query("UPDATE people SET access = NULL WHERE id = 'iris'")
 
@@ -233,6 +235,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     await teams.setGrants(FIXTURE.owner, support, { agents: none, channels: { add: [], remove: [FIXTURE.general] } })
     await teams.setPeople(FIXTURE.owner, support, { add: ['fabi', 'iris'], remove: [] })
     await teams.deleteTeam(FIXTURE.owner, field)
+    await original.query("INSERT INTO team_channels (team_id, conversation_id, granted_at) VALUES ($1, 'shut', 1)", [support])
     report = await applyStanding(copy, parseAccessList(JSON.stringify(await listOf(original))))
   }, 300_000)
 
@@ -298,6 +301,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     const before = await listOf(copy)
     expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: false, members: [], cut: [] })
     expect(await listOf(copy)).toEqual(before)
+  })
+
+  it('says it could not tell whether the teams still existed, for a list that has none of its own', async () => {
+    const old = await listOf(copy) as Partial<AccessList>
+    delete old.teams
+    const said = await applyStanding(copy, old as AccessList)
+    expect(said).toMatchObject({ noTeams: true, teams: expect.arrayContaining(['Vendas', 'Suporte']) as string[] })
+    expect((await listOf(copy)).teams).toEqual([])
   })
 
   // The host's checkout makes the copies, and can be newer than the server that migrates the database.
