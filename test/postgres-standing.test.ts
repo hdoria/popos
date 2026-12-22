@@ -129,8 +129,9 @@ describe('what a restore takes away', () => {
   // docs/backup.md says a restore does not repeat, and here either way.
   it('has looked at every table', () => {
     const listed = ['people', 'person_roles', 'roles', 'member_permissions', 'document_folders', 'document_folder_access', 'agents', 'teams', 'team_people', 'team_agents', 'team_channels']
+    // An AI provider's key waits for a check, so the default model it answers for waits too.
     const cleared = [
-      'person_keys', 'invites', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
+      'ai_connections', 'ai_default', 'person_keys', 'invites', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages'
     ]
     const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']

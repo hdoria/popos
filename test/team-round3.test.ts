@@ -147,6 +147,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       thread_summary: { event: { type: 'thread_summary', conversationId: 'dm-ana', rootId: 'root', summary: { text: 'private', at: 1, until: 1 } }, is: 'none' },
       agent_replies: { event: { type: 'agent_replies', conversationId: 'dm-ana', replies: [] }, is: 'none' },
       agent_access: { event: { type: 'agent_access', access: { service: 'available', manage: true } }, is: 'none' },
+      ai: { event: { type: 'ai' }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },

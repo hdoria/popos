@@ -3,6 +3,7 @@
 // The server sends only the details an entry may show.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIVITY_PAGE_SIZE } from '../../../shared/administration'
+import { AI_CATALOG, isAiProvider } from '../../../shared/ai-providers'
 import { L, locale } from '../../../shared/lang'
 import type { PersonView } from '../../../shared/people-view'
 import type { Result } from '../../../shared/rpc'
@@ -34,6 +35,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   const text = (key: string): string | undefined => (typeof e.detail?.[key] === 'string' ? (e.detail[key] as string) : undefined)
   const [name, folder] = [text('name'), text('folder')]
   const shared = e.detail?.scope === 'channel'
+  const provider = text('provider')
+  const aiProvider = isAiProvider(provider) ? AI_CATALOG[provider].name : ''
   switch (e.kind) {
     case 'person.joined':
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
@@ -99,6 +102,16 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.changedTeamManagers')
     case 'team.grants':
       return L('ui.teamHistory.changedTeamGrants')
+    case 'ai.connected':
+      return L('ui.teamHistory.connectedAi', { provider: aiProvider })
+    case 'ai.replaced':
+      return L('ui.teamHistory.replacedAiKey', { provider: aiProvider })
+    case 'ai.checked':
+      return L('ui.teamHistory.checkedAiKey', { provider: aiProvider })
+    case 'ai.removed':
+      return L('ui.teamHistory.removedAi', { provider: aiProvider })
+    case 'ai.default':
+      return L('ui.teamHistory.changedDefaultAi')
     default:
       return L('ui.teamHistory.updated')
   }
@@ -260,6 +273,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           {serves('teams') && <option value="team">{L('ui.teams.title')}</option>}
           <option value="members">{L('ui.peopleRoles.memberDefaults')}</option>
           <option value="agent">{L('ui.people.agents')}</option>
+          {serves('aiSettings') && <option value="ai">{L('ui.aiProviders.title')}</option>}
           <option value="document">{L('ui.people.documents')}</option>
           <option value="routine">{L('ui.people.routines')}</option>
         </select>

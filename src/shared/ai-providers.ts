@@ -1,0 +1,194 @@
+// The AI providers an installation can connect, and the models offered for
+// each (docs/postgres-agents.md, docs/adr/0010). The list is code: a page
+// picks from it and never sends an address or a free model name. Ids, picture
+// and PDF support come from each provider's official documentation, read in
+// December 2026.
+
+export const AI_PROVIDERS = [
+  "openai",
+  "anthropic",
+  "gemini",
+  "openrouter",
+  "deepseek",
+  "moonshot",
+  "zai",
+  "minimax",
+] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+export const isAiProvider = (v: unknown): v is AiProvider =>
+  (AI_PROVIDERS as readonly unknown[]).includes(v);
+
+export interface AiModel {
+  id: string;
+  name: string;
+  images: boolean;
+  pdfs: boolean;
+  // Whether it thinks before it answers. Thinking counts toward the output
+  // limit, so these are asked for little of it and given room for it.
+  thinks: boolean;
+}
+
+const model = (
+  id: string,
+  name: string,
+  takes: "all" | "images" | "text",
+  thinks = true
+): AiModel => ({
+  id,
+  images: takes !== "text",
+  name,
+  pdfs: takes === "all",
+  thinks,
+});
+
+export const AI_CATALOG: Record<
+  AiProvider,
+  { name: string; models: readonly [AiModel, ...AiModel[]] }
+> = {
+  anthropic: {
+    models: [
+      model("claude-sonnet-5-6", "Claude Sonnet 5.6", "all"),
+      model("claude-opus-5-6", "Claude Opus 5.6", "all"),
+      model("claude-fable-5-2", "Claude Fable 5.2", "all"),
+      model("claude-haiku-5-5", "Claude Haiku 5.5", "all"),
+    ],
+    name: "Anthropic",
+  },
+  deepseek: {
+    // Asked not to think: see chat-completions.ts.
+    models: [
+      model("deepseek-flash", "DeepSeek Flash", "images", false),
+      model("deepseek-v4-pro", "DeepSeek V4 Pro", "text", false),
+    ],
+    name: "DeepSeek",
+  },
+  gemini: {
+    models: [
+      model("gemini-3.8-flash", "Gemini 3.8 Flash", "all"),
+      model("gemini-4-carbon", "Gemini 4 Carbon", "all"),
+      model("gemini-4-neon", "Gemini 4 Neon", "all"),
+      model("gemini-helium", "Gemini Helium", "all"),
+      model("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "all"),
+    ],
+    name: "Google Gemini",
+  },
+  minimax: {
+    models: [
+      model("MiniMax-M4", "MiniMax M4", "images"),
+      model("MiniMax-M4-Highspeed", "MiniMax M4 Highspeed", "images"),
+      model("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash", "images"),
+    ],
+    name: "MiniMax",
+  },
+  moonshot: {
+    models: [
+      model("kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
+      model("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", "images"),
+      model("kimi-k3", "Kimi K3", "images"),
+    ],
+    name: "Kimi (Moonshot AI)",
+  },
+  openai: {
+    models: [
+      model("gpt-5.4-mini", "GPT-5.4 mini", "all", false),
+      model("gpt-6.3-astra", "GPT-6.3 Astra", "all"),
+      model("gpt-6.2-sol", "GPT-6.2 Sol", "all"),
+      model("gpt-6.1-terra", "GPT-6.1 Terra", "all"),
+      model("gpt-6-luna", "GPT-6 Luna", "all"),
+    ],
+    name: "OpenAI",
+  },
+  openrouter: {
+    models: [
+      model("anthropic/claude-sonnet-5.6", "Claude Sonnet 5.6", "all"),
+      model("anthropic/claude-opus-5.6", "Claude Opus 5.6", "all"),
+      model("openai/gpt-6.2-sol", "GPT-6.2 Sol", "all"),
+      model("google/gemini-helium", "Gemini Helium", "all"),
+      model("x-ai/grok-4.7", "Grok 4.7", "all"),
+      model("mistralai/mistral-large-4-0", "Mistral Large 4", "images"),
+      model("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
+      model("z-ai/glm-5.4", "GLM-5.4", "images"),
+      model("minimax/minimax-m4", "MiniMax M4", "images"),
+      model("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "images"),
+    ],
+    name: "OpenRouter",
+  },
+  zai: {
+    models: [
+      model("glm-5.4", "GLM-5.4", "images"),
+      model("glm-5.3-flash", "GLM-5.3 Flash", "images"),
+      model("glm-5.3-flashx", "GLM-5.3 FlashX", "images"),
+      model("glm-5.3", "GLM-5.3", "text"),
+    ],
+    name: "Z.ai",
+  },
+};
+
+// Which provider and model answer. Unset on an agent: the installation's
+// default.
+export interface AiChoice {
+  provider: AiProvider;
+  model: string;
+}
+
+export const modelOf = (c: AiChoice): AiModel | undefined =>
+  AI_CATALOG[c.provider].models.find((m) => m.id === c.model);
+
+// A choice on the list, or undefined. Extra fields are not a choice.
+export function aiChoice(v: unknown): AiChoice | undefined {
+  if (typeof v !== "object" || v === null || Object.keys(v).length !== 2) {
+    return undefined;
+  }
+  const { provider, model: id } = v as { provider?: unknown; model?: unknown };
+  if (!isAiProvider(provider) || typeof id !== "string") {
+    return undefined;
+  }
+  const choice = { model: id, provider };
+  return modelOf(choice) ? choice : undefined;
+}
+
+export const AI_KEY = { max: 512, min: 16 } as const;
+
+// A key as a header can carry it: printable, no spaces. Undefined otherwise.
+export function aiKey(v: unknown): string | undefined {
+  const key = typeof v === "string" ? v.trim() : "";
+  return key.length >= AI_KEY.min &&
+    key.length <= AI_KEY.max &&
+    /^[\u0021-\u007E]+$/u.test(key)
+    ? key
+    : undefined;
+}
+
+// ready: its key answers. review: a restored copy, until an administrator
+// checks it. unreadable: sealed under another server key, so only a new key
+// brings it back.
+export type AiConnectionState = "ready" | "review" | "unreadable";
+
+// A connected provider as the owner and administrators read it. `server`: the
+// key comes from the server's own settings and is not changed here.
+export interface AiConnection {
+  provider: AiProvider;
+  source: "settings" | "server";
+  state: AiConnectionState;
+  // The key's last characters, for a key saved here.
+  last4?: string;
+  checkedAt?: number;
+  // Active agents that chose this provider themselves.
+  agents: number;
+}
+
+export interface AiSettings {
+  connections: AiConnection[];
+  // Null: the server's own settings, when it has them.
+  default: AiChoice | null;
+  // The model the server's own settings name, when they name an AI service.
+  serverModel?: string;
+}
+
+// What whoever manages agents picks from. Nothing of the keys.
+export interface AiOptions {
+  providers: AiProvider[];
+  // What an agent with no choice of its own uses now; null when nothing does.
+  default: { provider: AiProvider; model: string } | null;
+}

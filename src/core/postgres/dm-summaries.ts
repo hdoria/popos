@@ -8,8 +8,9 @@ import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type PostgresChat, conversationAt, conversationEvents } from './chat'
+import { aiServices, type AiServices, type AiSource, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
-import type { AgentService, ReplyTurn } from './openai-responses'
+import type { ReplyTurn } from './openai-responses'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { conversations, messages } from './schema'
@@ -44,11 +45,13 @@ async function recent(c: PoolClient, id: string): Promise<ReplyTurn[]> {
 
 export class DmSummaries {
   private readonly busy = new Set<string>()
-  constructor(private readonly pool: Pool, private readonly chat: PostgresChat, private readonly service?: AgentService) {}
+  private readonly services: AiServices
+  constructor(private readonly pool: Pool, private readonly chat: PostgresChat, service?: AiSource) {
+    this.services = aiServices(service)
+  }
 
   async generate(owner: string, id: string): Promise<void> {
-    const service = this.service
-    if (!service) throw new Refusal(L('core.postgresTasks.offline'))
+    if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     if (this.busy.has(owner)) throw new Refusal(L('core.dmSummary.busy'))
     this.busy.add(owner)
     try {
@@ -56,6 +59,8 @@ export class DmSummaries {
         const { dm } = await reach(c, owner, id, true)
         const input = await recent(c, id)
         if (!input.length) throw new Refusal(L('core.dmSummary.empty'))
+        // What was said to this agent goes only to the provider the agent itself uses.
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), (await activeAgent(c, dm.name))?.ai)
         return {
           version: dm.summaryAt ?? null,
           response: service.reply({ instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs))

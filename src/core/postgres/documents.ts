@@ -38,7 +38,7 @@ import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversati
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
 import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
 import { conversationAt } from './chat'
-import type { AgentService } from './openai-responses'
+import { aiServices, type AiServices, type AiSource } from './ai-services'
 import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { documentContains, documentSnippet } from './document-search'
@@ -134,7 +134,7 @@ export interface Changed<T> {
 }
 
 export interface DocumentsOptions {
-  service?: AgentService
+  service?: AiSource
   limits?: Partial<Limits>
   // The text of a PDF, Word or Excel file (src/core/wiki-extract.ts extractFile); a failure keeps the file without text.
   extract?: (name: string, data: Buffer) => Promise<string>
@@ -187,7 +187,7 @@ function checkUpload(w: World, folderId: string, copy?: { audience?: string }): 
 
 export class PostgresDocuments {
   private readonly cataloguing = new Set<string>()
-  private readonly service?: AgentService
+  private readonly services: AiServices
   private readonly limits: Limits
   private readonly extract: (name: string, data: Buffer) => Promise<string>
   private readonly told: (personIds: string[]) => void
@@ -196,7 +196,7 @@ export class PostgresDocuments {
     private readonly pool: Pool,
     o: DocumentsOptions = {}
   ) {
-    this.service = o.service
+    this.services = aiServices(o.service)
     this.limits = { ...DOC_LIMITS, ...o.limits }
     this.extract = o.extract ?? noExtract
     this.told = o.told ?? (() => undefined)
@@ -420,8 +420,8 @@ export class PostgresDocuments {
   async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now()): Promise<Doc> {
     const name = cleanFileName(p.name) || notAKind()
     const data = decodeUpload(p.data)
-    const service = p.consent === true ? this.service : undefined
-    if (service) {
+    const catalogued = p.consent === true && this.services.state() === 'available'
+    if (catalogued) {
       if (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.running) return refuse(L('core.documentCatalogue.busy'))
       this.cataloguing.add(actor)
     }
@@ -430,9 +430,9 @@ export class PostgresDocuments {
       await this.ensureRoot(actor, now)
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
       const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now)
-      if (!service) return doc
+      if (!catalogued) return doc
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, service, abort.signal, now)))
+        same(await startCatalogue(c, db, w, doc, this.services, abort.signal, now)))
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>
@@ -441,7 +441,7 @@ export class PostgresDocuments {
       return doc
     } finally {
       abort.abort()
-      if (service) this.cataloguing.delete(actor)
+      if (catalogued) this.cataloguing.delete(actor)
     }
   }
 
@@ -457,7 +457,7 @@ export class PostgresDocuments {
   async remind(actor: string, p: Params<'docRemind'>, now = Date.now()): Promise<{ routineId: string }> {
     const conversationId = idOf(p.conversationId) ?? invalid()
     if (p.consent !== true) return invalid()
-    if (!this.service) return refuse(L('core.postgresTasks.offline'))
+    if (this.services.state() === 'unavailable') return refuse(L('core.postgresTasks.offline'))
     const result = await transaction(this.pool, async c => {
       await shareAdministration(c)
       const person = await this.actor(c, actor)

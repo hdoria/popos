@@ -1,0 +1,237 @@
+// The providers that speak OpenAI's Chat Completions: OpenRouter, DeepSeek,
+// Kimi (Moonshot AI), Z.ai and MiniMax. Same request everywhere but for what
+// DIALECTS says of each, from its own documentation. A read round replays the
+// assistant's message as it came, its reasoning included, then the result.
+import type { AiModel, AiProvider } from "../../shared/ai-providers";
+import {
+  exchange,
+  isRecord,
+  records,
+  replayedTools,
+  settle,
+  THINKING_ROOM,
+  turnsOf,
+} from "./service";
+import type {
+  AgentService,
+  Answer,
+  ReplyOutcome,
+  ReplyRequest,
+  ReplyTurn,
+  ServiceFailure,
+  Transport,
+} from "./service";
+
+export type ChatProvider = Exclude<
+  AiProvider,
+  "openai" | "anthropic" | "gemini"
+>;
+
+interface Dialect {
+  url: string;
+  // The name of the output limit.
+  limit: "max_tokens" | "max_completion_tokens";
+  // The tool_choice values it documents. Where a round can't define tools and
+  // call none, it defines none.
+  choices: "auto and none" | "auto" | "none documented";
+  // What else goes in every request.
+  extra: Record<string, unknown>;
+}
+
+const DIALECTS: Record<ChatProvider, Dialect> = {
+  deepseek: {
+    choices: "auto and none",
+    // With thinking on, it refuses a tool round unless every earlier answer
+    // comes back with its reasoning, which a conversation doesn't keep.
+    extra: { thinking: { type: "disabled" } },
+    limit: "max_tokens",
+    url: "https://api.deepseek.com/chat/completions",
+  },
+  minimax: {
+    choices: "none documented",
+    extra: { reasoning_effort: "low" },
+    limit: "max_completion_tokens",
+    url: "https://api.minimax.io/v1/chat/completions",
+  },
+  moonshot: {
+    choices: "auto and none",
+    extra: { reasoning_effort: "low" },
+    limit: "max_completion_tokens",
+    url: "https://api.moonshot.ai/v1/chat/completions",
+  },
+  openrouter: {
+    choices: "auto and none",
+    // Only to providers behind it that don't keep what they are sent, and a
+    // PDF only to the model itself, never to a separate reader.
+    extra: {
+      parallel_tool_calls: false,
+      plugins: [{ id: "file-parser", pdf: { engine: "native" } }],
+      provider: { data_collection: "deny" },
+      reasoning: { effort: "low" },
+    },
+    limit: "max_tokens",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+  },
+  zai: {
+    choices: "auto",
+    extra: { reasoning_effort: "low" },
+    limit: "max_tokens",
+    url: "https://api.z.ai/api/paas/v4/chat/completions",
+  },
+};
+
+const messageOf = (t: ReplyTurn): unknown => {
+  const files = (t.files ?? []).map((f, i) => {
+    const data = `data:${f.kind === "image" ? f.mime : "application/pdf"};base64,${f.data.toString("base64")}`;
+    return f.kind === "image"
+      ? { image_url: { url: data }, type: "image_url" }
+      : {
+          file: { file_data: data, filename: `document-${i + 1}.pdf` },
+          type: "file",
+        };
+  });
+  return {
+    content:
+      files.length > 0 ? [{ text: t.text, type: "text" }, ...files] : t.text,
+    role: t.role,
+  };
+};
+
+const callNames = (items: unknown[]): unknown[] =>
+  records(items)
+    .flatMap((m) => records(m.tool_calls))
+    .map((c) => (isRecord(c.function) ? c.function.name : undefined));
+
+function toolsOf(
+  request: ReplyRequest,
+  dialect: Dialect
+): Record<string, unknown> {
+  const offered = request.tools ?? [];
+  const replayed =
+    dialect.choices === "auto and none"
+      ? replayedTools((request.reads ?? []).flatMap((r) => callNames(r.items)))
+      : [];
+  const tools = offered.length > 0 ? offered : replayed;
+  if (tools.length === 0) {
+    return {};
+  }
+  return {
+    ...(dialect.choices === "none documented"
+      ? {}
+      : { tool_choice: offered.length > 0 ? "auto" : "none" }),
+    tools: tools.map((t) => ({
+      function: {
+        description: t.description,
+        name: t.name,
+        parameters: t.parameters,
+      },
+      type: "function",
+    })),
+  };
+}
+
+const ENDS: Record<string, Answer["end"]> = {
+  content_filter: "refused",
+  length: "cut",
+  model_context_window_exceeded: "cut",
+  sensitive: "refused",
+  stop: "completed",
+  tool_calls: "completed",
+};
+
+// MiniMax says what failed inside an HTTP 200.
+const BASE_FAILURES: Record<number, ServiceFailure> = {
+  1002: "rate-limited",
+  1004: "rejected",
+  1008: "rejected",
+  1027: "refusal",
+  1039: "incomplete",
+  2013: "rejected",
+};
+
+function failureOf(
+  provider: ChatProvider,
+  body: Record<string, unknown>
+): ReplyOutcome | undefined {
+  if (provider === "minimax" && isRecord(body.base_resp)) {
+    const code = Number(body.base_resp.status_code ?? 0);
+    if (code !== 0) {
+      return { ok: false, reason: BASE_FAILURES[code] ?? "unavailable" };
+    }
+  }
+  // OpenRouter does the same for the provider behind it.
+  return isRecord(body.error)
+    ? { ok: false, reason: "unavailable" }
+    : undefined;
+}
+
+function answerOf(body: Record<string, unknown>): Answer {
+  const choice = records(body.choices)[0] ?? {};
+  const message = isRecord(choice.message) ? choice.message : {};
+  const refused = typeof message.refusal === "string" && message.refusal !== "";
+  const text = typeof message.content === "string" ? message.content : "";
+  return {
+    calls: (Array.isArray(message.tool_calls) ? message.tool_calls : []).map(
+      (raw: unknown) => {
+        const call = isRecord(raw) ? raw : {};
+        const fn = isRecord(call.function) ? call.function : {};
+        return { arguments: fn.arguments, id: call.id, name: fn.name };
+      }
+    ),
+    end:
+      refused && text === ""
+        ? "refused"
+        : (ENDS[String(choice.finish_reason)] ?? "failed"),
+    items: [message],
+    text,
+  };
+}
+
+export function chatService(
+  provider: ChatProvider,
+  key: string,
+  model: AiModel,
+  transport: Transport
+): AgentService {
+  const dialect = DIALECTS[provider];
+  return {
+    model: model.id,
+    provider,
+    async reply(request, signal) {
+      return await exchange(
+        transport,
+        {
+          body: {
+            ...dialect.extra,
+            [dialect.limit]:
+              request.maxOutputTokens + (model.thinks ? THINKING_ROOM : 0),
+            messages: [
+              { content: request.instructions, role: "system" },
+              ...turnsOf(request).map(messageOf),
+              ...(request.reads ?? []).flatMap((r) => [
+                ...r.items,
+                { content: r.output, role: "tool", tool_call_id: r.callId },
+              ]),
+            ],
+            model: model.id,
+            stream: false,
+            ...toolsOf(request, dialect),
+          },
+          headers: { authorization: `Bearer ${key}` },
+          url: dialect.url,
+        },
+        signal,
+        (raw) => {
+          const body = isRecord(raw) ? raw : {};
+          return {
+            outcome:
+              failureOf(provider, body) ??
+              settle(answerOf(body), request.tools ?? []),
+            tokens: isRecord(body.usage) ? body.usage.total_tokens : undefined,
+          };
+        }
+      );
+    },
+    takes: { image: model.images, pdf: model.pdfs },
+  };
+}

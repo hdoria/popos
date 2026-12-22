@@ -19,7 +19,12 @@ const isRole = (value: unknown): boolean => value === 'member' || value === 'adm
 const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'document.folder_access': ['name'],
   'document.to_personal': ['folder'],
-  'document.deleted': ['name', 'folder']
+  'document.deleted': ['name', 'folder'],
+  'ai.connected': ['provider'],
+  'ai.replaced': ['provider'],
+  'ai.checked': ['provider'],
+  'ai.removed': ['provider'],
+  'ai.default': ['provider', 'model']
 }
 
 // An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public

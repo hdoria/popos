@@ -168,6 +168,7 @@ export interface State {
   channelSummaryChanges: Record<string, number> // an edit invalidates only its own channel
   reportsRev: number // discard aggregates, pages and in-flight reads when the viewer's access changes
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
+  aiRev: number // goes up when the AI providers or the default change (PostgreSQL): what shows them reads again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
@@ -229,6 +230,7 @@ let state: State = {
   channelSummaryChanges: {},
   reportsRev: 0,
   wikiRev: 0,
+  aiRev: 0,
   whatsappRev: 0,
   docsRev: 0,
   invitesRev: 0,
@@ -909,7 +911,7 @@ function apply(e: CoreEvent): void {
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
-    set((s) => ({ ...s, agents: s.agents.map((agent) => ({ ...agent, instructions: '' })) }))
+    set((s) => ({ ...s, agents: s.agents.map(({ ai: _ai, ...agent }) => ({ ...agent, instructions: '' })) }))
   }
   if (onPostgres() && serves('inbox')) {
     // A revocation can change the audience without changing the document or question.
@@ -1085,6 +1087,8 @@ function apply(e: CoreEvent): void {
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
         return { ...s, whatsappRev: s.whatsappRev + 1 }
+      case 'ai':
+        return { ...s, aiRev: s.aiRev + 1 }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
       case 'invites': {

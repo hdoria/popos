@@ -1,6 +1,7 @@
 // Domain types shared by the core (utility process) and the renderer.
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
+import type { AiChoice } from './ai-providers'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
 import type { ClassifierConfig, ClassifierJob } from './classifiers'
 import type { ChannelLayout } from './channel-layout'
@@ -88,6 +89,7 @@ export interface Agent {
   avatar?: AvatarDefinition // a drawn character (open-bot-avatar), over the face; a picture wins over it
   avatarFinish?: AvatarFinish // the drawn character's finish: fur or glass; unset: flat, as it always was
   wiki?: WikiAccess // what it can do with the wiki; 'read' when unset
+  ai?: AiChoice // on PostgreSQL, the AI provider and model it was given; only for whoever manages agents
   instructions: string
   modelId: string
   // Where a reply goes when modelId's subscription is out (its 5-hour or weekly limit, a 429): tried

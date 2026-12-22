@@ -8,6 +8,7 @@
 import type { Permission } from './administration'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
+import type { AiChoice } from './ai-providers'
 import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './types'
 
@@ -89,8 +90,10 @@ export type ReplyFailure =
   | 'network' // the service could not be reached
   | 'interrupted' // the server could not finish the request; never asked again, it may have been billed
   | 'revoked' // whoever asked lost the conversation, a permission or the agent before the answer
+  | 'provider-unavailable' // the AI provider or model the agent uses is not connected here, or waits for a check
+  | 'files-unsupported' // the agent's model doesn't take the files sent
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported']
 
 // What the agent says in the conversation when it could not answer: nothing about what was sent, or how.
 export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
@@ -103,7 +106,9 @@ export const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   incomplete: 'I couldn’t finish an answer. Try asking in fewer words.',
   empty: 'I had nothing to say to that. Try asking another way.',
   network: 'I couldn’t reach the AI service. Ask again in a moment.',
-  interrupted: 'The server could not finish this reply. Ask again if you still need it.'
+  interrupted: 'The server could not finish this reply. Ask again if you still need it.',
+  'provider-unavailable': 'I can’t answer: the AI provider I use is not connected. Ask an administrator to check it in Settings.',
+  'files-unsupported': 'I can’t read the files you sent: my AI model doesn’t take them. Nothing was sent.'
 }
 
 // The board uses only the progress of requests the person can already read in the chat.
@@ -155,6 +160,7 @@ export interface AgentRecord {
   handle: string
   instructions: string
   wiki: AgentWiki
+  ai?: AiChoice // unset: the installation's default
   archived?: boolean
   deleted?: boolean
   createdAt: number
@@ -171,8 +177,8 @@ function colorOf(id: string): AgentColor {
 }
 
 // An agent as the Tucano's screens read it (src/shared/types.ts Agent). Its instructions only for whoever may manage
-// agents; everyone else gets them empty. It runs on the server's AI service: no model, account, tools, computer or
-// budget of its own here.
+// agents, and so its choice of AI provider and model (`ai`; unset, the installation's default). No account, tools,
+// computer or budget of its own here.
 export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
   return {
     id: r.id,
@@ -193,6 +199,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),
+    ...(withInstructions && !r.deleted && r.ai ? { ai: r.ai } : {}),
     ...(r.deleted ? { deleted: true } : {})
   }
 }

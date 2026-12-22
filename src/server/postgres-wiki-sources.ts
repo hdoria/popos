@@ -1,6 +1,6 @@
 // The wiki's sources and writing instructions. Only a committed change tells other pages to reload.
 import type { Pool } from 'pg'
-import type { AgentService } from '../core/postgres/openai-responses'
+import type { AiSource } from '../core/postgres/ai-services'
 import { PostgresWikiCuration } from '../core/postgres/wiki-curation'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresWikiSources, type WikiSourcesOptions } from '../core/postgres/wiki-sources'
@@ -11,7 +11,7 @@ import type { PostgresChatPages } from './postgres-chat'
 
 export const WIKI_SOURCE_METHODS = ['wikiSources', 'wikiSource', 'wikiRemoveSource', 'wikiAddNote', 'wikiAddFile', 'wikiAddLink', 'wikiOpenOriginal', 'wikiSchema', 'wikiSaveSchema', 'wikiIngestAgain', 'wikiRedoChange'] as const satisfies readonly Method[]
 
-export function serveWikiSources(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, options: WikiSourcesOptions & { service?: AgentService } = {}): PostgresWikiSources {
+export function serveWikiSources(pages: Pick<PostgresChatPages, 'register' | 'tell'>, pool: Pool, options: WikiSourcesOptions & { service?: AiSource } = {}): PostgresWikiSources {
   const store = new PostgresWikiSources(pool, { extract: options.extract ?? documentReader(), readLink: options.readLink ?? linkReader() })
   const changed = (): void => pages.tell({ type: 'wiki' })
   pages.register('wikiSources', async ({ person, params }) => {

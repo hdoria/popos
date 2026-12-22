@@ -2,6 +2,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { type AgentRecord, isAgentWiki, toAgent } from '../../shared/agents'
+import type { AiProvider } from '../../shared/ai-providers'
 import type { Agent, Person } from '../../shared/types'
 
 export interface AgentRow {
@@ -10,6 +11,8 @@ export interface AgentRow {
   handle: string | null
   instructions: string
   wiki: string
+  ai_provider: AiProvider | null
+  ai_model: string | null
   created_at: string
   updated_at: string
   archived_at: string | null
@@ -17,7 +20,7 @@ export interface AgentRow {
 }
 
 // What every read of an agent selects, for toRecord.
-export const AGENT_COLUMNS = 'id, name, handle, instructions, wiki, created_at, updated_at, archived_at, deleted_at'
+export const AGENT_COLUMNS = 'id, name, handle, instructions, wiki, ai_provider, ai_model, created_at, updated_at, archived_at, deleted_at'
 
 // A row as the store keeps it. A wiki value the migration's check would never let in reads as 'none'.
 export const toRecord = (r: AgentRow): AgentRecord => ({
@@ -26,6 +29,7 @@ export const toRecord = (r: AgentRow): AgentRecord => ({
   handle: r.handle ?? '',
   instructions: r.instructions,
   wiki: isAgentWiki(r.wiki) ? r.wiki : 'none',
+  ...(r.ai_provider && r.ai_model ? { ai: { provider: r.ai_provider, model: r.ai_model } } : {}),
   archived: r.archived_at != null,
   ...(r.deleted_at != null ? { deleted: true } : {}),
   createdAt: Number(r.created_at),

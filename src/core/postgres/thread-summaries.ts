@@ -11,10 +11,11 @@ import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
+import { aiServices, type AiServices, type AiSource, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
 import { database, storedMessage } from './message-store'
-import type { AgentService, ReplyTurn } from './openai-responses'
+import type { ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import { NAME_LOCK } from './person-names'
 import { Refusal } from './refusal'
@@ -108,15 +109,17 @@ type Changed = (conversationId: string, rootId: string) => void | Promise<void>
 
 export class ThreadSummaries {
   private readonly busy = new Set<string>()
-  constructor(private readonly pool: Pool, private readonly service?: AgentService, private readonly changed?: Changed) {}
+  private readonly services: AiServices
+  constructor(private readonly pool: Pool, service?: AiSource, private readonly changed?: Changed) {
+    this.services = aiServices(service)
+  }
 
   edit(actorId: string, rootId: string, text: string, expectedAt: number): Promise<void> {
     return this.save(actorId, rootId, text, expectedAt)
   }
 
   async summarize(actorId: string, rootId: string): Promise<void> {
-    const service = this.service
-    if (!service) throw new Refusal(L('core.postgresTasks.offline'))
+    if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
     let started = false
     try {
       const { draft, response } = await transaction(this.pool, async (c) => {
@@ -124,6 +127,7 @@ export class ThreadSummaries {
         if (this.busy.has(rootId)) throw new Refusal(L('core.dmSummary.busy'))
         const draft = await context(c, rootId, thread)
         if (!draft.input.length) throw new Refusal(L('core.dmSummary.empty'))
+        const service = await serviceOrRefuse(this.services, drizzleOn(c))
         this.busy.add(rootId)
         started = true
         // Observe a rejection immediately, even if COMMIT fails and nobody awaits the answer.

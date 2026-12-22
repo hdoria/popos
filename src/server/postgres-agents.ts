@@ -22,7 +22,7 @@
 //
 // Talking to an agent is sendMessage: a message in an agent's DM, or one naming agents by @handle in a channel,
 // queues their replies in its own transaction (src/core/postgres/chat.ts). Without an AI service the message
-// stands and nothing is queued. The service is the server's own (openAiService): no page picks its address, model
+// stands and nothing is queued. The service is the agent's or the installation's choice (src/core/postgres/ai-services.ts): no page picks its address, model
 // or key, and none of its errors reach a page.
 import type { Pool } from 'pg'
 import { permissionsIn } from '../core/postgres/administration'
@@ -75,14 +75,14 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}) }, now)
+          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai !== undefined ? { ai: p.ai } : {}) }, now)
         }
       ],
       [
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai !== undefined ? { ai: p.ai } : {}) }, now)
         }
       ],
       ['archiveAgent', async ({ person, params, now }) => {

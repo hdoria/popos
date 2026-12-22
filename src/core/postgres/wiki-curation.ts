@@ -8,7 +8,8 @@ import { L } from '../../shared/lang'
 import type { Person } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import type { Tx } from './drizzle'
-import type { AgentService, ReplyRequest } from './openai-responses'
+import { aiServices, type AiServices, type AiSource, serviceOrRefuse } from './ai-services'
+import type { ReplyRequest } from './openai-responses'
 import { PostgresWiki } from './wiki'
 import { proposeWikiChange } from './wiki-changes'
 import { textOf } from './wiki-changes-rules'
@@ -59,8 +60,12 @@ function request(m: Awaited<ReturnType<typeof material>>): ReplyRequest {
 export class PostgresWikiCuration extends PostgresWiki {
   private readonly actors = new Set<string>()
   private readonly reading = new Set<string>()
+  private readonly services: AiServices
 
-  constructor(pool: Pool, private readonly service?: AgentService) { super(pool) }
+  constructor(pool: Pool, service?: AiSource) {
+    super(pool)
+    this.services = aiServices(service)
+  }
 
   generate(actorId: string, sourceId: string): Promise<void> {
     return this.suggest(actorId, { sourceId })
@@ -72,8 +77,7 @@ export class PostgresWikiCuration extends PostgresWiki {
   }
 
   private async suggest(actorId: string, target: Target): Promise<void> {
-    const service = this.service
-    if (!service) return refuse(L('core.postgresTasks.offline'))
+    if (this.services.state() === 'unavailable') return refuse(L('core.postgresTasks.offline'))
     if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.running) return busy()
     this.actors.add(actorId)
     let reading: string | undefined
@@ -81,6 +85,7 @@ export class PostgresWikiCuration extends PostgresWiki {
       const { initial, response } = await this.write(actorId, async (db, person) => {
         const initial = await material(db, person, target)
         if (this.reading.has(initial.source.id)) return busy()
+        const service = await serviceOrRefuse(this.services, db)
         reading = initial.source.id
         this.reading.add(reading)
         return { initial, response: service.reply(request(initial), AbortSignal.timeout(AGENT_LIMITS.timeoutMs)) }

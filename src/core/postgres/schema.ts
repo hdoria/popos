@@ -7,6 +7,8 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import type { Answer, Decision } from '../../shared/questions'
+import { AI_PROVIDERS } from '../../shared/ai-providers'
+import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
@@ -351,9 +353,15 @@ export const agents = pgTable(
     // 0027: whether it reads the team wiki; none unless whoever manages agents turns it on.
     wiki: text('wiki').notNull().default('none'),
     // 0046: a deleted agent keeps its identity for history and releases its handle.
-    deletedAt: int8('deleted_at')
+    deletedAt: int8('deleted_at'),
+    // 0054: the AI provider and model it uses; unset, the installation's default.
+    aiProvider: text('ai_provider', { enum: AI_PROVIDERS }),
+    aiModel: text('ai_model')
   },
   (t) => [
+    check('agents_ai_provider_check', oneOfProviders('ai_provider')),
+    check('agents_ai_model_check', sql.raw(`(ai_model ~ ${AI_MODEL_CHECK})`)),
+    check('agents_ai_check', sql.raw('((ai_provider IS NULL) = (ai_model IS NULL))')),
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
     check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
@@ -364,7 +372,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -419,12 +427,15 @@ export const replyReceipts = pgTable(
     tokens: integer('tokens'),
     ms: int8('ms').notNull(),
     tool: text('tool', { enum: RECEIPT_TOOLS }),
-    status: text('status', { enum: ['ok', 'failed'] }).notNull()
+    status: text('status', { enum: ['ok', 'failed'] }).notNull(),
+    // 0054
+    provider: text('provider', { enum: AI_PROVIDERS })
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
+    check('reply_receipts_provider_check', oneOfProviders('provider')),
     check('reply_receipts_round_check', sql.raw('(round >= 1)')),
-    check('reply_receipts_model_check', sql.raw(`(model ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$'::text)`)),
+    check('reply_receipts_model_check', sql.raw(`(model ~ ${AI_MODEL_CHECK})`)),
     check('reply_receipts_tokens_check', sql.raw('(tokens >= 0)')),
     check('reply_receipts_ms_check', sql.raw('(ms >= 0)')),
     check('reply_receipts_tool_check', sql.raw(`(tool = ANY (${textArray(RECEIPT_TOOLS)}))`)),
@@ -602,6 +613,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
+export { aiConnections, aiDefault } from './ai-schema'
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teams, teamPeople, teamAgents, teamChannels } from './teams-schema'

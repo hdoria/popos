@@ -155,7 +155,12 @@ export const AUDIT_KINDS = [
   'team.deleted',
   'team.people',
   'team.managers',
-  'team.grants'
+  'team.grants',
+  'ai.connected',
+  'ai.replaced',
+  'ai.checked',
+  'ai.removed',
+  'ai.default'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 

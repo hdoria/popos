@@ -3,9 +3,12 @@
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
+import { AI_PROVIDERS } from './ai-providers'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
+
+const AI_PROVIDER = `[${AI_PROVIDERS.join(',')}]`
 
 export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
@@ -45,8 +48,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setChannelMembers: { id: 's', agentIds: 'S' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
-  createAgent: { name: 's', handle: 's?', instructions: 's?', wiki: 's?' },
-  updateAgent: { id: 's', name: 's?', handle: 's?', instructions: 's?', wiki: 's?' },
+  createAgent: { name: 's', handle: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
+  updateAgent: { id: 's', name: 's?', handle: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   retryAgentReply: { id: 's', note: 's?' },
   continueAgentReply: { id: 's' },
@@ -331,6 +334,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setTeamGrants: { id: 's', addAgents: 'S', removeAgents: 'S', addChannels: 'S', removeChannels: 'S' },
   teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
+  aiSettings: {},
+  aiOptions: {},
+  connectAiProvider: { provider: AI_PROVIDER, key: 's' },
+  checkAiProvider: { provider: AI_PROVIDER },
+  removeAiProvider: { provider: AI_PROVIDER },
+  setAiDefault: { choice: 'o|null' },
   setMyTheme: { theme: '[system,light,dark]' },
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
@@ -411,6 +420,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   invitePerson: { about: 500, name: 200 },
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
+  connectAiProvider: { key: 2_000 },
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },

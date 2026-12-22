@@ -5,7 +5,7 @@ import { ThreadSummaries } from '../core/postgres/thread-summaries'
 import { DocumentQuestions } from '../core/postgres/document-questions'
 import { DmSummaries } from '../core/postgres/dm-summaries'
 import { PersonalMemories } from '../core/postgres/memories'
-import type { AgentService } from '../core/postgres/openai-responses'
+import type { AiSource } from '../core/postgres/ai-services'
 import { Refusal } from '../core/postgres/refusal'
 import { L } from '../shared/lang'
 import type { Params } from '../shared/rpc'
@@ -14,7 +14,7 @@ import type { PostgresChatPages } from './postgres-chat'
 
 type Method = 'addMemory' | 'editMemory' | 'confirmMemory' | 'forgetMemory' | 'purgeMemory' | 'editSummary' | 'summarizeNow' | 'editThreadSummary' | 'summarizeThreadNow'
 
-export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell' | 'chat'>, pool: Pool, service?: AgentService): void {
+export function serveKnowledge(pages: Pick<PostgresChatPages, 'register' | 'tell' | 'chat'>, pool: Pool, service?: AiSource): void {
   const questions = new DocumentQuestions(pool, service)
   pages.register('docAsk', async ({ person, params }) => {
     const wrong = paramsError('docAsk', params) ?? limitError('docAsk', params)
