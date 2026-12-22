@@ -1,14 +1,14 @@
 # The server image (Dockerfile) on GitHub's registry: ghcr.io/<owner>/popos-server, for x64 and ARM64, each built on a
 # runner of its own (no emulation) and joined under one tag. Published by hand, from main only (docs/new-client.md).
-# The tag is the version and the commit, as `new-client` names what it builds. It is never moved, and there is no
-# `latest`: an installation changes version when someone decides so. A pull request that touches this builds both and
-# publishes nothing.
+# The tag is the version and the commit, as `new-client` names what it builds. It is never moved
+# (.github/scripts/publish-image.sh), and there is no `latest`: an installation changes version when someone decides so.
+# A pull request that touches this builds both, publishes nothing and can't: it never gets the right to.
 name: Server image
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['.github/workflows/docker.yml', 'Dockerfile', '.dockerignore']
+    paths: ['.github/workflows/docker.yml', '.github/scripts/publish-image.sh', 'Dockerfile', '.dockerignore']
 
 permissions:
   contents: read
@@ -20,45 +20,9 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/popos-server
 
 jobs:
-  tag:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: tag
-        run: |
-          tag="$(node -p "require('./package.json').version")-${GITHUB_SHA::12}"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - if: github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Never over an image already published
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          REF: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
-        run: |
-          if said="$(docker buildx imagetools inspect "$REF" 2>&1)"; then
-            echo "::error::$REF is already published"
-            exit 1
-          fi
-          # Only the registry's own "not found" says it is free: a network, sign-in or registry failure stops here.
-          case "$said" in
-            *': not found'*) ;;
-            *) echo "$said"; echo "::error::Couldn't tell whether $REF is published"; exit 1 ;;
-          esac
-
-  build:
-    needs: tag
-    strategy:
+  try:
+    if: github.event_name == 'pull_request'
+    strategy: &both
       matrix:
         include:
           - arch: amd64
@@ -67,59 +31,110 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+
+  tag:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: |
+          echo '::error::Publish from main'
+          exit 1
+      - uses: actions/checkout@v4
+      - id: tag
+        run: |
+          tag="$(node -p "require('./package.json').version")-${GITHUB_SHA::12}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with: &registry
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Not published yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: .github/scripts/publish-image.sh check "$IMAGE:$TAG"
+
+  # Each pushed by digest, with no tag of its own.
+  build:
+    needs: tag
+    strategy: *both
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - if: github.event_name == 'workflow_dispatch'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build ${{ matrix.arch }}
+      - uses: docker/login-action@v3
+        with: *registry
+      - id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
-          push: ${{ github.event_name == 'workflow_dispatch' }}
           provenance: false
-          tags: ${{ env.IMAGE }}:${{ needs.tag.outputs.tag }}-${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.tag.outputs.tag }}
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.title=PopOS server
+      - env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$DIGEST" > digest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
-    if: github.event_name == 'workflow_dispatch'
     needs: [tag, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v4
       - uses: docker/login-action@v3
+        with: *registry
+      - uses: actions/download-artifact@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          pattern: digest-*
+          path: digests
       - name: One tag for both architectures
         env:
-          REF: ${{ env.IMAGE }}:${{ needs.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
         run: |
-          docker buildx imagetools create --tag "$REF" "$REF-amd64" "$REF-arm64"
-          digest="$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' | jq -r .digest)"
-          case "$digest" in sha256:*) ;; *) echo "::error::No digest for $REF"; exit 1 ;; esac
+          reference="$(.github/scripts/publish-image.sh publish "$IMAGE:$TAG" "$(cat digests/digest-amd64/digest)" "$(cat digests/digest-arm64/digest)")"
           {
             echo '### Published'
             echo
             echo 'Run an installation on exactly this image with:'
             echo
             echo '```'
-            echo "--image $REF@$digest"
+            echo "--image $reference"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"

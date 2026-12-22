@@ -126,7 +126,9 @@ It builds for x64 and ARM64 and publishes `ghcr.io/<owner>/popos-server:<version
 npm run new-client -- acme --image ghcr.io/<owner>/popos-server:<version>-<commit>@sha256:<digest>
 ```
 
-Clone the repository at the same commit on the host: `new-client` and the deploy files come from the clone, not from the image. The first published image is private, so either make the package public on GitHub or sign the host in with `docker login ghcr.io` and a token that only reads packages. There is no `latest`, and the workflow refuses a tag that already exists.
+Clone the repository at the same commit on the host: `new-client` and the deploy files come from the clone, not from the image. There is no `latest`, and the workflow never moves a tag it already published.
+
+After the first publication, look at the package's visibility on GitHub: a package made by a workflow may take the repository's. A public one needs no sign-in, and can't be made private again. For a private one, sign the host in with `docker login ghcr.io` and a classic personal access token that has only `read:packages`.
 
 ## What is not here yet
 
