@@ -88,13 +88,13 @@ export class PostgresPeople {
 
   // Everyone with access now (no one removed), oldest first.
   async people(): Promise<Person[]> {
-    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')
     return rows.map(toPerson)
   }
 
   // Someone with access now (not a removed person).
   async person(id: string): Promise<Person | undefined> {
-    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL', [id])
+    const { rows } = await this.pool.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND removed_at IS NULL', [id])
     return rows[0] && toPerson(rows[0])
   }
 
@@ -104,7 +104,7 @@ export class PostgresPeople {
     const { rows } = await this.pool.query<PersonRow>(
       `UPDATE person_keys k SET last_seen = $2 FROM people p
         WHERE k.hash = $1 AND p.id = k.person_id AND p.removed_at IS NULL
-        RETURNING p.id, p.name, p.role, p.about, p.access`,
+        RETURNING p.id, p.name, p.role, p.about, effective_access(p.id, p.access) AS access`,
       [hashSecret(key), now]
     )
     return rows[0] && toPerson(rows[0])
@@ -126,8 +126,8 @@ export class PostgresPeople {
     return transaction(this.pool, async (c) => {
       const { rows } =
         typeof personId === 'string'
-          ? await c.query<PersonRow>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
-          : await c.query<PersonRow>("SELECT id, name, role, about, access FROM people WHERE role = 'owner' AND removed_at IS NULL FOR SHARE")
+          ? await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND removed_at IS NULL FOR SHARE', [personId])
+          : await c.query<PersonRow>("SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE role = 'owner' AND removed_at IS NULL FOR SHARE")
       const person = rows[0]
       if (!person) return undefined
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person.id, typeof label === 'string' && label ? label.slice(0, 120) : 'aparelho', now])
@@ -150,7 +150,7 @@ export class PostgresPeople {
       const { rows } = await c.query<{ n: number }>('SELECT count(*)::int AS n FROM people')
       if (rows[0]!.n > 0) return 'This installation already has people (an owner, someone removed, or people restored from a copy): its owner is activated only once, in an empty installation'
       const id = randomUUID()
-      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, access", [id, clean, now])).rows[0]!
+      const person = (await c.query<PersonRow>("INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'owner', $3) RETURNING id, name, role, about, effective_access(id, access) AS access", [id, clean, now])).rows[0]!
       await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'owner activation', now])
       await firstChannel(c, now)
       await addActivity(c, { personId: id, kind: 'owner.activated', target: id, at: now })
@@ -252,7 +252,7 @@ export class PostgresPeople {
       const id = randomUUID()
       const person = (
         await c.query<PersonRow>(
-          'INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, name, role, about, access',
+          'INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, name, role, about, effective_access(id, access) AS access',
           [id, clean, invite.role, about, prefs, invite.access, now]
         )
       ).rows[0]!

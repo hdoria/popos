@@ -68,6 +68,8 @@ export interface Effects {
   changedChannels?: string[]
   keeperMessages?: Record<string, string>
   reopenFor?: string
+  // The same for several people at once: whoever a team's change gave or took something from.
+  reopen?: string[]
   notices: PersonNotice[]
   invitesRevoked: string[]
 }
@@ -130,11 +132,11 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   changed: () => 'That changed while you were editing it.'
 }
 
-function refuse(code: RefusalCode, message = MESSAGES[code]()): never {
+export function refuse(code: RefusalCode, message = MESSAGES[code]()): never {
   throw new AdministrationRefusal(code, message)
 }
 
-const check = (code: RefusalCode | undefined): void => void (code && refuse(code, code === 'not-found' ? L('core.people.thatPersonIsNoLongerHere') : undefined))
+export const check = (code: RefusalCode | undefined): void => void (code && refuse(code, code === 'not-found' ? L('core.people.thatPersonIsNoLongerHere') : undefined))
 
 // The permissions asked for, once each, in the catalog's order; anything else is refused.
 function permissionList(v: unknown): Permission[] {
@@ -149,7 +151,7 @@ export interface Change<T extends string> {
   add: T[]
   remove: T[]
 }
-function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x is T): Change<T> {
+export function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x is T): Change<T> {
   const list = (l: unknown): T[] => (Array.isArray(l) && l.length <= MAX_ROLES * 2 && l.every(each) ? [...new Set(l)] : refuse('invalid'))
   const add = list(v?.add)
   const remove = list(v?.remove)
@@ -173,14 +175,14 @@ async function holders(db: Db): Promise<Map<string, Named>> {
   return new Map(rows.map((r) => [r.id, toHolder(r)]))
 }
 
-async function holder(db: Db, id: unknown): Promise<Named | undefined> {
+export async function holder(db: Db, id: unknown): Promise<Named | undefined> {
   if (typeof id !== 'string') return undefined
   const { rows } = await db.query<HolderRow>(`${HOLDERS} AND p.id = $1`, [id])
   return rows[0] && toHolder(rows[0])
 }
 
 // Whoever acts, as they are now: someone removed or never here may do nothing.
-async function actorOf(db: Db, id: unknown): Promise<Named> {
+export async function actorOf(db: Db, id: unknown): Promise<Named> {
   return (await holder(db, id)) ?? refuse('not-allowed')
 }
 
@@ -198,7 +200,7 @@ function changedBetween(before: Map<string, Named>, after: Map<string, Named>, a
   return ids.map((id) => ({ type: after.has(id) ? 'person-changed' : 'person-removed', id }))
 }
 
-async function audit(c: PoolClient, e: { actor: string; kind: AuditKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
+export async function audit(c: PoolClient, e: { actor: string; kind: AuditKind; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {
   await c.query('INSERT INTO activity (id, at, person_id, kind, target, detail) VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), e.at, e.actor, e.kind, e.target, e.detail ? JSON.stringify(e.detail) : null])
 }
 
@@ -704,6 +706,7 @@ export class PostgresAdministration {
       }
     }
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
+    await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
     const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
     return {
       notices: [{ type: 'person-removed', id: personId }], invitesRevoked,

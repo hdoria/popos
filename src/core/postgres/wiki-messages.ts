@@ -9,6 +9,7 @@ import { visibleAt } from '../message-routing'
 import { permissionsIn, shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { drizzleOn } from './drizzle'
+import { accessNow } from './member-access'
 import { storedMessage } from './message-store'
 import { historyLimit } from './opening'
 import { NAME_LOCK } from './person-names'
@@ -51,7 +52,7 @@ export class PostgresWikiMessages {
       }).from(conversations).where(eq(conversations.id, ref.conversationId)).for('share')
       if (!channel) return notAllowed()
       await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
-      const readers = await db.select({ role: people.role, access: sql<PersonAccess | null>`${people.access}` }).from(people).where(isNull(people.removedAt))
+      const readers = await db.select({ role: people.role, access: accessNow }).from(people).where(isNull(people.removedAt))
       const invited = await db.select({ role: invites.role, access: sql<PersonAccess | null>`${invites.access}` }).from(invites)
         .where(and(isNull(invites.usedAt), isNull(invites.revokedAt), gt(invites.expiresAt, now)))
       if (!sharedMessage(channel, ref.at, await historyLimit(c), readers, invited)) return notAllowed()

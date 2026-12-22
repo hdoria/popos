@@ -236,7 +236,8 @@ export class PostgresChat {
         await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
         await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
         const opened = (await conversationAt(c, conv.id))!
-        return conversationEvents(c, opened, readers(at, opened))
+        // Read the people again: a team's grant of this channel counts from here on.
+        return conversationEvents(c, opened, readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened))
       }
       const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
       const before = conv.people ? conv.people.map((q) => q.id) : [...known]
@@ -687,7 +688,7 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
 // once no other change to it is in progress.
 async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
   const conversation = await conversationAt(c, conversationId, lock)
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL')).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL')).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)
