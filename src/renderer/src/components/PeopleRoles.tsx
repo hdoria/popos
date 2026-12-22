@@ -80,6 +80,8 @@ export function PeopleRolesPage(): ReactNode {
   const admin = verified && (me.role === 'owner' || me.role === 'admin')
   // While the list is read again, what everyone saw in the last one; a demotion empties it at once.
   const seen = loaded && me?.id === access?.id && me?.role === access?.role && access?.role !== 'member' ? loaded.people : []
+  // Stays through that reading, with the key someone may be typing: the news itself says each person's role.
+  const connects = me?.id === access?.id && me?.role === access?.role && (me?.role === 'owner' || me?.role === 'admin')
   const mayScope = admin && serves('setPersonAccess')
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
@@ -105,7 +107,7 @@ export function PeopleRolesPage(): ReactNode {
             <ServerPictureRow key={me.id} />
           </Card>
         )}
-        {admin && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me.id}`} />}
+        {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">
