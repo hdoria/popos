@@ -2,7 +2,7 @@
 
 Uma equipe tem nome, pessoas, gestores e uma lista do que concede: agentes e canais abertos. Ela existe para dar o mesmo acesso a um grupo sem editar cada pessoa. As equipes não têm relação com os setores, que agrupam agentes.
 
-Esta entrega cobre regras, armazenamento, aplicação do acesso e RPC. As telas ainda não existem. As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`.
+As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`. As [telas](#telas) ficam em Pessoas e papéis.
 
 ## O que uma pessoa vê
 
@@ -61,9 +61,25 @@ A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_membe
 
 Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes, e cada lista de um pedido, até 1.000 ids.
 
-Não há um tipo novo de evento. As páginas já releem pessoas e acesso quando chega `people`. A tela de equipes, na próxima entrega, deve reler `teams` nesse mesmo evento.
+Não há um tipo novo de evento. As páginas releem pessoas, acesso e `teams` quando chega `people`.
 
-O registro de atividade ganha `team.created`, `team.renamed`, `team.deleted`, `team.people`, `team.managers` e `team.grants`. Cada linha guarda ids de pessoas. As concessões entram só como quantidades. O nome da equipe e os ids dos recursos ficam fora.
+O registro de atividade ganha `team.created`, `team.renamed`, `team.deleted`, `team.people`, `team.managers` e `team.grants`. Cada linha guarda ids de pessoas. As concessões entram só como quantidades. O nome da equipe e os ids dos recursos ficam fora. Por isso o [histórico](postgres-team-history.md) diz que alguém mudou uma equipe, sem dizer qual.
+
+## Telas
+
+As equipes aparecem em Pessoas e papéis quando o servidor oferece `teams`. No SQLite e em servidores anteriores, nada aparece.
+
+- **Dono e administradores** criam, renomeiam e apagam equipes. Também põem e tiram pessoas, escolhem gestores e marcam agentes e canais. Antes de tirar alguém ou apagar a equipe, a tela diz quem perde o quê. A conta sai das listas já lidas e segue a regra do servidor.
+- **O gestor** põe e tira pessoas e pode sair da equipe. O que a equipe dá aparece só para leitura. A tela não sabe quem tem permissão sensível, porque o gestor não recebe essa informação. Nesse caso o servidor recusa e a tela explica o limite.
+- **Quem tem `manage_members`** vê todas as equipes, só para leitura.
+
+Quem já vê tudo aparece com esse aviso na lista da equipe e na hora de adicionar.
+
+A tela envia só o que foi marcado e desmarcado. Se outro administrador muda a mesma equipe, a janela aberta mostra a lista nova e mantém as marcas ainda não salvas. Se a equipe é apagada, a janela fecha e avisa.
+
+O resumo do acesso, na lista de pessoas, abre a origem de cada agente e canal. Em Editar acesso, o que as equipes dão aparece abaixo da seleção direta. Salvar grava só a seleção.
+
+A lista de pessoas usa `sees`, que a abertura e o evento `people` mandam só ao dono e aos administradores. Ele traz a seleção direta somada às equipes e só existe quando uma equipe acrescenta algo. `access` continua sendo a seleção direta. Os dois vêm da mesma consulta. Os rostos de um canal aberto, na interface leve, também usam `sees`. Essa interface ainda não abre em servidores PostgreSQL.
 
 ## Persistência
 
@@ -123,15 +139,15 @@ As três últimas tabelas vieram de testes temporários, que não estão no repo
 ## Testes
 
 ```sh
-npx vitest run test/postgres-teams-rules.test.ts test/postgres-access-reads.test.ts
+npx vitest run test/postgres-teams-rules.test.ts test/postgres-access-reads.test.ts test/teams-data.test.ts test/postgres-teams-ui.test.tsx
 POSTGRES_PROOF=1 npx vitest run test/postgres-teams.test.ts
 ```
 
-O primeiro comando não precisa de banco. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, atualização de uma instalação existente e isolamento entre duas instalações.
+O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, atualização de uma instalação existente e isolamento entre duas instalações.
+
+`npm run build && node scripts/screens.mjs teams` desenha as telas com um servidor de mentira. As imagens saem nos dois temas, numa janela estreita e com listas longas. Ver [as histórias de tela](screens-harness.md).
 
 ## Ainda não existe
 
-- A soma das equipes nas telas atuais. A lista de pessoas mostra ao administrador só a seleção direta de cada membro, porque o editor grava o que recebe. Os rostos de um canal aberto, na interface leve, também seguem a seleção direta. Para ver o total, use `effectiveAccess`.
-- As telas de equipes e as frases próprias no histórico da equipe. Até lá, o histórico mostra o texto genérico de alteração.
 - Convites que já põem a pessoa em equipes.
 - Suspensão e reativação de contas.
