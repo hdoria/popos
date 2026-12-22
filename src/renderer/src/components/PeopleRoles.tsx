@@ -16,6 +16,7 @@ import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme,
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
+import { AiProvidersCard } from './AiProviders'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
@@ -104,6 +105,7 @@ export function PeopleRolesPage(): ReactNode {
             <ServerPictureRow key={me.id} />
           </Card>
         )}
+        {admin && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">
