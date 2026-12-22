@@ -445,7 +445,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await owner.reload();
     await openPeople(owner);
     const missing = providers(owner).getByText("Nenhum modelo padrão foi");
-    await missing.waitFor();
+    await missing.scrollIntoViewIfNeeded();
     await shot(owner, "ai-default-missing-1280");
     await providers(owner)
       .getByLabel("Modelo padrão")
