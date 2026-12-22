@@ -2,7 +2,7 @@
 // cut short anywhere is finished by the next one with the same secrets. A made-up Docker stands in and remembers
 // its volumes. The real thing is test/new-client-docker.test.ts.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -266,6 +266,11 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     expect(both.filter((r) => r.status === 'rejected').map((r) => String(r.reason))).toEqual([expect.stringMatching(/Another command is working on/)])
     const gone = spawnSync(process.execPath, ['-e', '']).pid
     writeFileSync(join(root, `.running-${gone}-aa`), '')
+    // From before this machine started, with a process id that something else has now.
+    const old = join(root, `.running-${process.pid}-bb`)
+    writeFileSync(old, '')
+    await expect(install()).rejects.toThrow(/Another command is working on/)
+    utimesSync(old, 1, 1)
     await install()
     expect(readdirSync(root).filter((name) => name.startsWith('.running-'))).toEqual([])
     const done = takeTurn(checkRoot(root))

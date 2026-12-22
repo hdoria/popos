@@ -11,7 +11,9 @@ ok() { echo "ok: $1"; }
 
 render() { helm template t "$chart" "$@" 2>&1; }
 # Each line, leading spaces dropped, so a check reads like the YAML it looks for.
-has() { printf '%s\n' "$1" | sed 's/^ *//' | grep -Fxq -- "$2"; }
+# grep -q stops at the first match, and under pipefail whatever still writes to it then fails the check. So it
+# always reads from a here-string, never from a pipe.
+has() { local lines; lines=$(sed 's/^ *//' <<<"$1"); grep -Fxq -- "$2" <<<"$lines"; }
 count() { printf '%s\n' "$1" | sed 's/^ *//' | grep -Fxc -- "$2" || true; }
 
 helm lint "$chart" -f "$here/minimal.yaml" >/dev/null && ok "lint minimal" || fail "lint minimal"
@@ -20,7 +22,7 @@ helm lint "$chart" -f "$here/full.yaml" >/dev/null && ok "lint full" || fail "li
 # --- What the minimal values render.
 out=$(render -f "$here/minimal.yaml") || { echo "$out"; fail "minimal render"; out=""; }
 expect() { if has "$out" "$1"; then ok "$2"; else fail "$2 (missing: $1)"; fi; }
-refute() { if printf '%s\n' "$out" | grep -Fq -- "$1"; then fail "$2 (found: $1)"; else ok "$2"; fi; }
+refute() { if grep -Fq -- "$1" <<<"$out"; then fail "$2 (found: $1)"; else ok "$2"; fi; }
 version=$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$chart/Chart.yaml")
 expect "image: registry.example.com/tucano:$version" "image tag defaults to appVersion"
 expect "replicas: 1" "one replica"
@@ -46,19 +48,19 @@ expect "name: state" "state claim"
 expect "name: revocations" "revocations claim"
 expect "enableServiceLinks: false" "no service links in the env"
 expect "tcpSocket:" "startup and liveness on the port"
-printf '%s\n' "$out" | grep -Fq "/readyz',{method:'HEAD'}" && ok "readiness is HEAD /readyz" || fail "readiness is HEAD /readyz"
-printf '%s\n' "$out" | grep -Fq "r.status===204" && ok "readiness wants 204" || fail "readiness wants 204"
+grep -Fq "/readyz',{method:'HEAD'}" <<<"$out" && ok "readiness is HEAD /readyz" || fail "readiness is HEAD /readyz"
+grep -Fq "r.status===204" <<<"$out" && ok "readiness wants 204" || fail "readiness wants 204"
 expect "port: http" "probes on the named port"
 
 # The connection test: anonymous GETs, no Secret, no token.
 test_pod=$(printf '%s\n' "$out" | awk '/^# Source: tucano\/templates\/tests\/test-connection.yaml/{p=1;next} /^# Source:/{p=0} p')
 [ -n "$test_pod" ] || fail "connection test rendered"
-printf '%s\n' "$test_pod" | grep -Fq 'secretKeyRef' && fail "connection test reads a Secret" || ok "connection test reads no Secret"
-printf '%s\n' "$test_pod" | grep -Eq 'TUCANO_TOKEN|token=' && fail "connection test sends a token" || ok "connection test sends no token"
-printf '%s\n' "$test_pod" | grep -Fq '"$BASE/"' && ok "connection test GETs /" || fail "connection test GETs /"
-printf '%s\n' "$test_pod" | grep -Fq '= "401"' && ok "connection test wants 401" || fail "connection test wants 401"
+grep -Fq 'secretKeyRef' <<<"$test_pod" && fail "connection test reads a Secret" || ok "connection test reads no Secret"
+grep -Eq 'TUCANO_TOKEN|token=' <<<"$test_pod" && fail "connection test sends a token" || ok "connection test sends no token"
+grep -Fq '"$BASE/"' <<<"$test_pod" && ok "connection test GETs /" || fail "connection test GETs /"
+grep -Fq '= "401"' <<<"$test_pod" && ok "connection test wants 401" || fail "connection test wants 401"
 rbac=$(printf '%s\n' "$out" | awk '/^# Source: tucano\/templates\/tests\/test-rbac.yaml/{p=1;next} /^# Source:/{p=0} p')
-printf '%s\n' "$rbac" | grep -Fq '"secrets"' && fail "test Role reads Secrets" || ok "test Role reads no Secret"
+grep -Fq '"secrets"' <<<"$rbac" && fail "test Role reads Secrets" || ok "test Role reads no Secret"
 
 # --- What the full values render.
 out=$(render -f "$here/full.yaml") || { echo "$out"; fail "full render"; out=""; }
