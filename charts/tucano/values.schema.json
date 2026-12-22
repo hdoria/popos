@@ -141,6 +141,10 @@
             "en"
           ]
         },
+        "TUCANO_CONNECTOR_INTERNAL_ORIGINS": {
+          "type": "string",
+          "pattern": "^(https?://[^\\s,/]+(\\s*,\\s*https?://[^\\s,/]+)*)?$"
+        },
         "TZ": {
           "type": "string"
         }
