@@ -1,6 +1,6 @@
 # Acesso individual de membros no PostgreSQL
 
-O dono e os administradores escolhem os agentes e os canais abertos que cada membro pode usar. Só o dono altera o acesso de quem tem `manage_members` ou `manage_roles`. Ninguém edita o próprio acesso. Um [papel personalizado](postgres-administration.md) concede permissões de uso e gestão. A seleção individual determina onde elas valem.
+O dono e os administradores escolhem os agentes e os canais abertos que cada membro pode usar. Só o dono altera o acesso de quem tem `manage_members` ou `manage_roles`. Ninguém edita o próprio acesso. Um [papel personalizado](postgres-administration.md) concede permissões de uso e gestão. A seleção individual determina onde elas valem. As [equipes](postgres-teams.md) somam agentes e canais à seleção.
 
 ## O que muda no chat
 
@@ -27,7 +27,7 @@ A página do convite indica o modo de acesso e omite os identificadores dos recu
 
 ## Persistência e verificação
 
-As colunas JSONB `people.access` e `invites.access` guardam a seleção. O valor SQL `NULL` representa `all`. Um objeto inválido ou o valor JSON `null` no convite impede a entrada.
+As colunas JSONB `people.access` e `invites.access` guardam a seleção. Para saber o que alguém vê, use a função `effective_access`, que soma as equipes. A tela de edição recebe e grava só a seleção direta. O valor SQL `NULL` representa `all`. Um objeto inválido ou o valor JSON `null` no convite impede a entrada.
 
 A edição, a criação, a renovação e a aceitação usam a trava exclusiva de administração. Uma mudança que impede o autor de continuar emitindo um convite revoga o código pendente na mesma transação. O registro `person.access` guarda autor, membro, horário, modo e quantidades de agentes e canais da seleção visível. As contagens excluem concessões ocultas. Os ids dos recursos ficam fora do registro. Depois do commit, `reopenFor` indica ao servidor qual pessoa precisa recarregar o chat com a sessão atual.
 

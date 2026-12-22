@@ -59,7 +59,7 @@ What a person may do is computed on every call, from the database:
 
 Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` in a new installation, as any member of a Tucano may today. Only the owner changes that set (`setMemberPermissions`), and it never includes a sensitive permission.
 
-**No permission opens a private conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The owner and admins can [select a member's agents and open channels](postgres-member-access.md). The server checks the selection against the installation's active agents and open team channels. These grants leave private membership unchanged.
+**No permission opens a private conversation.** A closed channel, a conversation between two people and a DM stay their people's, whatever anyone's base role or custom roles. The owner and admins can [select a member's agents and open channels](postgres-member-access.md). The server checks the selection against the installation's active agents and open team channels. These grants leave private membership unchanged. [Teams of people](postgres-teams.md) add agents and open channels to that selection, and their managers get no permission from this catalog.
 
 ## Pending invites
 
@@ -98,7 +98,7 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 
 - **Deleting a role** takes it from everyone in the same statement (`ON DELETE CASCADE`).
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
-- **Removing a person** sets `removed_at`, drops their custom roles and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
+- **Removing a person** sets `removed_at`, drops their custom roles, takes them out of every team and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
 - **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description and access for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
 Each change returns, after the commit, what the server must do:
@@ -106,6 +106,7 @@ Each change returns, after the commit, what the server must do:
 ```ts
 interface Effects {
   reopenFor?: string
+  reopen?: string[]
   summaryFloor?: number
   changedChannels?: string[]
   notices: { type: 'person-removed' | 'person-changed'; id: string }[]
@@ -113,7 +114,7 @@ interface Effects {
 }
 ```
 
-`person-removed` ends the person's streams and sign-ins. `person-changed` marks a change of name, role, permissions or access. When `reopenFor` is present, that person's pages reconnect with the same credentials and read a fresh snapshot.
+`person-removed` ends the person's streams and sign-ins. `person-changed` marks a change of name, role, permissions or access. When `reopenFor` is present, that person's pages reconnect with the same credentials and read a fresh snapshot. `reopen` does the same for several people, after a change to a [team](postgres-teams.md).
 
 ## Audit
 
@@ -145,5 +146,6 @@ The first file needs no database. It checks the rules and that the migration's l
 
 ## Not here yet
 
-- Moving the owner role to someone else, reversible suspension, and invites that carry custom roles.
+- Moving the owner role to someone else, reversible suspension, and invites that carry custom roles or teams.
+- Screens for [teams of people](postgres-teams.md). Their rules and RPC are in place.
 - Handing a removed person's agents and routines to the owner, as SQLite's `People.remove` does.
