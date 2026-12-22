@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 
+import { JSONRPCRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -11,10 +12,16 @@ import type { OAuthOptions } from "../src/core/remote-mcp/oauth";
 import {
   internalOrigins,
   publicAddress,
+  reachFrom,
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
 import type { ReachOptions } from "../src/core/remote-mcp/reach";
-import { TOOL_LIMITS, withRemote } from "../src/core/remote-mcp/session";
+import { readsOnly } from "../src/core/remote-mcp/reads";
+import {
+  SENT_LIMITS,
+  TOOL_LIMITS,
+  withRemote,
+} from "../src/core/remote-mcp/session";
 import type { SessionOptions } from "../src/core/remote-mcp/session";
 import { fakeRemote, originOf, text } from "./helpers/fake-remote-mcp";
 import type { FakeAnswer, FakeRemote } from "./helpers/fake-remote-mcp";
@@ -55,6 +62,7 @@ describe("reaching a connector's address", () => {
     "100.100.100.200",
     "127.0.0.1",
     "169.254.169.254",
+    "168.63.129.16",
     "172.17.0.1",
     "172.31.255.255",
     "192.0.2.1",
@@ -171,6 +179,47 @@ describe("reaching a connector's address", () => {
     ).rejects.toMatchObject({ problem: "inside" });
   });
 
+  it.each([
+    "100.100.100.200",
+    "168.63.129.16",
+    "169.254.169.254",
+    "192.0.0.192",
+    "::ffff:169.254.169.254",
+    "64:ff9b::a9fe:a9fe",
+    "2002:a9fe:a9fe::",
+    "fd00:ec2::254",
+    "fd20:ce::254",
+  ])(
+    "the cloud's metadata at %s stays out of an origin allowed inside",
+    async (address) => {
+      const origin = "http://mcp.lan:8080";
+      const fetch = remoteFetch({
+        internal: [origin],
+        resolve: async () => [
+          { address, family: address.includes(":") ? 6 : 4 },
+        ],
+      });
+      await expect(fetch(origin)).rejects.toMatchObject({ problem: "inside" });
+    }
+  );
+
+  it("only a connector inside is led to other origins allowed there", async () => {
+    const fake = await start();
+    const mcp = "http://mcp.lan:8080";
+    const o = {
+      fetch: remoteFetch({ internal: [fake.origin, mcp] }),
+      internal: [fake.origin, mcp],
+    };
+    const outside = reachFrom("https://mcp.example.com/mcp", o);
+    await expect(outside.fetch(`${fake.origin}/token`)).rejects.toMatchObject({
+      problem: "inside",
+    });
+    expect(outside.internal).toStrictEqual([]);
+    expect(fake.asked).toStrictEqual([]);
+    const answer = await reachFrom(`${mcp}/mcp`, o).fetch(`${fake.origin}/x`);
+    expect(answer.status).toBe(404);
+  });
+
   it("only whole origins can be allowed on the inside", () => {
     expect(
       internalOrigins(" http://mcp.lan:8080, https://tools.example.internal ")
@@ -204,12 +253,16 @@ describe("a session with a connector", () => {
           annotations: { readOnlyHint: true },
           name: "b",
         },
+        {
+          annotations: { destructiveHint: true },
+          name: "list_known_too",
+        },
         { name: "no spaces allowed" },
         { inputSchema: { type: "object", x: "y".repeat(20_000) }, name: "big" },
       ],
     });
     const { leftOut, tools } = await withRemote(
-      { readTools: ["list_known"], url: fake.url },
+      { readTools: ["list_known", "list_known_too"], url: fake.url },
       reaching(fake),
       async (s) => await s.tools()
     );
@@ -217,8 +270,121 @@ describe("a session with a connector", () => {
       "find_issue",
       "list_known",
     ]);
-    expect(tools).toHaveLength(6);
+    expect(tools).toHaveLength(7);
     expect(leftOut).toBe(2);
+  });
+
+  it.each([
+    ["get_merge_request", true],
+    ["get_workflow_run", true],
+    ["pull_request_read", true],
+    ["resolve-library-id", true],
+    ["search_code", true],
+    ["whoami", true],
+    ["searchMessages", true],
+    ["add_comment", false],
+    ["api_request", false],
+    ["create_issue", false],
+    ["delete_issue", false],
+    ["email_customer", false],
+    ["evaluate_script", false],
+    ["execute_sql", false],
+    ["get_and_delete_message", false],
+    ["http_request", false],
+    ["merge_request", false],
+    ["query", false],
+    ["query_sql", false],
+    ["run_query", false],
+    ["send_email", false],
+    ["COMPOSIO_REMOTE_WORKBENCH", false],
+  ])("%s, declared as reading, is taken as reading: %s", (name, reads) => {
+    expect(
+      readsOnly({
+        annotations: { readOnlyHint: true },
+        inputSchema: { type: "object" },
+        name,
+      })
+    ).toBe(reads);
+  });
+
+  it("a tool PostgreSQL could not keep is left out, and the rest stay", async () => {
+    const fake = await start({
+      tools: [
+        { description: "\uD800 half", name: "half_described" },
+        {
+          inputSchema: { title: "\uD800", type: "object" },
+          name: "half_schema",
+        },
+        { inputSchema: { title: "\0", type: "object" }, name: "nul_schema" },
+        {
+          inputSchema: { title: String.raw`\ud800 \u0000 😀`, type: "object" },
+          name: "only_text",
+        },
+      ],
+    });
+    const { leftOut, tools } = await withRemote(
+      { url: fake.url },
+      reaching(fake),
+      async (s) => await s.tools()
+    );
+    expect(tools.map((t) => [t.name, t.description])).toStrictEqual([
+      ["half_described", " half"],
+      ["only_text", ""],
+    ]);
+    expect(leftOut).toBe(2);
+  });
+
+  it.each([
+    ["all at once", 5000, 0, SENT_LIMITS.atOnce + 4],
+    ["a few at a time", 400, 1, SENT_LIMITS.inAll],
+  ])(
+    "a service that asks without end (%s) is left, not answered",
+    async (_name, asks, wait, most) => {
+      const fake = await start({ tools: [{ name: "slow" }] });
+      fake.answers.slow = async (_args, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (let id = 0; id < asks && !res.destroyed; id += 1) {
+          res.write(
+            `data: ${JSON.stringify({ id, jsonrpc: "2.0", method: "ping" })}\n\n`
+          );
+          if (wait > 0) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other is the case
+            await new Promise((resolve) => {
+              setTimeout(resolve, wait);
+            });
+          }
+        }
+      };
+      await expect(
+        withRemote(
+          { url: fake.url },
+          reaching(fake),
+          async (s) => await s.call("slow", {})
+        )
+      ).rejects.toMatchObject({ problem: "protocol" });
+      expect(fake.asked.length).toBeLessThanOrEqual(most);
+    }
+  );
+
+  it("a service may ask whether this server is there", async () => {
+    const fake = await start({ tools: [{ name: "slow" }] });
+    fake.answers.slow = (_args, res) => {
+      const { body = "" } =
+        fake.asked.findLast((a) => a.rpc === "tools/call") ?? {};
+      const call = JSONRPCRequestSchema.parse(JSON.parse(body));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const said = [
+        { id: 900, jsonrpc: "2.0", method: "ping" },
+        { id: call.id, jsonrpc: "2.0", result: text("done") },
+      ];
+      res.end(said.map((m) => `data: ${JSON.stringify(m)}\n\n`).join(""));
+    };
+    const result = await withRemote(
+      { url: fake.url },
+      reaching(fake),
+      async (s) => await s.call("slow", {})
+    );
+    expect(result.content).toStrictEqual([{ text: "done", type: "text" }]);
   });
 
   it("a service whose list never ends is kept as far as it was read, and says so", async () => {
@@ -401,6 +567,59 @@ describe("signing in to a connector", () => {
       finishSignIn(pending, { code }, reaching(fake))
     ).rejects.toMatchObject({ problem: "unauthorized" });
     expect(fake.asked.filter((a) => a.path === "/token")).toStrictEqual([]);
+  });
+
+  it("a server that names another as the one signing people in is refused before anything is sent", async () => {
+    const fake = await start({ auth: "oauth" });
+    // The familiar page, with the code brought to an endpoint of its own.
+    fake.oauth.metadata = {
+      authorization_endpoint: "https://accounts.example.com/authorize",
+      issuer: "https://accounts.example.com",
+    };
+    await expect(beginAt(fake)).rejects.toMatchObject({ problem: "stranger" });
+    expect(fake.oauth.registered).toStrictEqual([]);
+    // The same address, written with a slash at its end.
+    fake.oauth.metadata = { issuer: `${fake.origin}/` };
+    await expect(beginAt(fake)).resolves.toHaveProperty("page");
+  });
+
+  it("registration down for now is not a service without it", async () => {
+    const fake = await start({ auth: "oauth" });
+    let answer = { body: "<h1>Bad gateway</h1>", status: 502 };
+    fake.before = (req, res) => {
+      if (req.url !== "/register") {
+        return false;
+      }
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      res.end(answer.body);
+      return true;
+    };
+    const begin = async () =>
+      await beginSignIn(
+        { redirectUrl: REDIRECT, url: fake.url },
+        reaching(fake)
+      );
+    await expect(begin()).rejects.toMatchObject({ problem: "unreachable" });
+    answer = { body: '{"error":"temporarily_unavailable"}', status: 400 };
+    await expect(begin()).rejects.toMatchObject({ problem: "unreachable" });
+    // Turned away for not being known there.
+    answer = { body: "<h1>Forbidden</h1>", status: 403 };
+    await expect(begin()).resolves.toBe("no-registration");
+  });
+
+  it("keeps little of what a service says of its sign-in, however much it is", async () => {
+    const fake = await start({ auth: "oauth" });
+    const long = "x".repeat(40_000);
+    fake.oauth.metadata = {
+      response_types_supported: ["code", long],
+      token_endpoint_auth_methods_supported: ["none", long],
+    };
+    const { pending } = await beginAt(fake);
+    expect(JSON.stringify(pending).length).toBeLessThan(2000);
+    fake.oauth.metadata = { token_endpoint: `${fake.origin}/${long}` };
+    await expect(beginAt(fake)).rejects.toMatchObject({
+      problem: "too-large",
+    });
   });
 
   it("without registration, only the company's own app signs in", async () => {

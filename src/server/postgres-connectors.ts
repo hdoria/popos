@@ -6,8 +6,10 @@ import type { ServerResponse } from "node:http";
 
 import type { PostgresConnectors } from "../core/postgres/connectors";
 import { Refusal } from "../core/postgres/refusal";
+import { SaidRefusal } from "../core/postgres/said-refusal";
 import { AdministrationRefusal } from "../shared/administration";
-import { L } from "../shared/lang";
+import { inLang, L } from "../shared/lang";
+import type { Lang } from "../shared/lang";
 import type { Method, Params, Result } from "../shared/rpc";
 import { limitError, paramsError } from "../shared/rpc-shapes";
 import type { PageBrand } from "./brand";
@@ -92,8 +94,14 @@ const page = (title: string, text: string, brand: PageBrand): string =>
 
 // The way back from a service's sign-in, for whoever is signed in here. Another
 // site sends them, so the state alone says it is a sign-in this person started.
+// The page speaks the browser's language: the app around it is in another tab.
 export async function signedInAtService(
-  o: { brand: PageBrand; connectors: PostgresConnectors; pages: Pages },
+  o: {
+    brand: PageBrand;
+    connectors: PostgresConnectors;
+    lang: Lang;
+    pages: Pages;
+  },
   res: ServerResponse,
   url: URL,
   personId: string
@@ -107,33 +115,41 @@ export async function signedInAtService(
     o.pages.connectionsChanged();
     htmlPage(
       res,
-      page(
-        L("server.connectors.done", { name }),
-        L("server.connectors.doneHint"),
-        o.brand
+      inLang(o.lang, () =>
+        page(
+          L("server.connectors.done", { name }),
+          L("server.connectors.doneHint"),
+          o.brand
+        )
       )
     );
   } catch (error) {
-    const said = inWords(error);
-    if (!(said instanceof Refusal)) {
-      throw error;
-    }
-    htmlPage(
-      res,
-      page(L("server.connectors.failed"), said.message, o.brand),
-      400
-    );
+    const failed = inLang(o.lang, () => {
+      const said = inWords(error);
+      if (!(said instanceof Refusal)) {
+        throw error;
+      }
+      const why = said instanceof SaidRefusal ? said.say() : said.message;
+      return page(L("server.connectors.failed"), why, o.brand);
+    });
+    htmlPage(res, failed, 400);
   }
 }
 
 // Back from a service in a browser no one is signed in on.
-export const nobodyHere = (res: ServerResponse, brand: PageBrand): void => {
+export const nobodyHere = (
+  res: ServerResponse,
+  brand: PageBrand,
+  lang: Lang
+): void => {
   htmlPage(
     res,
-    page(
-      L("server.connectors.failed"),
-      L("server.connectors.nobodyHere"),
-      brand
+    inLang(lang, () =>
+      page(
+        L("server.connectors.failed"),
+        L("server.connectors.nobodyHere"),
+        brand
+      )
     ),
     401
   );

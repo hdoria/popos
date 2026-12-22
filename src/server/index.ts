@@ -284,6 +284,13 @@ function appFileAt(pathname: string): string | undefined {
   return path
 }
 
+// The language of a page no one is signed in on: the one picked on it, else the browser's first, else the Tucano's.
+function pageLang(req: IncomingMessage, picked: unknown): Lang {
+  if (isLang(picked)) return picked
+  const first = String(req.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim()
+  return first ? langOf(first) : lang()
+}
+
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
 const server = createServer((req, res) => {
   try {
@@ -331,7 +338,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
       if (url.pathname === CONNECTOR_CALLBACK) {
-        nobodyHere(res, brand.page)
+        nobodyHere(res, brand.page, pageLang(req, undefined))
         return
       }
       res.writeHead(401, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' }).end(unauthorizedText(product))
@@ -356,13 +363,6 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
 }
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code })) ?? {}) : {})
-
-// The language of a page no one is signed in on: the one picked on it, else the browser's first, else the Tucano's.
-function pageLang(req: IncomingMessage, picked: unknown): Lang {
-  if (isLang(picked)) return picked
-  const first = String(req.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim()
-  return first ? langOf(first) : lang()
-}
 
 const wantsJson = (req: IncomingMessage): boolean => /application\/json/.test(String(req.headers['accept'] ?? ''))
 const json = (res: ServerResponse, status: number, value: unknown): void =>
@@ -415,7 +415,7 @@ const signedInPath = (path: string): boolean => path === '/session' || path === 
 function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
   // Back from a service's sign-in: another site's page sends them here, by its nature.
   if (url.pathname === CONNECTOR_CALLBACK && req.method === 'GET' && connectors && postgresChat) {
-    signedInAtService({ brand: brand.page, connectors, pages: postgresChat }, res, url, person.id).catch(unavailable(req, res))
+    signedInAtService({ brand: brand.page, connectors, lang: pageLang(req, undefined), pages: postgresChat }, res, url, person.id).catch(unavailable(req, res))
     return
   }
   // Signed in, but asked from another site's page: a sibling subdomain shares the cookie's site.

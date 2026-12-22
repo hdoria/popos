@@ -9,13 +9,15 @@ import type { ReachProblem } from "./reach";
 // unauthorized: it wants a sign-in or refused this one. forbidden: this
 // sign-in may not. rejected: it answered that the request is wrong. failed:
 // it answered with an error of its own. protocol: what answers there does not
-// speak MCP. unreachable: no answer, or the connection was lost.
+// speak MCP. stranger: who it says signs people in says it is someone else.
+// unreachable: no answer, or the connection was lost.
 export type RemoteProblem =
   | ReachProblem
   | "failed"
   | "forbidden"
   | "protocol"
   | "rejected"
+  | "stranger"
   | "timeout"
   | "unauthorized"
   | "unreachable";
