@@ -93,10 +93,34 @@ jobs:
     env: *env
     steps: *steps
 
+  # The coding standard (CONTRIBUTING.md): format, lint, and baselines that only shrink. A merge from upstream brings
+  # code written before the standard, so a pull request labelled `upstream` may enlarge the baselines.
+  standard:
+    name: Coding standard
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run lint
+      - if: github.event_name == 'pull_request'
+        run: node scripts/standard/commit-message.ts --range "$BASE..$HEAD"
+      - if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'upstream')
+        run: node scripts/standard/baseline.ts "$BASE"
+
   # Keep the required check stable when the number of shards changes.
   required:
     name: Core CI
-    needs: [test, test-macos]
+    needs: [test, test-macos, standard]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -104,7 +128,9 @@ jobs:
         env:
           CORE_RESULT: ${{ needs.test.result }}
           MACOS_RESULT: ${{ needs.test-macos.result }}
+          STANDARD_RESULT: ${{ needs.standard.result }}
         run: |
+          test "$STANDARD_RESULT" = success
           test "$CORE_RESULT" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$MACOS_RESULT" = skipped
