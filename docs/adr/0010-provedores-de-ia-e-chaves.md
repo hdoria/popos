@@ -8,13 +8,13 @@ São oito: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Kimi (Moonsho
 
 Um endereço livre permitiria que um administrador fizesse o servidor acessar a rede interna. Isso pede uma decisão própria e ficou de fora.
 
-A lista de modelos envelhece. Atualizá-la exige uma versão nova. Em troca, o servidor sabe antes de enviar se o modelo lê imagens e PDFs, e quanto espaço dar a um modelo que pensa antes de responder.
+A lista de modelos envelhece. Atualizá-la exige uma versão nova. Em troca, o servidor sabe antes de enviar se o modelo lê imagens e PDFs, em que formato e tamanho, e quanto espaço dar a um modelo que pensa antes de responder.
 
 ## A chave
 
 A chave fica no banco, cifrada com AES-256-GCM. A chave que cifra é derivada do `server.key` com HKDF-SHA256. O `server.key` já existe em toda instalação, fica no diretório de dados e nunca entra no banco nem no dump. Os dados associados são a versão, o id da instalação, o provedor e o id da linha. Um valor copiado para outra linha, outro provedor ou outra instalação não abre.
 
-O servidor confere a chave com o provedor antes de guardar. A conferência é um pedido que não gera texto. Depois disso a chave não volta a nenhuma página: a lista mostra só os quatro últimos caracteres. A auditoria registra quem conectou, conferiu, trocou ou removeu, e qual provedor.
+O servidor confere a chave com o provedor antes de guardar. A conferência é um pedido que não gera texto. Se o provedor aposentar esse pedido, a mensagem diz isso, e não que a chave foi recusada. Depois disso a chave não volta a nenhuma página: a lista mostra só os quatro últimos caracteres. A auditoria registra quem conectou, conferiu, trocou ou removeu, e qual provedor.
 
 ## Quando um provedor não responde
 
@@ -33,7 +33,7 @@ A conferência depois de restaurar existe porque a chave pode ter sido trocada o
 
 ## O que já existia
 
-`TUCANO_OPENAI_API_KEY` e `TUCANO_OPENAI_MODEL` continuam valendo. Sem nada conectado e sem padrão escolhido, o servidor se comporta como antes. Uma chave da OpenAI salva nas configurações tem precedência sobre a do ambiente. Enquanto ela espera conferência ou não abre, a do ambiente não entra no lugar. Removê-la devolve a do ambiente.
+`TUCANO_OPENAI_API_KEY` e `TUCANO_OPENAI_MODEL` continuam valendo. Sem nada conectado e sem padrão escolhido, o servidor se comporta como antes. Uma chave da OpenAI salva nas configurações tem precedência sobre a do ambiente, com o modelo do ambiente enquanto ninguém escolher um padrão. Enquanto ela espera conferência ou não abre, a do ambiente não entra no lugar. Removê-la devolve a do ambiente.
 
 ## O que foi descartado
 
@@ -47,5 +47,5 @@ A conferência depois de restaurar existe porque a chave pode ter sido trocada o
 - Quem tem o dump do banco não lê as chaves. Quem tem o dump e o `server.key` lê. O [backup](../backup.md) leva os dois em arquivos separados, cifrados para o mesmo destinatário, então quem abre o backup tem as chaves.
 - Quem controla o processo do servidor lê as chaves. A cifra não protege contra isso.
 - Cada rodada de resposta registra o provedor, o modelo e o uso que o provedor informou. Orçamentos podem somar a partir daí.
-- Resumos de canais, wiki e perguntas sobre documentos usam o padrão da instalação. O resumo de uma conversa privada usa o modelo do agente dela.
+- Resumos de canais, wiki e perguntas sobre documentos usam o padrão da instalação. O resumo de uma conversa privada com um agente, ou de um tópico dela, usa o modelo desse agente.
 - O limite de uma consulta por rodada continua. Um laço maior de ferramentas entra pelo mesmo `AgentService`, que já devolve as chamadas e a continuação de cada provedor.
