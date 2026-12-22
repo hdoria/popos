@@ -40,8 +40,8 @@ export const connectors = pgTable(
     sealed: text("sealed").notNull(),
     status: text("status", { enum: STATUSES }).notNull().default("ready"),
   },
-  (t) => [
-    uniqueIndex("connectors_name_key").on(sql`lower(${t.name})`),
+  () => [
+    uniqueIndex("connectors_name_key").on(sql.raw("lower(name)")),
     check("connectors_name_check", between("name", 1, 60)),
     check(
       "connectors_catalog_check",
