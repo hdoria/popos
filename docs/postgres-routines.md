@@ -10,6 +10,20 @@ An owner or administrator can create a shared routine for a channel. People who 
 
 The last administrator to save a shared routine is the person whose permissions the clock checks. A manual run uses the person who clicks Run now. A person leaving the team pauses their schedules. Another administrator can review and save a shared one. Purging private data removes personal schedules, including those that posted in channels. The [restore proof](postgres-restore.md) pauses all schedules.
 
+## How many an agent may have
+
+An agent may have 10 enabled routines at once, whoever they belong to. `saveRoutine` and `docRemind` refuse one more with "That agent already has too many routines. Delete one and try again.". The limit applies when a routine takes a place: a new one that is on, one that was off, or one that is on and comes from another agent. A record from before full schedules appears paused and takes a place only when someone saves it as enabled.
+
+Editing, turning off and deleting always work, including for an agent that already has more than 10. Those routines keep running. The agent takes another only once it has fewer than 10.
+
+Each check takes a lock on the agent (`requireRoutineRoom` in `src/core/postgres/routines.ts`) that lasts until the transaction ends. Two people saving at once, or one saving while another makes a reminder, cannot both take the last place.
+
+## The team's log
+
+`saveRoutine`, `removeRoutine` and `docRemind` record `routine.created`, `routine.updated` and `routine.removed` in `activity`, in the transaction of the change. A refusal or a rollback records nothing, and a change that cannot be recorded does not happen. Watching a routine, a run and the pause after a failed permission check are not recorded. Archiving or deleting an agent and removing a person have their own entries.
+
+An entry has the person, the time, the routine's id and whether the routine is personal or a channel's. The owner and the admins read it in [team history](postgres-team-history.md), which leaves the id out. No entry has the name, request, agent, schedule or destination. Those readers do not see other people's personal routines, nor closed channels they are not in, and an open channel can be closed later.
+
 ## Dispatch and recovery
 
 The server starts the clock only when an agent service is configured. It checks for due work at startup and every 15 seconds, up to 32 rows at a time. The clock advances through batches even if a busy queue keeps some rows due. It drains a dispatch already in progress at shutdown. The server's [instance lock](server.md) keeps another server off the database during normal operation.

@@ -117,7 +117,7 @@ interface Effects {
 
 ## Audit
 
-Each change writes one row to `activity` in its transaction: who acted, the kind of change, its target id, and the roles or permissions involved. These rows never hold names, invite codes, descriptions or what anyone wrote. Entries about [team documents](postgres-documents.md#the-teams-log) are in the same table and hold names, so `audit` leaves them out. `audit(actorId)` lists them for holders of `manage_members`.
+Each change writes one row to `activity` in its transaction: who acted, the kind of change, its target id, and the roles or permissions involved. These rows never hold names, invite codes, descriptions or what anyone wrote. Entries about [team documents](postgres-documents.md#the-teams-log) are in the same table and hold names, so `audit` leaves them out. It leaves out entries about [routines](postgres-routines.md#the-teams-log) too. `audit(actorId)` lists the rest for holders of `manage_members`.
 
 Pass the last entry's `{ at, id }` as `before` for the next page. One change can revoke several invites in the same millisecond, so both fields determine where the page ends.
 
