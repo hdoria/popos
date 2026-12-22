@@ -131,7 +131,10 @@ const pairCodes = new PairCodes(join(dataDir, 'pair-codes.json'))
 if (process.argv[2] === 'pair') {
   const minutes = askedMinutes(process.argv[3])
   if (minutes === undefined) refuseToStart(new Error(`${JSON.stringify(process.argv[3])} is not a whole number of minutes from 1 to ${MAX_CODE_MINUTES}. The minutes come first, also for another person: \`server.js pair 1440 "Their Name"\`. No link was made`))
-  const person = await personHere(database, process.argv.slice(4).join(' ').trim()).catch(refuseToStart)
+  const asked = process.argv.slice(4).join(' ').trim()
+  // An empty name, as from a variable that isn't set, is not the owner's.
+  if (!asked && process.argv.length > 4) refuseToStart(new Error('The person\'s name is empty. For the owner\'s link, give only the minutes. No link was made'))
+  const person = await personHere(database, asked).catch(refuseToStart)
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
   console.log(pairingLink({ origin: publicUrl, code }))

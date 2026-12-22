@@ -471,6 +471,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
 
   it('keeps out who was taken out after the backup, and lets the others back', async () => {
     await expect(docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', '60', 'Ana Ficticia')).rejects.toThrow(/Nobody with access here/)
+    await expect(docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', '60', '')).rejects.toThrow(/name is empty/)
     await pair('caio', '1440', 'Caio Ficticia')
     await pair('bia', '1440', ids['bia']!)
     const caio = await page('caio')
