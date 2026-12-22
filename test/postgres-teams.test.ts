@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg, { type Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { PostgresAdministration } from '../src/core/postgres/administration'
+import { lockAdministration, PostgresAdministration } from '../src/core/postgres/administration'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import type { ChatDelivery } from '../src/core/postgres/chat'
@@ -515,6 +515,19 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     await s.settle()
   }, 60_000)
 
+  it('tells a member who has the agent through a team of its answer in their own conversation', async () => {
+    const s = await server()
+    const bot = await agent(s, 'Resposta')
+    const ana = await newcomer(s)
+    await team(s, 'Resposta', { agents: [bot] }, [ana])
+    const dm = await s.agents.openDm(ana, bot)
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'Oi' })
+    await s.settle()
+    const heard = s.heard.filter((d) => d.to === ana).map((d) => d.event)
+    expect(heard.some((e) => JSON.stringify(e).includes('Noted.'))).toBe(true)
+    expect((await s.chat.snapshot({ id: ana })).conversations.find((c) => c.id === dm.id)!.unread).toBe(1)
+  }, 60_000)
+
   it('says the same in effectiveAccess as the database enforces, over many mixes', async () => {
     const s = await server()
     const bots = [await agent(s, 'M'), await agent(s, 'N'), await agent(s, 'O')]
@@ -540,7 +553,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
         expect(shown.channels.map((c) => c.id).sort()).toEqual(seen.conversations)
       }
       // What a send reads of everyone about one conversation, whatever that conversation is now.
-      if (round === 6) await sql.query('UPDATE conversations SET closed = true WHERE id = $1', [rooms[0]])
+      if (round === 6) {
+        // Given by a team alone, so only what holds for teams decides.
+        await sql.query('UPDATE conversations SET closed = true WHERE id = $1', [rooms[0]])
+        await sql.query('UPDATE agents SET archived_at = 1 WHERE id = $1', [bots[0]])
+        await sql.query('UPDATE people SET access = $2 WHERE id = $1', [people[1], JSON.stringify(picked())])
+        await s.teams.setPeople(owner, teams[0]!, { add: [people[1]!], remove: [] })
+        await sql.query('INSERT INTO team_channels (team_id, conversation_id, granted_at) VALUES ($1, $2, 1) ON CONFLICT DO NOTHING', [teams[0], rooms[0]])
+        await sql.query('INSERT INTO team_agents (team_id, agent_id, granted_at) VALUES ($1, $2, 1) ON CONFLICT DO NOTHING', [teams[0], bots[0]])
+      }
       if (round === 9) await sql.query("UPDATE people SET access = '{\"mode\":\"picked\",\"channels\":\"m\"}' WHERE id = $1", [people[0]])
       const { rows } = await sql.query<{ alike: boolean; pinned: boolean; bare: boolean }>(
         `SELECT coalesce(effective_access(p.id, p.access)->'channels' ? c.id AND jsonb_typeof(effective_access(p.id, p.access)->'channels') = 'array', false) = (access_in(p.id, p.access, c.id)->'channels' ? c.id) AS alike,
@@ -550,15 +571,41 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
          FROM people p CROSS JOIN conversations c WHERE p.id = ANY($1)`, [people])
       expect(rows.length).toBeGreaterThan(8)
       expect(rows.every((r) => r.alike && r.pinned && r.bare)).toBe(true)
-      if (round === 6) await sql.query('UPDATE conversations SET closed = false WHERE id = $1', [rooms[0]])
+      if (round === 6) {
+        await sql.query('UPDATE conversations SET closed = false WHERE id = $1', [rooms[0]])
+        await sql.query('UPDATE agents SET archived_at = NULL WHERE id = $1', [bots[0]])
+      }
       if (round === 9) await sql.query('UPDATE people SET access = $2 WHERE id = $1', [people[0], JSON.stringify(picked())])
     }
     // Everyone else keeps the stored value, as from effective_access.
     expect((await sql.query("SELECT access_in(id, NULL, 'x') IS NULL AND access_in(id, '{\"mode\":\"all\"}', 'x') = '{\"mode\":\"all\"}' AS kept FROM people LIMIT 1")).rows[0].kept).toBe(true)
   }, 120_000)
 
+  it('waits for another change of who may do what', async () => {
+    const s = await server()
+    const ana = await newcomer(s)
+    const id = await team(s, 'Espera', {})
+    const other = await sql.connect()
+    try {
+      await other.query('BEGIN')
+      await lockAdministration(other)
+      let done = false
+      const change = s.teams.setPeople(owner, id, { add: [ana], remove: [] }).then(() => (done = true))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(done).toBe(false)
+      await other.query('COMMIT')
+      await change
+    } finally {
+      other.release()
+    }
+  }, 60_000)
+
   it('takes many people and grants at once, and says when there are too many', async () => {
     const s = await server()
+    await sql.query("INSERT INTO teams (id, name, created_at, updated_at) SELECT 'full-' || i, 'Cheia ' || i, 1, 1 FROM generate_series(1, 100 - (SELECT count(*)::int FROM teams) - 1) i")
+    await s.teams.createTeam(owner, { name: 'A centésima' })
+    expect(await refused(s.teams.createTeam(owner, { name: 'Mais uma' }))).toBe('limit')
+    await sql.query("DELETE FROM teams WHERE id LIKE 'full-%' OR name = 'A centésima'")
     const id = await team(s, 'Muitos', {})
     const bots = Array.from({ length: 150 }, (_, i) => `bulk-agent-${i}`)
     await sql.query('INSERT INTO agents (id, name, handle, created_at, updated_at) SELECT x, x, x, 1, 1 FROM unnest($1::text[]) AS x', [bots])
