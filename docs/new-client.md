@@ -1,12 +1,12 @@
 # A company's installation in one command
 
-`new-client` makes a complete [installation](adr/0001-postgresql-por-instalacao.md) for one company on a Docker host: its own PostgreSQL, its server and its HTTPS address. Several installations can share the host. Run the same command again to finish an interrupted run, change the brand or the domain, or check that everything still answers. It keeps the id, the keys and the data, and it never deletes anything.
+`new-client` makes a complete [installation](adr/0001-postgresql-por-instalacao.md) for one company on a Docker host: its own PostgreSQL, its server and its HTTPS address. Several installations can share the host. Run the same command again to finish an interrupted run, change the brand or the domain, or check that everything still answers. It keeps the id, the keys and the data, and it never deletes data.
 
 This is part of the [pilot](plans/enterprise-pilot.md). [Set up backups](backup.md) before anyone uses it. Until a restore was tried on a real server, use fictional data.
 
 ## What you need
 
-- A Linux host with Docker Engine 28 and Docker Compose 2.24, or newer. macOS works for trying it out.
+- A Linux host with Docker Engine 28 and Docker Compose 2.31, or newer. The Docker command itself has to be 28 or newer too. The [Docker tests](#test-it) passed with Compose 2.31.0, 5.1.3 and 5.8.1. Older ones leave a running server on its old network. macOS works for trying it out.
 - Node.js 24 or newer, and a clone of this repository. `npm ci` is not needed.
 - A domain that points at the host, with ports 80 and 443 open to the internet. [Let's Encrypt](https://letsencrypt.org/docs/challenge-types/) uses them to issue the certificate.
 - The company's [brand folder](branding.md#a-companys-brand), readable by everyone (`chmod -R a+rX`). All of it is public.
@@ -99,10 +99,17 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 | `new-client` for another installation | They keep answering, and open connections stay. The running proxy is only connected to one more network. |
 | The proxy or the host restarts | They come back by themselves. The proxy keeps its networks. |
 | The proxy's version, ports or limits change | The next `new-client`, for any installation, makes the proxy again. It is connected to every installation's network before it starts. All sites are down meanwhile, since only one container can hold port 443. |
+| Docker restarts | All sites are down until it and the containers are back, by themselves. |
 | The proxy was removed | They are down until the next `new-client`, for any installation, which brings all of them back. |
 | `new-client` is killed while it makes the proxy again | They can be down until the next `new-client`, for any installation. |
 
 Always start the proxy with `new-client` or `docker start`. Running Compose on `deploy/proxy.yaml` by hand can make a proxy that is on no installation's network.
+
+If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` ends by naming such installations and what to do.
+
+### Going back to an older version of `new-client`
+
+The version from before each installation had its own network puts the installation it runs for back on `popos-proxy`. It doesn't know the other networks. If it makes the proxy again, the installations that had already moved answer 502 until you run the current `new-client` for any one of them.
 
 ### Installations from before each had its own network
 
@@ -114,7 +121,7 @@ Until all have moved, those left can still reach each other. Each run names them
 
 Each installation takes two Docker networks and the proxy takes one. Docker's [default address pools](https://docs.docker.com/engine/network/#automatic-subnet-allocation) have room for about 31, counting its own `bridge`. That makes 14 installations, fewer if other projects on the host have networks. An installation that doesn't fit is refused with an error, and the others keep running.
 
-Memory usually runs out first: 14 installations at the starting limits may use 28 GB. For more, add `default-address-pools` to `/etc/docker/daemon.json` with ranges your network doesn't use, and restart Docker. This one makes room for 256 networks of up to 253 containers. Networks that exist keep their addresses.
+Memory usually runs out first: 14 installations at the starting limits may use 28 GB. For more, add `default-address-pools` to `/etc/docker/daemon.json` with ranges your network doesn't use, and restart Docker. That takes every site on the host down until Docker and the containers are back. The setting below makes room for 256 networks of up to 253 containers. Networks that exist keep their addresses.
 
 ```json
 { "default-address-pools": [{ "base": "10.201.0.0/16", "size": 24 }] }
@@ -149,11 +156,14 @@ By hand, on purpose. Take a last [backup](backup.md) and keep it off the host if
 
 ```bash
 rm ~/.config/popos/installations/_proxy/conf/sites/acme.caddy
-docker exec popos-proxy-caddy-1 caddy reload --config /etc/caddy/Caddyfile
-docker rm --force popos-acme-server-1 popos-acme-database-1
-docker network disconnect popos-acme_proxy popos-proxy-caddy-1
+proxy=$(docker ps --quiet --filter label=com.docker.compose.project=popos-proxy)
+docker exec "$proxy" caddy reload --config /etc/caddy/Caddyfile
+docker rm --force $(docker ps --all --quiet --filter label=com.docker.compose.project=popos-acme)
+docker network disconnect popos-acme_proxy "$proxy"
 docker network rm popos-acme_proxy popos-acme_database
 ```
+
+The containers are found by label, because one keeps a temporary name if `new-client` is killed while Compose replaces it. If the proxy is not running, run `new-client` for another installation first.
 
 The site is off and the data is still there. The next two lines delete the data and the keys for good.
 
@@ -162,7 +172,7 @@ docker volume rm popos-acme-database popos-acme-state popos-acme-revocations
 rm -r ~/.config/popos/installations/acme
 ```
 
-If the network was removed while the proxy was stopped, Docker refuses to start the proxy and says that a network was not found. Run `new-client` for any other installation, which clears that up.
+If the network was removed while the proxy was stopped, Docker refuses to start the proxy and says that a network was not found. Run `new-client` for any other installation, which makes the proxy again. `new-client` does the same for an installation's own stopped containers. The volumes stay.
 
 ## What is not here yet
 
@@ -173,7 +183,7 @@ If the network was removed while the proxy was stopped, Docker refuses to start 
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, restarts, a proxy made again, and the move from a shared network. It uses the proxy's own certificates and removes what it made.
+The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, restarts, a proxy made again, lost networks, removal, and the move from a shared network. It uses the proxy's own certificates and removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/new-client-docker.test.ts

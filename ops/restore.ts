@@ -4,7 +4,6 @@
 //   npm run restore -- acme --from /srv/fetched --key - < popos-backup.key
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +20,7 @@ import {
   checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
-import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
+import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
 
 export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <file or -> [options]
 
@@ -343,7 +342,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
 
     let up: boolean
     try {
-      up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
+      up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, warn: say, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
     } catch (error) {
       throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
     }
@@ -407,8 +406,6 @@ function tellNext(slug: string, layout: Layout, say: (line: string) => void): vo
   say(`What was taken away again is above and in ${layout.report}. Delete that file once everyone is back in`)
   say(`Backups are not set up on this host yet: npm run backup -- setup ${slug} --recipient age1... --dir <folder> --send <program>`)
 }
-
-const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
 
 export async function parseOptions(argv: string[], stdin: () => Promise<string>): Promise<Options> {
   let parsed

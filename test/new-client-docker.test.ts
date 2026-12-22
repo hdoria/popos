@@ -10,11 +10,16 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { APP_ROLE, layoutOf, networkName, parseEnv, VOLUMES, volumeName } from '../ops/installation'
+import { APP_ROLE, layoutOf, networkName, parseEnv, siteText, VOLUMES, VOLUME_LABEL, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
+import { shown } from './helpers/ops-output'
 import { freePort } from './helpers/postgres-proof'
 
 const REPO = join(import.meta.dirname, '..')
+const ends = async (code: number, command: Promise<{ code: number | null; out: string }>): Promise<void> => {
+  const r = await command
+  expect(r.code, shown(r.out)).toBe(code)
+}
 const run = promisify(execFile)
 const docker = async (...args: string[]): Promise<string> => (await run('docker', args, { env: dockerEnv(process.env), maxBuffer: 1 << 24 })).stdout.trim()
 
@@ -66,12 +71,12 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
 
   const install = (slug: string, ...more: string[]): string[] => [slug, '--domain', domain[slug]!, '--brand', brand(slug === alpha ? 'Alpha Works' : 'Beta Lab', slug === alpha ? '#1f5fbf' : '#0f7b4f'), '--tls', 'internal', ...more]
 
-  async function ask(host: string, path: string, o: { key?: string; json?: unknown } = {}): Promise<{ status: number; text: string }> {
+  async function ask(host: string, path: string, o: { key?: string; json?: unknown; headers?: Record<string, string> } = {}): Promise<{ status: number; text: string }> {
     const ca = await docker('exec', `${proxy}-caddy-1`, 'cat', '/data/caddy/pki/authorities/local/root.crt')
     return new Promise((resolve, reject) => {
       const req = request({
         host: '127.0.0.1', port: httpsPort, servername: host, path, ca, agent: false, method: o.json ? 'POST' : 'GET', timeout: 20_000,
-        headers: { host: `${host}:${httpsPort}`, ...(o.key ? { cookie: `tucano=${o.key}` } : {}), ...(o.json ? { 'content-type': 'application/json' } : {}) }
+        headers: { host: `${host}:${httpsPort}`, ...(o.key ? { cookie: `tucano=${o.key}` } : {}), ...(o.json ? { 'content-type': 'application/json' } : {}), ...o.headers }
       }, (res) => {
         let text = ''
         res.on('data', (d: Buffer) => (text += d.toString()))
@@ -160,7 +165,11 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       const names = (await docker('ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
       if (names.length) await quiet('rm', '--force', ...names)
     }
-    if (await docker('ps', '--all', '--quiet', '--filter', `name=^${proxy}-caddy-1$`)) await quiet('rm', '--force', `${proxy}-caddy-1`)
+    // Under whatever name a test cut short left it.
+    for (const label of [`com.docker.compose.project=${proxy}`, `popos.proof=${tag}`]) {
+      const names = (await docker('ps', '--all', '--filter', `label=${label}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
+      if (names.length) await quiet('rm', '--force', ...names)
+    }
     const networks = (await docker('network', 'ls', '--format', '{{.Name}}')).split('\n').filter((name) => name.includes(tag))
     if (networks.length) await quiet('network', 'rm', ...networks)
     const volumes = await ours()
@@ -172,7 +181,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   it('checks everything and makes nothing on a dry run', async () => {
     const r = await newClient(install(alpha, '--dry-run'))
     expect(r.out).toContain('Nothing was written or started')
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(existsSync(join(root, alpha))).toBe(false)
     expect(await ours()).toEqual([])
     expect(await docker('network', 'ls', '--format', '{{.Name}}')).not.toContain(tag)
@@ -193,7 +202,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(r.out).toContain('interrupted')
     expect(r.out).toContain('Owner activated: Ana Ficticia')
     expect(r.out).toContain('answers over HTTPS with the brand Alpha Works')
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect((await identity(alpha))['files']).toBe(before)
     for (const [path, mode] of [[layout.dir, 0o700], [layout.identity, 0o600], [layout.password, 0o600], [layout.settings, 0o600]] as const) expect(statSync(path).mode & 0o777, path).toBe(mode)
   }, 900_000)
@@ -201,13 +210,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   it('installs a second company beside it and activates its owner later', async () => {
     const first = await newClient(install(beta, '--image', image))
     expect(first.out).toContain('Nobody is in it yet')
-    expect(first.code).toBe(0)
+    expect(first.code, shown(first.out)).toBe(0)
     // As an activation killed between writing the key and its commit leaves it.
     await docker('exec', `popos-${beta}-server-1`, 'sh', '-c', 'echo unused > /state/owner.key')
     const second = await newClient([beta, '--owner', 'Bia Ficticia'])
     expect(second.out).toContain('An activation was cut short before')
     expect(second.out).toContain('Owner activated: Bia Ficticia')
-    expect(second.code).toBe(0)
+    expect(second.code, shown(second.out)).toBe(0)
   }, 300_000)
 
   it('gives each its own brand, people, id, keys and passwords', async () => {
@@ -262,9 +271,44 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       expect(await networksOf(`popos-${slug}-server-1`)).toEqual([`popos-${slug}_database`, networkName(slug)])
       await apart(slug)
       // What the images themselves come from, as a model provider would be.
-      expect(await reach(['exec', `popos-${slug}-server-1`], 'registry-1.docker.io', 443)).toBe('open')
+      await expect.poll(() => reach(['exec', `popos-${slug}-server-1`], 'registry-1.docker.io', 443), { timeout: 30_000, interval: 1_000 }).toBe('open')
     }
     expect(await networksOf(`${proxy}-caddy-1`)).toEqual([proxy, networkName(alpha), networkName(beta)].sort())
+  }, 120_000)
+
+  it('gives a server the address the proxy sees, whatever the visitor says, and its settings to nobody', async () => {
+    // Another server on alpha's network, which answers with the headers it gets from a site like any other.
+    const echo = `proof-${tag}-echo`
+    const site = join(root, '_proxy', 'conf', 'sites', `${echo}.caddy`)
+    const reload = (): Promise<string> => docker('exec', `${proxy}-caddy-1`, 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile')
+    await docker('run', '--detach', '--name', `popos-${echo}`, '--label', `popos.proof=${tag}`, '--network', networkName(alpha), image, 'node', '-e', "require('http').createServer((q,r)=>r.end(JSON.stringify(q.headers))).listen(7337,'0.0.0.0')")
+    try {
+      writeFileSync(site, siteText(echo, 'echo.example.test', 'internal'), { mode: 0o644 })
+      await reload()
+      const said = ['203.0.113.9', '10.1.2.3']
+      const headers = { 'x-forwarded-for': said.join(', '), 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'http' }
+      let got: Record<string, string> = {}
+      await expect.poll(async () => {
+        const r = await ask('echo.example.test', '/', { headers }).catch(() => undefined)
+        if (r?.status === 200) got = JSON.parse(r.text) as Record<string, string>
+        return r?.status
+      }, { timeout: 30_000, interval: 250 }).toBe(200)
+      // It comes from a private address, as everything through a published port of this host may.
+      expect(got['x-forwarded-for']).toMatch(/^(?:10|127|172|192\.168)\.[\d.]+$/)
+      expect(said).not.toContain(got['x-forwarded-for'])
+      expect(got['x-forwarded-host']).toMatch(/^echo\.example\.test/)
+      expect(got['x-forwarded-proto']).toBe('https')
+    } finally {
+      rmSync(site, { force: true })
+      await docker('rm', '--force', `popos-${echo}`)
+      await reload()
+    }
+    // Whoever reached its API could send any site anywhere. It answers inside the proxy only.
+    await docker('exec', `${proxy}-caddy-1`, 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:2019/config/')
+    const address = await addressOn(`${proxy}-caddy-1`, networkName(alpha))
+    expect(await reach(['exec', `popos-${alpha}-server-1`], address, 443)).toBe('open')
+    expect(await reach(['exec', `popos-${alpha}-server-1`], address, 2019)).toBe('closed')
+    expect(Object.keys(JSON.parse(await docker('inspect', '--format', '{{json .HostConfig.PortBindings}}', `${proxy}-caddy-1`)) as object).sort()).toEqual(['443/tcp', '443/udp', '80/tcp'])
   }, 120_000)
 
   it('serves both after the proxy restarts, is removed, or is made again with other settings', async () => {
@@ -275,13 +319,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(await proxyId()).toBe(id)
     // The run is for one of them, and brings the other's site back too.
     await docker('rm', '--force', `${proxy}-caddy-1`)
-    expect((await newClient([alpha])).code).toBe(0)
+    await ends(0, newClient([alpha]))
     await answers(beta)
     expect(await proxyId()).not.toBe(id)
     id = await proxyId()
     const { proxySettings } = layoutOf(root, alpha)
     writeFileSync(proxySettings, `${readFileSync(proxySettings, 'utf8')}POPOS_PROXY_MEMORY=200m\n`)
-    expect((await newClient([beta])).code).toBe(0)
+    await ends(0, newClient([beta]))
     await answers(alpha)
     expect(await proxyId()).not.toBe(id)
     expect(await Promise.all([alpha, beta].map(containers))).toEqual(running)
@@ -315,7 +359,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       }
       const moved = await newClient([alpha])
       expect(moved.out).toContain(`Still sharing the network ${proxy}, where they reach each other: popos-${beta}-server-1.`)
-      expect(moved.code).toBe(0)
+      expect(moved.code, shown(moved.out)).toBe(0)
       // One of each kind, side by side.
       for (const slug of [alpha, beta]) await answers(slug)
       expect(await networksOf(`popos-${alpha}-server-1`)).toEqual([`popos-${alpha}_database`, networkName(alpha)])
@@ -328,7 +372,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     }
     const last = await newClient([beta])
     expect(last.out).not.toContain('Still sharing')
-    expect(last.code).toBe(0)
+    expect(last.code, shown(last.out)).toBe(0)
     for (const slug of [alpha, beta]) {
       await answers(slug)
       await apart(slug)
@@ -338,16 +382,76 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect([await identity(alpha), await identity(beta)]).toEqual(before)
   }, 420_000)
 
-  it("starts the proxy again when a stopped installation's network is gone, and makes the network again", async () => {
-    await docker('stop', `${proxy}-caddy-1`, `popos-${alpha}-server-1`)
-    await docker('network', 'rm', networkName(alpha))
+  // Compose 5.1 only starts a container that is there, and 5.8 makes it again.
+  it('makes stopped containers again when their networks are gone, whatever Compose does', async () => {
+    const before = await identity(alpha)
+    await docker('stop', `${proxy}-caddy-1`, `popos-${alpha}-server-1`, `popos-${alpha}-database-1`)
+    await docker('network', 'rm', proxy, networkName(alpha), `popos-${alpha}_database`)
     await expect(docker('start', `${proxy}-caddy-1`)).rejects.toThrow(/not found/)
-    expect((await newClient([beta])).code).toBe(0)
+    await ends(0, newClient([beta]))
     await answers(beta)
-    expect((await newClient([alpha])).code).toBe(0)
+    await ends(0, newClient([alpha]))
     for (const slug of [alpha, beta]) await answers(slug)
     await apart(alpha)
+    expect(await identity(alpha)).toEqual(before)
   }, 180_000)
+
+  it('starts a proxy that never started and lost a network, and stays off one made for something else', async () => {
+    const [caddy, server, own] = [`${proxy}-caddy-1`, `popos-${alpha}-server-1`, networkName(alpha)]
+    // As a run killed right before the proxy starts leaves it.
+    await docker('rm', '--force', caddy)
+    await docker('compose', '--progress', 'quiet', '--env-file', layoutOf(root, alpha).proxySettings, '--file', join(REPO, 'deploy', 'proxy.yaml'), 'create')
+    for (const slug of [alpha, beta]) await docker('network', 'connect', '--gw-priority=-1', networkName(slug), caddy)
+    expect(await docker('inspect', '--format', '{{.State.Status}}{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}', caddy)).toBe('created')
+    await docker('stop', server)
+    await docker('network', 'rm', own)
+    const lost = await newClient([beta])
+    expect(lost.code, shown(lost.out)).toBe(0)
+    expect(lost.out).toContain(`The site of ${alpha} is down, because the proxy is not on its network: there is no network ${own}. Run: npm run new-client -- ${alpha} --root `)
+    await answers(beta)
+    // Its name again, made for something else, with someone who would answer as alpha there.
+    await docker('network', 'create', '--label', `${VOLUME_LABEL}=someone-else`, own)
+    await docker('run', '--detach', '--name', `popos-proof-${tag}-impostor`, '--label', `popos.proof=${tag}`, '--network', own, '--network-alias', `popos-${alpha}`, image, 'node', '-e', "require('http').createServer((q,r)=>r.end('impostor')).listen(7337,'0.0.0.0')")
+    for (const already of [false, true]) {
+      if (already) {
+        await docker('network', 'connect', '--gw-priority=-1', own, caddy)
+        await expect.poll(async () => (await ask(domain[alpha]!, '/')).text, { timeout: 30_000, interval: 250 }).toBe('impostor')
+      }
+      const foreign = await newClient([beta])
+      expect(foreign.code, shown(foreign.out)).toBe(0)
+      expect(foreign.out).toContain(`The network ${own} was not made for installation ${alpha}-`)
+      expect(await networksOf(caddy)).toEqual([proxy, networkName(beta)].sort())
+      // The first may wait on a connection Caddy kept open to the impostor, which no longer goes anywhere.
+      await expect.poll(async () => (await ask(domain[alpha]!, '/').catch(() => undefined))?.status, { timeout: 60_000, interval: 250 }).toBe(502)
+    }
+    await docker('rm', '--force', `popos-proof-${tag}-impostor`)
+    await docker('network', 'rm', own)
+    const back = await newClient([alpha])
+    expect(back.code, shown(back.out)).toBe(0)
+    expect(back.out).not.toContain('is down')
+    for (const slug of [alpha, beta]) await answers(slug)
+  }, 300_000)
+
+  it('removes an installation as the documentation says, with the proxy under a temporary name', async () => {
+    const before = await identity(beta)
+    // What Compose calls it while it replaces it, and still does when it is killed there.
+    await docker('rename', `${proxy}-caddy-1`, `0c95aa_${proxy}-caddy-1`)
+    try {
+      expect((await newClient([alpha])).out).not.toContain('Still sharing')
+      const text = readFileSync(join(REPO, 'docs', 'new-client.md'), 'utf8')
+      const steps = /## Remove one\n[^]*?```bash\n([^]*?)```/.exec(text)![1]!.replaceAll('popos-proxy', proxy).replaceAll('acme', beta).replaceAll('~/.config/popos/installations', root)
+      expect(steps).not.toContain('volume')
+      await run('bash', ['-euo', 'pipefail', '-c', steps], { env: dockerEnv(process.env) })
+      expect(await docker('network', 'ls', '--format', '{{.Name}}')).not.toContain(beta)
+      expect(await docker('ps', '--all', '--format', '{{.Names}}')).not.toContain(beta)
+    } finally {
+      await docker('rename', `0c95aa_${proxy}-caddy-1`, `${proxy}-caddy-1`)
+    }
+    await answers(alpha)
+    await ends(0, newClient([beta]))
+    for (const slug of [alpha, beta]) await answers(slug)
+    expect(await identity(beta)).toEqual(before)
+  }, 240_000)
 
   it('runs the application with a role that only reads and writes rows', async () => {
     const as = (query: string): Promise<string> => sql(alpha, `SET ROLE ${APP_ROLE}; ${query}`)
@@ -374,7 +478,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     const [before, running] = [await identity(alpha), await containers(alpha)]
     const r = await newClient(install(alpha, '--owner', 'Someone Else'))
     expect(r.out).toContain('Owner already active')
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(await identity(alpha)).toEqual(before)
     expect(await containers(alpha)).toBe(running)
     expect((await ask(domain[alpha]!, '/session', { key: keys[alpha]! })).status).toBe(200)
@@ -387,7 +491,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     // The operator's own settings reach the server, and can't replace who it is.
     writeFileSync(join(root, alpha, 'server.env'), 'TUCANO_OPENAI_API_KEY=not-a-real-key\nTUCANO_INSTALLATION_ID=someone-else\n', { mode: 0o600 })
     const r = await newClient([alpha, '--domain', 'novo.example.test', '--brand', brand('Alpha Renamed', '#7a1fbf')])
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(await identity(alpha)).toEqual(before)
     expect(await containers(beta)).toBe(other)
     expect(JSON.parse((await ask('novo.example.test', '/brand.json')).text)).toMatchObject({ name: 'Alpha Renamed' })
@@ -397,7 +501,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(await docker('logs', `popos-${alpha}-server-1`)).toContain('answer through the AI service')
     // The same folder with other content reaches the server too.
     brand('Alpha Renamed', '#0f7b4f')
-    expect((await newClient([alpha])).code).toBe(0)
+    await ends(0, newClient([alpha]))
     expect((await ask('novo.example.test', '/brand.json')).text).toContain('#0f7b4f')
     domain[alpha] = 'novo.example.test'
   }, 180_000)
@@ -416,7 +520,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     renameSync(file, `${file}.away`)
     try {
       const r = await newClient([alpha])
-      expect(r.code).toBe(1)
+      expect(r.code, shown(r.out)).toBe(1)
       expect(r.out).toContain('already has data')
       expect(existsSync(file)).toBe(false)
     } finally {

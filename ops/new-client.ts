@@ -1,6 +1,6 @@
 // One command for one company's installation on this Docker host: PostgreSQL, the server and HTTPS, from a slug,
 // a domain and a brand folder (docs/new-client.md). Run again, it carries on from wherever the last run stopped
-// and keeps the id, the keys and the data. It never deletes anything and never prints a secret.
+// and keeps the id, the keys and the data. It never deletes data and never prints a secret.
 //   npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --dry-run
 //   npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Ana Souza"
 import { execFile, spawn } from 'node:child_process'
@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
-  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, layoutOf, networkName, newIdentity, parsePort,
+  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity, parsePort,
   privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
@@ -32,6 +32,8 @@ export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> -
 Running it again keeps the id, the keys and the data. --domain and --brand can be left out then.`
 
 export class UsageError extends Error {}
+
+export const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
 
 export interface Options {
   slug: string
@@ -67,7 +69,7 @@ export function parseOptions(argv: string[]): Options {
   if (v.owner !== undefined && !v.owner.trim()) throw new UsageError('--owner needs a name')
   return {
     slug: checkSlug(positionals[0]!),
-    root: v.root ?? join(homedir(), '.config', 'popos', 'installations'),
+    root: v.root ?? defaultRoot(),
     build: v.build,
     dryRun: v['dry-run'],
     ...(v.domain === undefined ? {} : { domain: checkDomain(v.domain) }),
@@ -103,7 +105,7 @@ export const dockerUntil = (signal?: AbortSignal): Docker => (args, { input, sho
   })
 
 export function failure(args: string[], err: string): string {
-  const what = args.find((a, i) => i > 0 && /^(?:up|down|exec|build|create|ls|version|inspect|connect|disconnect)$/.test(a))
+  const what = args.find((a, i) => i > 0 && /^(?:up|down|exec|build|create|ls|version|inspect|connect|rm)$/.test(a))
   const said = `docker ${args[0]}${what ? ` ${what}` : ''} failed${err.trim() ? `: ${err.trim().split('\n').slice(-8).join('\n')}` : ''}`
   if (!/address pools have been fully subnetted/.test(err)) return said
   return `${said}\nDocker has no addresses left for another network. Each installation takes two. Remove networks nobody uses, or give Docker more with default-address-pools (docs/new-client.md, "How many fit on one host")`
@@ -123,11 +125,14 @@ export function checkPlatform(): void {
 export async function checkHost(run: Docker): Promise<void> {
   checkPlatform()
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error(`Node.js 24 or newer is needed, not ${process.versions.node}`)
-  // 28 is the first to keep the host itself out of an internal network. 2.24 is the first with optional env files.
-  const engine = await run(['version', '--format', '{{.Server.Version}}'])
+  // 28 is the first to keep the host itself out of an internal network. Compose before 2.31 leaves a running server on
+  // the network it had when its file names another, and before 2.29 can't start the database without the server's network.
+  // The client has a version of its own, and 28 is the first with `network connect --gw-priority`.
+  const [client = '', engine = ''] = (await run(['version', '--format', '{{.Client.Version}} {{.Server.Version}}'])).split(' ')
   if (!atLeast(engine, 28, 0)) throw new Error(`Docker Engine 28 or newer is needed, not ${engine}`)
+  if (!atLeast(client, 28, 0)) throw new Error(`Docker CLI 28 or newer is needed, not ${client}`)
   const compose = await run(['compose', 'version', '--short'])
-  if (!atLeast(compose, 2, 24)) throw new Error(`Docker Compose 2.24 or newer is needed, not ${compose}`)
+  if (!atLeast(compose, 2, 31)) throw new Error(`Docker Compose 2.31 or newer is needed, not ${compose}`)
 }
 
 // This checkout's image: its version and commit, so another commit is another image.
@@ -173,25 +178,62 @@ export const networksOn = async (run: Docker): Promise<Network[]> =>
     return { name, id, installation }
   })
 
+type Compose = ReturnType<typeof composeIn>
+const networksOf = async (run: Docker, container: string): Promise<Record<string, { NetworkID: string }>> =>
+  JSON.parse(await run(['inspect', '--format', '{{json .NetworkSettings.Networks}}', container]))
+
+// A stopped container keeps the id of each network it was on, and Docker never starts it again once one is gone, even
+// with another of the same name in its place. Some versions of Compose make it again and others only try to start it,
+// so it is removed here and the next `up` makes it. It keeps nothing of its own, and its volumes stay.
+async function dropStranded(run: Docker, compose: Compose, service: string): Promise<void> {
+  // More than one when a run was killed while Compose replaced it.
+  const containers = lines(await compose(['ps', '--all', '--quiet', service]))
+  if (!containers.length) return
+  const on = (await Promise.all(containers.map((c) => networksOf(run, c)))).flatMap((networks) => Object.entries(networks))
+  const networks = await networksOn(run)
+  // One that never started has names and no ids yet.
+  if (on.every(([name, { NetworkID: id }]) => networks.some((n) => (id ? n.id === id : n.name === name)))) return
+  await compose(['rm', '--stop', '--force', service])
+}
+
 // The proxy, running and on the network of every installation of this root. Compose knows only the proxy's own network,
 // and a container keeps the others until it is made again. So one that must be made again is connected before it
 // starts, and never serves without a site it had. One that is running is only connected to what it misses.
-async function proxyUp(run: Docker, proxy: ReturnType<typeof composeIn>, root: string, own: string): Promise<void> {
+// Gives the installations it could not be connected to, and why.
+async function proxyUp(run: Docker, proxy: Compose, root: string): Promise<{ slug: string; why: string }[]> {
+  await dropStranded(run, proxy, 'caddy')
   await proxy(['create'])
-  const container = await proxy(['ps', '--all', '--quiet', 'caddy'])
-  const networks = await networksOn(run)
-  const on = JSON.parse(await run(['inspect', '--format', '{{json .NetworkSettings.Networks}}', container])) as Record<string, { NetworkID: string }>
-  for (const [name, { NetworkID: id }] of Object.entries(on)) {
-    // Removed while the proxy was stopped, and Docker doesn't start a container that waits for it. One that never
-    // started has no id yet.
-    if (name === own || !id || networks.some((n) => n.id === id)) continue
-    await run(['network', 'disconnect', name, container])
-    delete on[name]
+  const networks = new Map((await networksOn(run)).map((n) => [n.name, n]))
+  const containers = await Promise.all(lines(await proxy(['ps', '--all', '--quiet', 'caddy'])).map(async (id) => ({ id, on: await networksOf(run, id) })))
+  const apart: { slug: string; why: string }[] = []
+  for (const slug of slugsIn(root)) {
+    const name = networkName(slug)
+    const network = networks.get(name)
+    if (!network) {
+      apart.push({ slug, why: `there is no network ${name}. Run` })
+      continue
+    }
+    const id = idOf(layoutOf(root, slug))
+    // Whoever is on a network made for something else could answer as this installation.
+    const other = id ? otherNetwork(slug, network.installation, id) : `${layoutOf(root, slug).identity} is missing or damaged, so nothing says that the network ${name} is its own`
+    // With nothing to compare, what the proxy has stays.
+    if (other && (id || containers.some(({ on }) => !on[name]))) apart.push({ slug, why: `${other}. Then run` })
+    for (const { id: container, on } of containers) {
+      // Below the proxy's own network, or Docker would move the published ports to this one and cut open connections.
+      if (!other && !on[name]) await run(['network', 'connect', '--gw-priority=-1', name, container])
+      if (other && id && on[name]) await run(['network', 'disconnect', name, container])
+    }
   }
-  const wanted = new Set(slugsIn(root).map(networkName))
-  // Below the proxy's own network, or Docker would move the published ports to this one and cut open connections.
-  for (const { name } of networks) if (wanted.has(name) && !on[name]) await run(['network', 'connect', '--gw-priority=-1', name, container])
   await proxy([...UP])
+  return apart
+}
+
+function idOf(layout: Layout): string | undefined {
+  try {
+    return readIdentity(layout.identity).id
+  } catch {
+    return undefined
+  }
 }
 
 export const lines = (text: string): string[] => text.split('\n').filter(Boolean)
@@ -222,6 +264,8 @@ function askHttps(o: { host: string; port: number; domain: string; name: string;
 export interface Deps {
   docker: Docker
   say: (line: string) => void
+  // For what is wrong with another installation. `say` unless given.
+  warn?: (line: string) => void
   // How long HTTPS may take to get its certificate.
   httpsWaitMs?: number
 }
@@ -242,7 +286,7 @@ export async function newClient(options: Options, deps: Deps): Promise<boolean> 
 }
 
 // The same for a command that already holds the root's turn.
-export async function install(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
+export async function install(options: Options, root: string, { docker: run, say, warn = say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
   const { slug } = options
   const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
@@ -285,7 +329,12 @@ export async function install(options: Options, root: string, { docker: run, say
   if (otherConf !== undefined) throw new Error(`The proxy ${proxyName} on this host serves the installations of ${otherConf ? dirname(dirname(otherConf)) : 'something else'}, not of ${layout.root}. Use that --root`)
 
   // Servers from before each had a network of its own share the proxy's.
-  const sharing = lines(await run(['ps', '--all', '--filter', `network=${proxyName}`, '--format', '{{.Names}}'])).filter((name) => name !== `${proxyName}-caddy-1`)
+  // By label, since a container keeps a temporary name when Compose is stopped while it replaces it. Docker's own filter
+  // by network also takes part of a name.
+  const sharing = lines(await run(['ps', '--all', '--format', '{{.Names}}\t{{.Networks}}\t{{.Label "com.docker.compose.project"}}']))
+    .map((l) => l.split('\t'))
+    .filter(([, networks = '', owner]) => networks.split(',').includes(proxyName) && owner !== proxyName)
+    .map(([name = '', , owner = '']) => ({ name, project: owner }))
   const server = `${project}-server-1`
 
   // An installation that ran keeps its image until told otherwise: another one may bring migrations.
@@ -296,7 +345,7 @@ export async function install(options: Options, root: string, { docker: run, say
   say(`  brand       ${brand.name}, from ${brand.dir}`)
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
-  say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.includes(server) ? `. It leaves ${proxyName}, which it shared` : ''}`)
+  say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.some((s) => s.project === project) ? `. It leaves ${proxyName}, which it shared` : ''}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
   say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"}`)
   if (existsSync(layout.report)) {
@@ -340,10 +389,11 @@ export async function install(options: Options, root: string, { docker: run, say
   writeFile(layout.proxySettings, setEnv(proxyText, { POPOS_PROXY: proxyName, POPOS_HTTP_PORT: httpPort, POPOS_HTTPS_PORT: httpsPort, POPOS_PROXY_CONF: layout.proxyConf }))
   const proxy = composeIn(run, 'proxy.yaml', layout.proxySettings)
   const client = composeIn(run, 'compose.yaml', layout.settings)
-  await proxyUp(run, proxy, layout.root, proxyName)
+  const apart = await proxyUp(run, proxy, layout.root)
   say('Proxy ready')
 
   const psql = (args: string[], input?: string): Promise<string> => client(['exec', '-T', 'database', 'psql', '-X', '-A', '-t', '-q', '-U', 'postgres', ...args], input)
+  for (const service of ['database', 'server']) await dropStranded(run, client, service)
   await client([...UP, 'database'])
   await psql(['-d', 'postgres'], rolesSql(identity))
   say('Database ready')
@@ -354,8 +404,8 @@ export async function install(options: Options, root: string, { docker: run, say
     throw new Error(`${(error as Error).message}\nThe server did not become healthy. See why with: docker logs --tail 50 ${server}`, { cause: error })
   }
   say('Server ready')
-  const left = sharing.filter((name) => name !== server)
-  if (left.length) say(`Still sharing the network ${proxyName}, where they reach each other: ${left.join(', ')}. Run new-client for each`)
+  const left = sharing.filter((s) => s.project !== project)
+  if (left.length) say(`Still sharing the network ${proxyName}, where they reach each other: ${left.map((s) => s.name).join(', ')}. Run new-client for each`)
 
   writeFile(layout.site, siteText(slug, domain, tls), 0o644)
   await proxy(['exec', '-T', 'caddy', 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile'])
@@ -384,17 +434,26 @@ export async function install(options: Options, root: string, { docker: run, say
     say(`  ${command} pair`)
   }
 
+  // Last, where it is seen. One with no network and no site was never finished, and one that shares needs none yet.
+  const warnApart = (): void => {
+    for (const { slug: name, why } of apart) {
+      if (sharing.some((s) => s.project === `popos-${name}`) || !existsSync(layoutOf(root, name).site)) continue
+      warn(`The site of ${name} is down, because the proxy is not on its network: ${why}: npm run new-client -- ${name}${options.root === defaultRoot() ? '' : ` --root ${root}`}`)
+    }
+  }
   const deadline = Date.now() + httpsWaitMs
   for (;;) {
     const ca = tls === 'internal' ? await proxy(['exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt']).catch(() => undefined) : undefined
     const problem = await askHttps({ ...https, domain, name: brand.name, ca })
     if (!problem) {
       say(`${url} answers over HTTPS with the brand ${brand.name}`)
+      warnApart()
       return true
     }
     if (Date.now() >= deadline) {
       say(`The installation is up, but ${url} does not answer over HTTPS yet: ${problem}`)
       if (tls === 'public') say(`Let's Encrypt needs ${domain} to point at this host and ports 80 and 443 open to the internet. Then run this command again`)
+      warnApart()
       return false
     }
     await new Promise((done) => setTimeout(done, 1_000))
