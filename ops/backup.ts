@@ -14,11 +14,11 @@ import { parseArgs, promisify } from 'node:util'
 import type { DatabaseState } from '../src/core/postgres/database-state'
 import type { InstallationIdentity } from '../src/core/postgres/installation'
 import { type CheckedRegistry, checkRegistry, markOf } from '../src/core/postgres/revocations'
-import { type Standing, STANDING_SQL } from '../src/core/postgres/standing'
+import { ACCESS_SQL, type AccessList } from '../src/core/postgres/standing'
 import { Age, output, start, type Sum, together } from './age'
-import { copyName, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, prunable, publish } from './copies'
+import { copyName, discard, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, PEOPLE_FILE, prunable, publish } from './copies'
 import { checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
-import { type Docker, dockerEnv, dockerUntil, lines, REPO, UsageError, volumesOf } from './new-client'
+import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, UsageError, volumesOf } from './new-client'
 import { atOnePoint, PsqlSession } from './snapshot'
 
 export const USAGE = `Usage: npm run backup -- <command>
@@ -38,7 +38,6 @@ export const USAGE = `Usage: npm run backup -- <command>
 export const DATABASE_FILE = 'database.dump.age'
 export const MANIFEST_FILE = 'installation.json.age'
 export const REGISTRY_FILE = 'revocations.jsonl.age'
-export const PEOPLE_FILE = 'people.json.age'
 const KEEP = 7
 const REGISTRY_DAYS = 7
 const HOUR = 3_600_000
@@ -265,12 +264,12 @@ async function copyRegistry(slug: string, layout: Layout, settings: Settings, ag
   const psql = new PsqlSession(databaseOf(slug), c.signal, c.env)
   try {
     named = (await psql.query<InstallationIdentity>(REGISTRY_IDENTITY)).rows[0]
-    people = JSON.stringify((await psql.query<Standing>(STANDING_SQL)).rows)
+    people = JSON.stringify((await psql.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list)
     await psql.end()
   } catch (error) {
     psql.stop()
     c.signal.throwIfAborted()
-    c.say(`WARNING: the database does not answer, so this registry copy leaves out who was removed or demoted: ${(error as Error).message}`)
+    c.say(`WARNING: the database does not answer, so this registry copy leaves out who may do what now: ${(error as Error).message}`)
   }
   const text = `${await fromVolume(c.docker, volumeName(slug, 'revocations'), `${id}.revocations.jsonl`)}\n`
   // Without the database, the file's own first line says who it belongs to; restore checks that against the backup.
@@ -307,6 +306,8 @@ async function send(slug: string, settings: Settings, kinds: Kind[], c: Context)
         c.say(`Sent off this host: ${name}`)
       } catch (error) {
         c.signal.throwIfAborted()
+        // Another run sent it and then deleted it for its age.
+        if (!existsSync(copy.dir)) continue
         c.say(`NOT sent off this host: ${name}. ${((error as { stderr?: string }).stderr?.trim() || (error as Error).message).slice(-2_000)}`)
         all = false
         break
@@ -316,12 +317,12 @@ async function send(slug: string, settings: Settings, kinds: Kind[], c: Context)
   return all
 }
 
-function prune(slug: string, settings: Settings, kind: Kind, c: Context): void {
+export function prune(slug: string, settings: Pick<Settings, 'dir' | 'send' | 'keepDays'>, kind: Kind, c: Context): void {
   const copies = listCopies(join(settings.dir, slug), kind)
   const days = kind === 'backups' ? settings.keepDays : REGISTRY_DAYS
   const lastPeople = copies.filter(isGood).find((x) => PEOPLE_FILE in x.index.files)
   const old = prunable(copies, { now: c.now(), days, atLeast: KEEP, sends: !!settings.send }).filter((x) => x !== lastPeople)
-  for (const copy of old) rmSync(copy.dir, { recursive: true })
+  for (const copy of old) discard(copy)
   if (old.length && kind === 'backups') c.say(`Deleted ${old.length} backup${old.length > 1 ? 's' : ''} older than ${days} days`)
   for (const copy of copies) if (copy.problem) c.say(`WARNING: ${copy.dir} is damaged: ${copy.problem}. It is kept for you to look at`)
 }
@@ -381,8 +382,9 @@ export async function command(usage: string, fn: (signal: AbortSignal) => Promis
   const stop = new AbortController()
   for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(name, () => stop.abort(new Error('Interrupted')))
   try {
-    if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) console.log(usage)
-    else if ((await fn(stop.signal)) === false) process.exitCode = 1
+    if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) return console.log(usage)
+    checkPlatform()
+    if ((await fn(stop.signal)) === false) process.exitCode = 1
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
     if (error instanceof UsageError) console.error(`\n${usage}`)

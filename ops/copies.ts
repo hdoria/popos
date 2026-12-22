@@ -36,6 +36,7 @@ export interface Copy {
 export type GoodCopy = Copy & { index: Index }
 export const isGood = (copy: Copy): copy is GoodCopy => !copy.problem && !!copy.index
 
+export const PEOPLE_FILE = 'people.json.age'
 const SENT = 'sent.json'
 export const copyName = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '')
 const NAME = /^\d{8}T\d{9}Z$/
@@ -61,16 +62,18 @@ function readIndex(dir: string, kind: Kind): Index {
 export function listCopies(home: string, kind: Kind): Copy[] {
   const base = join(home, kind)
   if (!existsSync(base)) return []
-  return readdirSync(base).filter((name) => NAME.test(name)).sort().reverse().map((name): Copy => {
+  return readdirSync(base).filter((name) => NAME.test(name)).sort().reverse().flatMap((name): Copy[] => {
     const dir = join(base, name)
     try {
       const index = readIndex(dir, kind)
       const wrong = Object.entries(index.files).find(([file, sum]) => statSync(join(dir, file), { throwIfNoEntry: false })?.size !== sum.bytes)
       let sentAt: number | undefined
       if (existsSync(join(dir, SENT))) sentAt = Number((JSON.parse(readFileSync(join(dir, SENT), 'utf8')) as { at?: unknown }).at) || undefined
-      return { dir, name, index, ...(wrong ? { problem: `${wrong[0]} is missing or cut` } : {}), ...(sentAt ? { sentAt } : {}) }
+      if (wrong && !existsSync(dir)) return []
+      return [{ dir, name, index, ...(wrong ? { problem: `${wrong[0]} is missing or cut` } : {}), ...(sentAt ? { sentAt } : {}) }]
     } catch (error) {
-      return { dir, name, problem: `its index cannot be read (${(error as Error).message})` }
+      // Another run deletes old copies too, and one gone since the listing is not a damaged one.
+      return existsSync(dir) ? [{ dir, name, problem: `its index cannot be read (${(error as Error).message})` }] : []
     }
   })
 }
@@ -120,20 +123,41 @@ export function prunable(copies: Copy[], o: { now: number; days: number; atLeast
   return copies.filter(isGood).slice(o.atLeast).filter((c) => c.index.takenAt < o.now - o.days * DAY && (!o.sends || c.sentAt !== undefined))
 }
 
+// Deletes a copy, or leaves it to the other run that already is. Taking its name away first, in one step, means nobody
+// finds half of it, and `publish` clears up after a run killed here.
+export function discard(copy: Copy): void {
+  const going = join(copy.dir, '..', `.partial-${copy.name}-${process.pid}`)
+  try {
+    renameSync(copy.dir, going)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  rmSync(going, { recursive: true, force: true })
+}
+
 export interface Freshness {
   what: string
   at: number | undefined
   ok: boolean
 }
 
-// How old the newest usable one of each is. `sends`: whether a destination off the host is set.
+// An unchanged registry is copied again after an hour, by a timer that runs every 5 minutes. The backup copies it too,
+// twice a day, so a wider limit would hide a registry timer that stopped.
+const REGISTRY_HOURS = 2
+
+// How old the newest usable one of each is, and whether the newest registry copy says who may do what.
 export function freshness(home: string, o: { now: number; maxHours: number }): Freshness[] {
   const all = (['backups', 'registry'] as const).map((kind) => listCopies(home, kind).filter(isGood))
-  const row = (what: string, copy: GoodCopy | undefined): Freshness => ({ what, at: copy?.index.takenAt, ok: !!copy && o.now - copy.index.takenAt <= o.maxHours * 3_600_000 })
+  const row = (what: string, copy: GoodCopy | undefined, hours = o.maxHours): Freshness => ({ what, at: copy?.index.takenAt, ok: !!copy && o.now - copy.index.takenAt <= hours * 3_600_000 })
+  const often = Math.min(o.maxHours, REGISTRY_HOURS)
+  const [registry] = all[1]!
+  const listed = all[1]!.find((c) => PEOPLE_FILE in c.index.files)
   return [
     row('backup', all[0]![0]),
     row('backup off the host', all[0]!.find((c) => c.sentAt)),
-    row('registry copy', all[1]![0]),
-    row('registry off the host', all[1]!.find((c) => c.sentAt))
+    row('registry copy', registry, often),
+    row('registry off the host', all[1]!.find((c) => c.sentAt), often),
+    { ...row('who may do what', listed, often), ...(listed === registry ? {} : { ok: false }) }
   ]
 }

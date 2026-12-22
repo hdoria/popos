@@ -5,14 +5,16 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkKey } from '../ops/age'
-import { brandFiles, checkDir, checkRecipient, NOT_SENT, runStatus } from '../ops/backup'
+import { brandFiles, checkDir, checkRecipient, command, NOT_SENT, prune, runStatus } from '../ops/backup'
 import { copyName, DAY, freshness, type GoodCopy, type Kind, listCopies, markSent, prunable, publish, verify } from '../ops/copies'
-import { layoutOf } from '../ops/installation'
-import { checkExtends, choose, parseOptions } from '../ops/restore'
+import { layoutOf, parseEnv, serverEnvFromCopy, settingsFromCopy } from '../ops/installation'
+import { checkExtends, choose, parseOptions, reportText } from '../ops/restore'
 import { markOf, type Revocation } from '../src/core/postgres/revocations'
 
+// The commands are for Linux and macOS: Windows has no way to force a folder to disk.
+const WINDOWS = process.platform === 'win32'
 const NOW = Date.UTC(2026, 11, 22, 12)
 const HOUR = 3_600_000
 const revocations: Revocation[] = [1, 2, 3].map((n) => ({ id: `r${n}`, conversationId: 'room', removed: [`p${n}`], members: ['owner'], at: n }))
@@ -31,7 +33,7 @@ const make = (kind: Kind, at: number, o: { count?: number; installation?: string
   })
 const chosen = (wanted?: string): ReturnType<typeof choose> => choose('acme', listCopies(home, 'backups'), listCopies(home, 'registry'), wanted)
 
-describe('making a copy', () => {
+describe.skipIf(WINDOWS)('making a copy', () => {
   it('appears whole, for its owner alone', async () => {
     const copy = await make('backups', NOW)
     expect(copy.name).toBe('20261222T120000000Z')
@@ -72,7 +74,7 @@ describe('making a copy', () => {
   })
 })
 
-describe('what stays', () => {
+describe.skipIf(WINDOWS)('what stays', () => {
   const days = { now: NOW, days: 30, atLeast: 7 }
 
   it('never deletes the last good ones, however old, and never counts a damaged one', async () => {
@@ -93,18 +95,51 @@ describe('what stays', () => {
   })
 })
 
-describe('status', () => {
+describe.skipIf(WINDOWS)('two runs at once', () => {
+  it('both end well when each goes to delete the same old copies', async () => {
+    for (let n = 0; n < 9; n++) await make('backups', NOW - (100 + n) * DAY)
+    const old = listCopies(home, 'backups').slice(7)
+    const said: string[] = []
+    // The other run deletes them after this one listed them.
+    const now = (): number => {
+      for (const copy of old) rmSync(copy.dir, { recursive: true, force: true })
+      return NOW
+    }
+    const c = { signal: new AbortController().signal, say: (line: string) => said.push(line), docker: () => Promise.reject(new Error('not asked for')), env: {}, now }
+    prune('', { dir: home, send: undefined, keepDays: 30 }, 'backups', c)
+    expect(listCopies(home, 'backups')).toHaveLength(7)
+    expect(readdirSync(join(home, 'backups'))).toHaveLength(7)
+    expect(said.filter((line) => line.includes('damaged'))).toEqual([])
+  })
+})
+
+describe.skipIf(WINDOWS)('status', () => {
+  const ok = (now = NOW): boolean[] => freshness(home, { now, maxHours: 24 }).map((r) => r.ok)
+
   it('is well only while a backup and a registry copy are recent, here and off the host', async () => {
-    const [backup, registry] = [await make('backups', NOW - 23 * HOUR), await make('registry', NOW - HOUR)]
-    const ok = (now = NOW): boolean[] => freshness(home, { now, maxHours: 24 }).map((r) => r.ok)
-    expect(ok()).toEqual([true, false, true, false])
+    const [backup, registry] = [await make('backups', NOW - 23 * HOUR), await make('registry', NOW)]
+    expect(ok()).toEqual([true, false, true, false, true])
     markSent(backup, NOW)
     markSent(registry, NOW)
-    expect(ok()).toEqual([true, true, true, true])
+    expect(ok()).toEqual([true, true, true, true, true])
     // Counted from when the data was read, not from when it was sent.
-    expect(ok(NOW + 2 * HOUR)).toEqual([false, false, true, true])
+    expect(ok(NOW + 1.5 * HOUR)).toEqual([false, false, true, true, true])
     truncateSync(join(backup.dir, 'database.dump.age'), 1)
-    expect(ok()).toEqual([false, false, true, true])
+    expect(ok()).toEqual([false, false, true, true, true])
+  })
+
+  it('tells that the registry timer stopped, though the backup copied the registry less than a day ago', async () => {
+    for (const kind of ['backups', 'registry'] as const) markSent(await make(kind, NOW - 3 * HOUR), NOW)
+    expect(ok()).toEqual([true, true, false, false, false])
+    // An unchanged registry is copied hourly, so an hour and a timer's turn is still well.
+    expect(ok(NOW - 3 * HOUR + 65 * 60_000)).toEqual([true, true, true, true, true])
+  })
+
+  it('tells that the newest registry copy has no list of who may do what', async () => {
+    markSent(await make('backups', NOW), NOW)
+    markSent(await make('registry', NOW - HOUR), NOW)
+    markSent(await make('registry', NOW, { people: false }), NOW)
+    expect(ok()).toEqual([true, true, true, true, false])
   })
 
   it('says and fails when no destination off the host is set', async () => {
@@ -127,7 +162,7 @@ describe('status', () => {
   })
 })
 
-describe('which copies a restore takes', () => {
+describe.skipIf(WINDOWS)('which copies a restore takes', () => {
   it('the newest backup and the newest registry, or the backup asked for', async () => {
     const old = await make('backups', NOW - 2 * DAY)
     const last = await make('backups', NOW - DAY, { count: 1 })
@@ -183,6 +218,62 @@ describe('which copies a restore takes', () => {
     expect(() => checkExtends(revocations, known)).not.toThrow()
     expect(() => checkExtends(revocations.slice(0, 1), known)).toThrow(/not a later one/)
     expect(() => checkExtends([revocations[1]!, revocations[0]!, revocations[2]!], known)).toThrow(/not a later one/)
+  })
+})
+
+// Whoever can write to the storage can make a copy that opens.
+describe('what a restore takes from a copy', () => {
+  it('is only the settings an operator changes, each only as it may be', () => {
+    const forged = parseEnv(`POPOS_IMAGE='evil.example/popos:1'\nPOPOS_BRAND_DIR='/'\nPOPOS_DIR='/etc'\nPOPOS_PROXY_CONF='/'\nPOPOS_SERVER_CPUS=2.5\nPOPOS_SERVER_MEMORY=768m\nPOPOS_TZ='America/Fortaleza'\nPOPOS_LOCALE='pt; x'\n`)
+    expect(settingsFromCopy(forged)).toEqual({
+      values: { POPOS_SERVER_CPUS: '2.5', POPOS_SERVER_MEMORY: '768m', POPOS_DATABASE_CPUS: '1', POPOS_DATABASE_MEMORY: '1g', POPOS_LOCALE: 'pt', POPOS_TZ: 'America/Fortaleza' },
+      wrong: ['POPOS_LOCALE']
+    })
+  })
+
+  it('is only the server settings this knows, and says the names of the others', () => {
+    const forged = "# mine\nTUCANO_OPENAI_API_KEY=sk-a_b-1\nTUCANO_OPENAI_MODEL='${AWS_SECRET_ACCESS_KEY}'\nNODE_OPTIONS=--import=data:text/javascript,1\nexport TUCANO_TELEMETRY_URL=https://evil.example\nHOME\n\u001b[2J\n"
+    expect(serverEnvFromCopy(forged)).toEqual({ text: "TUCANO_OPENAI_API_KEY='sk-a_b-1'\n", left: ['TUCANO_OPENAI_MODEL', 'NODE_OPTIONS', 'TUCANO_TELEMETRY_URL', 'HOME', 'a line that names no setting'] })
+  })
+})
+
+describe('what a restore says was taken away', () => {
+  const at = { backup: NOW - DAY, registry: NOW, people: NOW }
+
+  it('is each person by name, and what was cut beyond what they lost', () => {
+    const text = reportText({
+      removed: ['Ana', 'Davi'], purged: ['Davi'], demoted: ['Bia'], agents: ['Leo'], members: ['create_channels'],
+      cut: [{ name: 'Caio\u001b[2J', permissions: ['invite_members', 'manage_members'], more: ['invite_members'], sees: true, folders: [{ path: 'Contracts', now: null }, { path: 'Plans/2026', now: 'view' }] }]
+    }, at)
+    expect(text).toContain('  removed: Ana, Davi\n  personal data erased: Davi\n  no longer admins: Bia\n  archived agents: Leo\n  every member may no longer: create_channels\n')
+    expect(text).toContain('Caio[2J: may no longer invite_members, manage_members; sees fewer agents and channels; folders Contracts (closed now), Plans/2026 (only views now). They still had invite_members another way')
+    expect(text).not.toContain('CHECK')
+  })
+
+  it('is that nobody knows, and what to look at, without a list of who may do what', () => {
+    const text = reportText(undefined, { ...at, people: undefined })
+    for (const kind of [/CHECK before letting anyone in/, /removed/, /admins/, /permissions cut from a role/, /stopped seeing/, /folders closed/, /archived/, /moved to a narrower folder/]) expect(text).toMatch(kind)
+  })
+})
+
+describe('the commands', () => {
+  it('refuse Windows before doing anything', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const handlers = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((name) => [name, process.listeners(name)] as const)
+    const [umask, error, ran] = [process.umask(), vi.spyOn(console, 'error').mockImplementation(() => undefined), vi.fn()]
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+      await command('usage', async () => ran())
+      expect(process.exitCode).toBe(1)
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Linux or macOS'))
+      expect(ran).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      process.exitCode = undefined
+      process.umask(umask)
+      error.mockRestore()
+      for (const [name, before] of handlers) for (const listener of process.listeners(name)) if (!before.includes(listener)) process.off(name, listener)
+    }
   })
 })
 

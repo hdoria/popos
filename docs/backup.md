@@ -1,6 +1,6 @@
 # Back up and restore a company's installation
 
-`npm run backup` copies an [installation](new-client.md) while it runs and encrypts the copy to a key the server doesn't have. `npm run restore` opens it on a Docker host that has nothing of that installation. Nobody gets back in with a key, an invite or an access that was taken away after the copy.
+`npm run backup` copies an [installation](new-client.md) while it runs and encrypts the copy to a key the server doesn't have. `npm run restore` opens it on a Docker host that has nothing of that installation. No key or invite from before opens it, and access taken away after the copy is taken away again. That goes as far as the newest [registry copy](#the-registry-copy) you bring, and [some things are not repeated](#what-is-not-repeated).
 
 The targets are to lose at most 24 hours and to be back within 2 hours. The commands are tested with a small, made-up installation. [What was measured](#test-it) says how far that goes.
 
@@ -44,7 +44,7 @@ systemctl enable --now popos-backup@acme.timer popos-registry@acme.timer
 
 The backup runs twice a day, so one failed run still leaves a copy less than 24 hours old. The [registry copy](#the-registry-copy) runs every 5 minutes.
 
-**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when any is missing or older than 24 hours (`--max-hours`). Have your monitoring run it, and alert when it fails or stops answering.
+**5. Watch it.** `status` gives the age of the newest backup and registry copy, here and off the host. It exits with 1 when a backup is missing or older than 24 hours (`--max-hours`), when a registry copy is missing or older than 2 hours, and when the newest registry copy lacks the list of who may do what. An unchanged registry is copied again every hour, so 2 hours means that its timer stopped. Have your monitoring run it, and alert when it fails or stops answering.
 
 ## What a copy holds
 
@@ -94,7 +94,7 @@ After a new good backup, the ones older than 30 days are deleted (`--keep-days`)
 
 The [revocation registry](server.md#the-revocation-registry) says who was taken out of a conversation after a backup. A restore needs the newest one, so it travels apart from the backup and more often. `npm run backup -- registry acme` copies it when it changed or when the last copy is over an hour old.
 
-The registry doesn't record people removed from the installation or admins made members. Each copy also has a list of who may do what, read from the database. If the database is down, the registry is still copied, without that list and with a warning.
+The registry doesn't record people removed from the installation or what each person may do. So each copy also has a list of who may do what, read from the database: people and their base roles, custom roles, what every member may do, which agents and channels a member sees, who sees and edits each team folder, and which agents are active. If the database is down, the registry is still copied, without that list and with a warning.
 
 **What was taken away after the last registry copy that left the host is lost with the host.** With the timer, that is about 5 minutes. After a loss, compare with what you remember changing.
 
@@ -112,18 +112,27 @@ This decrypts and checks every byte. It says which copies it would use and how o
 
 It then:
 
-1. makes the volumes and the files with the same id and `server.key`;
+1. makes the volumes and the files with the same id and `server.key`, and [settings written anew](#what-it-takes-from-the-copys-settings);
 2. makes the roles, restores the dump in one transaction, and compares every table with the copy;
 3. applies the migrations this version adds, and [takes away again](#who-gets-in-afterwards) what was taken away since;
-4. starts the server and the proxy, and checks health and HTTPS.
+4. says what it took away, and keeps that in `<root>/acme/restore-report.txt`;
+5. starts the server and the proxy, and checks health and HTTPS.
 
 Point the domain at the new host. If HTTPS isn't ready by the end, the data is already restored: run `npm run new-client -- acme` once the DNS is right. `--domain` restores to another address.
 
-If it fails or is interrupted before step 4, it removes what it made. If it was killed, run it again: it clears up first, and `new-client` refuses until then. After step 4 begins, finish with `new-client`.
+If it fails or is interrupted before step 5, it removes what it made. If it was killed, run it again: it clears up first, and `new-client` refuses until then. After step 5 begins, finish with `new-client`. It shows the report again on every run, until you delete the file.
 
 Then set up backups on the new host. The copy doesn't bring them.
 
+### What it takes from the copy's settings
+
+Compose reads `settings.env`, so nothing there is used as the copy wrote it. The domain, the TLS mode, the limits, the language and the time zone are read, checked and written to a new file. A value that isn't one of those is replaced by the usual one, with a warning. The paths are this host's.
+
+From `server.env` it takes `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL`. It names any other setting it finds, for you to add by hand if it is yours. The image is the one given with `--image` or built from this checkout, never the one the copy names. A `--dry-run` shows it.
+
 ### Who gets in afterwards
+
+**Read the report before sending any link.** It names who lost what.
 
 No key, session or open invite from before works, not even the owner's. The owner enters first, with a link that works once:
 
@@ -131,15 +140,33 @@ No key, session or open invite from before works, not even the owner's. The owne
 docker exec popos-acme-server-1 node out/main/server.js pair
 ```
 
-Then make one for each person, here good for a day. Someone who was removed can't get one.
+Then make one for each person, here good for a day. The minutes come first, and the command says whose link it made. Someone who was removed can't get one.
 
 ```bash
 docker exec popos-acme-server-1 node out/main/server.js pair 1440 "Their Name"
 ```
 
-The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, and pending approvals expire. People removed or purged since the backup are removed or purged again, and admins made members are members.
+The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, and pending approvals expire. 
+What the list of who may do what no longer has is taken away:
 
-A custom role or a member's access that changed is not repeated. The command lists those people. Check them before sending their links.
+- people removed or purged since the backup are removed or purged again, and admins made members are members;
+- permissions are cut from custom roles and from what every member may do, and custom roles are taken from people;
+- a member who was shown fewer agents and channels sees fewer;
+- each person's access to each team folder is the lower of the two, whether it came from their name, from everyone or from the folder above. A folder deleted since is closed to members;
+- a folder that began to ask for approval asks for it;
+- agents archived since are archived.
+
+It never gives what the backup didn't have. Someone promoted, or given a role or a folder after the backup, has to be given it again.
+
+It can take more than it should. Someone who had a permission through a role that lost it, and later got the same permission another way, comes back without it. The report says so for each person.
+
+**Without that list, or with one from before the backup, none of this is repeated.** The restore warns before it starts, and the report begins with `CHECK before letting anyone in`, followed by every kind of access that may be back.
+
+### What is not repeated
+
+- Documents, messages and wiki pages deleted after the backup are back. Delete them again.
+- A document moved to a narrower folder after the backup is in the folder it was in, and whoever sees that folder sees it. Move it again before sending links.
+- Any change made after the last registry copy that left the host.
 
 ### What it refuses
 
@@ -154,11 +181,13 @@ A custom role or a member's access that changed is not repeated. The command lis
 | A wrong key, or a file that was cut or changed | |
 | A copy with migrations this checkout doesn't have | Use a newer checkout. |
 
-A registry that is older than the backup, or that comes without the list of people, is used with a warning.
+A registry that is older than the backup, or that comes without the list of who may do what, is used with a warning.
 
 ## What it does not protect against
 
-- **A forged copy.** Encryption hides the content and does not say who wrote it. Anyone with the public key and write access to your storage can make a copy that opens. The restore runs the dump as the database's superuser, inside its container. Limit who can write to the storage.
+- **A forged copy.** Encryption hides the content and does not say who wrote it. Anyone with the public key and write access to your storage can make a copy that opens. The original server has both, so whoever took it over can write one. The restore writes the host's own files from checked values, so such a copy can't choose the image or a folder to mount. It still decides everything inside: the people, their roles, the content, and SQL that runs as the database's superuser. That superuser runs programs in its container, which holds the restored data and has a network with only the server on it. A flaw in Docker or the kernel would let it further.
+
+  After a break-in, restore a backup from before it with `--backup`, take the registry copies from before it too, and change what the original held, such as the OpenAI key. For that you need storage where the server can add files and not replace or delete them, and the times recorded by the storage. The time in a copy's name is written by whoever made the copy.
 - **An old set of copies passed off as the newest.** A restore sees only what you give it. It says how old the registry is, so read that line.
 - **Whoever controls the server now.** They can read the running installation. They can't read old copies of what was since deleted.
 - **Losing the private key.**
@@ -167,7 +196,7 @@ Continuous archiving, to lose minutes instead of hours, is not here.
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed later stay out with the same device, and each refusal above. It removes what it made.
+The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. It removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/backup-docker.test.ts

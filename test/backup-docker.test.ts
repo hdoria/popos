@@ -9,14 +9,17 @@ import { request } from 'node:https'
 import { type AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { DATABASE_FILE, MANIFEST_FILE } from '../ops/backup'
-import { layoutOf, VOLUMES, volumeName } from '../ops/installation'
+import { Age } from '../ops/age'
+import { DATABASE_FILE, type Manifest, MANIFEST_FILE } from '../ops/backup'
+import { layoutOf, parseEnv, VOLUMES, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import type { DocFolder, Doc, DocsTree } from '../src/shared/docs'
+import type { RoleView } from '../src/shared/administration'
 import type { Snapshot } from '../src/shared/rpc'
-import type { WikiPage } from '../src/shared/types'
+import type { Agent, WikiPage } from '../src/shared/types'
 import { openPage, type Page } from './helpers/postgres-page'
 import { freePort } from './helpers/postgres-proof'
 
@@ -78,6 +81,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   const sql = (query: string): Promise<string> => docker('exec', `popos-${slug}-database-1`, 'psql', '-XAtq', '-U', 'postgres', '-d', 'popos', '-c', query)
   const page = (who: string): Promise<Page> => openPage(http, { cookie: `tucano=${keys[who]}` })
   const get = (path: string, who: string): Promise<Response> => fetch(`${http}${path}`, { headers: { cookie: `tucano=${keys[who]}`, origin: http } })
+  const levels = async (who: Page): Promise<unknown[]> => {
+    const { can } = await who.call<DocsTree>('docs', {})
+    return ['folder', 'drafts', 'fees'].map((name) => can[ids[name]!])
+  }
   const inUse = async (): Promise<string[]> => [
     ...(await docker('volume', 'ls', '--format', '{{.Name}}')).split('\n'), ...(await docker('ps', '--all', '--format', '{{.Names}}')).split('\n'), ...(await docker('network', 'ls', '--format', '{{.Name}}')).split('\n')
   ].filter((name) => name.includes(slug))
@@ -90,7 +97,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   }
 
   async function pair(who: string, ...args: string[]): Promise<void> {
-    const link = (await docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', ...args)).split('\n').find((l) => l.startsWith('https://'))!
+    const made = await docker('exec', `popos-${slug}-server-1`, 'node', 'out/main/server.js', 'pair', ...args)
+    // The operator hands it to someone, so it says whose it is.
+    expect(made.split('\n')[0]).toMatch(new RegExp(`^A one-time link for ${who} Ficticia${who === 'olga' ? ', the owner' : ''}, good for `, 'i'))
+    const link = made.split('\n').find((l) => l.startsWith('https://'))!
     const r = await fetch(`${http}/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: new URL(link).searchParams.get('code'), name: 'Proof', platform: 'test' }) })
     expect(r.status).toBe(200)
     keys[who] = ((await r.json()) as { key: string }).key
@@ -145,7 +155,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
 
     await pair('olga')
     const olga = await page('olga')
-    for (const [who, role] of [['Ana', 'member'], ['Bia', 'admin'], ['Caio', 'member'], ['Davi', 'member']] as const) {
+    for (const [who, role] of [['Ana', 'member'], ['Bia', 'admin'], ['Caio', 'member'], ['Davi', 'member'], ['Eva', 'member']] as const) {
       const { code } = await olga.call<{ code: string }>('invitePerson', { role })
       const joined = await fetch(`${http}/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: `${who} Ficticia`, lang: 'en' }) })
       expect(joined.status).toBe(200)
@@ -154,7 +164,19 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     }
     ids['room'] = await olga.call<string>('createChannel', { name: 'plans', people: [ids['ana'], ids['caio']] })
     await olga.call('sendMessage', { conversationId: ids['room'], text: 'the launch plan', files: [{ name: 'plan.txt', data: b64('ship on friday') }] })
-    const folder = await olga.call<DocFolder>('docFolderSave', { parentId: null, name: 'Contracts', rule: '' })
+    const folder = await olga.call<DocFolder>('docFolderSave', { parentId: null, name: 'Contracts', rule: '', access: { everyone: 'edit', people: {}, sectors: {}, agents: {} } })
+    ids['folder'] = folder.id
+    ids['drafts'] = (await olga.call<DocFolder>('docFolderSave', { parentId: folder.id, name: 'Drafts', rule: '' })).id
+    ids['fees'] = (await olga.call<DocFolder>('docFolderSave', { parentId: folder.id, name: 'Fees', rule: '', access: { people: { [ids['caio']!]: 'edit' }, sectors: {}, agents: {} } })).id
+    ids['leads'] = (await olga.call<RoleView>('saveRole', { name: 'Leads', permissions: ['manage_agents', 'manage_members'] })).id
+    await olga.call('setPersonRoles', { id: ids['caio'], add: [ids['leads']], remove: [] })
+    ids['leo'] = (await olga.call<Agent>('createAgent', { name: 'Leo' })).id
+    // What a restore must not give back works now.
+    const caio = await page('caio')
+    await caio.call('removePerson', { id: ids['eva'] })
+    await caio.call('createChannel', { name: 'by caio', people: [] })
+    expect(await levels(caio)).toEqual(['edit', 'edit', 'edit'])
+    caio.close()
     await olga.call('docAdd', { folderId: folder.id, name: 'contract.txt', data: b64('a fictional contract') })
     await olga.call('wikiSave', { title: 'Travel', body: 'Book two weeks ahead.' })
     olga.close()
@@ -271,6 +293,12 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     const all = { mode: 'all', sectors: [], agents: [], channels: [] }
     await olga.call('setPersonAccess', { id: ids['caio'], access: { ...all, mode: 'picked', channels: [conversation!.id] }, wasAccess: all })
     await olga.call('setChannelPeople', { id: ids['room'], people: [] })
+    // Caio keeps the role, the seat and the folder's name, and may do less through each.
+    await olga.call('saveRole', { id: ids['leads'], name: 'Leads', permissions: ['manage_agents'], wasName: 'Leads', wasPermissions: ['manage_agents', 'manage_members'] })
+    await olga.call('setMemberPermissions', { add: [], remove: ['create_channels'] })
+    await olga.call('docFolderSave', { id: ids['folder'], parentId: null, name: 'Contracts', rule: '', access: { everyone: 'view', people: {}, sectors: {}, agents: {} } })
+    await olga.call('docFolderSave', { id: ids['fees'], parentId: ids['folder'], name: 'Fees', rule: '', access: { people: {}, sectors: {}, agents: {} } })
+    await olga.call('archiveAgent', { id: ids['leo'], archived: true })
     olga.close()
     const r = await backup('registry')
     expect(r.out).toContain('Revocation registry copied')
@@ -361,15 +389,60 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(blank.code).toBe(1)
   }, 240_000)
 
+  const takenAway = [
+    /^  removed: (?:Ana Ficticia, Davi|Davi Ficticia, Ana) Ficticia$/m, /^  personal data erased: Davi Ficticia$/m, /^  no longer admins: Bia Ficticia$/m, /^  archived agents: Leo$/m,
+    /^  every member may no longer: create_channels$/m, /^  Caio Ficticia: may no longer create_channels, manage_members; sees fewer agents and channels; folders .*Contracts\/Fees \(closed now\)/m, /Contracts\/Drafts \(only views now\)/
+  ]
+
+  it('takes only values from a copy someone else could have made, and keeps the report when the server does not start', async () => {
+    const age = await Age.ready()
+    const [key, signal] = [readFileSync(keyFile, 'utf8'), new AbortController().signal]
+    const forged = mkdtempSync(join(base, 'forged-'))
+    cpSync(offsite, forged, { recursive: true })
+    const at = join(forged, slug, 'backups', first)
+    const secret = /AGE-SECRET-KEY-\S+/.exec(key)![0]
+    const manifest = JSON.parse((await age.read(join(at, MANIFEST_FILE), secret, signal)).toString()) as Manifest
+    manifest.files['settings.env'] = manifest.files['settings.env']!.replace(/^POPOS_SERVER_MEMORY=.*$/m, 'POPOS_SERVER_MEMORY=900m').replace(/^POPOS_BRAND_DIR=.*$/m, 'POPOS_BRAND_DIR=/').replace(/^POPOS_IMAGE=.*$/m, 'POPOS_IMAGE=evil.example/popos:1').replace(/^POPOS_TZ=.*$/m, 'POPOS_TZ=/etc')
+    manifest.files['server.env'] = 'TUCANO_OPENAI_MODEL=gpt-fake\nNODE_OPTIONS=--import=/tmp/x.mjs\nexport TUCANO_URL=https://evil.example\n'
+    const recipient = /public key: (age1\S+)/.exec(key)![1]!
+    rmSync(join(at, MANIFEST_FILE))
+    const { cipher } = await age.encrypt(Readable.from([Buffer.from(JSON.stringify(manifest))]), join(at, MANIFEST_FILE), [recipient], signal)
+    const index = JSON.parse(readFileSync(join(at, 'index.json'), 'utf8')) as { files: Record<string, unknown> }
+    writeFileSync(join(at, 'index.json'), JSON.stringify({ ...index, files: { ...index.files, [MANIFEST_FILE]: cipher } }))
+    // The proxy cannot start: a file is where its folder goes.
+    const blocked = join(hosts.clean.root, '_proxy', 'conf')
+    writeFileSync(blocked, '')
+
+    const r = await restore(forged, { more: ['--backup', first] })
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('Removed what an earlier restore left unfinished')
+    expect(r.out).toContain('values it should not for POPOS_TZ')
+    expect(r.out).toContain('more than a restore takes: NODE_OPTIONS, TUCANO_URL')
+    expect(r.out).toMatch(new RegExp(`^  image +${image}$`, 'm'))
+    const layout = layoutOf(hosts.clean.root, slug)
+    const settings = readFileSync(layout.settings, 'utf8')
+    expect(parseEnv(settings)).toMatchObject({ POPOS_SERVER_MEMORY: '900m', POPOS_TZ: 'UTC', POPOS_IMAGE: image, POPOS_BRAND_DIR: join(layout.dir, 'brand') })
+    expect(settings).not.toContain('evil')
+    expect(readFileSync(join(layout.dir, 'server.env'), 'utf8')).toBe("TUCANO_OPENAI_MODEL='gpt-fake'\n")
+
+    for (const line of takenAway) expect.soft(r.out).toMatch(line)
+    expect(r.out).toContain(`Read ${layout.report} before letting anyone in`)
+    expect(statSync(layout.report).mode & 0o777).toBe(0o600)
+    rmSync(blocked)
+    const resumed = await run('new-client', [slug, '--root', hosts.clean.root])
+    expect(resumed.code).toBe(0)
+    for (const line of takenAway) expect.soft(resumed.out).toMatch(line)
+    await dropInstallation()
+    rmSync(layout.dir, { recursive: true })
+  }, 300_000)
+
   it('opens as the same installation, with everything in it', async () => {
     const r = await restore(offsite, { more: ['--backup', first] })
-    expect(r.out).toContain('Removed what an earlier restore left unfinished')
     expect(r.out).toMatch(/Restored in [\d.]+ s/)
     expect(r.code, r.out).toBe(0)
-    expect(/^Removed again: (.*)$/m.exec(r.out)![1]!.split(', ').sort()).toEqual(['Ana Ficticia', 'Davi Ficticia'])
+    for (const line of takenAway) expect.soft(r.out).toMatch(line)
+    expect(r.out).not.toContain('CHECK')
     expect(await sql('SELECT name FROM people WHERE purged_at IS NOT NULL')).toBe('Davi Ficticia')
-    expect(r.out).toMatch(/^CHECK before letting them in.*: Caio Ficticia$/m)
-    expect(r.out).toContain('No longer admins, again: Bia Ficticia')
     const [was, is] = [layoutOf(hosts.old.root, slug), layoutOf(hosts.clean.root, slug)]
     expect(readFileSync(is.identity, 'utf8')).toBe(readFileSync(was.identity, 'utf8'))
     expect(readFileSync(is.password, 'utf8')).toBe(readFileSync(was.password, 'utf8'))
@@ -405,6 +478,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(sees.conversations.some((c) => c.id === ids['room'])).toBe(false)
     expect(JSON.stringify(sees)).not.toContain('the launch plan')
     await expect(caio.call('invitePerson', { role: 'member' })).rejects.toThrow()
+    // Bia is a member again, so only the cut in Caio's role stands between them.
+    await expect(caio.call('removePerson', { id: ids['bia'] })).rejects.toThrow()
+    await expect(caio.call('createChannel', { name: 'again', people: [] })).rejects.toThrow()
+    expect(await levels(caio)).toEqual(['view', 'view', undefined])
     await caio.call('sendMessage', { conversationId: sees.conversations.find((c) => c.kind === 'channel')!.id, text: 'back again' })
     caio.close()
     expect(((await (await get('/session', 'bia')).json()) as { person: { role: string } }).person.role).toBe('member')

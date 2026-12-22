@@ -5,22 +5,23 @@
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { loadMigrations, pendingMigrations } from '../src/core/postgres/migrations'
 import { checkRegistry, type CheckedRegistry, markOf } from '../src/core/postgres/revocations'
-import type { Standing } from '../src/core/postgres/standing'
+import { parseAccessList } from '../src/core/postgres/standing'
+import type { Lowered } from '../src/core/postgres/restore'
 import type { ReconcileInput, ReconcileReport } from '../src/server/reconcile'
 import { Age, checkKey, counted, opening, readAll, start, together } from './age'
-import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, PEOPLE_FILE, REGISTRY_FILE } from './backup'
-import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, verify } from './copies'
+import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
+import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Layout, layoutOf, parseEnv, privateDir, readIdentity, rolesSql, setEnv, takeTurn, type Tls, VOLUME_LABEL,
-  VOLUMES, volumeName, writeFile
+  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, parseEnv, privateDir, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
-import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, REPO, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
+import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
 
 export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <file or -> [options]
 
@@ -64,7 +65,7 @@ export interface Deps {
 export interface Choice {
   backup: GoodCopy
   registry: GoodCopy
-  // The newest copy that says who was removed or demoted, which the registry doesn't. Never one from before the
+  // The newest copy that says who may do what, which the registry doesn't. Never one from before the
   // backup: someone let back in between the two would be removed.
   people: GoodCopy | undefined
   // Every index that says how far the registry of this installation goes.
@@ -180,12 +181,20 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   const log = checkRegistry(registryText, own, `in ${registry.dir}`)
   if (log.registry !== manifest.registry.id) throw new Error(`The registry in ${registry.dir} is not the one ${backup.dir} was made with`)
   checkExtends(log.entries, known)
-  const standing = people ? (JSON.parse((await age.read(join(people.dir, PEOPLE_FILE), key, signal)).toString()) as Standing[]) : undefined
+  const access = people ? parseAccessList((await age.read(join(people.dir, PEOPLE_FILE), key, signal)).toString()) : undefined
   pendingMigrations(loadMigrations(), manifest.state.migrations)
 
-  const settings = parseEnv(manifest.files['settings.env'] ?? '')
-  const domain = checkDomain(o.domain ?? settings['POPOS_DOMAIN'] ?? '')
-  const tls: Tls = o.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
+  // Whoever can write to the storage can make a copy that opens, so Compose reads nothing here as the copy wrote it:
+  // each file is written anew from the values it may have.
+  const theirs = parseEnv(manifest.files['settings.env'] ?? '', 'settings.env in the copy')
+  const domain = checkDomain(o.domain ?? theirs['POPOS_DOMAIN'] ?? '')
+  const tls: Tls = o.tls ?? (theirs['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
+  const { values: settings, wrong } = settingsFromCopy(theirs)
+  const serverEnv = serverEnvFromCopy(manifest.files['server.env'] ?? '')
+  const identity = identityIn(parseEnv(manifest.files['installation.env'] ?? '', 'installation.env in the copy'), 'installation.env in the copy')
+  if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
+  const password = manifest.files['postgres-password'] ?? ''
+  if (!/^[0-9a-f]{64}$/.test(password)) throw new Error('postgres-password in the copy is not one that new-client makes')
   const unfinished = existsSync(layout.restoring)
   if (!unfinished) {
     const why = await taken(slug, layout, run)
@@ -199,13 +208,15 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`Restore of ${slug} (id ${own.id})`)
   say(`  backup      ${age_(manifest.takenAt)}. What was written after it is lost`)
   say(`  registry    ${age_(registry.index.takenAt)}, with ${log.entries.length - manifest.registry.count} newer than the backup`)
-  say(`  people      ${people ? `as of ${age_(people.index.takenAt)}` : 'no copy says who was removed or demoted after the backup'}`)
+  say(`  people      ${people ? `as of ${age_(people.index.takenAt)}` : 'no copy says who may do what after the backup'}`)
   say(`  address     https://${domain}`)
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}`)
   if (registry.index.takenAt < manifest.takenAt) say('WARNING: the registry copy is older than the backup. Nothing says what was taken away after the backup')
-  if (!people) say('WARNING: compare the people in the restored installation with who should be there before letting anyone in')
+  if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
+  if (wrong.length) say(`WARNING: settings.env in the copy has values it should not for ${wrong.join(', ')}. The usual ones are used`)
+  if (serverEnv.left.length) say(`WARNING: server.env in the copy has more than a restore takes: ${serverEnv.left.join(', ')}. If they are yours, add them to ${join(layout.dir, 'server.env')} by hand`)
   say(`Nothing here knows of accesses taken away after ${when(Math.min(registry.index.takenAt, people?.index.takenAt ?? registry.index.takenAt))}. If the original still exists, turn it off first and fetch its last registry copy`)
 
   // The dump, decrypted whole into `to`, is good only once age and the digest say so.
@@ -246,9 +257,9 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     renameSync(making, layout.restoring)
     mine = true
 
-    for (const name of ['installation.env', 'postgres-password', 'server.env']) if (manifest.files[name] !== undefined) writeFile(join(layout.restoring, name), manifest.files[name])
-    const identity = readIdentity(join(layout.restoring, 'installation.env'))
-    if (identity.id !== own.id) throw new Error('installation.env in the copy is of another installation')
+    writeFile(join(layout.restoring, 'installation.env'), identityText(identity))
+    writeFile(join(layout.restoring, 'postgres-password'), password)
+    if (serverEnv.text) writeFile(join(layout.restoring, 'server.env'), serverEnv.text)
     const brandDir = join(layout.restoring, 'brand')
     for (const [name, body] of Object.entries(manifest.brand)) {
       const path = join(brandDir, name)
@@ -260,8 +271,12 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     }
     checkBrand(brandDir, REPO)
     const stagingSettings = join(layout.restoring, 'settings.env')
-    const settingsText = manifest.files['settings.env']!
-    writeFile(stagingSettings, setEnv(settingsText, { POPOS_SLUG: slug, POPOS_DIR: layout.restoring, POPOS_BRAND_DIR: brandDir, POPOS_IMAGE: image }))
+    const saveSettings = (dir: string, more: Env = {}): void =>
+      writeFile(stagingSettings, setEnv(SETTINGS_HEAD, {
+        ...settings, POPOS_SLUG: slug, POPOS_DIR: dir, POPOS_DOMAIN: domain, POPOS_URL: `https://${domain}`, POPOS_TLS: tls, POPOS_PROXY: readEnv(layout.proxySettings)['POPOS_PROXY'] ?? 'popos-proxy',
+        POPOS_BRAND_DIR: join(dir, 'brand'), POPOS_IMAGE: image, ...more
+      }))
+    saveSettings(layout.restoring)
 
     if (build) {
       say(`Building ${image}`)
@@ -293,7 +308,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     await psql(DATABASE, 'ANALYZE;')
     step('Database restored')
 
-    const input: ReconcileInput = { state: manifest.state, registry: manifest.registry.id, ...(standing ? { people: standing } : {}) }
+    const input: ReconcileInput = { state: manifest.state, registry: manifest.registry.id, ...(access ? { access } : {}) }
     const said = await run([
       'run', '--rm', '-i', '--name', `popos-${slug}-restore`, '--network', `popos-${slug}_database`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
       '--env-file', join(layout.restoring, 'installation.env'), '--env', `TUCANO_INSTALLATION_NAME=${own.name}`,
@@ -302,23 +317,27 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     ], { input: JSON.stringify(input) })
     const report = JSON.parse(lines(said).at(-1)!) as ReconcileReport
     await client(['down'])
-    step(`Rows match the copy. Taken away again: revocations ${report.revocations}, keys ${report.keys}, open invites ${report.invites}, people ${report.people.removed.length}, admin roles ${report.people.demoted.length}`)
+    step(`Rows match the copy. Taken away again: revocations ${report.revocations}, keys ${report.keys}, open invites ${report.invites}`)
 
     // Marked as installed before it has its name, so from then on nothing takes it for an empty one.
-    writeFile(stagingSettings, setEnv(settingsText, { POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_BRAND_DIR: join(layout.dir, 'brand'), POPOS_IMAGE: image, POPOS_DOMAIN: domain, POPOS_TLS: tls, POPOS_INSTALLED: 'yes' }))
+    saveSettings(layout.dir, { POPOS_INSTALLED: 'yes' })
     writeFile(join(layout.restoring, MARKER), JSON.stringify({ id, backup: copyName(manifest.takenAt), registry: copyName(registry.index.takenAt), restoredAt: d.now() }) + '\n')
+    // Kept before the server starts, and shown by every new-client until it's deleted: it can't be worked out again.
+    const lowered = reportText(report.people, { backup: manifest.takenAt, registry: registry.index.takenAt, people: people?.index.takenAt })
+    writeFile(join(layout.restoring, basename(layout.report)), lowered)
     signal.throwIfAborted()
     renameSync(layout.restoring, layout.dir)
     mine = false
+    say(lowered.trim())
 
     let up: boolean
     try {
       up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
     } catch (error) {
-      throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Fix that and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
+      throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
     }
     step(up ? 'Server up, and HTTPS answers with the brand' : `Server up, but https://${domain} does not answer yet. Point its DNS here and run npm run new-client -- ${slug}`)
-    await tellNext(slug, report, run, say)
+    tellNext(slug, layout, say)
     say(`Restored in ${((d.now() - began) / 1000).toFixed(1)} s`)
     return up
   } catch (error) {
@@ -331,22 +350,46 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   }
 }
 
-async function tellNext(slug: string, report: ReconcileReport, run: Docker, say: (line: string) => void): Promise<void> {
-  const ids = Object.values(report.people).flat()
-  const names = new Map<string, string>()
-  if (ids.length) {
-    const rows = JSON.parse(await run(['exec', `popos-${slug}-database-1`, 'psql', '-X', '-A', '-t', '-q', '-U', 'postgres', '-d', DATABASE, '-c', "SELECT coalesce(json_agg(json_build_object('id', id, 'name', name)), '[]') FROM people"])) as { id: string; name: string }[]
-    for (const row of rows) names.set(row.id, row.name)
+// What was taken away again and what may be back, for the operator to read before letting anyone in. Names in it come
+// from the copy, so nothing in them reaches the terminal as a command to it.
+export function reportText(people: Lowered | undefined, at: { backup: number; registry: number; people: number | undefined }): string {
+  const list = (names: string[]): string => names.join(', ')
+  const lines = [`Restored from the backup of ${when(at.backup)}, with the revocation registry of ${when(at.registry)}.`]
+  if (people && at.people !== undefined) {
+    const each = [
+      ...(people.removed.length ? [`removed: ${list(people.removed)}`] : []),
+      ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
+      ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
+      ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
+      ...(people.members.length ? [`every member may no longer: ${list(people.members)}`] : []),
+      ...people.cut.map((p) => `${p.name}: ${[
+        ...(p.permissions.length ? [`may no longer ${list(p.permissions)}`] : []),
+        ...(p.sees ? ['sees fewer agents and channels'] : []),
+        ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
+      ].join('; ')}${p.more.length ? `. They still had ${list(p.more)} another way, so give it back if it is right` : ''}`)
+    ]
+    lines.push(each.length ? `Taken away again, because the list of who may do what of ${when(at.people)} no longer has it:` : `The list of who may do what of ${when(at.people)} takes nothing else away.`, ...each.map((l) => `  ${l}`))
+  } else {
+    lines.push(
+      'CHECK before letting anyone in: there is no list of who may do what from after the backup. If any of these was taken away since, it is back:',
+      '  people who were removed, and admins who were made members',
+      '  permissions cut from a role, from a person or from every member',
+      '  agents and channels a member stopped seeing',
+      '  folders closed to someone or to everyone',
+      '  agents that were archived'
+    )
   }
-  const who = (list: string[]): string => list.map((id) => names.get(id) || id).join(', ')
-  if (report.people.removed.length) say(`Removed again: ${who(report.people.removed)}`)
-  if (report.people.demoted.length) say(`No longer admins, again: ${who(report.people.demoted)}`)
-  if (report.people.review.length) say(`CHECK before letting them in, since their roles or access changed after the backup: ${who(report.people.review)}`)
+  lines.push('Never repeated, with or without that list: documents, messages and wiki pages deleted since are back, and a document moved to a narrower folder is in the one it was in. Move or delete them again.')
+  return lines.map((l) => l.replace(/[\p{Cc}\p{Cf}]/gu, '')).join('\n') + '\n'
+}
+
+function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {
   const pair = `docker exec popos-${slug}-server-1 node out/main/server.js pair`
   say('No old session or key opens it. A one-time link for the owner, then one for each person, good for a day:')
   say(`  ${pair}`)
   say(`  ${pair} 1440 "Their Name"`)
   say('Agents lost their access to the wiki and folders, and skills and routines are off, until an admin looks at each. Linked WhatsApp numbers must be linked again')
+  say(`What was taken away again is above and in ${layout.report}. Delete that file once everyone is back in`)
   say(`Backups are not set up on this host yet: npm run backup -- setup ${slug} --recipient age1... --dir <folder> --send <program>`)
 }
 

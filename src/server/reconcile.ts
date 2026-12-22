@@ -1,20 +1,20 @@
 // `server.js reconcile`: the last step before a restored installation may open (docs/backup.md). ops/restore.ts runs
 // it once, in a container of its own, on a database just restored that no server has used. Standard input says what
-// the copy holds and, when the registry copy brought it, each person's later standing.
+// the copy holds and, when the registry copy brought it, who could do what later.
 import pg from 'pg'
 import { type DatabaseState, databaseState, stateDifference } from '../core/postgres/database-state'
 import { keyFingerprint } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
 import { applyStanding, type Lowered, reconcile } from '../core/postgres/restore'
 import { RevocationLog } from '../core/postgres/revocations'
-import type { Standing } from '../core/postgres/standing'
+import type { AccessList } from '../core/postgres/standing'
 import { holdInstanceLock } from './instance-lock'
 import { checkDatabase, type PostgresDatabase } from './postgres-mode'
 
 export interface ReconcileInput {
   state: DatabaseState
   registry: string
-  people?: Standing[]
+  access?: AccessList
 }
 
 export interface ReconcileReport {
@@ -22,12 +22,13 @@ export interface ReconcileReport {
   revocations: number
   keys: number
   invites: number
-  people: Lowered
+  // Missing when no list of who may do what came with it.
+  people?: Lowered
 }
 
 // A database that differs from the copy is refused, so running this on an installation in use changes nothing.
 export async function reconcileRestored(database: PostgresDatabase, o: { key: Uint8Array; migrations: Migration[]; revocations: string; input: ReconcileInput }): Promise<ReconcileReport> {
-  const { state, registry, people = [] } = o.input
+  const { state, registry, access } = o.input
   const lock = await holdInstanceLock(database.connection, { onLost: (error) => { throw error } })
   const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
   admin.on('error', () => undefined)
@@ -40,8 +41,7 @@ export async function reconcileRestored(database: PostgresDatabase, o: { key: Ui
     if (named !== registry || log.registry !== registry) throw new Error('The database, the copy and the revocation registry name different registries')
     const migrated = await migrate(admin, o.migrations)
     const done = await reconcile(admin, log, Date.now())
-    const lowered = await applyStanding(admin, people)
-    return { migrated, revocations: done.reapplied.length, keys: done.keysRevoked, invites: done.invitesRevoked, people: lowered }
+    return { migrated, revocations: done.reapplied.length, keys: done.keysRevoked, invites: done.invitesRevoked, ...(access ? { people: await applyStanding(admin, access) } : {}) }
   } finally {
     await admin.end().catch(() => undefined)
     await lock.release()

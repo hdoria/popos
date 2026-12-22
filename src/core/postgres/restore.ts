@@ -1,15 +1,16 @@
 // What a restored copy goes through before anyone signs in to it (docs/postgres-restore.md). Used by the disposable
 // proof and by `server.js reconcile`, which restores a company's installation (docs/backup.md).
+import { isDeepStrictEqual } from 'node:util'
 import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
-import type { Pool } from 'pg'
-import { PostgresAdministration } from './administration'
+import type { Pool, PoolClient } from 'pg'
+import { lockAdministration, PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
 import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
-import { type Standing, STANDING_SQL } from './standing'
+import { ACCESS_SQL, type AccessList, folderLevels, lesser, permissionsOf } from './standing'
 import { transaction } from './transaction'
 
 export interface Reconciled {
@@ -110,39 +111,112 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
   })
 }
 
+// What was taken away again, by name, for whoever restores to read.
 export interface Lowered {
   removed: string[]
   purged: string[]
   demoted: string[]
-  // Still here with another role or access than later on: someone has to compare them before letting them in.
-  review: string[]
+  agents: string[] // archived again
+  members: string[] // the permissions every member had and no longer has
+  cut: {
+    name: string
+    permissions: string[]
+    // Of those, the ones they still had later, through another role: cut because this can't tell how to keep them.
+    more: string[]
+    sees: boolean // whether the agents and channels they see were narrowed
+    folders: { path: string; now: 'view' | null }[]
+  }[]
 }
 
-// Removals, purges and demotions made after the copy, made again by the owner under the usual rules. It never
-// raises anyone. Run after reconcile, so what these change is already closed.
-export async function applyStanding(admin: Pool, later: Standing[]): Promise<Lowered> {
-  const now = new Map((await admin.query<Standing>(STANDING_SQL)).rows.map((p) => [p.id, p]))
-  const owner = [...now.values()].find((p) => p.role === 'owner' && !p.removed)
-  const out: Lowered = { removed: [], purged: [], demoted: [], review: [] }
+const accessList = async (db: Pick<Pool, 'query'>): Promise<AccessList> => (await db.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list
+
+// Everything taken away after the copy, taken away again: removals, purges and demotions by the owner under the usual
+// rules, then every grant the later list lacks. It never gives anyone more than the copy did. Run after reconcile, so
+// what these change is already closed.
+export async function applyStanding(admin: Pool, later: AccessList): Promise<Lowered> {
+  const people = (await accessList(admin)).people
+  const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents')).rows.map((r) => [r.id, r.name]))
+  const name = (id: string): string => names.get(id) || id
+  const then = new Map(later.people.map((p) => [p.id, p]))
+  const owner = people.find((p) => p.role === 'owner' && !p.removed)
+  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], members: [], cut: [] }
   const administration = new PostgresAdministration(admin)
-  for (const then of later) {
-    const here = now.get(then.id)
-    if (!here || here.role === 'owner') continue
+  for (const here of people) {
+    const to = then.get(here.id)
+    if (!to || here.role === 'owner') continue
     if (!owner) throw new Error('The restored database has no owner to repeat the later removals')
-    if (then.removed && !here.removed) {
-      await administration.removePerson(owner.id, then.id)
-      out.removed.push(then.id)
+    if (to.removed && !here.removed) {
+      await administration.removePerson(owner.id, here.id)
+      out.removed.push(name(here.id))
     }
-    if (then.purged && !here.purged) {
-      await administration.purgePerson(owner.id, then.id)
-      out.purged.push(then.id)
+    if (to.purged && !here.purged) {
+      await administration.purgePerson(owner.id, here.id)
+      out.purged.push(name(here.id))
     }
-    if (then.removed || here.removed) continue
-    if (here.role === 'admin' && then.role === 'member') {
-      await administration.setBaseRole(owner.id, then.id, 'member')
-      out.demoted.push(then.id)
+    if (!to.removed && !here.removed && here.role === 'admin' && to.role === 'member') {
+      await administration.setBaseRole(owner.id, here.id, 'member')
+      out.demoted.push(name(here.id))
     }
-    if (here.roles.some((r) => !then.roles.includes(r)) || JSON.stringify(here.access) !== JSON.stringify(then.access)) out.review.push(then.id)
   }
+  await transaction(admin, async (c) => {
+    await lockAdministration(c)
+    const before = await accessList(c)
+    const after = lesser(before, later)
+    await cutAccess(c, before, after)
+    // What is in the database now, read again, has nothing left that the later list lacks.
+    const now = await accessList(c)
+    if (!isDeepStrictEqual(lesser(now, later), now)) throw new Error('Not everything taken away after the backup could be taken away again')
+    Object.assign(out, await lowered(c, before, now, later, name))
+  })
   return out
+}
+
+async function cutAccess(c: PoolClient, before: AccessList, after: AccessList): Promise<void> {
+  const at = Date.now()
+  if (!isDeepStrictEqual(after.members, before.members)) await c.query('UPDATE member_permissions SET permissions = $1, updated_at = $2', [after.members, at])
+  for (const [i, role] of after.roles.entries()) {
+    if (!isDeepStrictEqual(role, before.roles[i])) await c.query('UPDATE roles SET permissions = $2, updated_at = $3 WHERE id = $1', [role.id, role.permissions, at])
+  }
+  for (const [i, p] of after.people.entries()) {
+    if (isDeepStrictEqual(p, before.people[i])) continue
+    await c.query('DELETE FROM person_roles WHERE person_id = $1 AND NOT role_id = ANY($2)', [p.id, p.roles])
+    await c.query('UPDATE people SET access = $2 WHERE id = $1', [p.id, p.access === null ? null : JSON.stringify(p.access)])
+  }
+  for (const [i, f] of after.folders.entries()) {
+    if (isDeepStrictEqual(f, before.folders[i])) continue
+    await c.query('UPDATE document_folders SET own_access = $2, everyone = $3, needs_approval = $4 WHERE id = $1', [f.id, f.own, f.everyone, f.approval])
+    if (!f.own) continue
+    await c.query('DELETE FROM document_folder_access WHERE folder_id = $1 AND NOT person_id = ANY($2)', [f.id, Object.keys(f.people)])
+    await c.query(
+      `INSERT INTO document_folder_access (folder_id, person_id, level, granted_at) SELECT $1, key, value, $3 FROM jsonb_each_text($2::jsonb)
+        ON CONFLICT (folder_id, person_id) DO UPDATE SET level = excluded.level`,
+      [f.id, JSON.stringify(f.people), at]
+    )
+  }
+  await c.query('UPDATE agents SET archived_at = $2, updated_at = $2 WHERE archived_at IS NULL AND NOT id = ANY($1)', [after.agents, at])
+}
+
+async function lowered(c: PoolClient, before: AccessList, after: AccessList, later: AccessList, name: (id: string) => string): Promise<Pick<Lowered, 'agents' | 'members' | 'cut'>> {
+  const less = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x))
+  const folders = new Map((await c.query<{ id: string; parent_id: string | null; name: string }>('SELECT id, parent_id, name FROM document_folders WHERE team')).rows.map((f) => [f.id, f]))
+  const path = (id: string): string => {
+    const names: string[] = []
+    for (let f = folders.get(id); f && names.length < folders.size; f = f.parent_id === null ? undefined : folders.get(f.parent_id)) names.unshift(f.name)
+    return names.join('/')
+  }
+  const [had, has] = [folderLevels(before), folderLevels(after)]
+  const cut = before.people.flatMap((p, i) => {
+    // Admins see every folder and hold every permission, whatever these say.
+    if (p.removed || p.role !== 'member') return []
+    const permissions = less(permissionsOf(before, p.id), permissionsOf(after, p.id))
+    const lost = {
+      name: name(p.id),
+      permissions,
+      more: permissions.filter((x) => permissionsOf(later, p.id).includes(x)),
+      sees: !isDeepStrictEqual(p.access, after.people[i]!.access),
+      folders: before.folders.filter((f) => had(f.id, p.id) !== has(f.id, p.id)).map((f) => ({ path: path(f.id), now: has(f.id, p.id) === 'view' ? 'view' as const : null }))
+    }
+    return lost.permissions.length || lost.sees || lost.folders.length ? [lost] : []
+  })
+  return { agents: less(before.agents, after.agents).map(name), members: less(before.members, after.members), cut }
 }
