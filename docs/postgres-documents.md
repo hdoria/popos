@@ -194,6 +194,8 @@ The document version tests cover stale edits, restoration, quota accounting and 
 POSTGRES_PROOF=1 npx vitest run test/postgres-documents.test.ts test/postgres-documents-team.test.ts test/postgres-document-versions.test.ts
 ```
 
+`test/postgres-document-audit.test.ts` covers the team's log: each entry, a refusal and a rollback leaving none, who reads them, and the limit on reminders when two are asked at once. Run it with `POSTGRES_PROOF=1`.
+
 `test/postgres-document-approvals.test.ts` covers approval: who switches it and where, what a save, a move and a restore leave, decisions on a stale version, a decision racing a new version, a demoted admin or an editor who lost the folder, and what is cleared when a folder stops asking. Run it on the disposable PostgreSQL installations with `POSTGRES_PROOF=1`. `test/postgres-document-approvals-ui.test.tsx` runs in the normal suite: who gets "Approve", "Ask for changes" and "Mark as official" on PostgreSQL and on SQLite, and what the page sends.
 
 `test/postgres-drizzle-schema.test.ts` compares the Drizzle tables with the migrated database, including folder grants and file versions.
