@@ -1,9 +1,11 @@
 // The coding standard's baselines only shrink: oxlint-suppressions.json (findings frozen when the standard came in)
 // and oxfmt-legacy.json (files that keep the format they had). oxlint already refuses an entry that no longer
-// happens. This refuses any entry a base commit does not have: `node scripts/standard/baseline.ts <base>`.
+// happens. This refuses any entry a base commit does not have: `node scripts/standard/baseline.ts <base>`, with
+// `--allow-growth` for a merge from upstream.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
+const [from = "origin/main", option] = process.argv.slice(2);
 const LINT = "oxlint-suppressions.json";
 const FORMAT = "oxfmt-legacy.json";
 
@@ -15,7 +17,7 @@ function git(...args: string[]): string {
 }
 
 // Where this branch left the base, so what the base did since then is not taken for a change made here.
-const base = git("merge-base", process.argv[2] ?? "origin/main", "HEAD").trim();
+const base = git("merge-base", from, "HEAD").trim();
 
 function textAtBase(path: string): string | null {
   const found = git("ls-tree", "--name-only", base, "--", path);
@@ -60,6 +62,7 @@ function readRenames(): Map<string, string> {
 }
 
 const problems: string[] = [];
+const growth: string[] = [];
 const legacy = readLegacy(readFileSync(FORMAT, "utf-8"));
 const findings = readFindings(readFileSync(LINT, "utf-8"));
 const legacyText = textAtBase(FORMAT);
@@ -76,7 +79,7 @@ if (legacyText !== null && findingsText !== null) {
   const renames = readRenames();
   for (const file of legacy) {
     if (!legacyBefore.has(renames.get(file) ?? file)) {
-      problems.push(
+      growth.push(
         `${FORMAT}: ${file} was not listed at the base, format it instead`
       );
     }
@@ -86,7 +89,7 @@ if (legacyText !== null && findingsText !== null) {
     for (const [rule, count] of rules) {
       const allowed = before?.get(rule) ?? 0;
       if (!(count <= allowed)) {
-        problems.push(
+        growth.push(
           `${LINT}: ${file} had ${allowed} ${rule}, now ${count}: fix the code`
         );
       }
@@ -94,7 +97,11 @@ if (legacyText !== null && findingsText !== null) {
   }
 }
 
-if (problems.length > 0) {
-  console.error(problems.join("\n"));
+const messages = [...problems, ...growth];
+if (messages.length > 0) {
+  console.error(messages.join("\n"));
+}
+// A merge from upstream may enlarge the baselines, and still says what grew.
+if (problems.length > 0 || (growth.length > 0 && option !== "--allow-growth")) {
   process.exitCode = 1;
 }

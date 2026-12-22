@@ -93,10 +93,14 @@ jobs:
     env: *env
     steps: *steps
 
-  # The coding standard (CONTRIBUTING.md). Its baselines have their own workflow, standard-baseline.yml.
+  # The coding standard (CONTRIBUTING.md). A merge from upstream brings code written before it, so a pull request
+  # labelled `upstream` may enlarge the baselines. The label is read when the job runs: run the job again after adding it.
   standard:
     name: Coding standard
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
@@ -113,6 +117,17 @@ jobs:
       - run: npm run lint
       - if: github.event_name == 'pull_request'
         run: node scripts/standard/commit-message.ts --range "$BASE..$HEAD"
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        run: |
+          upstream=$(gh api "$PULL" --jq 'any(.labels[]; .name == "upstream")')
+          if [ "$upstream" = true ]; then
+            node scripts/standard/baseline.ts "$BASE" --allow-growth
+          else
+            node scripts/standard/baseline.ts "$BASE"
+          fi
 
   # Keep the required check stable when the number of shards changes.
   required:

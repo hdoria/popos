@@ -66,7 +66,7 @@ What else can happen to these files:
 - **They conflict in a merge:** take the version from `main`, then prune.
 - **The lint fails on `main` with "suppressions that do not occur anymore":** two pull requests fixed findings in the same file. Prune in a pull request of its own.
 
-A merge from upstream brings code written elsewhere. Label that pull request `upstream`, which lets the baselines grow, run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.
+A merge from upstream brings code written elsewhere. Label that pull request `upstream`, which lets the baselines grow (run the `Coding standard` job again if you add the label later), run `npx oxlint --suppress-all`, and add its new files that don't pass `npm run format:check` to `oxfmt-legacy.json`.
 
 ## How the code is laid out
 

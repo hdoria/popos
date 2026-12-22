@@ -116,6 +116,19 @@ test("a renamed file takes its entries along", () => {
   expect(run("baseline.ts", "HEAD")).toStrictEqual({ status: 0, stderr: "" });
 });
 
+test("a merge from upstream may grow a baseline, and nothing else", () => {
+  write("oxlint-suppressions.json", { "old.ts": { curly: { count: 3 } } });
+  const grown = run("baseline.ts", "HEAD", "--allow-growth");
+  rmSync(path.join(repo, "old.ts"));
+  const gone = run("baseline.ts", "HEAD", "--allow-growth");
+  const unknown = run("baseline.ts", "nowhere", "--allow-growth");
+
+  expect(grown.status).toBe(0);
+  expect(grown.stderr).toContain("old.ts had 2 curly, now 3");
+  expect(gone.status).toBe(1);
+  expect(unknown.status).not.toBe(0);
+});
+
 test("a line for a file that is gone is refused", () => {
   rmSync(path.join(repo, "old.ts"));
 
