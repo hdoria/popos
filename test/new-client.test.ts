@@ -522,24 +522,9 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     await expect(run('acme')).rejects.toThrow('must be on 127.0.0.1')
     expect(changes()).toStrictEqual([])
 
-    writeFileSync(settings, 'POPOS_HTTP_PORT=127.0.0.1:2\nPOPOS_HTTPS_PORT=127.0.0.1:1\nPOPOS_TUNNEL=cloudflare\n')
-    said = []
-    await expect(run('acme')).resolves.toBeFalsy()
-    expect(said.join('\n')).toContain("behind Cloudflare's tunnel")
-    // Let's Encrypt has no part in it.
-    expect(said.join('\n')).not.toContain('Encrypt')
+    // Nobody is believed while the proxy may still have its open ports, even if the run is cut short there.
     const layout = layoutOf(checkRoot(root), 'acme')
-    expect(readEnv(layout.settings)).toMatchObject({ POPOS_TLS: 'public', POPOS_URL: 'https://chat.acme.com' })
-    expect(readFileSync(layout.site).toString()).toContain('tls internal')
-    expect(readFileSync(layout.site).toString()).toContain('redir @plain https://chat.acme.com{uri} 308')
     const conf = join(layout.proxyConf, 'Caddyfile')
-    expect(readFileSync(conf).toString()).toContain('Cf-Connecting-Ip')
-    // Kept for the runs that follow.
-    expect(readEnv(settings).POPOS_TUNNEL).toBe('cloudflare')
-
-    // Without the tunnel, a run for another installation is enough for this one's site too, even one cut short as the
-    // proxy opens its ports.
-    writeFileSync(settings, 'POPOS_HTTP_PORT=80\nPOPOS_HTTPS_PORT=127.0.0.1:1\n')
     const believed: boolean[] = []
     const cut: Docker = async (args, o) => {
       if (/proxy\.yaml (?:create|up)/u.test(args.join(' '))) {
@@ -548,9 +533,26 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
       }
       return await docker(args, o)
     }
-    const globex = parseOptions(['globex', '--domain', 'chat.globex.com', '--brand', brand, '--root', root])
-    await expect(newClient(globex, { docker: cut, say: () => {} })).rejects.toThrow('stopped')
-    expect(believed).toStrictEqual([false])
+    const again = async (slug: string, ...more: string[]): Promise<boolean> => await newClient(parseOptions([slug, ...more, '--root', root]), { docker: cut, say: () => {} })
+    writeFileSync(settings, 'POPOS_HTTP_PORT=127.0.0.1:2\nPOPOS_HTTPS_PORT=127.0.0.1:1\nPOPOS_TUNNEL=cloudflare\n')
+    await expect(again('acme')).rejects.toThrow('stopped')
+    said = []
+    await expect(run('acme')).resolves.toBeFalsy()
+    expect(said.join('\n')).toContain("behind Cloudflare's tunnel")
+    // Let's Encrypt has no part in it.
+    expect(said.join('\n')).not.toContain('Encrypt')
+    expect(readEnv(layout.settings)).toMatchObject({ POPOS_TLS: 'public', POPOS_URL: 'https://chat.acme.com' })
+    expect(readFileSync(layout.site).toString()).toContain('tls internal')
+    expect(readFileSync(layout.site).toString()).toContain('redir @plain https://chat.acme.com{uri} 308')
+    expect(readFileSync(conf).toString()).toContain('Cf-Connecting-Ip')
+    // Kept for the runs that follow.
+    expect(readEnv(settings).POPOS_TUNNEL).toBe('cloudflare')
+
+    // Without the tunnel, a run for another installation is enough for this one's site too, even one cut short as the
+    // proxy opens its ports.
+    writeFileSync(settings, 'POPOS_HTTP_PORT=80\nPOPOS_HTTPS_PORT=127.0.0.1:1\n')
+    await expect(again('globex', '--domain', 'chat.globex.com', '--brand', brand)).rejects.toThrow('stopped')
+    expect(believed).toStrictEqual([false, false])
 
     // And its certificate is Let's Encrypt's again, as first asked.
     await run('acme')

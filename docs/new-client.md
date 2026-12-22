@@ -111,6 +111,8 @@ If an installation's network is gone, or has its name and was made for something
 
 The version from before each installation had its own network puts the installation it runs for back on `popos-proxy`. It doesn't know the other networks. If it makes the proxy again, the installations that had already moved answer 502 until you run the current `new-client` for any one of them.
 
+A version from before `POPOS_TUNNEL` ignores it: the address gets the port back and the proxy asks Let's Encrypt for certificates it can't get. [Stop using the tunnel](#behind-cloudflares-tunnel) first, or run the current `new-client` again.
+
 ### Installations from before each had its own network
 
 They shared the network `popos-proxy`, where one server could reach another. Run `npm run new-client -- acme` for each one, in any order. The new network is made and the proxy connected to it while the old server still answers. Then the server is made again on the new network, so that one site is down for as long as a server restart takes. The others keep running, moved or not. The data, the keys and the image stay. If a run is cut short, run it again.

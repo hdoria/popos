@@ -384,12 +384,15 @@ export async function install(options: Options, root: string, { docker: run, say
     if (!existsSync(dir)) mkdirSync(dir)
     chmodSync(dir, 0o755)
   }
-  writeFile(join(layout.proxyConf, 'Caddyfile'), caddyfile(tunnel), 0o644)
+  // Cloudflare's header is believed only once the ports are where the settings say, and never while they may still be open.
+  const caddy = join(layout.proxyConf, 'Caddyfile')
+  writeFile(caddy, caddyfile(false), 0o644)
   const proxyText = existsSync(layout.proxySettings) ? readFileSync(layout.proxySettings, 'utf8') : PROXY_HEAD
   writeFile(layout.proxySettings, setEnv(proxyText, { POPOS_PROXY: proxyName, POPOS_HTTP_PORT: httpPort, POPOS_HTTPS_PORT: httpsPort, POPOS_PROXY_CONF: layout.proxyConf }))
   const proxy = composeIn(run, 'proxy.yaml', layout.proxySettings)
   const client = composeIn(run, 'compose.yaml', layout.settings)
   const apart = await proxyUp(run, proxy, layout.root)
+  writeFile(caddy, caddyfile(tunnel), 0o644)
   say('Proxy ready')
 
   const psql = (args: string[], input?: string): Promise<string> => client(['exec', '-T', 'database', 'psql', '-X', '-A', '-t', '-q', '-U', 'postgres', ...args], input)
