@@ -2,6 +2,7 @@
 // Nothing here talks to Docker. docs/new-client.md says what each file is for.
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { uptime } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { INSTALLATION_ID } from '../src/core/postgres/revocations'
 import { loadServerBrand } from '../src/server/brand'
@@ -258,7 +259,7 @@ const running = (pid: number): boolean => {
 
 // One run at a time per root, since they share the proxy and its domains. Each run leaves a file with its process id
 // before it looks for others, so of two that start together at least one sees the other. A killed run's file is
-// dropped by the next. Returns what ends the turn.
+// dropped by the next, and so is one from before this machine last started, whatever has its process id now. Returns what ends the turn.
 export function takeTurn(root: string): () => void {
   const prefix = '.running-'
   const mine = `${prefix}${process.pid}-${randomBytes(4).toString('hex')}`
@@ -268,7 +269,9 @@ export function takeTurn(root: string): () => void {
     for (const name of readdirSync(root)) {
       if (!name.startsWith(prefix) || name === mine) continue
       const pid = parseInt(name.slice(prefix.length), 10)
-      if (running(pid)) throw new Error(`Another new-client is running on ${root} (process ${pid}). Wait for it and run this again. If that process is something else, delete ${join(root, name)}`)
+      const at = statSync(join(root, name), { throwIfNoEntry: false })?.mtimeMs
+      if (at === undefined) continue
+      if (running(pid) && at > Date.now() - uptime() * 1000) throw new Error(`Another new-client is running on ${root} (process ${pid}). Wait for it and run this again. If that process is something else, delete ${join(root, name)}`)
       rmSync(join(root, name), { force: true })
     }
   } catch (error) {
