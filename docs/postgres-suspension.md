@@ -23,7 +23,8 @@ Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `man
 | Aparelhos e sessões | As chaves são apagadas. O hash fica em `revoked_keys`, e o navegador antigo diz que foi desconectado |
 | Páginas abertas e eventos | As linhas de `/events` fecham depois do commit |
 | Pedidos já autenticados | Recebem 401, também se a conta for reativada antes da resposta ou antes de o corpo do pedido chegar inteiro |
-| Trabalho longo já pedido (resumos, perguntas sobre documentos, curadoria da wiki, leitura de arquivo, conferência da chave de um provedor de IA) | O resultado não é gravado, também se a conta for reativada antes de ele ficar pronto |
+| Trabalho longo já pedido (resumos, perguntas sobre documentos, curadoria da wiki, leitura de arquivo, conferência da chave de um provedor de IA ou de um conector) | O resultado não é gravado, também se a conta for reativada antes de ele ficar pronto |
+| Entrada começada na página de um serviço | Não conecta nada. O [conector](postgres-connectors.md) que a pessoa já tinha conectado continua: é da instalação |
 | Anexos e documentos por URL | Recebem 401, também se a leitura do arquivo já tinha começado |
 | Links de pareamento pendentes | Não entram. Um link feito antes da reativação continua sem valer depois dela |
 | `server.js pair` | Recusa e diz que a conta está suspensa |

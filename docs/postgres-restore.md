@@ -90,6 +90,10 @@ This reset preserves people's folder permissions and published replies. It appli
 
 A provider's key may have been replaced or removed after the snapshot. Every [AI provider](postgres-agents.md#ai-providers) connected in the app comes back waiting for a check, and its agents don't answer. In **People and roles**, an administrator checks each key, or replaces or removes it. The keys open because the restored installation keeps its id and `server.key`. A key in the server's settings isn't affected. An ordinary restart changes nothing.
 
+### Checking connectors
+
+Every [connector](postgres-connectors.md) comes back waiting for a check, and no agent has access to any. The access may have been taken away after the snapshot, or the token replaced. An administrator checks each connector, then gives the agents their access again. An ordinary restart changes nothing.
+
 ### Reviewing skills
 
 Restoring a copy archives all active skills. An administrator must check the recipe text and agent assignments before reactivating each one. A deleted recipe can reappear in an older backup. An ordinary restart preserves the library as it was.

@@ -50,7 +50,7 @@ The backup runs twice a day, so one failed run still leaves a copy less than 24 
 
 | File | |
 |---|---|
-| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys in it are encrypted under `server.key`, which goes in the other file. |
+| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys and the connectors' sign-ins in it are encrypted under `server.key`, which goes in the other file. |
 | `installation.json.age` | `installation.env`, `postgres-password`, `settings.env`, `server.env`, `server.key`, the brand, and what the database should hold after a restore: its identity, migrations, and the number of rows and a digest of each table. |
 | `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, and the size and SHA-256 of the other files. |
 
@@ -146,7 +146,7 @@ Then make one for each person, here good for a day. The minutes come first, and 
 docker exec popos-acme-server-1 node out/main/server.js pair 1440 "Their Name"
 ```
 
-The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, AI providers wait for an administrator to check their keys, and pending approvals expire. 
+The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, AI providers wait for an administrator to check their keys, connectors wait for a check and no agent has access to them, and pending approvals expire. 
 What the list of who may do what no longer has is taken away:
 
 - people removed or purged since the backup are removed or purged again, and admins made members are members;
@@ -193,7 +193,7 @@ A registry that is older than the backup, or that comes without the list of who 
 
 - **A forged copy.** Encryption hides the content and does not say who wrote it. Anyone with the public key and write access to your storage can make a copy that opens. The original server has both, so whoever took it over can write one. The restore writes the host's own files from checked values, so such a copy can't choose the image or a folder to mount. It still decides everything inside: the people, their roles, the content, and SQL that runs as the database's superuser. That superuser runs programs in its container, which holds the restored data and has a network with only the server on it. A flaw in Docker or the kernel would let it further.
 
-  After a break-in, restore a backup from before it with `--backup`, take the registry copies from before it too, and change what the original held, such as the OpenAI key. For that you need storage where the server can add files and not replace or delete them, and the times recorded by the storage. The time in a copy's name is written by whoever made the copy.
+  After a break-in, restore a backup from before it with `--backup`, take the registry copies from before it too, and change what the original held, such as the OpenAI key and the connectors' tokens. For that you need storage where the server can add files and not replace or delete them, and the times recorded by the storage. The time in a copy's name is written by whoever made the copy.
 - **An old set of copies passed off as the newest.** A restore sees only what you give it. It says how old the registry is, so read that line.
 - **Whoever controls the server now.** They can read the running installation. They can't read old copies of what was since deleted.
 - **Losing the private key.**

@@ -88,7 +88,7 @@ The server reads its database URLs only from environment variables. They come fr
 
 One [Caddy](https://caddyserver.com/docs/automatic-https) container answers on ports 80 and 443 for every installation, gets and renews the certificates, and passes each domain to its server. A host has only one port 443, so a proxy per installation would not work. Installations need no host ports of their own.
 
-Each server shares a network with the proxy and with no other installation. So one company's server can't reach another's, by name or by address, except through its public site like anyone else. It still reaches the internet, for the model providers.
+Each server shares a network with the proxy and with no other installation. So one company's server can't reach another's, by name or by address, except through its public site like anyone else. It still reaches the internet, for the model providers and the connectors.
 
 The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. It doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
 
@@ -176,6 +176,8 @@ The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. Wit
 **Limits, language and time zone.** Edit `settings.env` and run the command again. Write each setting as `NAME=value`, with nothing else on the line. A line that Compose would read another way, such as one starting with `export`, is refused. Each run reads the settings of every installation in the root, to see that no two share a domain, so such a line in one stops the others too. The error names the file and the line. The server and the database start with 1 CPU and 1 GB each (`POPOS_SERVER_CPUS`, `POPOS_SERVER_MEMORY`, `POPOS_DATABASE_CPUS`, `POPOS_DATABASE_MEMORY`). These are starting points and have not been measured under load. `POPOS_LOCALE` names the first channel, so set it to `en` before activating the owner if the company works in English.
 
 **AI providers.** The owner connects them in the app, under [AI providers](postgres-agents.md#ai-providers). To give the server an OpenAI key of its own instead, put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
+
+**Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.
 
 **Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.
 
