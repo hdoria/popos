@@ -2,7 +2,6 @@
 // proof and by `server.js reconcile`, which restores a company's installation (docs/backup.md).
 import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
-import type { Role } from '../../shared/types'
 import { PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
 import { ensureKeeper } from './channel-keeper'
@@ -10,6 +9,7 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { type Standing, STANDING_SQL } from './standing'
 import { transaction } from './transaction'
 
 export interface Reconciled {
@@ -109,21 +109,6 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
   })
 }
-
-// What a person could do at some later point than the copy. The registry leaves this out, so ops/backup.ts keeps it
-// beside each registry copy.
-export interface Standing {
-  id: string
-  role: Role
-  removed: boolean
-  purged: boolean
-  roles: string[]
-  access: unknown
-}
-
-// Every person's standing, for `Standing[]`. jsonb compares by its text, which PostgreSQL writes one way only.
-export const STANDING_SQL = `SELECT p.id, p.role, p.removed_at IS NOT NULL AS removed, p.purged_at IS NOT NULL AS purged, p.access,
-  ARRAY(SELECT role_id FROM person_roles r WHERE r.person_id = p.id ORDER BY 1) AS roles FROM people p ORDER BY p.id`
 
 export interface Lowered {
   removed: string[]

@@ -60,6 +60,7 @@ export function checkBrand(path: string, repo: string): CheckedBrand {
 export interface Layout {
   root: string
   dir: string
+  restoring: string // what ops/restore.ts makes, until it is whole and takes the name `dir`
   identity: string // installation.env: the id and both database URLs. Written once
   password: string // postgres-password: the PostgreSQL superuser's. Written once
   settings: string // settings.env: what Compose fills deploy/compose.yaml with
@@ -75,7 +76,7 @@ export function layoutOf(root: string, slug: string): Layout {
   const proxy = join(root, '_proxy')
   const proxyConf = join(proxy, 'conf')
   return {
-    root, dir, identity: join(dir, 'installation.env'), password: join(dir, 'postgres-password'), settings: join(dir, 'settings.env'),
+    root, dir, restoring: join(root, `_restoring-${slug}`), identity: join(dir, 'installation.env'), password: join(dir, 'postgres-password'), settings: join(dir, 'settings.env'),
     proxy, proxySettings: join(proxy, 'settings.env'), proxyConf, site: join(proxyConf, 'sites', `${slug}.caddy`)
   }
 }
@@ -239,7 +240,7 @@ export function writeOnce(path: string, text: () => string): void {
 // The installation already serving `domain` from this root, if another one does.
 export function domainTaken(root: string, slug: string, domain: string): string | undefined {
   if (!existsSync(root)) return undefined
-  return readdirSync(root).find((name) => name !== slug && readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain)
+  return readdirSync(root).find((name) => name !== slug && name !== `_restoring-${slug}` && readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain)
 }
 
 // Two roles and their database, on any state a run cut short left. The server migrates as the first, which owns
