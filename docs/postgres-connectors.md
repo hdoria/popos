@@ -20,6 +20,8 @@ A service is kept only after it answers with its tools. A wrong token, an addres
 
 What the agents do there is done as the account that signed in, for everyone here. Use an account that has only what they need.
 
+Whoever signs people in for a service must identify itself by the address it was found at. One that names someone else is refused before anything is sent to it. The company's own app is kept for connecting again, and asked for again when the service starts signing people in elsewhere.
+
 A sign-in at the service's page works once, for the person who started it, within 10 minutes. It must end in a browser signed in to this server. In the desktop app the link opens in the system's browser, so that browser has to be signed in too.
 
 ## What a connector shows
@@ -28,7 +30,7 @@ A sign-in at the service's page works once, for the person who started it, withi
 | --- | --- |
 | Connected | Agents with access can use it |
 | Waiting for a check | The installation was restored from a backup. Check it, then give the agents their access again |
-| Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed |
+| Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed. One connected with no sign-in has none to do again: remove it and connect the service again |
 
 **Check** asks the service for its tools again. **Connect again** replaces the token or the sign-in and keeps the agents' access. **Remove** erases what signs in to it, its tools and every agent's access. Nothing changes at the service itself, so revoke the token there too.
 
@@ -38,7 +40,7 @@ Limits are in `CONNECTION_LIMITS` ([connections.ts](../src/shared/connections.ts
 
 Access is per agent and connector: none (the default), read, or read and write. Only the owner and administrators set it. `manage_agents` is not enough.
 
-A tool counts as reading when the service declares `readOnlyHint` and nothing against it, or when the catalog knows it only reads. Everything else counts as writing, whatever its name.
+A tool counts as reading when the service declares `readOnlyHint` and nothing against it, or when the catalog knows it only reads. Everything else counts as writing. A name never makes a tool a reading one, but it can take that back: `delete_issue`, `run_query` and `http_request` count as writing whatever the service declares.
 
 Agents don't use connectors in their answers yet. The access set here is what they will have.
 
@@ -52,7 +54,7 @@ To let agents use a server inside the company's network, the operator lists its 
 TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal:8443,http://10.0.0.7:3000
 ```
 
-Each entry is a whole origin, without a path. The server doesn't start with one it can't read. Everyone who administers the installation can then connect that server. A [backup](backup.md) never brings this setting back by itself.
+Each entry is a whole origin, without a path. The server doesn't start with one it can't read. Everyone who administers the installation can then connect that server. Only a connector at one of these origins can lead the server to another of them, such as the company's own sign-in server. A [backup](backup.md) never brings this setting back by itself.
 
 ## What is stored
 

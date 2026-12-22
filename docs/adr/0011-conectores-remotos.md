@@ -20,6 +20,8 @@ O servidor só guarda uma conexão depois que o serviço lista as ferramentas. U
 
 A entrada por OAuth usa a descoberta do MCP, PKCE e registro dinâmico quando o serviço oferece. Quando não oferece, a tela pede o aplicativo que a empresa criou lá.
 
+- Quem autoriza a entrada precisa se identificar pelo mesmo endereço em que foi encontrado (RFC 8414). Sem isso, um serviço poderia mostrar a página conhecida de outro e receber o código num endereço dele.
+- O aplicativo da empresa vale para o lugar onde foi digitado. Se o serviço passar a indicar outro, a tela pede o aplicativo de novo em vez de enviar o segredo.
 - O `state` é aleatório, vale uma vez, por 10 minutos, e só para quem começou.
 - O retorno é sempre `/connectors/callback` no endereço público do servidor (`TUCANO_URL`), nunca o endereço que veio no pedido.
 - Quando a pessoa volta, o servidor confere de novo se ela ainda administra a instalação.
@@ -34,11 +36,18 @@ O endereço vem de uma pessoa ou dos metadados de outro servidor. O servidor fic
 - O nome é resolvido uma vez. Todos os endereços da resposta são conferidos, e a conexão vai para o endereço conferido. Um DNS que muda entre a conferência e a conexão não adianta.
 - Um redirecionamento só vale na mesma origem e passa pela mesma conferência.
 - O servidor não usa proxy, que resolveria o nome de novo por conta própria.
-- `TUCANO_CONNECTOR_INTERNAL_ORIGINS` libera origens internas, uma a uma. Só o operador do servidor a define. Metadados de nuvem continuam recusados mesmo ali.
+- `TUCANO_CONNECTOR_INTERNAL_ORIGINS` libera origens internas, uma a uma. Só o operador do servidor a define. Metadados de nuvem continuam recusados mesmo ali, também quando escritos dentro de um endereço IPv6.
+- Só um conector que está numa origem interna pode levar o servidor a outra. Um de fora não escolhe, pelos próprios metadados, em que porta interna bater.
+- Um serviço pode fazer pedidos ao servidor durante a conversa. Cada conversa tem um limite de envios, no total e ao mesmo tempo, e passar dele encerra a conversa.
 
 ## Leitura e escrita
 
-Uma ferramenta conta como leitura com um sinal claro: o serviço declara `readOnlyHint` e nada em contrário, ou o catálogo sabe que ela só lê. Todo o resto é escrita. O nome sozinho não decide. Uma ferramenta que executa o que receber, como SQL livre, também não.
+Uma ferramenta conta como leitura com um sinal claro: o serviço declara `readOnlyHint` e nada em contrário, ou o catálogo sabe que ela só lê. Todo o resto é escrita. O nome sozinho nunca faz uma ferramenta ser leitura, mas pode desmentir a declaração:
+
+- `delete_issue` ou `send_email` contam como escrita mesmo com `readOnlyHint`. `get_merge_request` continua leitura, porque o verbo é de leitura.
+- Uma ferramenta que executa o que receber também é escrita: SQL livre, um script, um pedido HTTP qualquer.
+
+`destructiveHint` vence o catálogo. `readOnlyHint: false` não vence, porque o catálogo existe para o que o serviço declara mal. O caso atual é o `execute` do cve.now, que só faz consultas.
 
 A classificação é refeita cada vez que o servidor lê a lista. Uma ferramenta que era leitura e deixou de declarar isso passa a escrita.
 
