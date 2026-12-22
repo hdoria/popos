@@ -204,9 +204,6 @@ export function searchWords(q: unknown): string[] {
   return [...new Set(cut(q.normalize('NFC'), DOC_LIMITS.query).toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 8)
 }
 
-// A word as a LIKE pattern finds it anywhere, its own % _ and \ taken literally.
-export const likeAnywhere = (word: string): string => `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-
 // How the server hands a file back: shown in the page (a picture, a PDF, text, always as plain text, a web page
 // included), or only saved (Word, Excel, or whenever the page asks to save). Nothing is ever served as a page.
 export function servedDoc(d: { kind: DocKind; mime: string }, download: boolean): { type: string; inline: boolean } {
