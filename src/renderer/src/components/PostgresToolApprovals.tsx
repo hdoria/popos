@@ -1,7 +1,8 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel), refused, expired, not run or failed. Read
+// again, and the card says what it heard: done (with the new channel), refused, expired, not run or failed; a call to
+// a connected service also running, or with a result nobody knows. Read
 // from the replies the server keeps, so a reload or a restart shows the same.
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
@@ -17,15 +18,55 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   refused: { key: 'ui.conversation.refused2', tone: 'error' },
   expired: { key: 'ui.conversation.expired', tone: 'muted' },
   revoked: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
-  failed: { key: 'ui.conversation.failed3', tone: 'error' }
+  failed: { key: 'ui.conversation.failed3', tone: 'error' },
+  running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
+  changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
+  unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' }
 }
 
-const ENDED_KEYS: Record<Exclude<ToolProposalView['status'], 'pending'>, string> = {
+// What the card says once it is decided, by what it would do.
+const CHANNEL_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.done',
   refused: 'ui.toolApprovals.refused',
   expired: 'ui.toolApprovals.expired',
   revoked: 'ui.toolApprovals.revoked',
   failed: 'ui.toolApprovals.failed'
+}
+const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.serviceDone',
+  refused: 'ui.toolApprovals.serviceRefused',
+  expired: 'ui.toolApprovals.serviceExpired',
+  revoked: 'ui.toolApprovals.serviceRevoked',
+  failed: 'ui.toolApprovals.serviceFailed',
+  running: 'ui.toolApprovals.serviceRunning',
+  changed: 'ui.toolApprovals.serviceChanged',
+  unknown: 'ui.toolApprovals.serviceUnknown'
+}
+
+// What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
+function Proposed({ proposal }: { proposal: ToolProposalView }): ReactNode {
+  if (proposal.tool === 'service_propose') {
+    return (
+      <>
+        <h3 className="approval__title" tabIndex={-1}>
+          {L('ui.toolApprovals.runInService', { service: proposal.service })}
+        </h3>
+        <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>
+        <div className="approval__call">
+          <code>{proposal.call}</code>
+          <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>
+        </div>
+      </>
+    )
+  }
+  return (
+    <>
+      <h3 className="approval__title" tabIndex={-1}>
+        {L('ui.toolApprovals.createClosedChannel')} <strong>#{proposal.channelName}</strong>
+      </h3>
+      <p className="approval__why">{L('ui.toolApprovals.onlyYou')}</p>
+    </>
+  )
 }
 
 export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposalView; agentId: string }): ReactNode {
@@ -52,10 +93,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         </span>
         {agent && <span className="approval__who">{agent.name}</span>}
       </div>
-      <h3 className="approval__title" tabIndex={-1}>
-        {L('ui.toolApprovals.createClosedChannel')} <strong>#{proposal.channelName}</strong>
-      </h3>
-      <p className="approval__why">{L('ui.toolApprovals.onlyYou')}</p>
+      <Proposed proposal={proposal} />
       {!ended ? (
         <div className="approval__actions">
           <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => decide('approved')}>
@@ -68,8 +106,8 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         </div>
       ) : (
         <div className="approval__decided">
-          {L(ENDED_KEYS[ended])}
-          {proposal.channelId && (
+          {L((proposal.tool === 'service_propose' ? SERVICE_KEYS : CHANNEL_KEYS)[ended] ?? status.key)}
+          {proposal.tool === 'create_channel' && proposal.channelId && (
             <>
               {' '}
               <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>

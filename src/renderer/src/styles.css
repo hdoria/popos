@@ -2287,6 +2287,17 @@ p.group-start__title {
   color: var(--text-2);
   white-space: pre-wrap;
 }
+/* What goes to a connected service, whole: it scrolls, so nothing of it is left unsaid. */
+.approval__call .approval__sent {
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text);
+}
+.approval__call:has(.approval__sent) {
+  margin-bottom: 12px;
+}
 .approval__command {
   margin: 8px 0;
   padding: 8px 10px;
