@@ -439,6 +439,18 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     // typed, as soon as they are a member again.
     await owner.reload();
     await openPeople(owner);
+    // With no default left, as when the server's own key goes away, the page
+    // says who stops answering until one is picked.
+    await admin.query("DELETE FROM ai_default");
+    await owner.reload();
+    await openPeople(owner);
+    const missing = providers(owner).getByText("Nenhum modelo padrão foi");
+    await missing.scrollIntoViewIfNeeded();
+    await shot(owner, "ai-default-missing-1280");
+    await providers(owner)
+      .getByLabel("Modelo padrão")
+      .selectOption("anthropic claude-sonnet-5-6");
+    await missing.waitFor({ state: "detached" });
     const role = owner.getByLabel("Papel de Bruno Ficticio");
     await role.selectOption("admin");
     await member.locator(".mobile-nav").click();

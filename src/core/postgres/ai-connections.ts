@@ -101,6 +101,14 @@ async function connectionOf(
   return row;
 }
 
+async function anyConnected(db: Tx): Promise<boolean> {
+  const rows = await db
+    .select({ id: aiConnections.id })
+    .from(aiConnections)
+    .limit(1);
+  return rows.length > 0;
+}
+
 async function defaultIn(db: Tx): Promise<AiChoice | null> {
   const [row] = await db
     .select({ model: aiDefault.model, provider: aiDefault.provider })
@@ -182,11 +190,7 @@ export class PostgresAiConnections implements AiServices {
   }
 
   private async reload(c: PoolClient): Promise<void> {
-    const rows = await drizzleOn(c)
-      .select({ id: aiConnections.id })
-      .from(aiConnections)
-      .limit(1);
-    this.connected = rows.length > 0;
+    this.connected = await anyConnected(drizzleOn(c));
   }
 
   // ---------- answering (AiServices) ----------
@@ -479,11 +483,19 @@ export class PostgresAiConnections implements AiServices {
     apply: (c: PoolClient, db: Tx) => Promise<void>,
     askedAt?: number
   ): Promise<void> {
-    await transaction(this.pool, async (c) => {
+    const left = await transaction(this.pool, async (c) => {
       await lockAdministration(c);
       await administrator(c, actorId, askedAt);
-      await apply(c, drizzleOn(c));
+      const db = drizzleOn(c);
+      await apply(c, db);
+      return await anyConnected(db);
     });
-    await this.load();
+    try {
+      await this.load();
+    } catch {
+      // The change is kept: saying it failed would be wrong, and so would going
+      // on as before it.
+      this.connected = left;
+    }
   }
 }

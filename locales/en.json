@@ -8456,6 +8456,7 @@
   "ui.aiProviders.checking": "Checking…",
   "ui.aiProviders.default": "Default model",
   "ui.aiProviders.defaultHint": "Used by agents without a choice of their own, and by channel summaries, the wiki and documents.",
+  "ui.aiProviders.defaultMissing": "No default model is chosen. Agents without a choice of their own don't answer until you pick one.",
   "ui.aiProviders.defaultStopped": "The default provider isn't answering. Check its key or choose another model.",
   "ui.aiProviders.fromServer": "Server's settings ({model})",
   "ui.aiProviders.choose": "Choose a model",
