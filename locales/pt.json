@@ -8453,7 +8453,7 @@
   "ui.teams.teamDeleted": "{team} foi excluída.",
   "ui.teams.offline": "Sem conexão com o servidor. Dá pra mudar a equipe quando ela voltar.",
   "ui.teams.noAnswer": "O servidor não confirmou a mudança. Confira a lista antes de tentar de novo.",
-  "ui.teams.stale": "O servidor não está respondendo. Esta lista pode ter mudado, e o que você marcou continua aqui.",
+  "ui.teams.stale": "O servidor não está respondendo. Esta lista pode ter mudado. Se a página recarregar, marque de novo o que não salvou.",
   "ui.teams.lossUnknown": "Não deu pra conferir quem perde o quê, então nada mudou.",
   "ui.teams.readingLosses": "Conferindo quem perde o quê…",
   "ui.teams.removeEndsManaging": "{name} também deixa de gerenciar esta equipe.",

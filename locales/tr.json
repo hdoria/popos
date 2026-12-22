@@ -6642,7 +6642,7 @@
   "ui.teams.teamDeleted": "{team} silindi.",
   "ui.teams.offline": "Sunucuyla bağlantı yok. Bağlantı gelince ekibi değiştirebilirsin.",
   "ui.teams.noAnswer": "Sunucu değişikliği onaylamadı. Yeniden denemeden önce listeyi kontrol et.",
-  "ui.teams.stale": "Sunucu yanıt vermiyor. Bu liste değişmiş olabilir, işaretlediklerin hâlâ burada.",
+  "ui.teams.stale": "Sunucu yanıt vermiyor. Bu liste değişmiş olabilir. Sayfa yeniden yüklenirse kaydetmediklerini yeniden işaretle.",
   "ui.teams.lossUnknown": "Kimin neyi kaybedeceği kontrol edilemedi, bu yüzden hiçbir şey değişmedi.",
   "ui.teams.readingLosses": "Kimin neyi kaybedeceği kontrol ediliyor…",
   "ui.teams.removeEndsManaging": "{name} bu ekibi artık yönetmez.",

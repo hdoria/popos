@@ -99,6 +99,35 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     return { agents: o.agents.map((a) => a.id).sort(), conversations: o.conversations.map((c) => c.id).sort(), own: o.people.find((p) => p.id === id)?.access }
   }
 
+  // The server's pages, over HTTP.
+  const web = async () => {
+    const pool = await startInstallation(alpha)
+    pools.push(pool)
+    const people = new PostgresPeople(pool)
+    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: 'Pomar' }, log: () => undefined })
+    servePeople(pages, pool)
+    serveChannels(pages, pool)
+    await pages.start()
+    const http = createServer((req, res) => {
+      const key = /tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+      void people.authenticate(key).then((person) => (person ? pages.handle(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), person) : void res.writeHead(401).end()))
+    })
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    const opened: Page[] = []
+    const enter = async (id: string): Promise<Page> => {
+      const page = await openPage(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, { cookie: `tucano=${(await people.deviceKey(id, 'test'))!.key}` })
+      opened.push(page)
+      return page
+    }
+    const stop = async (): Promise<void> => {
+      for (const page of opened) page.close()
+      await pages.stop()
+      http.closeAllConnections()
+      await new Promise((resolve) => http.close(resolve))
+    }
+    return { pool, pages, enter, stop }
+  }
+
   beforeAll(async () => {
     process.env['TUCANO_LOCALE'] = 'en'
     root = join(mkdtempSync(join(tmpdir(), 'pg-teams-')), 'proof')
@@ -679,6 +708,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     expect(await refused(s.teams.losses(all, id))).toBe('not-allowed')
     expect(await refused(s.teams.losses(owner, 'missing'))).toBe('not-found')
     expect(await refused(s.teams.losses(owner, id, { people: [''] }))).toBe('invalid')
+    const many = (count: number) => Array.from({ length: count }, (_, i) => `x${i}`)
+    expect(await s.teams.losses(owner, id, { people: many(1_000) })).toEqual({ people: [], agents: [], channels: [] })
+    for (const only of ['people', 'agents', 'channels']) expect(await refused(s.teams.losses(owner, id, { [only]: many(1_001) })), only).toBe('invalid')
+    // An administrator keeps the selection from before, which counts for nothing; a list that isn't one gives nothing.
+    await sql.query(`UPDATE people SET role = 'admin' WHERE id = $1`, [ana])
+    expect(await s.teams.losses(owner, id)).toEqual({ people: [], agents: [], channels: [] })
+    await sql.query(`UPDATE people SET role = 'member', access = jsonb_build_object('mode', 'picked', 'agents', $2::text, 'channels', $3::text) WHERE id = $1`, [ana, bot, room])
+    expect(await s.teams.losses(owner, id)).toEqual(lost)
     // Only what is active and open now.
     await s.agents.archive(owner, bot, true)
     expect(await s.teams.losses(owner, id)).toEqual({ ...lost, agents: [] })
@@ -690,24 +727,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
   }, 60_000)
 
   it('reopens only the pages of whoever gained or lost something, over /rpc and /events', async () => {
-    const pool = await startInstallation(alpha)
-    pools.push(pool)
-    const people = new PostgresPeople(pool)
-    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: 'Pomar' }, log: () => undefined })
-    servePeople(pages, pool)
-    serveChannels(pages, pool)
-    await pages.start()
-    const http = createServer((req, res) => {
-      const key = /tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
-      void people.authenticate(key).then((person) => (person ? pages.handle(req, res, new URL(req.url ?? '/', 'http://127.0.0.1'), person) : void res.writeHead(401).end()))
-    })
-    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
-    const opened: Page[] = []
-    const enter = async (id: string): Promise<Page> => {
-      const page = await openPage(`http://127.0.0.1:${(http.address() as AddressInfo).port}`, { cookie: `tucano=${(await people.deviceKey(id, 'test'))!.key}` })
-      opened.push(page)
-      return page
-    }
+    const { enter, stop } = await web()
     try {
       const s = await server()
       const [ana, bia] = [await newcomer(s), await newcomer(s)]
@@ -723,7 +743,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
       const again = await enter(ana)
       expect((await again.call<Snapshot>('snapshot')).agents.map((x) => x.id)).toEqual([bot.id])
       expect((await again.call<{ agents: unknown[] }>('effectiveAccess', { personId: ana })).agents).toHaveLength(1)
-      await expect(again.call('setTeamGrants', grants)).rejects.toThrow()
+      // The page tells a manager's limits by this code, never by the words.
+      await expect(again.call('setTeamGrants', grants)).rejects.toMatchObject({ code: 'not-allowed' })
       await expect(again.call('setTeamPeople', { id: made.id, add: [bia], remove: [] })).rejects.toThrow()
       // An agent archived or restored, a channel closed, opened again or deleted: the admin's page hears what each
       // person sees now, and is told the truth about who loses what.
@@ -768,10 +789,78 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
       expect([b.ended(), boss.ended()]).toEqual([false, false])
       await waitFor('the news', () => b.events().some((e) => e.type === 'people'))
     } finally {
-      for (const page of opened) page.close()
-      await pages.stop()
-      http.closeAllConnections()
-      await new Promise((resolve) => http.close(resolve))
+      await stop()
     }
   }, 90_000)
+  it('sends the news of teams in order, after any other under way, and again after one that failed', async () => {
+    const { pool, pages, enter, stop } = await web()
+    // Holds the next query with these words until it is let go, then runs it or fails it.
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>
+    const holding: { words: string; reached: () => void; let: Promise<boolean> }[] = []
+    pool.query = (async (...args: unknown[]) => {
+      const at = holding.findIndex((h) => typeof args[0] === 'string' && args[0].includes(h.words))
+      const held = at < 0 ? undefined : holding.splice(at, 1)[0]
+      if (!held) return query(...args)
+      // What it reads is from before it was held, as an answer slow to arrive.
+      const answer = await query(...args)
+      held.reached()
+      if (!(await held.let)) throw new Error('The connection dropped')
+      return answer
+    }) as typeof pool.query
+    const hold = (words: string) => {
+      let go!: (ok: boolean) => void
+      let reached!: () => void
+      const there = new Promise<void>((resolve) => (reached = resolve))
+      holding.push({ words, reached, let: new Promise((resolve) => (go = resolve)) })
+      return { there, go }
+    }
+    const [READERS, ROSTER] = ['SELECT DISTINCT person_id', 'effective_access(id, access)']
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 300))
+    try {
+      const s = await server()
+      const ana = await newcomer(s)
+      const [one, two] = [await agent(s, 'Ordem'), await agent(s, 'Ordem')]
+      await team(s, 'Ordem', { agents: [one, two] }, [ana])
+      const boss = await enter(owner)
+      const archive = (id: string, archived: boolean) => boss.call('archiveAgent', { id, archived })
+      const seen = () => boss.events().flatMap((e) => (e.type === 'people' ? [e.people.find((p) => p.id === ana)!] : [])).at(-1)
+      const sees = () => [...(seen()?.sees?.agents ?? [])].sort()
+      const both = [one, two].sort()
+
+      // A read of someone's access began before the change and answers after it: the news of the change comes last.
+      const slow = hold(ROSTER)
+      const access = pages.peopleChanged()
+      await slow.there
+      await archive(one, true)
+      await pause()
+      slow.go(true)
+      await access
+      await waitFor('the change after the older read', () => String(sees()) === two)
+      await pause()
+      expect(sees()).toEqual([two])
+
+      // A failed read sends nothing, and the next change is still told.
+      const broken = hold(READERS)
+      await archive(one, false)
+      await broken.there
+      broken.go(false)
+      await pause()
+      expect(sees()).toEqual([two])
+      await archive(two, true)
+      await waitFor('the change after the one that failed', () => String(sees()) === one)
+
+      // A picture changed while the news is being read isn't undone by it.
+      const reading = hold(READERS)
+      await archive(two, false)
+      await reading.there
+      await pause()
+      await sql.query(`UPDATE people SET picture = 'novo' WHERE id = $1`, [ana])
+      await pages.pictureChanged(ana)
+      reading.go(true)
+      await waitFor('the last change', () => String(sees()) === String(both))
+      expect(seen()).toMatchObject({ picture: 'novo' })
+    } finally {
+      await stop()
+    }
+  }, 60_000)
 })

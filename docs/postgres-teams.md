@@ -82,7 +82,7 @@ A tela pergunta ao servidor quem perde o quê (`teamLosses`) no momento da decis
 
 A tela envia só o que foi marcado e desmarcado. Se outro administrador muda a mesma equipe, a janela aberta mostra a lista nova e mantém as marcas ainda não salvas. Se a equipe é apagada, a janela fecha e avisa.
 
-Se o servidor não responde, a janela continua aberta com a última lista lida, as marcas não salvas, o erro e um botão para tentar de novo. As mudanças ficam bloqueadas até uma leitura dar certo. Isso vale no navegador e no aplicativo.
+Se o servidor não responde, a janela continua aberta com a última lista lida, as marcas não salvas, o erro e um botão para tentar de novo. As mudanças ficam bloqueadas até uma leitura dar certo. Isso vale no navegador e no aplicativo. Se a conexão com o servidor cai de vez, a página recarrega quando ele volta e as marcas não salvas se perdem. O aviso diz isso.
 
 O resumo do acesso, na lista de pessoas, abre a origem de cada agente e canal. Em Editar acesso, o que as equipes dão aparece abaixo da seleção direta. Salvar grava só a seleção.
 

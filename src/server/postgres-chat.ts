@@ -297,7 +297,9 @@ export class PostgresChatPages {
       // After any news of access under way, which may have read before this change.
       for (let news; news !== this.accessNews; ) await (news = this.accessNews)
       const revision = this.accessRevision
-      const [readers, { everyone, rosterFor }] = await Promise.all([readersOfTeams(this.pool), this.readRoster()])
+      // The roster last: only while it is read does it take in a picture changed meanwhile.
+      const readers = await readersOfTeams(this.pool)
+      const { everyone, rosterFor } = await this.readRoster()
       if (revision !== this.accessRevision) return // the news of access that began meanwhile read later than this
       for (const line of this.lines.values()) {
         const viewer = readers.has(line.person) && everyone.find((p) => p.id === line.person)
