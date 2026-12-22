@@ -1,0 +1,225 @@
+// What a restored copy goes through before anyone signs in to it (docs/postgres-restore.md). Used by the disposable
+// proof and by `server.js reconcile`, which restores a company's installation (docs/backup.md).
+import { isDeepStrictEqual } from 'node:util'
+import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import type { Pool, PoolClient } from 'pg'
+import { lockAdministration, PostgresAdministration } from './administration'
+import { retireAgent } from './agent-deletion'
+import { ensureKeeper } from './channel-keeper'
+import { eraseConversation } from './conversation-removal'
+import { drizzleOn } from './drizzle'
+import type { RevocationLog } from './revocations'
+import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { ACCESS_SQL, type AccessList, folderLevels, lesser, permissionsOf } from './standing'
+import { transaction } from './transaction'
+
+export interface Reconciled {
+  // The registry's revocations the copy didn't hold, taken away again, by id; the keys that stopped opening
+  // anything and the invites taken back.
+  reapplied: string[]
+  keysRevoked: number
+  invitesRevoked: number
+}
+
+// Before anyone signs in to a restored database: takes away again the registry's revocations the copy doesn't
+// hold, in the order they were recorded, and records them as done; then makes every key the copy held stop
+// opening anything and takes back every invite still open. All in one transaction. A revocation the copy holds
+// and the registry doesn't means the registry is not complete for this copy, and nothing is done.
+//
+// Taking one away again never gives anyone more than the copy did: from a closed channel, it takes out who the
+// revocation took out; an open channel becomes closed, with the people the revocation left in it, among those
+// still here. Changes that gave access after the copy are not in the registry and are not redone.
+export async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<Reconciled> {
+  const recorded = log.read()
+  return transaction(admin, async (c) => {
+    const held = (await c.query<{ id: string; conversation_id: string | null; agent_id: string | null }>(
+      `SELECT id, conversation_id, NULL::text AS agent_id FROM channel_revocations
+       UNION ALL SELECT id, NULL, agent_id FROM agent_revocations`
+    )).rows
+    const known = new Map(recorded.map((r) => [r.id, r]))
+    const missing = held.filter((row) => {
+      const entry = known.get(row.id)
+      return !entry || ('agentId' in entry ? entry.agentId !== row.agent_id : entry.conversationId !== row.conversation_id)
+    }).map((row) => row.id)
+    if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
+    const done = new Set(held.map((row) => row.id))
+    const reapplied: string[] = []
+    for (const [i, r] of recorded.entries()) {
+      if (done.has(r.id)) continue
+      if ('agentId' in r) {
+        // Even an agent created after this snapshot counts as reconciled. Never recreate it.
+        await retireAgent(c, r.agentId, r.at)
+        await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [r.id, r.agentId, r.at])
+        reapplied.push(r.id)
+        continue
+      }
+      const conv = (await c.query<{ kind: string; closed: boolean; pair: boolean }>('SELECT kind, closed, pair FROM conversations WHERE id = $1 FOR UPDATE', [r.conversationId])).rows[0]
+      if (r.deleted && conv) {
+        if (conv.pair) throw new Error('The revocation registry cannot delete a conversation between two people')
+        await eraseConversation(c, r.conversationId)
+      } else if (conv?.kind === 'channel' && !conv.pair) {
+        if (conv.closed) {
+          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = ANY($2)', [r.conversationId, r.removed])
+        } else {
+          // Open in the copy: closed now to its later people who read it in the copy (still here, and not
+          // restricted to other channels), which narrows it.
+          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [r.conversationId])
+          await c.query(
+            `INSERT INTO conversation_people (conversation_id, person_id, joined_at)
+              SELECT $1, p.id, $3 FROM people p
+               WHERE p.id = ANY($2) AND NOT p.id = ANY($4) AND p.removed_at IS NULL
+                 AND (p.role <> 'member' OR p.access IS NULL OR p.access->>'mode' IS DISTINCT FROM 'picked' OR coalesce(p.access->'channels', '[]') ? $1)`,
+            [r.conversationId, r.members, r.at, r.removed]
+          )
+          await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
+        }
+        // Entries of one channel commit in the order they were recorded. So one the copy lacks, before one it holds,
+        // never committed: what it takes away stays taken, and who it names never looked after the channel.
+        const superseded = recorded.slice(i + 1).some((later) => done.has(later.id) && later.conversationId === r.conversationId)
+        await ensureKeeper(c, r.conversationId, r.at, superseded ? undefined : r.keeper)
+      }
+      await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
+      reapplied.push(r.id)
+    }
+    const db = drizzleOn(c)
+    // The registry omits changes to read grants. Any agent's access may have been revoked
+    // since the copy, including grants held by archived agents or on nested folders.
+    await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
+    await db.delete(documentFolderAgentAccess)
+    await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
+    // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
+    await db.delete(whatsappNumbers)
+    // The recipe or its assignments may have been withdrawn after the copy.
+    await db.update(skills).set({ state: 'archived', updatedAt: sql`greatest(${skills.updatedAt} + 1, ${now})` })
+      .where(eq(skills.state, 'active'))
+    // The original may have run or cancelled a routine after the snapshot. Keep its schedule for review.
+    await db.update(routines).set({ enabled: false, nextAt: null })
+    // The original server may have dispatched these calls since the recovery point. Only an ordinary
+    // restart may resume them. Keep the requests and completed replies in the restored history.
+    await db.update(agentReplies)
+      .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
+      .where(inArray(agentReplies.status, ['pending', 'running']))
+    // A decision made after the snapshot must not become available for a second approval.
+    await db.update(toolApprovals)
+      .set({ status: 'expired', decidedAt: now })
+      .where(eq(toolApprovals.status, 'pending'))
+    // A restored question may already have received an answer on the original server.
+    await db.update(agentQuestions)
+      .set({ status: 'expired', answers: null, closedAt: now })
+      .where(eq(agentQuestions.status, 'open'))
+    const keys = await c.query('DELETE FROM person_keys')
+    // Taken back, not deleted: the first invite still sets the history limit.
+    const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
+    return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
+  })
+}
+
+// What was taken away again, by name, for whoever restores to read.
+export interface Lowered {
+  removed: string[]
+  purged: string[]
+  demoted: string[]
+  agents: string[] // archived again
+  members: string[] // the permissions every member had and no longer has
+  cut: {
+    name: string
+    permissions: string[]
+    // Of those, the ones they still had later, through another role: cut because this can't tell how to keep them.
+    more: string[]
+    sees: boolean // whether the agents and channels they see were narrowed
+    folders: { path: string; now: 'view' | null }[]
+  }[]
+}
+
+const accessList = async (db: Pick<Pool, 'query'>): Promise<AccessList> => (await db.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list
+
+// Everything taken away after the copy, taken away again: removals, purges and demotions by the owner under the usual
+// rules, then every grant the later list lacks. It never gives anyone more than the copy did. Run after reconcile, so
+// what these change is already closed.
+export async function applyStanding(admin: Pool, later: AccessList): Promise<Lowered> {
+  const people = (await accessList(admin)).people
+  const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents')).rows.map((r) => [r.id, r.name]))
+  const name = (id: string): string => names.get(id) || id
+  const then = new Map(later.people.map((p) => [p.id, p]))
+  const owner = people.find((p) => p.role === 'owner' && !p.removed)
+  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], members: [], cut: [] }
+  const administration = new PostgresAdministration(admin)
+  for (const here of people) {
+    const to = then.get(here.id)
+    if (!to || here.role === 'owner') continue
+    if (!owner) throw new Error('The restored database has no owner to repeat the later removals')
+    if (to.removed && !here.removed) {
+      await administration.removePerson(owner.id, here.id)
+      out.removed.push(name(here.id))
+    }
+    if (to.purged && !here.purged) {
+      await administration.purgePerson(owner.id, here.id)
+      out.purged.push(name(here.id))
+    }
+    if (!to.removed && !here.removed && here.role === 'admin' && to.role === 'member') {
+      await administration.setBaseRole(owner.id, here.id, 'member')
+      out.demoted.push(name(here.id))
+    }
+  }
+  await transaction(admin, async (c) => {
+    await lockAdministration(c)
+    const before = await accessList(c)
+    const after = lesser(before, later)
+    await cutAccess(c, before, after)
+    // What is in the database now, read again, has nothing left that the later list lacks.
+    const now = await accessList(c)
+    if (!isDeepStrictEqual(lesser(now, later), now)) throw new Error('Not everything taken away after the backup could be taken away again')
+    Object.assign(out, await lowered(c, before, now, later, name))
+  })
+  return out
+}
+
+async function cutAccess(c: PoolClient, before: AccessList, after: AccessList): Promise<void> {
+  const at = Date.now()
+  if (!isDeepStrictEqual(after.members, before.members)) await c.query('UPDATE member_permissions SET permissions = $1, updated_at = $2', [after.members, at])
+  for (const [i, role] of after.roles.entries()) {
+    if (!isDeepStrictEqual(role, before.roles[i])) await c.query('UPDATE roles SET permissions = $2, updated_at = $3 WHERE id = $1', [role.id, role.permissions, at])
+  }
+  for (const [i, p] of after.people.entries()) {
+    if (isDeepStrictEqual(p, before.people[i])) continue
+    await c.query('DELETE FROM person_roles WHERE person_id = $1 AND NOT role_id = ANY($2)', [p.id, p.roles])
+    await c.query('UPDATE people SET access = $2 WHERE id = $1', [p.id, p.access === null ? null : JSON.stringify(p.access)])
+  }
+  for (const [i, f] of after.folders.entries()) {
+    if (isDeepStrictEqual(f, before.folders[i])) continue
+    await c.query('UPDATE document_folders SET own_access = $2, everyone = $3, needs_approval = $4 WHERE id = $1', [f.id, f.own, f.everyone, f.approval])
+    if (!f.own) continue
+    await c.query('DELETE FROM document_folder_access WHERE folder_id = $1 AND NOT person_id = ANY($2)', [f.id, Object.keys(f.people)])
+    await c.query(
+      `INSERT INTO document_folder_access (folder_id, person_id, level, granted_at) SELECT $1, key, value, $3 FROM jsonb_each_text($2::jsonb)
+        ON CONFLICT (folder_id, person_id) DO UPDATE SET level = excluded.level`,
+      [f.id, JSON.stringify(f.people), at]
+    )
+  }
+  await c.query('UPDATE agents SET archived_at = $2, updated_at = $2 WHERE archived_at IS NULL AND NOT id = ANY($1)', [after.agents, at])
+}
+
+async function lowered(c: PoolClient, before: AccessList, after: AccessList, later: AccessList, name: (id: string) => string): Promise<Pick<Lowered, 'agents' | 'members' | 'cut'>> {
+  const less = (a: string[], b: string[]): string[] => a.filter((x) => !b.includes(x))
+  const folders = new Map((await c.query<{ id: string; parent_id: string | null; name: string }>('SELECT id, parent_id, name FROM document_folders WHERE team')).rows.map((f) => [f.id, f]))
+  const path = (id: string): string => {
+    const names: string[] = []
+    for (let f = folders.get(id); f && names.length < folders.size; f = f.parent_id === null ? undefined : folders.get(f.parent_id)) names.unshift(f.name)
+    return names.join('/')
+  }
+  const [had, has] = [folderLevels(before), folderLevels(after)]
+  const cut = before.people.flatMap((p, i) => {
+    // Admins see every folder and hold every permission, whatever these say.
+    if (p.removed || p.role !== 'member') return []
+    const permissions = less(permissionsOf(before, p.id), permissionsOf(after, p.id))
+    const lost = {
+      name: name(p.id),
+      permissions,
+      more: permissions.filter((x) => permissionsOf(later, p.id).includes(x)),
+      sees: !isDeepStrictEqual(p.access, after.people[i]!.access),
+      folders: before.folders.filter((f) => had(f.id, p.id) !== has(f.id, p.id)).map((f) => ({ path: path(f.id), now: has(f.id, p.id) === 'view' ? 'view' as const : null }))
+    }
+    return lost.permissions.length || lost.sees || lost.folders.length ? [lost] : []
+  })
+  return { agents: less(before.agents, after.agents).map(name), members: less(before.members, after.members), cut }
+}

@@ -61,9 +61,11 @@ export function checkBrand(path: string, repo: string): CheckedBrand {
 export interface Layout {
   root: string
   dir: string
+  restoring: string // what ops/restore.ts makes, until it is whole and takes the name `dir`
   identity: string // installation.env: the id and both database URLs. Written once
   password: string // postgres-password: the PostgreSQL superuser's. Written once
   settings: string // settings.env: what Compose fills deploy/compose.yaml with
+  report: string // restore-report.txt: what ops/restore.ts took away again, until the operator deletes it
   proxy: string
   proxySettings: string
   proxyConf: string
@@ -76,7 +78,7 @@ export function layoutOf(root: string, slug: string): Layout {
   const proxy = join(root, '_proxy')
   const proxyConf = join(proxy, 'conf')
   return {
-    root, dir, identity: join(dir, 'installation.env'), password: join(dir, 'postgres-password'), settings: join(dir, 'settings.env'),
+    root, dir, restoring: join(root, `_restoring-${slug}`), identity: join(dir, 'installation.env'), password: join(dir, 'postgres-password'), settings: join(dir, 'settings.env'), report: join(dir, 'restore-report.txt'),
     proxy, proxySettings: join(proxy, 'settings.env'), proxyConf, site: join(proxyConf, 'sites', `${slug}.caddy`)
   }
 }
@@ -103,19 +105,30 @@ export function envPath(path: string): string {
   return path
 }
 
-export function parseEnv(text: string): Env {
-  const env: Env = {}
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line)
-    if (match) env[match[1]!] = match[2]!.trim().replace(/^(['"])(.*)\1$/, '$2')
+// Compose reads these files too, and more ways of writing a line than this does: `export NAME=…`, `NAME: …`, a name
+// alone, `$` in a value, a comment after it, a value over several lines, a name twice. What Compose would obey and this
+// would not see is refused, so both always read the same.
+const VALUE = /^(?:'([^'\\]*)'|"([^"\\$]*)"|([^\s'"\\$#`]*))[ \t]*$/
+export function parseEnv(text: string, from = 'The settings'): Env {
+  const env = new Map<string, string>()
+  for (const [i, line] of text.split(/\r?\n/).entries()) {
+    if (/^[ \t]*(?:#.*)?$/.test(line)) continue
+    const [, name, rest] = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line) ?? []
+    const value = rest === undefined ? null : VALUE.exec(rest)
+    // Never what the line says: it could be a secret.
+    if (!name || !value) throw new Error(`${from}: line ${i + 1} is not NAME=value, with nothing before the name or after the value. Put a value with spaces between single quotes`)
+    if (env.has(name)) throw new Error(`${from}: ${name} is there twice, on line ${i + 1} again. Keep one`)
+    env.set(name, value[1] ?? value[2] ?? value[3] ?? '')
   }
-  return env
+  return Object.fromEntries(env)
 }
 
 // `values` set in an env file's text. The operator's own lines and comments stay as they are.
 export function setEnv(text: string, values: Env): string {
+  parseEnv(text)
+  for (const [name, value] of Object.entries(values)) if (/['\\\r\n]/.test(value)) throw new Error(`${name} cannot have quotes, backslashes or line breaks`)
   const left = new Map(Object.entries(values))
-  const lines = text.split('\n').map((line) => {
+  const lines = text.split(/\r?\n/).map((line) => {
     const name = /^([A-Z][A-Z0-9_]*)=/.exec(line)?.[1]
     const value = name === undefined ? undefined : left.get(name)
     if (value === undefined) return line
@@ -127,7 +140,51 @@ export function setEnv(text: string, values: Env): string {
 }
 
 export function readEnv(path: string): Env {
-  return existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {}
+  return existsSync(path) ? parseEnv(readFileSync(path, 'utf8'), path) : {}
+}
+
+// What the operator may change by hand in settings.env, as it starts, and what each may be.
+const EDITABLE: Record<string, { usual: string; is: RegExp }> = {
+  POPOS_SERVER_CPUS: { usual: '1', is: /^\d{1,3}(?:\.\d{1,3})?$/ },
+  POPOS_SERVER_MEMORY: { usual: '1g', is: /^\d{1,12}(?:[kmgt]i?)?b?$/i },
+  POPOS_DATABASE_CPUS: { usual: '1', is: /^\d{1,3}(?:\.\d{1,3})?$/ },
+  POPOS_DATABASE_MEMORY: { usual: '1g', is: /^\d{1,12}(?:[kmgt]i?)?b?$/i },
+  POPOS_LOCALE: { usual: 'pt', is: /^[a-z]{2}(?:[-_][A-Z]{2})?$/ },
+  POPOS_TZ: { usual: 'UTC', is: /^[A-Za-z][\w+-]*(?:\/[A-Za-z][\w+-]*){0,2}$/ }
+}
+export const usualSettings = (): Env => Object.fromEntries(Object.entries(EDITABLE).map(([name, { usual }]) => [name, usual]))
+
+// The operator's settings out of a copy, which anyone who can write to the storage may have made: only these, only as
+// they may be, and never the copy's own text.
+export function settingsFromCopy(settings: Env): { values: Env; wrong: string[] } {
+  const values = usualSettings()
+  const wrong: string[] = []
+  for (const [name, { is }] of Object.entries(EDITABLE)) {
+    const value = settings[name]
+    if (value === undefined) continue
+    if (is.test(value)) values[name] = value
+    else wrong.push(name)
+  }
+  return { values, wrong }
+}
+
+// The server's own settings an operator puts in server.env (docs/new-client.md). Any other name there could load code
+// into the server or send what it holds elsewhere, so a copy's is named for the operator to add again.
+const SERVER_ENV: Record<string, RegExp> = { TUCANO_OPENAI_API_KEY: /^[\w.-]{1,500}$/, TUCANO_OPENAI_MODEL: /^[\w.:/-]{1,100}$/ }
+export function serverEnvFromCopy(text: string): { text: string; left: string[] } {
+  const kept = new Map<string, string>()
+  const left = new Set<string>()
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:#.*)?$/.test(line)) continue
+    const name = /^\s*(?:export\s+)?([A-Za-z_]\w{0,80})\s*(?:[=:]|$)/.exec(line)?.[1]
+    let value: string | undefined
+    try {
+      value = name && parseEnv(line)[name]
+    } catch {}
+    if (name && value !== undefined && Object.hasOwn(SERVER_ENV, name) && SERVER_ENV[name]!.test(value)) kept.set(name, value)
+    else left.add(name ?? 'a line that names no setting')
+  }
+  return { text: [...kept].map(([name, value]) => `${name}='${value}'\n`).join(''), left: [...left] }
 }
 
 export interface Identity {
@@ -155,8 +212,9 @@ export function identityText(identity: Identity): string {
 }
 
 // Never says what the file holds, only that it isn't what was written.
-export function readIdentity(path: string): Identity {
-  const env = readEnv(path)
+export const readIdentity = (path: string): Identity => identityIn(readEnv(path), path)
+
+export function identityIn(env: Env, path: string): Identity {
   const id = env['TUCANO_INSTALLATION_ID'] ?? ''
   const password = (name: string, role: string): string | undefined => {
     const found = URL.parse(env[name] ?? '')?.password ?? ''
@@ -245,10 +303,10 @@ export function domainTaken(root: string, slug: string, domain: string): string 
     const { site } = layoutOf(root, name)
     return existsSync(site) && readFileSync(site, 'utf8').startsWith(`${domain} {`)
   }
-  return readdirSync(root).find((name) => name !== slug && (readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain || served(name)))
+  return readdirSync(root).find((name) => name !== slug && name !== `_restoring-${slug}` && (readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain || served(name)))
 }
 
-const running = (pid: number): boolean => {
+export const running = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true
@@ -271,7 +329,7 @@ export function takeTurn(root: string): () => void {
       const pid = parseInt(name.slice(prefix.length), 10)
       const at = statSync(join(root, name), { throwIfNoEntry: false })?.mtimeMs
       if (at === undefined) continue
-      if (running(pid) && at > Date.now() - uptime() * 1000) throw new Error(`Another new-client is running on ${root} (process ${pid}). Wait for it and run this again. If that process is something else, delete ${join(root, name)}`)
+      if (running(pid) && at > Date.now() - uptime() * 1000) throw new Error(`Another command is working on ${root} (process ${pid}). Wait for it and run this again. If that process is something else, delete ${join(root, name)}`)
       rmSync(join(root, name), { force: true })
     }
   } catch (error) {

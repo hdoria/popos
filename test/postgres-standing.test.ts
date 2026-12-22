@@ -1,0 +1,243 @@
+// Access taken away after a copy stays taken away when it is restored (src/core/postgres/standing.ts): the rule on
+// lists made at random, against the rules the app itself goes by, and the same on PostgreSQL with changes made as an
+// administrator makes them. The PostgreSQL part runs only with POSTGRES_PROOF=1.
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import pg from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { PostgresAdministration } from '../src/core/postgres/administration'
+import { applyStanding, type Lowered } from '../src/core/postgres/restore'
+import { ACCESS_SQL, type AccessList, type FolderGrants, lesser, parseAccessList, permissionsOf } from '../src/core/postgres/standing'
+import { restricted } from '../src/shared/access'
+import { PERMISSIONS } from '../src/shared/administration'
+import { approvalNeeded, personMay } from '../src/shared/doc-access'
+import type { DocFolder, DocLevel } from '../src/shared/docs'
+import type { PersonAccess } from '../src/shared/types'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation } from './helpers/postgres-proof'
+
+// The app's own reading of a list.
+const shared = (list: AccessList): Pick<DocFolder, 'id' | 'parentId' | 'privateTo' | 'needsApproval' | 'access'>[] =>
+  list.folders.map((f) => ({
+    id: f.id, parentId: f.parent, privateTo: null, needsApproval: f.approval,
+    access: f.own ? { ...(f.everyone ? { everyone: f.everyone } : {}), people: f.people, sectors: {}, agents: {} } : null
+  }))
+function level(list: AccessList, person: string, folder: string): 0 | 1 | 2 {
+  const who = list.people.find((p) => p.id === person)
+  if (!who || who.removed) return 0
+  const folders = shared(list)
+  return personMay(who, folders, folder, 'edit') ? 2 : personMay(who, folders, folder, 'view') ? 1 : 0
+}
+const all = ['a1', 'a2', 'c1', 'c2']
+function seen(list: AccessList, person: string): string[] {
+  const who = list.people.find((p) => p.id === person)
+  if (!who || who.removed) return []
+  return restricted({ role: who.role, access: who.access ?? undefined }) ? [...who.access!.agents, ...who.access!.channels] : all
+}
+
+describe('what a restore takes away', () => {
+  let seed = 7
+  const random = (): number => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647
+  const some = <T>(xs: readonly T[], p = 0.5): T[] => xs.filter(() => random() < p)
+  const one = <T>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!
+  const levels = [null, 'view', 'edit'] as const
+  const folder = (id: string, parents: string[]): FolderGrants => {
+    const own = random() < 0.5
+    const people = own ? Object.fromEntries(some(['ana', 'bia', 'caio']).map((p) => [p, one(['view', 'edit'] as const)])) : {}
+    return { id, parent: random() < 0.3 ? null : (one(parents) ?? null), own, everyone: own ? one(levels) : null, people, approval: random() < 0.2 }
+  }
+  const access = (): PersonAccess | null => (random() < 0.5 ? null : { mode: 'picked', sectors: [], agents: some(['a1', 'a2']), channels: some(['c1', 'c2']) })
+  const list = (): AccessList => ({
+    format: 1,
+    people: [
+      { id: 'olga', role: 'owner', removed: false, purged: false, roles: [], access: null },
+      ...['ana', 'bia', 'caio'].map((id) => ({ id, role: 'member' as const, removed: false, purged: false, roles: some(['r1', 'r2']), access: access() }))
+    ],
+    members: some(PERMISSIONS.slice(0, 6)),
+    roles: ['r1', 'r2'].map((id) => ({ id, permissions: some(PERMISSIONS) })),
+    folders: [folder('f1', []), folder('f2', ['f1']), folder('f3', ['f1', 'f2']), folder('f4', ['f2', 'f3'])],
+    agents: some(['a1', 'a2'], 0.8)
+  })
+
+  it('never leaves anyone more than the copy or the later list gives, and folders exactly the least of both', () => {
+    let cuts = 0
+    for (let n = 0; n < 3_000; n++) {
+      const here = list()
+      const later = list()
+      if (random() < 0.3) later.folders = later.folders.filter((f) => f.id !== 'f1').map((f) => (f.parent === 'f1' ? { ...f, parent: null } : f))
+      if (random() < 0.3) later.roles.pop()
+      const bia = later.people.find((p) => p.id === 'bia')!
+      if (random() < 0.3) Object.assign(bia, { role: 'admin', roles: [] })
+      // Someone who joined after the copy must not be named in it.
+      later.people.push({ id: 'nova', role: 'member', removed: false, purged: false, roles: ['r1'], access: null })
+      for (const f of later.folders) if (f.own) f.people['nova'] = 'edit'
+      const now = lesser(here, later)
+      for (const { id } of here.people) {
+        const may = permissionsOf(now, id)
+        for (const p of may) expect(permissionsOf(here, id).includes(p) && permissionsOf(later, id).includes(p)).toBe(true)
+        cuts += Number(may.length < permissionsOf(here, id).length)
+        for (const what of seen(now, id)) expect(seen(here, id).includes(what) && seen(later, id).includes(what)).toBe(true)
+        // The owner sees every team folder, whatever the grants say.
+        if (id !== 'olga') for (const f of here.folders) expect(level(now, id, f.id), `${n} ${id} ${f.id}`).toBe(Math.min(level(here, id, f.id), level(later, id, f.id)))
+      }
+      for (const f of here.folders) {
+        const needs = approvalNeeded(shared(here), f.id) || (later.folders.some((x) => x.id === f.id) && approvalNeeded(shared(later), f.id))
+        if (needs) expect(approvalNeeded(shared(now), f.id)).toBe(true)
+      }
+      expect(now.agents).toEqual(here.agents.filter((a) => later.agents.includes(a)))
+      expect(JSON.stringify(now)).not.toContain('nova')
+      expect(lesser(now, later)).toEqual(now)
+      expect(lesser(here, structuredClone(here))).toEqual(here)
+    }
+    expect(cuts).toBeGreaterThan(500)
+  })
+
+  it('leaves an admin nothing for later: made a member, they hold no more than they would have', () => {
+    const as = (l: AccessList, role: 'admin' | 'member'): AccessList => ({ ...l, people: l.people.map((p) => (p.id === 'bia' ? { ...p, role } : p)) })
+    for (let n = 0; n < 3_000; n++) {
+      const [here, later] = [as(list(), 'admin'), as(list(), 'admin')]
+      const [was, then, now] = [here, later, lesser(here, later)].map((l) => as(l, 'member')) as [AccessList, AccessList, AccessList]
+      for (const f of here.folders) expect(level(now, 'bia', f.id), `${n} ${f.id}`).toBe(Math.min(level(was, 'bia', f.id), level(then, 'bia', f.id)))
+      for (const what of seen(now, 'bia')) expect(seen(was, 'bia').includes(what) && seen(then, 'bia').includes(what)).toBe(true)
+      for (const p of permissionsOf(now, 'bia')) expect(permissionsOf(was, 'bia').includes(p) && permissionsOf(then, 'bia').includes(p)).toBe(true)
+    }
+  })
+
+  it('refuses a list that lacks someone in the copy, or of another version', () => {
+    const here = list()
+    expect(() => lesser(here, { ...here, people: here.people.slice(1) })).toThrow(/lacks 1 of the people/)
+    expect(parseAccessList(JSON.stringify(here))).toEqual(here)
+    for (const text of ['[]', 'null', '{"format":2}', '{"format":1,"people":[]}']) expect(() => parseAccessList(text)).toThrow(/another version/)
+  })
+
+  // A new table may give people access. Then it goes in the list (src/core/postgres/standing.ts says where) or in what
+  // docs/backup.md says a restore does not repeat, and here either way.
+  it('has looked at every table', () => {
+    const listed = ['people', 'person_roles', 'roles', 'member_permissions', 'document_folders', 'document_folder_access', 'agents']
+    const cleared = [
+      'person_keys', 'invites', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
+      'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages'
+    ]
+    const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']
+    // Read by whoever reads where it is, or by its owner alone. What was deleted or moved since is back (docs/backup.md).
+    const content = [
+      'activity', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_receipts', 'messages',
+      'personal_memories', 'read_state', 'reply_receipts', 'routine_watchers', 'skill_versions', 'tasks', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
+      'wiki_versions', 'workspace_picture'
+    ]
+    const none = ['meta.installation', 'meta.revocation_registry', 'revoked_keys']
+    const dir = join(import.meta.dirname, '..', 'db', 'migrations')
+    const tables = readdirSync(dir).filter((f) => f.endsWith('.sql')).flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([\w.]+)/g)].map((m) => m[1]!))
+    expect([...new Set(tables)].sort()).toEqual([...listed, ...cleared, ...registry, ...content, ...none].sort())
+  })
+})
+
+describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and what changed after it', () => {
+  let root = ''
+  let alpha: ProofInstallation
+  let original: pg.Pool
+  let copy: pg.Pool
+  let report: Lowered
+  const pool = (database?: string): pg.Pool => {
+    const p = new pg.Pool({ ...connection(alpha, 'admin'), ...(database ? { database } : {}) })
+    p.on('error', () => undefined)
+    return p
+  }
+  const listOf = async (db: pg.Pool): Promise<AccessList> => (await db.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list
+  const may = async (id: string): Promise<string[]> => (await new PostgresAdministration(copy).access(id))!.permissions
+  const folder = (id: string, parent: string | null, own: boolean, everyone: DocLevel | null): Promise<unknown> =>
+    original.query('INSERT INTO document_folders (id, parent_id, name, created_at, team, own_access, everyone) VALUES ($1, $2, $1, 1, true, $3, $4)', [id, parent, own, everyone])
+  const grant = (id: string, person: string, level: DocLevel): Promise<unknown> => original.query('INSERT INTO document_folder_access (folder_id, person_id, level, granted_at) VALUES ($1, $2, $3, 1)', [id, person, level])
+
+  beforeAll(async () => {
+    root = join(mkdtempSync(join(tmpdir(), 'pg-standing-')), 'proof')
+    await prepareProof(root)
+    alpha = loadProof(root)[0]!
+    original = pool()
+    for (const id of ['ana', 'bia', 'caio', 'davi', 'eva']) await original.query("INSERT INTO people (id, name, role, created_at) VALUES ($1, initcap($1) || ' Ficticia', $2, 1)", [id, id === 'bia' ? 'admin' : 'member'])
+    let admin = new PostgresAdministration(original)
+    const { role: people } = await admin.createRole(FIXTURE.owner, { name: 'People', permissions: ['invite_members', 'manage_members'] })
+    const { role: bots } = await admin.createRole(FIXTURE.owner, { name: 'Bots', permissions: ['manage_agents'] })
+    await admin.setPersonRoles(FIXTURE.owner, 'caio', [people.id])
+    await admin.setPersonRoles(FIXTURE.owner, 'ana', [bots.id])
+    await folder('contracts', null, true, null)
+    await grant('contracts', 'ana', 'edit')
+    await grant('contracts', 'caio', 'edit')
+    await folder('signed', 'contracts', false, null)
+    await folder('handbook', null, true, 'edit')
+    await folder('salaries', 'handbook', false, null)
+    for (const id of ['lia', 'leo']) await original.query('INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, $1, $1, 1, 1)', [id])
+
+    // The copy: the database as it was, whole.
+    await original.end()
+    const server = pool('postgres')
+    await server.query(`CREATE DATABASE at_backup TEMPLATE ${String(connection(alpha, 'admin').database)}`)
+    await server.end()
+    original = pool()
+    copy = pool('at_backup')
+
+    admin = new PostgresAdministration(original)
+    await admin.updateRole(FIXTURE.owner, people.id, { permissions: [] })
+    await admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents', 'dm_agents'])
+    // The same permission by another way, which a restore can't follow.
+    await admin.setPersonRoles(FIXTURE.owner, 'ana', [])
+    await admin.setPersonRoles(FIXTURE.owner, 'ana', [(await admin.createRole(FIXTURE.owner, { name: 'New bots', permissions: ['manage_agents'] })).role.id])
+    await admin.setPersonAccess(FIXTURE.owner, 'davi', { mode: 'picked', sectors: [], agents: ['lia'], channels: [] })
+    await admin.setBaseRole(FIXTURE.owner, 'bia', 'member')
+    await admin.removePerson(FIXTURE.owner, 'eva')
+    await original.query("DELETE FROM document_folder_access WHERE folder_id = 'contracts' AND person_id = 'caio'")
+    await original.query("UPDATE document_folder_access SET level = 'view' WHERE folder_id = 'contracts' AND person_id = 'ana'")
+    await original.query("UPDATE document_folders SET own_access = true, everyone = NULL WHERE id = 'salaries'")
+    await original.query("UPDATE document_folders SET everyone = 'view' WHERE id = 'handbook'")
+    await grant('salaries', 'ana', 'view')
+    await original.query("UPDATE agents SET archived_at = 2 WHERE id = 'leo'")
+    report = await applyStanding(copy, parseAccessList(JSON.stringify(await listOf(original))))
+  }, 300_000)
+
+  afterAll(async () => {
+    for (const p of [original, copy]) await p?.end().catch(() => undefined)
+    if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
+    if (root) discardRevocations(defaultRevocations(root))
+  }, 120_000)
+
+  it('cuts a permission that came through a role or from every member, and the person can no longer use it', async () => {
+    expect(await may('caio')).toEqual(['post', 'talk_to_agents', 'dm_agents'])
+    await expect(new PostgresAdministration(copy).removePerson('caio', 'davi')).rejects.toMatchObject({ code: 'not-allowed' })
+    expect(await may('ana')).toEqual(['post', 'talk_to_agents', 'dm_agents'])
+    // A role nobody holds is cut too.
+    expect((await copy.query("SELECT permissions FROM roles WHERE name = 'People'")).rows).toEqual([{ permissions: [] }])
+  })
+
+  it('cuts folders for one person, for everyone, and one that only followed the folder above', async () => {
+    const list = await listOf(copy)
+    const levels = Object.fromEntries(['ana', 'caio', 'bia'].map((id) => [id, ['contracts', 'signed', 'handbook', 'salaries'].map((f) => level(list, id, f))]))
+    expect(levels).toEqual({ ana: [1, 1, 1, 1], caio: [0, 0, 1, 0], bia: [0, 0, 1, 0] })
+    // Still following: what the owner opens above opens it too.
+    expect(list.folders.find((f) => f.id === 'signed')!.own).toBe(false)
+  })
+
+  it('narrows what a member sees, archives the agent and repeats the removal and the demotion', async () => {
+    const list = await listOf(copy)
+    expect(list.people.find((p) => p.id === 'davi')!.access).toEqual({ mode: 'picked', sectors: [], agents: ['lia'], channels: [] })
+    expect(list.agents).toEqual(expect.not.arrayContaining(['leo']))
+    expect(list.people.find((p) => p.id === 'eva')!.removed).toBe(true)
+    expect(list.people.find((p) => p.id === 'bia')!.role).toBe('member')
+  })
+
+  it('says all of it by name', () => {
+    expect(report).toMatchObject({ removed: ['Eva Ficticia'], demoted: ['Bia Ficticia'], agents: ['leo'], members: ['create_channels'] })
+    const cut = (name: string): Lowered['cut'][number] => report.cut.find((c) => c.name === `${name} Ficticia`)!
+    expect(cut('Caio')).toMatchObject({
+      permissions: expect.arrayContaining(['invite_members', 'manage_members', 'create_channels']) as string[], more: [], sees: false,
+      folders: [{ path: 'contracts', now: null }, { path: 'handbook', now: 'view' }, { path: 'handbook/salaries', now: null }, { path: 'contracts/signed', now: null }]
+    })
+    expect(cut('Ana').more).toEqual(['manage_agents'])
+    expect(cut('Davi').sees).toBe(true)
+  })
+
+  it('changes nothing for a list that lacks nothing', async () => {
+    const before = await listOf(copy)
+    expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], demoted: [], agents: [], members: [], cut: [] })
+    expect(await listOf(copy)).toEqual(before)
+  })
+})

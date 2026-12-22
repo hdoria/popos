@@ -23,6 +23,14 @@ interface Saved {
 
 const hashOf = (code: string): string => createHash('sha256').update(code).digest('base64url')
 
+// The minutes typed after `server.js pair`: none typed is the usual, and anything but a whole number in range is no
+// answer, so a name typed there is never taken for the usual minutes of the owner's link.
+export function askedMinutes(typed: string | undefined): number | undefined {
+  if (typed === undefined) return CODE_MINUTES
+  const minutes = /^\d{1,5}$/.test(typed) ? Number(typed) : 0
+  return minutes >= 1 && minutes <= MAX_CODE_MINUTES ? minutes : undefined
+}
+
 // How long a code asked for lives: whole minutes, 1 to a week.
 export const codeMinutes = (asked: unknown): number => Math.min(MAX_CODE_MINUTES, Math.max(1, Math.floor(Number(asked)) || CODE_MINUTES))
 

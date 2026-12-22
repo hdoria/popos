@@ -25,17 +25,12 @@ import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, createReadStream, createWriteStream, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, rmSync, type Stats, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import pg from 'pg'
-import type { Pool, PoolClient } from 'pg'
 import { hashSecret, newKey } from '../../src/core/people-rules'
-import { retireAgent } from '../../src/core/postgres/agent-deletion'
-import { ensureKeeper } from '../../src/core/postgres/channel-keeper'
-import { eraseConversation } from '../../src/core/postgres/conversation-removal'
-import { drizzleOn } from '../../src/core/postgres/drizzle'
-import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from '../../src/core/postgres/schema'
+import { type DatabaseState, databaseState, stateDifference, type TableState } from '../../src/core/postgres/database-state'
 import { keyFingerprint } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
+import { reconcile, type Reconciled } from '../../src/core/postgres/restore'
 import { RevocationLog } from '../../src/core/postgres/revocations'
 import { transaction } from '../../src/core/postgres/transaction'
 import {
@@ -64,22 +59,8 @@ const MARKER = 'copy.json'
 const MANIFEST = 'backup.json'
 const DUMP = 'database.dump'
 const IGNORE = '.gitignore'
-const FORMAT = 1
-// The schemas a copy holds: the installation's tables, and its identity and record of migrations.
-const SCHEMAS = ['public', 'meta']
-
-// What a table holds: its number of rows and a digest of their content.
-export interface TableState {
-  rows: number
-  digest: string
-}
-
-// What a database holds at one point: who it belongs to, the migrations applied and each table.
-export interface DatabaseState {
-  installation: { id: string; name: string; keyFingerprint: string } | null
-  migrations: { version: number; name: string; checksum: string }[]
-  tables: Record<string, TableState>
-}
+// 2: a table's digest no longer depends on sorting its rows.
+const FORMAT = 2
 
 export interface BackupManifest {
   format: number
@@ -151,35 +132,6 @@ function newDirectory(dir: string, what: string): string {
   if (lstat(path)) throw new Error(`Refusing ${path} for ${what}: it already exists; give a new directory`)
   if (!lstat(dirname(path))?.isDirectory()) throw new Error(`Refusing ${path} for ${what}: its parent directory does not exist`)
   return path
-}
-
-// What the database holds, read by a superuser in the caller's transaction: the identity, the migrations, and
-// for each table in SCHEMAS its rows and a digest of them, in an order that doesn't depend on how they are
-// stored. No table or migration is named here, so the state covers whatever the migrations created.
-export async function databaseState(db: Pool | PoolClient): Promise<DatabaseState> {
-  const installation = (await db.query<{ id: string; name: string; key_fingerprint: string }>('SELECT id, name, key_fingerprint FROM meta.installation')).rows[0]
-  const migrations = (await db.query<{ version: number; name: string; checksum: string }>('SELECT version, name, checksum FROM meta.schema_migrations ORDER BY version')).rows
-  const { rows: names } = await db.query<{ schema: string; name: string; binary: boolean }>(
-    `SELECT n.nspname AS schema, c.relname AS name,
-            EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.atttypid = 'bytea'::regtype AND NOT a.attisdropped) AS binary
-       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1) ORDER BY 1, 2`,
-    [SCHEMAS]
-  )
-  const tables: Record<string, TableState> = {}
-  for (const { schema, name, binary } of names) {
-    // Aggregate short digests for tables with file bytes. Concatenating their hex strings can exceed
-    // the size of a PostgreSQL text value. Keep the original digest for pre-attachment copies.
-    const row = binary ? 'md5(t::text)' : 't::text'
-    const table = `${pg.escapeIdentifier(schema)}.${pg.escapeIdentifier(name)}`
-    const { rows } = await db.query<{ rows: string; digest: string | null }>(`SELECT count(*) AS rows, md5(string_agg(${row}, E'\\n' ORDER BY ${row})) AS digest FROM ${table} t`)
-    tables[`${schema}.${name}`] = { rows: Number(rows[0]!.rows), digest: rows[0]!.digest ?? '' }
-  }
-  return {
-    installation: installation ? { id: installation.id, name: installation.name, keyFingerprint: installation.key_fingerprint } : null,
-    migrations: migrations.map((m) => ({ version: Number(m.version), name: m.name, checksum: m.checksum })),
-    tables
-  }
 }
 
 // Runs a program in the installation's container, the admin password passed through the environment, with
@@ -314,20 +266,6 @@ export function checkBackup(dir: string): { path: string; manifest: BackupManife
   return { path, manifest, secrets }
 }
 
-function sameState(restored: DatabaseState, manifest: BackupManifest): string | undefined {
-  if (JSON.stringify(restored.installation) !== JSON.stringify(manifest.installation)) return 'the installation identity differs'
-  if (JSON.stringify(restored.migrations) !== JSON.stringify(manifest.migrations)) return 'the migrations differ'
-  const names = new Set([...Object.keys(restored.tables), ...Object.keys(manifest.tables)])
-  for (const name of [...names].sort()) {
-    const a = restored.tables[name]
-    const b = manifest.tables[name]
-    if (!a || !b) return `${name} is ${a ? 'not in the copy' : 'missing'}`
-    if (a.rows !== b.rows) return `${name} holds ${a.rows} rows, not the copy's ${b.rows}`
-    if (a.digest !== b.digest) return `${name} holds other rows than the copy`
-  }
-  return undefined
-}
-
 // The installation's revocation registry in `dir`, for this copy: its own, whole, the one the copy was taken
 // with, and kept apart from the copy and the new root.
 function registryFor(dir: string, manifest: BackupManifest, copy: string, target: string): RevocationLog {
@@ -337,96 +275,6 @@ function registryFor(dir: string, manifest: BackupManifest, copy: string, target
   const log = RevocationLog.open(dir, manifest.installation)
   if (log.registry !== manifest.registry) throw new Error(`The revocation registry ${file} is ${log.registry}, not ${manifest.registry} the copy was taken with; refusing it`)
   return log
-}
-
-// Before anyone signs in to a restored database: takes away again the registry's revocations the copy doesn't
-// hold, in the order they were recorded, and records them as done; then makes every key the copy held stop
-// opening anything and takes back every invite still open. All in one transaction. A revocation the copy holds
-// and the registry doesn't means the registry is not complete for this copy, and nothing is done.
-//
-// Taking one away again never gives anyone more than the copy did: from a closed channel, it takes out who the
-// revocation took out; an open channel becomes closed, with the people the revocation left in it, among those
-// still here. Changes that gave access after the copy are not in the registry and are not redone.
-async function reconcile(admin: Pool, log: RevocationLog, now: number): Promise<{ reapplied: string[]; keysRevoked: number; invitesRevoked: number }> {
-  const recorded = log.read()
-  return transaction(admin, async (c) => {
-    const held = (await c.query<{ id: string; conversation_id: string | null; agent_id: string | null }>(
-      `SELECT id, conversation_id, NULL::text AS agent_id FROM channel_revocations
-       UNION ALL SELECT id, NULL, agent_id FROM agent_revocations`
-    )).rows
-    const known = new Map(recorded.map((r) => [r.id, r]))
-    const missing = held.filter((row) => {
-      const entry = known.get(row.id)
-      return !entry || ('agentId' in entry ? entry.agentId !== row.agent_id : entry.conversationId !== row.conversation_id)
-    }).map((row) => row.id)
-    if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
-    const done = new Set(held.map((row) => row.id))
-    const reapplied: string[] = []
-    for (const r of recorded) {
-      if (done.has(r.id)) continue
-      if ('agentId' in r) {
-        // Even an agent created after this snapshot counts as reconciled. Never recreate it.
-        await retireAgent(c, r.agentId, r.at)
-        await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [r.id, r.agentId, r.at])
-        reapplied.push(r.id)
-        continue
-      }
-      const conv = (await c.query<{ kind: string; closed: boolean; pair: boolean }>('SELECT kind, closed, pair FROM conversations WHERE id = $1 FOR UPDATE', [r.conversationId])).rows[0]
-      if (r.deleted && conv) {
-        if (conv.pair) throw new Error('The revocation registry cannot delete a conversation between two people')
-        await eraseConversation(c, r.conversationId)
-      } else if (conv?.kind === 'channel' && !conv.pair) {
-        if (conv.closed) {
-          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = ANY($2)', [r.conversationId, r.removed])
-        } else {
-          // Open in the copy: closed now to its later people who read it in the copy (still here, and not
-          // restricted to other channels), which narrows it.
-          await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [r.conversationId])
-          await c.query(
-            `INSERT INTO conversation_people (conversation_id, person_id, joined_at)
-              SELECT $1, p.id, $3 FROM people p
-               WHERE p.id = ANY($2) AND NOT p.id = ANY($4) AND p.removed_at IS NULL
-                 AND (p.role <> 'member' OR p.access IS NULL OR p.access->>'mode' IS DISTINCT FROM 'picked' OR coalesce(p.access->'channels', '[]') ? $1)`,
-            [r.conversationId, r.members, r.at, r.removed]
-          )
-          await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
-        }
-        await ensureKeeper(c, r.conversationId, r.at, r.keeper)
-      }
-      await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
-      reapplied.push(r.id)
-    }
-    const db = drizzleOn(c)
-    // The registry omits changes to read grants. Any agent's access may have been revoked
-    // since the copy, including grants held by archived agents or on nested folders.
-    await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
-    await db.delete(documentFolderAgentAccess)
-    await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
-    // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
-    await db.delete(whatsappNumbers)
-    // The recipe or its assignments may have been withdrawn after the copy.
-    await db.update(skills).set({ state: 'archived', updatedAt: sql`greatest(${skills.updatedAt} + 1, ${now})` })
-      .where(eq(skills.state, 'active'))
-    // The original may have run or cancelled a routine after the snapshot. Keep its schedule for review.
-    await db.update(routines).set({ enabled: false, nextAt: null })
-    // The original server may have dispatched these calls since the recovery point. Only an ordinary
-    // restart may resume them. Keep the requests and completed replies in the restored history.
-    await db.update(agentReplies)
-      .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
-      .where(inArray(agentReplies.status, ['pending', 'running']))
-    // A decision made after the snapshot must not become available for a second approval.
-    await db.update(toolApprovals)
-      .set({ status: 'expired', decidedAt: now })
-      .where(eq(toolApprovals.status, 'pending'))
-    // A restored question may already have received an answer on the original server.
-    await db.update(agentQuestions)
-      .set({ status: 'expired', answers: null, closedAt: now })
-      .where(eq(agentQuestions.status, 'open'))
-    const keys = await c.query('DELETE FROM person_keys')
-    // Taken back, not deleted: the first invite still sets the history limit.
-    const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
-    return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
-  })
 }
 
 // Restores the copy in `dir` as a new proof root at `root`, a directory this creates, with a server of its
@@ -464,9 +312,9 @@ export async function restoreBackup(dir: string, root: string, revocations: stri
     admin.on('error', () => undefined)
     let applied: number[]
     let serverVersion: string
-    let undone: Awaited<ReturnType<typeof reconcile>>
+    let undone: Reconciled
     try {
-      const differs = sameState(await databaseState(admin), manifest)
+      const differs = stateDifference(await databaseState(admin), manifest)
       if (differs) throw new Error(`The restored database is not the copy: ${differs}`)
       const named = (await admin.query<{ registry: string }>('SELECT registry FROM meta.revocation_registry')).rows[0]?.registry
       if (named !== manifest.registry) throw new Error('The restored database names another revocation registry than the copy')

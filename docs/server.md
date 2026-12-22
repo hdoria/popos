@@ -86,7 +86,7 @@ Then, before it listens, the server does the following:
 6. It opens the database with `TUCANO_DATABASE_URL`.
 7. It claims the installation's revocation registry with a separate connection using the migration credentials.
 
-The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. Backups of PostgreSQL are not available yet.
+The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. An installation made by [`new-client`](new-client.md) has [encrypted backups](backup.md). For any other, back up PostgreSQL yourself.
 
 Keep `server.key` with the data directory: the database accepts only the key it was set up with.
 
@@ -113,7 +113,7 @@ SELECT pid, backend_start, client_addr FROM pg_stat_activity WHERE application_n
 
 ## The revocation registry
 
-Each change that takes someone out of a closed channel is written to the installation's revocation registry before it commits, so a restored copy of the database can take that access away again ([postgres-restore.md](postgres-restore.md)). The registry is the file `<installation id>.revocations.jsonl` in `TUCANO_REVOCATIONS`, by default the data directory's path followed by `-revocations` (`~/.tucano-server-revocations`). It must be apart from the data directory: the server refuses a directory inside it, around it, or a link.
+Each change that takes someone out of a closed channel, closes one or hands one on is written to the installation's revocation registry before it commits, so a restored copy of the database can take that access away again ([postgres-restore.md](postgres-restore.md)). The registry is the file `<installation id>.revocations.jsonl` in `TUCANO_REVOCATIONS`, by default the data directory's path followed by `-revocations` (`~/.tucano-server-revocations`). It must be apart from the data directory: the server refuses a directory inside it, around it, or a link.
 
 The first start (or `owner`) on a database that names no registry starts one there and records its id in `meta.revocation_registry`, with the migration connection: the application role only reads `meta`. From then on the server starts only with that registry, whole and named after this installation, its name and its key. It never starts another one in its place. So keep the directory, back it up apart from the database, and keep `TUCANO_INSTALLATION_NAME` as it was when the registry started. An installation prepared elsewhere (the [proof](postgres-proof.md), say) is started with `TUCANO_REVOCATIONS` pointing at the directory that already holds its registry.
 
@@ -145,9 +145,12 @@ The Tucano app for iPhone signs in with a one-time code. On the server, run:
 ```bash
 node out/main/server.js pair          # tucano://connect?url=…&code=…   and   https://…/?code=…
 node out/main/server.js pair 1440     # good for a day instead of 10 minutes (up to a week: 10080)
+node out/main/server.js pair 1440 "Ana Souza"   # for another person, by name or id, such as after a restore
 ```
 
-Open the first line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The second line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
+The first line it prints says whose link it is. The minutes always come before a name: anything else in their place is refused, and no link is made.
+
+Open the `tucano://` line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The `https://` line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
 Someone you invite can also open the invite link in the app: one page shows the team, who invited them and their name already filled in, and they're in.
 
@@ -252,7 +255,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
-| `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's. |
+| `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
 

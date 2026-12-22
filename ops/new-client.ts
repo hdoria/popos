@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
   CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, layoutOf, newIdentity, parsePort,
-  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
-const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
-const WAIT_SECONDS = '180'
+export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
+export const WAIT_SECONDS = '180'
 
 export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> --brand <folder> [options]
 
@@ -85,30 +85,36 @@ export function dockerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(?:POPOS_|TUCANO_|COMPOSE_)/.test(name)))
 }
 
-export const docker: Docker = (args, { input, show = false } = {}) =>
+export const dockerUntil = (signal?: AbortSignal): Docker => (args, { input, show = false } = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn('docker', args, { env: dockerEnv(process.env), stdio: ['pipe', show ? 'inherit' : 'pipe', show ? 'inherit' : 'pipe'] })
+    const child = spawn('docker', args, { env: dockerEnv(process.env), ...(signal ? { signal } : {}), stdio: ['pipe', show ? 'inherit' : 'pipe', show ? 'inherit' : 'pipe'] })
     let out = ''
     let err = ''
     child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
     child.stderr?.on('data', (d: Buffer) => (err += d.toString()))
-    child.on('error', (error) => reject(new Error(`Cannot run docker: ${error.message}`)))
+    child.on('error', (error) => reject(new Error(signal?.aborted ? 'Interrupted' : `Cannot run docker: ${error.message}`)))
     child.stdin!.on('error', () => undefined)
     child.stdin!.end(input ?? '')
     child.on('close', (code) => {
-      const what = args.find((a, i) => i > 0 && /^(?:up|exec|build|create|ls|version|inspect)$/.test(a))
+      const what = args.find((a, i) => i > 0 && /^(?:up|down|exec|build|create|ls|version|inspect)$/.test(a))
       if (code === 0) resolve(out.trim())
       else reject(new Error(`docker ${args[0]}${what ? ` ${what}` : ''} failed${err.trim() ? `: ${err.trim().split('\n').slice(-8).join('\n')}` : ''}`))
     })
   })
+
+export const docker = dockerUntil()
 
 const atLeast = (version: string, major: number, minor: number): boolean => {
   const [a = 0, b = 0] = (/(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number)
   return a > major || (a === major && b >= minor)
 }
 
-async function checkHost(run: Docker): Promise<void> {
-  if (process.platform === 'win32') throw new Error('Run this on the Linux or macOS machine that has the Docker engine')
+export function checkPlatform(): void {
+  if (process.platform === 'win32') throw new Error('Run this on Linux or macOS. Windows is not supported')
+}
+
+export async function checkHost(run: Docker): Promise<void> {
+  checkPlatform()
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error(`Node.js 24 or newer is needed, not ${process.versions.node}`)
   // 28 is the first to keep the host itself out of an internal network. 2.24 is the first with optional env files.
   const engine = await run(['version', '--format', '{{.Server.Version}}'])
@@ -118,7 +124,7 @@ async function checkHost(run: Docker): Promise<void> {
 }
 
 // This checkout's image: its version and commit, so another commit is another image.
-async function checkoutImage(): Promise<{ ref: string; exact: boolean }> {
+export async function checkoutImage(): Promise<{ ref: string; exact: boolean }> {
   const { version } = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { version: string }
   const git = async (...args: string[]): Promise<string> => (await promisify(execFile)('git', ['-C', REPO, ...args])).stdout.trim()
   try {
@@ -129,7 +135,27 @@ async function checkoutImage(): Promise<{ ref: string; exact: boolean }> {
   }
 }
 
-const lines = (text: string): string[] => text.split('\n').filter(Boolean)
+// The image to run, and whether to build it from this checkout first. `kept` is the one the installation runs now.
+export async function chooseImage(run: Docker, given: string | undefined, kept: string | undefined): Promise<{ image: string; build: boolean }> {
+  const checkout = await checkoutImage()
+  const image = given ?? kept ?? checkout.ref
+  const there = lines(await run(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'])).includes(image)
+  return { image, build: !given && image === checkout.ref && (!there || (!checkout.exact && !kept)) }
+}
+
+export const buildImage = (run: Docker, image: string): Promise<string> => run(['build', '--tag', image, REPO], { show: true })
+
+export const composeIn = (run: Docker, file: string, env: string) => (args: string[], input?: string): Promise<string> =>
+  run(['compose', '--progress', 'quiet', '--env-file', env, '--file', join(REPO, 'deploy', file), ...args], input === undefined ? {} : { input })
+
+// This slug's volumes on the Docker host, by name, with the installation each was made for.
+export async function volumesOf(run: Docker, slug: string): Promise<Map<string, string>> {
+  const ours = new Set<string>(VOLUMES.map((v) => volumeName(slug, v)))
+  const listed = lines(await run(['volume', 'ls', '--format', `{{.Name}}\t{{.Label "${VOLUME_LABEL}"}}`])).map((l) => l.split('\t') as [string, string?])
+  return new Map(listed.filter(([name]) => ours.has(name)).map(([name, id]) => [name, id ?? '']))
+}
+
+export const lines = (text: string): string[] => text.split('\n').filter(Boolean)
 
 // Whether HTTPS answers with this installation's brand and a certificate that checks out, or why not yet.
 // Asked on this host, so it needs no DNS here (Let's Encrypt does).
@@ -176,10 +202,12 @@ export async function newClient(options: Options, deps: Deps): Promise<boolean> 
   }
 }
 
-async function install(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
+// The same for a command that already holds the root's turn.
+export async function install(options: Options, root: string, { docker: run, say, httpsWaitMs = 90_000 }: Deps): Promise<boolean> {
   const { slug } = options
   const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
+  if (existsSync(layout.restoring)) throw new Error(`A restore of ${slug} did not finish: ${layout.restoring}. Run npm run restore again, which first removes what that one made`)
 
   // Everything is read and checked before anything of the installation is written.
   const settings = readEnv(layout.settings)
@@ -202,12 +230,11 @@ async function install(options: Options, root: string, { docker: run, say, https
   const tls: Tls = options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
   const url = `https://${domain}${https.port === 443 ? '' : `:${https.port}`}`
 
-  const listed = lines(await run(['volume', 'ls', '--format', `{{.Name}}\t{{.Label "${VOLUME_LABEL}"}}`])).map((l) => l.split('\t') as [string, string?])
   const ours = new Set(VOLUMES.map((v) => volumeName(slug, v)))
   const found: Found = {
     identity: existsSync(layout.identity) ? readIdentity(layout.identity) : undefined,
     password: existsSync(layout.password),
-    volumes: new Map(listed.filter(([name]) => ours.has(name)).map(([name, id]) => [name, id ?? ''])),
+    volumes: await volumesOf(run, slug),
     installed: settings['POPOS_INSTALLED'] === 'yes'
   }
   const refused = refusal(slug, layout, found)
@@ -217,11 +244,7 @@ async function install(options: Options, root: string, { docker: run, say, https
   if (otherConf !== undefined) throw new Error(`The proxy ${proxyName} on this host serves the installations of ${otherConf ? dirname(dirname(otherConf)) : 'something else'}, not of ${layout.root}. Use that --root`)
 
   // An installation that ran keeps its image until told otherwise: another one may bring migrations.
-  const checkout = await checkoutImage()
-  const kept = found.installed && !options.build ? settings['POPOS_IMAGE'] : undefined
-  const image = options.image ?? kept ?? checkout.ref
-  const there = lines(await run(['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'])).includes(image)
-  const build = !options.image && image === checkout.ref && (!there || (!checkout.exact && !kept))
+  const { image, build } = await chooseImage(run, options.image, found.installed && !options.build ? settings['POPOS_IMAGE'] : undefined)
 
   say(`Installation ${slug} (${found.identity ? `${found.installed ? 'installed' : 'interrupted'}, id ${found.identity.id}` : 'new'})`)
   say(`  address     ${url}${settings['POPOS_URL'] && settings['POPOS_URL'] !== url ? `, was ${settings['POPOS_URL']}` : ''}`)
@@ -230,6 +253,10 @@ async function install(options: Options, root: string, { docker: run, say, https
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
   say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"}`)
+  if (existsSync(layout.report)) {
+    say(readFileSync(layout.report, 'utf8').trim())
+    say(`That is ${layout.report}. Delete it once everyone is back in`)
+  }
   if (options.dryRun) {
     say('Everything checks out. Nothing was written or started (--dry-run).')
     return true
@@ -242,7 +269,8 @@ async function install(options: Options, root: string, { docker: run, say, https
   const identity = readIdentity(layout.identity)
   const saveSettings = (values: Record<string, string>): void => writeFile(layout.settings, setEnv(existsSync(layout.settings) ? readFileSync(layout.settings, 'utf8') : SETTINGS_HEAD, values))
   saveSettings({
-    ...Object.fromEntries(Object.entries(EDITABLE).filter(([name]) => settings[name] === undefined)),
+    // Filled in once and then the operator's.
+    ...Object.fromEntries(Object.entries(usualSettings()).filter(([name]) => settings[name] === undefined)),
     POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_DOMAIN: domain, POPOS_URL: url, POPOS_TLS: tls, POPOS_PROXY: proxyName,
     POPOS_BRAND_DIR: brand.dir, POPOS_BRAND_DIGEST: brand.digest, POPOS_IMAGE: image
   })
@@ -251,7 +279,7 @@ async function install(options: Options, root: string, { docker: run, say, https
 
   if (build) {
     say(`Building ${image}`)
-    await run(['build', '--tag', image, REPO], { show: true })
+    await buildImage(run, image)
   }
 
   // The proxy reads these as a user with no special rights over the operator's files. They hold no secret.
@@ -263,10 +291,8 @@ async function install(options: Options, root: string, { docker: run, say, https
   writeFile(join(layout.proxyConf, 'Caddyfile'), CADDYFILE, 0o644)
   const proxyText = existsSync(layout.proxySettings) ? readFileSync(layout.proxySettings, 'utf8') : PROXY_HEAD
   writeFile(layout.proxySettings, setEnv(proxyText, { POPOS_PROXY: proxyName, POPOS_HTTP_PORT: httpPort, POPOS_HTTPS_PORT: httpsPort, POPOS_PROXY_CONF: layout.proxyConf }))
-  const compose = (file: string, env: string) => (args: string[], input?: string): Promise<string> =>
-    run(['compose', '--progress', 'quiet', '--env-file', env, '--file', join(REPO, 'deploy', file), ...args], input === undefined ? {} : { input })
-  const proxy = compose('proxy.yaml', layout.proxySettings)
-  const client = compose('compose.yaml', layout.settings)
+  const proxy = composeIn(run, 'proxy.yaml', layout.proxySettings)
+  const client = composeIn(run, 'compose.yaml', layout.settings)
   const up = ['up', '--detach', '--wait', '--wait-timeout', WAIT_SECONDS]
   await proxy(up)
   say('Proxy ready')
@@ -327,11 +353,7 @@ async function install(options: Options, root: string, { docker: run, say, https
   }
 }
 
-// What the operator may change by hand in settings.env. A run fills them in once and then leaves them alone.
-const EDITABLE = {
-  POPOS_SERVER_CPUS: '1', POPOS_SERVER_MEMORY: '1g', POPOS_DATABASE_CPUS: '1', POPOS_DATABASE_MEMORY: '1g', POPOS_LOCALE: 'pt', POPOS_TZ: 'UTC'
-}
-const SETTINGS_HEAD = `# The settings of this installation, read by deploy/compose.yaml. No secrets here.
+export const SETTINGS_HEAD = `# The settings of this installation, read by deploy/compose.yaml. No secrets here.
 # Change the limits, the language or the time zone and run ops/new-client.ts again. It rewrites the rest.
 `
 const PROXY_HEAD = `# The HTTPS proxy shared by the installations of this host, read by deploy/proxy.yaml.

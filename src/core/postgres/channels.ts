@@ -213,7 +213,7 @@ export class PostgresChannels {
 
   // A closed channel handed by whoever looks after it to someone else in it, said in the channel.
   passChannel(who: Pick<Person, 'id'>, p: { id: string; to: string }, now = Date.now()): Promise<void> {
-    return this.chat.changeChannel(p.id, async (c) => {
+    return this.chat.changeMembership(p.id, async (c, revoke) => {
       await shareAdministration(c)
       const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
       const at = await present(c, who.id)
@@ -221,6 +221,8 @@ export class PostgresChannels {
       if (!to) return []
       const message = await keepChannel(c, conv!.id, to, L('core.index.personnamedLooksAfterThis', { personNamed: nameOf(at, to) }), now)
       const after = await madeFor(c, at, conv!.id)
+      // Last before the commit: a copy restored later must not give the channel back to whoever handed it on.
+      await revoke({ conversationId: conv!.id, removed: [], members: conv!.people!.map((q) => q.id), keeper: to, at: now })
       return [...after.map((d): ChatDelivery => ({ to: d.to, event: { type: 'message', message } })), ...after]
     })
   }

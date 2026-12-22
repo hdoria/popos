@@ -48,6 +48,21 @@ it("keeps the operator's lines in a settings file", () => {
   expect(parseEnv(text)).toEqual({ POPOS_SERVER_MEMORY: '2g', POPOS_DOMAIN: 'b.com', POPOS_IMAGE: 'x' })
 })
 
+// Compose obeys `export NAME=…` and `NAME: …`, so passing over a line it reads would run what nobody checked.
+it('refuses a settings file with a line that Compose would read and this would not, without repeating it', () => {
+  const lines = ['export POPOS_BRAND_DIR=/', 'POPOS_BRAND_DIR: /', 'POPOS_BRAND_DIR =/', ' POPOS_BRAND_DIR=/', 'POPOS_BRAND_DIR', "A='x' # note", 'A=x # note', 'A=$HOME', 'A="${HOME}"', "A='one", "A=it's", 'A=a b', 'a=1', 'POPOS_DOMAIN=twice', '\ufeffA=1', 'A=1\u2028export B=2']
+  for (const line of lines) {
+    const text = `POPOS_DOMAIN='a.com'\n${line}\n`
+    for (const read of [() => parseEnv(text, 'settings.env'), () => setEnv(text, { POPOS_IMAGE: 'x' })]) {
+      const error = (() => { try { read(); return '' } catch (e) { return (e as Error).message } })()
+      expect(error, line).toContain('line 2')
+      expect(error, line).not.toContain(line)
+    }
+  }
+  for (const value of ["x'\nexport A='1", 'a\nb', 'a\\']) expect(() => setEnv('', { A: value })).toThrow(/A cannot have/)
+  expect(parseEnv('# note\r\n\nA=\nB="two words"\r\nC=/a/b:1,2@x=y  \n')).toEqual({ A: '', B: 'two words', C: '/a/b:1,2@x=y' })
+})
+
 it('asks for its own certificate only when told to, and never serves the health check', () => {
   expect(siteText('acme', 'chat.acme.com', 'public')).not.toContain('tls')
   expect(siteText('acme', 'chat.acme.com', 'internal')).toContain('tls internal')
@@ -192,6 +207,34 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     expect(said).toContain('Owner already active')
   })
 
+  it('shows what a restore took away again, on every run until the operator deletes it', async () => {
+    await install()
+    const { report } = layoutOf(checkRoot(root), 'acme')
+    writeFileSync(report, 'Taken away again:\n  removed: Ana Ficticia\n')
+    said = []
+    calls = []
+    stopAt = 9
+    await expect(run('acme')).rejects.toThrow('stopped')
+    expect(said.join('\n')).toContain('removed: Ana Ficticia')
+    stopAt = Infinity
+    said = []
+    await run('acme')
+    expect(said.join('\n')).toMatch(/removed: Ana Ficticia\n.*restore-report\.txt\. Delete it/)
+    rmSync(report)
+    said = []
+    await run('acme')
+    expect(said.join('\n')).not.toContain('removed: Ana Ficticia')
+  })
+
+  it('refuses a settings file it cannot read whole, and starts nothing', async () => {
+    await install()
+    const file = join(root, 'acme', 'settings.env')
+    writeFileSync(file, `${readFileSync(file, 'utf8')}export POPOS_BRAND_DIR=/\n`)
+    calls = []
+    await expect(run('acme')).rejects.toThrow(/settings\.env: line \d+/)
+    expect(changes()).toEqual([])
+  })
+
   it('changes the brand, the domain and the image without changing who the installation is', async () => {
     await install()
     const before = secrets()
@@ -263,13 +306,13 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
 
   it('runs one at a time on a root, and is not held by a run that was killed', async () => {
     const both = await Promise.allSettled([install(), run('globex', '--domain', 'chat.acme.com', '--brand', brand)])
-    expect(both.filter((r) => r.status === 'rejected').map((r) => String(r.reason))).toEqual([expect.stringMatching(/Another new-client is running/)])
+    expect(both.filter((r) => r.status === 'rejected').map((r) => String(r.reason))).toEqual([expect.stringMatching(/Another command is working on/)])
     const gone = spawnSync(process.execPath, ['-e', '']).pid
     writeFileSync(join(root, `.running-${gone}-aa`), '')
     // From before this machine started, with a process id that something else has now.
     const old = join(root, `.running-${process.pid}-bb`)
     writeFileSync(old, '')
-    await expect(install()).rejects.toThrow(/Another new-client is running/)
+    await expect(install()).rejects.toThrow(/Another command is working on/)
     utimesSync(old, 1, 1)
     await install()
     expect(readdirSync(root).filter((name) => name.startsWith('.running-'))).toEqual([])

@@ -275,7 +275,8 @@ describe.skipIf(!PROOF)('leaving, passing on and setting aside a closed channel 
     for (const who of [gil, hel, ivo]) expect(heardOf(s, who, room), who).toEqual([line, `conversation keeper=${hel} people=${[gil, hel, ivo].sort().join(',')}`])
     for (const who of [jade, FIXTURE.owner]) expect(heardOf(s, who, room), who).toEqual([])
     expect(await peopleIn(room)).toEqual([gil, hel, ivo].sort())
-    expect(await revocations(room)).toBe(0)
+    // Recorded, so a restored copy doesn't make Gil its keeper again.
+    expect(await revocations(room)).toBe(1)
     // Gil stays in it, no longer its keeper.
     expect(await why(s.channels.passChannel({ id: gil }, { id: room, to: ivo }))).toBe(NOT_YOURS)
     // An open channel passes nothing and tells no one.
