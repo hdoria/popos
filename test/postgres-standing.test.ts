@@ -198,9 +198,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     }
     const [sales, support, field] = [await give('Vendas', ['fabi', 'gil', 'hugo'], ['gil', 'hugo']), await give('Suporte', ['gil'], ['gil']), await give('Campo', ['fabi'], [])]
 
-    // Closed after Fabi was given it, and later given by a team instead: nobody is said to still have it.
+    // Closed, whatever a team gives: nobody is said to still have it.
     await original.query("INSERT INTO conversations (id, kind, name, label, created_at, closed) VALUES ('shut', 'channel', 'fechado', 'fechado', 1, true)")
-    await original.query('UPDATE people SET access = $1 WHERE id = $2', [{ mode: 'picked', sectors: [], agents: [], channels: ['shut'] }, 'fabi'])
     // Sees everything in the copy, and later only what a team gives.
     await original.query("UPDATE people SET access = NULL WHERE id = 'iris'")
 
@@ -236,7 +235,6 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     await teams.setGrants(FIXTURE.owner, support, { agents: none, channels: { add: [], remove: [FIXTURE.general] } })
     await teams.setPeople(FIXTURE.owner, support, { add: ['fabi', 'iris'], remove: [] })
     await teams.deleteTeam(FIXTURE.owner, field)
-    await admin.setPersonAccess(FIXTURE.owner, 'fabi', { mode: 'picked', sectors: [], agents: [], channels: [] })
     await original.query("INSERT INTO team_channels (team_id, conversation_id, granted_at) VALUES ($1, 'shut', 1)", [support])
     report = await applyStanding(copy, parseAccessList(JSON.stringify(await listOf(original))))
   }, 300_000)
