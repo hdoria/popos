@@ -192,6 +192,7 @@ export interface Toast {
   text: string
   action?: { label: string; run: () => void } // one thing to do about it, right there ("Desfazer")
   leaving?: boolean // fading out
+  tone?: 'ok' // something went well: not in the color of a failure
 }
 
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
@@ -1443,9 +1444,9 @@ let toastSeq = 0
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let toastsHeld = false
 const toastLater = (id: number): void => void toastTimers.set(id, setTimeout(() => dismissToast(id), TOAST_MS))
-export function toast(text: string, action?: Toast['action']): void {
+export function toast(text: string, action?: Toast['action'], tone?: Toast['tone']): void {
   const id = ++toastSeq
-  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}) }] })) // three at most
+  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}), ...(tone ? { tone } : {}) }] })) // three at most
   if (!toastsHeld) toastLater(id)
 }
 

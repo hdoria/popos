@@ -10652,6 +10652,13 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
   pointer-events: auto;
   animation: toast-in var(--dur-enter, 240ms) var(--ease-out, var(--ease)) both;
 }
+.toast--ok {
+  color: var(--text);
+}
+.toast--ok > svg {
+  flex: none;
+  color: var(--ok);
+}
 .toast.is-leaving {
   animation: toast-out 160ms ease-in both;
 }
