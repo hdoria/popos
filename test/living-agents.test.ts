@@ -231,7 +231,7 @@ describe('a failure that passes', () => {
     expect(reply.run).toMatchObject({ status: 'failed', retries: 1 })
     expect(reply.run!.retryAt).toBeGreaterThan(Date.now() + 4 * 60_000)
     expect(reply.run!.steps.at(-1)).toMatchObject({ label: 'Esperando pra tentar de novo', status: 'done' })
-    expect(reply.run!.steps.at(-1)!.detail).toMatch(/tenta de novo às \d\d:\d\d$/)
+    expect(reply.run!.steps.at(-1)!.detail).toMatch(/tenta de novo às (?:\S+, \d\d\/\d\d, )?\d\d:\d\d$/) // a retry past midnight names its day
     // Nothing went back to Orion, and no one was told it stopped.
     expect(db.liveDelegations(0)[0]).toMatchObject({ state: 'open' })
     expect(notes.some((n) => n.includes('parou'))).toBe(false)

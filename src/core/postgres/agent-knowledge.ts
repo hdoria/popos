@@ -4,7 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm
 import type { PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import type { ReadCall, ReadTool } from '../../shared/agent-knowledge-tools'
-import type { DocFolder } from '../../shared/docs'
+import { folderDisplayPath, resolveDocFolder, shownFolderName, type DocFolder } from '../../shared/docs'
 import type { Memory, Person, PersonAccess, Role } from '../../shared/types'
 import { rankMemories } from '../memory-search'
 import type { Asked } from './agent-access'
@@ -34,7 +34,7 @@ const TEXT = 8000
 
 type Page = { key: string; hash: string }
 type File = { id: string; folder: string; name: string; version: number }
-type Folder = Pick<DocFolder, 'id' | 'name'>
+type Folder = Pick<DocFolder, 'id' | 'name'> & { path: string }
 
 export interface KnowledgeRead {
   call: ReadCall
@@ -45,6 +45,8 @@ export interface KnowledgeRead {
   recipes?: { id: string; updatedAt: number }[]
   documents?: File[]
   folders?: Folder[]
+  // Server only. A path must keep identifying the same readable folder.
+  selectedFolder?: string
 }
 
 async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
@@ -68,6 +70,10 @@ async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<D
 }
 
 const missing = JSON.stringify({ available: false })
+// A folder no id or display path names: unknown and unreadable look the same.
+const missingFolder = JSON.stringify({ available: false })
+// More than one readable folder shows that path: the id docs_list gave for each always works.
+const ambiguousFolder = JSON.stringify({ available: false, ambiguous: true, use: 'the folder id from docs_list' })
 
 // The service receives no recipe until it asks. Store only server-side
 // revision pointers alongside the result so an intervening edit revokes it.
@@ -124,11 +130,19 @@ const versionColumns = {
   officialVersion: files.officialVersion, trashedAt: files.trashedAt
 }
 
+function visibleParent(folder: DocFolder, allowed: Set<string>): string | undefined {
+  return folder.parentId && allowed.has(folder.parentId) ? folder.parentId : undefined
+}
+
 async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCall, { name: 'docs_list' | 'docs_search' | 'docs_read' }>): Promise<KnowledgeRead> {
-  const folder = call.name === 'docs_read' ? null : call.folder
+  const ref = call.name === 'docs_read' ? null : call.folder
   const allowed = new Set(folders.map(f => f.id))
-  if (folder && !allowed.has(folder)) return { call, output: missing }
-  const ids = folder ? [...subtree(folders, folder)] : [...allowed]
+  const found = ref ? resolveDocFolder(ref, allowed, folders) : undefined
+  if (found === 'ambiguous') return { call, output: ambiguousFolder }
+  if (ref && !found) return { call, output: missingFolder }
+  const selectedFolder = found?.id
+  const ids = !selectedFolder ? [...allowed]
+    : call.name === 'docs_list' ? [selectedFolder] : [...subtree(folders, selectedFolder)]
   // Choose the readable version BEFORE filtering by text. A draft must not
   // contribute a match, excerpt or summary, even if its approved body is null.
   const body = sql`CASE WHEN ${current} THEN ${files.body} ELSE ${old.body} END`
@@ -157,11 +171,13 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
     return [{ ...source, version }]
   })
   if (call.name === 'docs_read') return { call, documents, output: documents[0] ? JSON.stringify(documents[0]) : missing }
-  if (call.name === 'docs_search') return { call, documents, output: JSON.stringify({ documents }) }
-  // A child may have its own access. Never expose an invisible parent's id or title.
-  const children = folders.filter(f => (f.parentId && allowed.has(f.parentId) ? f.parentId : null) === folder)
-    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS).map(({ id, name }) => ({ id, name }))
-  return { call, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
+  if (call.name === 'docs_search') return { call, selectedFolder, documents, output: JSON.stringify({ documents }) }
+  // A child may have its own access. Never expose an invisible parent's id or title. Its path is the string a later
+  // call may give back to name it (resolveDocFolder).
+  const children = folders.filter(f => visibleParent(f, allowed) === selectedFolder)
+    .sort((a, b) => a.id.localeCompare(b.id)).slice(0, ITEMS)
+    .map(({ id, name }) => ({ id, name: shownFolderName(name), path: folderDisplayPath(folders, id, allowed) }))
+  return { call, selectedFolder, folders: children, documents, output: JSON.stringify({ folders: children, documents }) }
 }
 
 // Revalidate only the sources sent to the provider. Unrelated edits must
@@ -172,8 +188,25 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
     const now = new Map((await pageVersions(db, pages.map(p => p.key))).map(p => [p.key, p.hash]))
     if (pages.some(p => now.get(p.key) !== p.hash)) return false
   }
-  const allowed = new Map(folders.map(f => [f.id, f.name]))
-  if (reads.some(r => r.folders?.some(f => allowed.get(f.id) !== f.name))) return false
+  const visible = new Map(folders.map(f => [f.id, f]))
+  const allowed = new Set(visible.keys())
+  for (const { call, selectedFolder, documents, folders: children } of reads) {
+    if (call.name !== 'docs_list' && call.name !== 'docs_search') continue
+    if (selectedFolder) {
+      const now = call.folder ? resolveDocFolder(call.folder, allowed, folders) : undefined
+      if (typeof now !== 'object' || now.id !== selectedFolder) return false
+      // A nested folder can move without changing the file it contains.
+      if (call.name === 'docs_search') {
+        const within = subtree(folders, selectedFolder)
+        if (documents?.some(d => !within.has(d.folder))) return false
+      }
+    }
+    for (const child of children ?? []) {
+      const current = visible.get(child.id)
+      if (!current || shownFolderName(current.name) !== child.name || folderDisplayPath(folders, child.id, allowed) !== child.path
+        || visibleParent(current, allowed) !== selectedFolder) return false
+    }
+  }
   const used = reads.flatMap(r => r.documents ?? [])
   if (!used.length) return true
   if (used.some(d => !allowed.has(d.folder))) return false
