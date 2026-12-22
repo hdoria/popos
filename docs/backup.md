@@ -94,7 +94,7 @@ After a new good backup, the ones older than 30 days are deleted (`--keep-days`)
 
 The [revocation registry](server.md#the-revocation-registry) says who was taken out of a conversation after a backup. A restore needs the newest one, so it travels apart from the backup and more often. `npm run backup -- registry acme` copies it when it changed or when the last copy is over an hour old.
 
-The registry doesn't record people removed from the installation or what each person may do. So each copy also has a list of who may do what, read from the database: people and their base roles, custom roles, what every member may do, which agents and channels a member sees, who sees and edits each team folder, and which agents are active. If the database is down, the registry is still copied, without that list and with a warning.
+The registry doesn't record people removed from the installation or what each person may do. So each copy also has a list of who may do what, read from the database: people and their base roles, custom roles, what every member may do, which agents and channels a member sees, teams with their people, managers and grants, who sees and edits each team folder, and which agents are active. If the database is down, the registry is still copied, without that list and with a warning.
 
 **What was taken away after the last registry copy that left the host is lost with the host.** With the timer, that is about 5 minutes. After a loss, compare with what you remember changing.
 
@@ -152,13 +152,16 @@ What the list of who may do what no longer has is taken away:
 - people removed or purged since the backup are removed or purged again, and admins made members are members;
 - permissions are cut from custom roles and from what every member may do, and custom roles are taken from people;
 - a member who was shown fewer agents and channels sees fewer;
+- people who left a [team](postgres-teams.md) are out of it, managers who stopped managing it don't, unless they were made admins, and it no longer gives what was taken from it. A team deleted since is deleted;
 - each person's access to each team folder is the lower of the two, whether it came from their name, from everyone or from the folder above. A folder deleted since is closed to members;
 - a folder that began to ask for approval asks for it;
 - agents archived since are archived.
 
 It never gives what the backup didn't have. Someone promoted, or given a role or a folder after the backup, has to be given it again.
 
-It can take more than it should. Someone who had a permission through a role that lost it, and later got the same permission another way, comes back without it. The report says so for each person.
+It can take more than it should. Someone who had a permission, an agent or a channel one way in the backup and another way later comes back without it: a permission through a different role, or an agent that was in their own selection and then came from a team. The report names what they still had, for each person, so you can give it back.
+
+A list made by a checkout from before teams can't say whether a team still existed. Every team in the backup is deleted then, and the report says why. Update the checkout that makes the backups together with the servers. A newer checkout copies the list of an older server without trouble.
 
 **Without that list, or with one from before the backup, none of this is repeated.** The restore warns before it starts, and the report begins with `CHECK before letting anyone in`, followed by every kind of access that may be back.
 

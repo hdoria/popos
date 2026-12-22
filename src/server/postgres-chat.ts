@@ -52,7 +52,6 @@ import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
-import { peopleFor } from '../core/people-rules'
 import { openEventStream } from './event-stream'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
@@ -158,7 +157,7 @@ export class PostgresChatPages {
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
     this.replies = built.replies
-    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, log: (what, error) => this.log(what, error) })
+    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
@@ -264,7 +263,7 @@ export class PostgresChatPages {
     }
     try {
       const changed = this.picturesDuringRoster = new Map<string, string | null>()
-      const { everyone, roster } = await readProfiles(this.pool)
+      const { everyone, roster, rosterFor } = await readProfiles(this.pool)
       if (!current()) return
       // A picture event may have reached the page while this older roster was being read.
       for (const p of roster) {
@@ -275,7 +274,7 @@ export class PostgresChatPages {
       delete this.picturesDuringRoster
       for (const line of this.lines.values()) {
         const viewer = everyone.find((p) => p.id === line.person)
-        if (viewer) tell(line, { type: 'people', people: peopleFor(viewer, roster) })
+        if (viewer) tell(line, { type: 'people', people: rosterFor(viewer) })
       }
       await this.agentPages.refresh(everyone.filter((p) => [...this.lines.values()].some((line) => line.person === p.id)), current)
     } catch (error) {

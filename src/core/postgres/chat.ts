@@ -237,7 +237,8 @@ export class PostgresChat {
         await c.query('DELETE FROM conversation_people WHERE conversation_id = $1', [conv.id])
         await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
         const opened = (await conversationAt(c, conv.id))!
-        return conversationEvents(c, opened, readers(at, opened))
+        // Read the people again: a team's grant of this channel counts from here on.
+        return conversationEvents(c, opened, readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened))
       }
       const next = [...new Set([keeper, ...p.people.filter((id) => known.has(id))])]
       const before = conv.people ? conv.people.map((q) => q.id) : [...known]
@@ -689,10 +690,11 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
 }
 
 // The people with access now and the conversation, its row locked first so what follows reads it as it is
-// once no other change to it is in progress.
+// once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
+// whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
 async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
   const conversation = await conversationAt(c, conversationId, lock)
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL')).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE removed_at IS NULL`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)

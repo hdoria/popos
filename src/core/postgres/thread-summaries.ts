@@ -6,13 +6,13 @@ import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
-import type { PersonAccess } from '../../shared/types'
 import { mayEditChannel } from '../people-rules'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn } from './drizzle'
+import { accessNow } from './member-access'
 import { database, storedMessage } from './message-store'
 import type { AgentService, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
@@ -63,7 +63,7 @@ async function reach(c: PoolClient, actorId: string, rootId: string, generate: b
   // Accepting an invitation changes an open channel's readers independently of chat writes.
   if (!generate) return { ...thread, audience: undefined }
   await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
-  const active = await db.select({ id: people.id, role: people.role, access: sql<PersonAccess | null>`${people.access}` })
+  const active = await db.select({ id: people.id, role: people.role, access: accessNow })
     .from(people).where(isNull(people.removedAt)).orderBy(people.id)
   const readers = active.filter(p => seesChannel({ role: p.role, access: p.access ?? undefined }, conv.id)).map(p => p.id)
   return { ...thread, audience: { readers } }

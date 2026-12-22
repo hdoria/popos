@@ -313,7 +313,7 @@ const sameList = (a: string[], b: string[]): boolean => a.length === b.length &&
 
 // The caller, while they have access, and everyone who has.
 async function present(c: PoolClient, personId: string): Promise<People> {
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)

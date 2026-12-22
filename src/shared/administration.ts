@@ -149,7 +149,13 @@ export const AUDIT_KINDS = [
   'members.permissions',
   'invite.created',
   'invite.revoked',
-  'invite.renewed'
+  'invite.renewed',
+  'team.created',
+  'team.renamed',
+  'team.deleted',
+  'team.people',
+  'team.managers',
+  'team.grants'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 

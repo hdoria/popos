@@ -55,7 +55,7 @@ async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<K
   // Offline people are readers too. Use the same access data as an opening.
   const owner = await ownerIdIn(c)
   const { rows } = await c.query<{ id: string; name: string; about: string; role: Role; access: PersonAccess | null }>(
-    'SELECT id, name, about, role, access FROM people WHERE removed_at IS NULL')
+    'SELECT id, name, about, role, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL')
   const people: Person[] = rows.map(({ id, name, about, role, access }) => ({ id, name, about, role, ...(access ? { access } : {}) }))
   return { kind: 'channel', readers: people.filter(p => sees(p, a.conversation, owner)) }
 }

@@ -63,7 +63,7 @@ export class PostgresAgentPages {
 
   constructor(
     private readonly pool: Pool,
-    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; log: (what: string, error: unknown) => void }
+    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; reopen?: (personId: string) => void; log: (what: string, error: unknown) => void }
   ) {}
 
   // The methods a page calls, each checked for its shape before the domain checks who may.
@@ -87,7 +87,7 @@ export class PostgresAgentPages {
       ],
       ['archiveAgent', async ({ person, params, now }) => {
         const p = checked('archiveAgent', params)
-        await agents.archive(person.id, p.id, p.archived, now)
+        for (const id of await agents.archive(person.id, p.id, p.archived, now)) this.o.reopen?.(id)
       }],
       ['deleteAgent', async ({ person, params, now }) => agents.delete(person.id, checked('deleteAgent', params).id, now)],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],

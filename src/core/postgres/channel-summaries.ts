@@ -7,12 +7,12 @@ import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS, missingFor } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import type { ChannelSummaryView } from '../../shared/rpc'
-import type { PersonAccess } from '../../shared/types'
 import { mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import { channelSummaries as summaries, type Membership } from './channel-summaries-schema'
 import { drizzleOn } from './drizzle'
+import { accessNow } from './member-access'
 import { database } from './message-store'
 import type { AgentService, ReplyTurn } from './openai-responses'
 import { historyLimit } from './opening'
@@ -73,7 +73,7 @@ type Channel = Awaited<ReturnType<typeof reach>>
 async function openReaders(c: PoolClient, id: string) {
   // A new person can accept an invitation independently of changes to the channel.
   await c.query('SELECT pg_advisory_xact_lock_shared($1)', [NAME_LOCK])
-  const active = await drizzleOn(c).select({ id: people.id, role: people.role, access: sql<PersonAccess | null>`${people.access}` })
+  const active = await drizzleOn(c).select({ id: people.id, role: people.role, access: accessNow })
     .from(people).where(isNull(people.removedAt)).orderBy(people.id)
   return active.filter(p => seesChannel({ role: p.role, access: p.access ?? undefined }, id)).map(p => p.id)
 }

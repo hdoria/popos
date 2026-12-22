@@ -30,7 +30,7 @@ import { WhatsAppStore } from './whatsapp-store'
 // Someone here now, with what they see; undefined for someone removed or never here.
 export async function presentPerson(c: Pool | PoolClient, id: unknown): Promise<Person | undefined> {
   if (typeof id !== 'string' || !id) return undefined
-  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, access FROM people WHERE id = $1 AND removed_at IS NULL', [id])).rows[0]
+  const r = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1 AND removed_at IS NULL', [id])).rows[0]
   return r && { id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) }
 }
 
@@ -193,7 +193,9 @@ export class PostgresAgents {
 
   // Dispatch, publication, decisions and sends share this lock. Recheck even an idempotent request
   // after taking it, so a stale tab cannot change or learn about an inaccessible agent.
-  async archive(actorId: string, id: string, archived: boolean, now = Date.now()): Promise<void> {
+  // Returns who sees or stops seeing it with the change, because only a team gives it to them (a team gives an agent
+  // while it is active): their pages must open again.
+  async archive(actorId: string, id: string, archived: boolean, now = Date.now()): Promise<string[]> {
     if (typeof archived !== 'boolean' || typeof id !== 'string' || !id.trim() || id.length > 128 || id.includes('\0')) refuseAgent('invalid')
     const change = await transaction(this.pool, async (c) => {
       await lockAdministration(c)
@@ -204,6 +206,7 @@ export class PostgresAgents {
       if (old.archived === archived) return
       if (!archived) await checkIdentity(c, old.name, old.handle, 'restore', id)
       const db = drizzleOn(c)
+      const saw = await this.viewers(c, id)
       await db.update(agents).set({ archivedAt: archived ? now : null, updatedAt: now }).where(eq(agents.id, id))
       if (archived) await new WhatsAppStore(c).dropAgent(id)
       const ended = archived ? await pauseAgent(db, id, now) : []
@@ -215,11 +218,13 @@ export class PostgresAgents {
         out.push({ to, event: { type: 'docs' } })
         if (owners.has(to)) out.push({ to, event: { type: 'tasks', for: to } })
       }
-      return { out, ended }
+      const see = await this.viewers(c, id)
+      return { out, ended, reopen: [...saw.filter((p) => !see.includes(p)), ...see.filter((p) => !saw.includes(p))] }
     })
-    if (!change) return
+    if (!change) return []
     this.announce(change.out)
     this.replies?.archived(change.ended)
+    return change.reopen
   }
 
   // Permanent removal needs a base administrator role. A delegated agent
@@ -273,10 +278,15 @@ export class PostgresAgents {
   // The agent for each person here who sees it, with its instructions only for those who manage agents.
   private async agentEvents(c: PoolClient, record: AgentRecord): Promise<ChatDelivery[]> {
     const everyone = await permissionsOfEveryone(c)
-    const people = (await c.query<{ id: string; role: Role; access: PersonAccess | null }>('SELECT id, role, access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows
+    return (await this.viewers(c, record.id)).map((id) => ({ to: id, event: { type: 'agent', agent: toAgent(record, everyone.get(id)?.includes('manage_agents') ?? false) } }))
+  }
+
+  // Who sees this agent now, oldest first.
+  private async viewers(c: PoolClient, agentId: string): Promise<string[]> {
+    const people = (await c.query<{ id: string; role: Role; access: PersonAccess | null }>('SELECT id, role, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows
     return people
-      .filter((p) => seesAgent({ role: p.role, ...(p.access ? { access: p.access } : {}) }, [], record.id))
-      .map((p) => ({ to: p.id, event: { type: 'agent', agent: toAgent(record, everyone.get(p.id)?.includes('manage_agents') ?? false) } }))
+      .filter((p) => seesAgent({ role: p.role, ...(p.access ? { access: p.access } : {}) }, [], agentId))
+      .map((p) => p.id)
   }
 
   // Who did what to which agent: ids and the fields changed, never names or instructions.

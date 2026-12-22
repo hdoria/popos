@@ -12,7 +12,7 @@ _Evitar_ usar “equipe” para a empresa inteira.
 **Equipe** é um grupo de pessoas que compartilha acesso a recursos da empresa.
 _Evitar_ “setor”, que agrupa agentes.
 
-**Gestor de equipe** é um membro autorizado a administrar vínculos e distribuir recursos dentro de uma equipe específica.
+**Gestor de equipe** é um membro que põe e tira pessoas de uma equipe específica. O dono e os administradores escolhem o que a equipe concede.
 _Evitar_ “administrador”, que tem atribuições na empresa.
 
 **Papel base** é a posição de uma pessoa na instalação. Cada pessoa tem um só papel base, de dono, administrador ou membro.

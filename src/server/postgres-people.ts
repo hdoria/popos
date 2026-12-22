@@ -13,6 +13,7 @@
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import { Refusal } from '../core/postgres/refusal'
+import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L, LANGS } from '../shared/lang'
 import { isPersonalFold, isTheme } from '../shared/people-view'
@@ -41,6 +42,7 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 
 export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   const admin = new PostgresAdministration(pool)
+  const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
 
   const on = <M extends Method>(method: M, answer: Answer<M>): void =>
@@ -63,6 +65,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   // invites when any was made, taken back or renewed.
   const after = (effects: Effects, { invites, leaving }: { invites?: boolean; leaving?: boolean } = {}): void => {
     if (effects.reopenFor) pages.reopenPerson(effects.reopenFor)
+    for (const id of effects.reopen ?? []) pages.reopenPerson(id)
     for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
@@ -106,6 +109,18 @@ export function servePeople(pages: PostgresChatPages, pool: Pool): void {
   })
   on('setPersonRoles', async (person, p, now) => after(await admin.changePersonRoles(person.id, p.id, { add: p.add, remove: p.remove }, now)))
   on('setMemberPermissions', async (person, p, now) => after(await admin.changeMemberPermissions(person.id, { add: p.add, remove: p.remove }, now)))
+  on('teams', (person) => teams.teams(person.id))
+  on('effectiveAccess', (person, p) => teams.effectiveAccess(person.id, p.personId))
+  on('saveTeam', async (person, p, now) => {
+    if (p.id && p.wasName === undefined) refuse('invalid')
+    const { team, ...effects } = p.id ? await teams.renameTeam(person.id, p.id, { name: p.name, seen: p.wasName! }, now) : await teams.createTeam(person.id, { name: p.name }, now)
+    after(effects)
+    return team
+  })
+  on('deleteTeam', async (person, p, now) => after(await teams.deleteTeam(person.id, p.id, now)))
+  on('setTeamPeople', async (person, p, now) => after(await teams.setPeople(person.id, p.id, { add: p.add, remove: p.remove }, now)))
+  on('setTeamManagers', async (person, p, now) => after(await teams.setManagers(person.id, p.id, { add: p.add, remove: p.remove }, now)))
+  on('setTeamGrants', async (person, p, now) => after(await teams.setGrants(person.id, p.id, { agents: { add: p.addAgents, remove: p.removeAgents }, channels: { add: p.addChannels, remove: p.removeChannels } }, now)))
   on('setRole', async (person, p, now) => after(await admin.setBaseRole(person.id, p.id, p.role, now)))
   on('leave', async (person, _p, now) => after(await admin.leave(person.id, now), { leaving: true }))
   on('purgePerson', async (person, p, now) => after(await admin.purgePerson(person.id, p.id, now)))

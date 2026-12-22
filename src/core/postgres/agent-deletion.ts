@@ -3,7 +3,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { drizzleOn } from './drizzle'
-import { agents, conversations, documentFolderAgentAccess, routines, tasks } from './schema'
+import { agents, conversations, documentFolderAgentAccess, routines, tasks, teamAgents } from './schema'
 import { WhatsAppStore } from './whatsapp-store'
 
 export async function retireAgent(c: PoolClient, id: string, now: number) {
@@ -17,6 +17,7 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.update(conversations).set({ agentIds: sql`array_remove(${conversations.agentIds}, ${id})` })
     .where(sql`${id} = ANY(${conversations.agentIds})`)
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
+  await db.delete(teamAgents).where(eq(teamAgents.agentId, id))
   await new WhatsAppStore(c).dropAgent(id)
   const removed = await db.delete(routines).where(eq(routines.agentId, id)).returning({ owner: routines.owner })
   const unassigned = await db.update(tasks).set({ agentId: null }).where(eq(tasks.agentId, id)).returning({ owner: tasks.owner })

@@ -4,7 +4,11 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 import { EVERYTHING, seesAgent, seesChannel } from '../../shared/access'
 import type { Person, PersonAccess } from '../../shared/types'
 import type { Tx } from './drizzle'
-import { agents, conversations } from './schema'
+import { agents, conversations, people } from './schema'
+
+// What a person sees now, their teams included (0053_teams.sql): the one way to read access, in a Drizzle select on
+// people. In plain SQL, effective_access(id, access). The stored selection alone is only for whoever edits it.
+export const accessNow = sql<PersonAccess | null>`effective_access(${people.id}, ${people.access})`
 
 function ids(list: unknown): list is string[] {
   if (!Array.isArray(list)) return false

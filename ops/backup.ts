@@ -14,7 +14,7 @@ import { parseArgs, promisify } from 'node:util'
 import type { DatabaseState } from '../src/core/postgres/database-state'
 import type { InstallationIdentity } from '../src/core/postgres/installation'
 import { type CheckedRegistry, checkRegistry, markOf } from '../src/core/postgres/revocations'
-import { ACCESS_SQL, type AccessList } from '../src/core/postgres/standing'
+import { readAccessList } from '../src/core/postgres/standing'
 import { Age, output, start, type Sum, together } from './age'
 import { copyName, discard, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, PEOPLE_FILE, prunable, publish } from './copies'
 import { checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
@@ -264,12 +264,12 @@ async function copyRegistry(slug: string, layout: Layout, settings: Settings, ag
   const psql = new PsqlSession(databaseOf(slug), c.signal, c.env)
   try {
     named = (await psql.query<InstallationIdentity>(REGISTRY_IDENTITY)).rows[0]
-    people = JSON.stringify((await psql.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list)
+    people = JSON.stringify(await readAccessList(psql))
     await psql.end()
   } catch (error) {
     psql.stop()
     c.signal.throwIfAborted()
-    c.say(`WARNING: the database does not answer, so this registry copy leaves out who may do what now: ${(error as Error).message}`)
+    c.say(`WARNING: could not read from the database who may do what now, so this registry copy leaves it out: ${(error as Error).message}`)
   }
   const text = `${await fromVolume(c.docker, volumeName(slug, 'revocations'), `${id}.revocations.jsonl`)}\n`
   // Without the database, the file's own first line says who it belongs to; restore checks that against the backup.

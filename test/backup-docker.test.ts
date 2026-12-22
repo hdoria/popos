@@ -308,7 +308,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     // With the database down there is still a registry to copy.
     await docker('stop', `popos-${slug}-server-1`, `popos-${slug}-database-1`)
     const down = await backup('registry')
-    expect(down.out).toContain('the database does not answer')
+    expect(down.out).toContain('could not read from the database who may do what now')
     expect(down.code).toBe(0)
     expect((await backup('run')).code).toBe(1)
     await docker('start', `popos-${slug}-database-1`, `popos-${slug}-server-1`)

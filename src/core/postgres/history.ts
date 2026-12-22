@@ -178,7 +178,7 @@ function read<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
 // The person, while they have access, the owner and the history limit.
 async function reader(c: PoolClient, personId: string): Promise<Reader> {
   const { rows } = await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(
-    `SELECT id, name, role, about, access FROM people WHERE removed_at IS NULL AND (id = $1 OR role = 'owner')`,
+    `SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL AND (id = $1 OR role = 'owner')`,
     [personId]
   )
   const row = rows.find((q) => q.id === personId)

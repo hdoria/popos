@@ -21,6 +21,7 @@ import type { AccountState } from './account'
 import type { AccessView, PendingInvite, Permission, RoleView } from './administration'
 import type { PeopleAndRoles, Theme } from './people-view'
 import type { SocialLinks } from './social'
+import type { EffectiveAccess, TeamView } from './teams'
 import type { StoreAccount, StoreEntry, StoreLang, StorePublication, StoreSubmission } from './store-data'
 import type { StoreAdded, StoreReview } from './store-plan'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from './vault'
@@ -429,6 +430,14 @@ export interface Api {
   deleteRole(p: { id: string }): void // taken from everyone who held it
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now
   setMemberPermissions(p: { add: Permission[]; remove: Permission[] }): void // the owner's: what every member holds without a role, turned on and off
+  // Teams of people (src/shared/teams.ts), PostgreSQL's too. Every page reads its teams again when the people change.
+  teams(): TeamView[] // every team for whoever administers; for anyone else, the ones they manage
+  saveTeam(p: { id?: string; name: string; wasName?: string }): TeamView // an admin's: a new one, or a new name, refused if it changed since it was read
+  deleteTeam(p: { id: string }): void // an admin's: only what the team gave goes with it
+  setTeamPeople(p: { id: string; add: string[]; remove: string[] }): void // an admin's, or whoever manages this team
+  setTeamManagers(p: { id: string; add: string[]; remove: string[] }): void // an admin's
+  setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
+  effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
