@@ -1,6 +1,6 @@
 // The coding standard's baselines only shrink: oxlint-suppressions.json (findings frozen when the standard came in)
 // and oxfmt-legacy.json (files that keep the format they had). oxlint already refuses an entry that no longer
-// happens. This refuses growth against a base commit: `node scripts/standard/baseline.ts <base>`.
+// happens. This refuses any entry a base commit does not have: `node scripts/standard/baseline.ts <base>`.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
@@ -28,27 +28,33 @@ function readLegacy(text: string): string[] {
   return files.map(String);
 }
 
-// The findings frozen in each file, out of `{ file: { rule: { count } } }`.
-function readFindings(text: string): Map<string, number> {
-  const perFile = new Map<string, number>();
+// The findings frozen for each rule of each file, out of `{ file: { rule: { count } } }`.
+function readFindings(text: string): Map<string, Map<string, number>> {
   const files: unknown = JSON.parse(text);
-  for (const [file, rules] of Object.entries(files ?? {})) {
-    const counts = JSON.stringify(rules).matchAll(/"count":(?<count>\d+)/gu);
-    let sum = 0;
-    for (const { groups } of counts) {
-      sum += Number(groups?.count);
-    }
-    perFile.set(file, sum);
-  }
-  return perFile;
+  return new Map(
+    Object.entries(files ?? {}).map(([file, rules]: [string, unknown]) => [
+      file,
+      new Map(
+        Object.entries(rules ?? {}).map(
+          ([rule, finding]: [string, unknown]) => [
+            rule,
+            Number(new Map(Object.entries(finding ?? {})).get("count")),
+          ]
+        )
+      ),
+    ])
+  );
 }
 
-function total(findings: Map<string, number>): number {
-  let sum = 0;
-  for (const count of findings.values()) {
-    sum += count;
+// The name each renamed file had at the base, by the name it has now.
+function readRenames(): Map<string, string> {
+  const names = new Map<string, string>();
+  const log = git("diff", "-M", "--diff-filter=R", "--name-status", base);
+  for (const line of log.split("\n").filter((text) => text !== "")) {
+    const [, before = "", after = ""] = line.split("\t");
+    names.set(after, before);
   }
-  return sum;
+  return names;
 }
 
 const problems: string[] = [];
@@ -62,20 +68,23 @@ for (const file of legacy.filter((path) => !existsSync(path))) {
 }
 // A base from before the standard has nothing to compare with.
 if (legacyText !== null && findingsText !== null) {
-  const files = readLegacy(legacyText).length;
-  if (legacy.length > files) {
-    problems.push(`${FORMAT} grew from ${files} to ${legacy.length} files`);
+  const legacyBefore = new Set(readLegacy(legacyText));
+  const findingsBefore = readFindings(findingsText);
+  // A renamed file takes its entries along.
+  const renames = readRenames();
+  for (const file of legacy) {
+    if (!legacyBefore.has(renames.get(file) ?? file)) {
+      problems.push(`${FORMAT}: ${file} was not there, format it instead`);
+    }
   }
-  const before = total(readFindings(findingsText));
-  const after = total(findings);
-  if (after > before) {
-    problems.push(`${LINT} grew from ${before} to ${after} findings`);
-  }
-  // A renamed file takes its entries along. Any other file the base did not have starts with none.
-  const added = git("diff", "-M", "--diff-filter=A", "--name-only", base);
-  const listed = new Set([...legacy, ...findings.keys()]);
-  for (const file of added.split("\n").filter((name) => listed.has(name))) {
-    problems.push(`${file} is new, so it follows the standard from the start`);
+  for (const [file, rules] of findings) {
+    const before = findingsBefore.get(renames.get(file) ?? file);
+    for (const [rule, count] of rules) {
+      const allowed = before?.get(rule) ?? 0;
+      if (!(count <= allowed)) {
+        problems.push(`${LINT}: ${file} had ${allowed} ${rule}, now ${count}`);
+      }
+    }
   }
 }
 

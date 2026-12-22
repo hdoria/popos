@@ -62,7 +62,7 @@ test("more findings in a frozen file are refused", () => {
   const { status, stderr } = run("baseline.ts", "HEAD");
 
   expect(status).toBe(1);
-  expect(stderr).toContain("grew from 2 to 3 findings");
+  expect(stderr).toContain("old.ts had 2 curly, now 3");
 });
 
 test("a new file cannot enter a baseline, even when it does not grow", () => {
@@ -73,7 +73,38 @@ test("a new file cannot enter a baseline, even when it does not grow", () => {
   const { status, stderr } = run("baseline.ts", "HEAD");
 
   expect(status).toBe(1);
-  expect(stderr).toContain("new.ts is new");
+  expect(stderr).toContain("new.ts was not there");
+});
+
+test("findings cannot move to another file or rule under the same total", () => {
+  write("second.ts", "export const second = 1\n");
+  write("oxlint-suppressions.json", {
+    "old.ts": { curly: { count: 2 } },
+    "second.ts": { curly: { count: 2 } },
+  });
+  commit("chore: freeze a second file");
+
+  write("oxlint-suppressions.json", {
+    "old.ts": { curly: { count: 1 }, eqeqeq: { count: 1 } },
+    "second.ts": { curly: { count: 1 } },
+  });
+  const rule = run("baseline.ts", "HEAD");
+  write("oxlint-suppressions.json", { "old.ts": { curly: { count: 3 } } });
+  const file = run("baseline.ts", "HEAD");
+
+  expect(rule.stderr).toContain("old.ts had 0 eqeqeq, now 1");
+  expect(file.stderr).toContain("old.ts had 2 curly, now 3");
+});
+
+test("a file cannot take another's place among the unformatted ones", () => {
+  write("clean.ts", "export const clean = 1;\n");
+  commit("chore: add a formatted file");
+  write("oxfmt-legacy.json", ["clean.ts"]);
+
+  const { status, stderr } = run("baseline.ts", "HEAD");
+
+  expect(status).toBe(1);
+  expect(stderr).toContain("clean.ts was not there");
 });
 
 test("a renamed file takes its entries along", () => {

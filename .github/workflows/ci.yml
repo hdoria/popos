@@ -93,8 +93,7 @@ jobs:
     env: *env
     steps: *steps
 
-  # The coding standard (CONTRIBUTING.md): format, lint, and baselines that only shrink. A merge from upstream brings
-  # code written before the standard, so a pull request labelled `upstream` may enlarge the baselines.
+  # The coding standard (CONTRIBUTING.md). Its baselines have their own workflow, standard-baseline.yml.
   standard:
     name: Coding standard
     runs-on: ubuntu-latest
@@ -114,8 +113,6 @@ jobs:
       - run: npm run lint
       - if: github.event_name == 'pull_request'
         run: node scripts/standard/commit-message.ts --range "$BASE..$HEAD"
-      - if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'upstream')
-        run: node scripts/standard/baseline.ts "$BASE"
 
   # Keep the required check stable when the number of shards changes.
   required:

@@ -1,0 +1,31 @@
+# The coding standard's baselines only shrink (CONTRIBUTING.md). A merge from upstream brings code written before the
+# standard, so a pull request labelled `upstream` may enlarge them. Apart from ci.yml because it has to run again when
+# a label changes, and the test suites don't.
+name: Coding standard baselines
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standard-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baselines:
+    name: Baselines only shrink
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: ${{ !contains(github.event.pull_request.labels.*.name, 'upstream') }}
+        run: node scripts/standard/baseline.ts "$BASE"
