@@ -498,7 +498,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect((await ask('novo.example.test', '/session', { key: keys[alpha]! })).status).toBe(200)
     await expect(ask(domain[alpha]!, '/brand.json')).rejects.toThrow()
     expect(await docker('inspect', '--format', '{{.HostConfig.Memory}}', `popos-${alpha}-server-1`)).toBe(String(768 * 1024 * 1024))
-    expect(await docker('logs', `popos-${alpha}-server-1`)).toContain('answer through the AI service')
+    expect(await docker('logs', `popos-${alpha}-server-1`)).toContain('answer through the AI providers set up here')
     // The same folder with other content reaches the server too.
     brand('Alpha Renamed', '#0f7b4f')
     await ends(0, newClient([alpha]))
