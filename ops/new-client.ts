@@ -12,8 +12,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
-  CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, checkTunnel, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity, parsePort,
-  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+  caddyfile, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity,
+  privateDir, proxyAt, published, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
 export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
@@ -297,11 +297,7 @@ export async function install(options: Options, root: string, { docker: run, say
   const proxySettings = readEnv(layout.proxySettings)
   const proxyName = proxySettings['POPOS_PROXY'] ?? 'popos-proxy'
   if (proxyName === project) throw new Error(`The slug ${slug} is taken by the proxy. Choose another`)
-  const httpPort = proxySettings['POPOS_HTTP_PORT'] ?? '80'
-  const httpsPort = proxySettings['POPOS_HTTPS_PORT'] ?? '443'
-  parsePort(httpPort, 'POPOS_HTTP_PORT')
-  const https = parsePort(httpsPort, 'POPOS_HTTPS_PORT')
-  const tunnel = checkTunnel(proxySettings.POPOS_TUNNEL, [httpPort, httpsPort])
+  const { httpPort, https, httpsPort, tunnel } = proxyAt(proxySettings)
 
   const givenDomain = options.domain ?? settings['POPOS_DOMAIN']
   const givenBrand = options.brand ?? settings['POPOS_BRAND_DIR']
@@ -311,8 +307,9 @@ export async function install(options: Options, root: string, { docker: run, say
   envPath(brand.dir)
   const taken = domainTaken(layout.root, slug, domain)
   if (taken) throw new Error(`${domain} already belongs to installation ${taken}`)
-  // Behind a tunnel Cloudflare has the public certificate and the public port.
-  const tls: Tls = tunnel ? 'internal' : (options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public'))
+  const asked: Tls = options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
+  // Behind a tunnel Cloudflare has the public certificate and the public port. What was asked is kept for the day it goes.
+  const tls: Tls = tunnel ? 'internal' : asked
   const url = `https://${domain}${tunnel || https.port === 443 ? '' : `:${https.port}`}`
 
   const network = networkName(slug)
@@ -369,7 +366,7 @@ export async function install(options: Options, root: string, { docker: run, say
   saveSettings({
     // Filled in once and then the operator's.
     ...Object.fromEntries(Object.entries(usualSettings()).filter(([name]) => settings[name] === undefined)),
-    POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_DOMAIN: domain, POPOS_URL: url, POPOS_TLS: tls,
+    POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_DOMAIN: domain, POPOS_URL: url, POPOS_TLS: asked,
     POPOS_BRAND_DIR: brand.dir, POPOS_BRAND_DIGEST: brand.digest, POPOS_IMAGE: image
   })
   for (const volume of ours) if (!found.volumes.has(volume)) await run(['volume', 'create', '--label', `${VOLUME_LABEL}=${identity.id}`, volume])
@@ -387,7 +384,7 @@ export async function install(options: Options, root: string, { docker: run, say
     if (!existsSync(dir)) mkdirSync(dir)
     chmodSync(dir, 0o755)
   }
-  writeFile(join(layout.proxyConf, 'Caddyfile'), CADDYFILE, 0o644)
+  writeFile(join(layout.proxyConf, 'Caddyfile'), caddyfile(tunnel), 0o644)
   const proxyText = existsSync(layout.proxySettings) ? readFileSync(layout.proxySettings, 'utf8') : PROXY_HEAD
   writeFile(layout.proxySettings, setEnv(proxyText, { POPOS_PROXY: proxyName, POPOS_HTTP_PORT: httpPort, POPOS_HTTPS_PORT: httpsPort, POPOS_PROXY_CONF: layout.proxyConf }))
   const proxy = composeIn(run, 'proxy.yaml', layout.proxySettings)
@@ -450,8 +447,8 @@ export async function install(options: Options, root: string, { docker: run, say
     const problem = await askHttps({ ...https, domain, name: brand.name, ca })
     if (!problem) {
       if (tunnel) {
-        say(`The proxy answers for ${domain} on this host with the brand ${brand.name}. ${url} was not tried. In the tunnel, publish ${domain} with:`)
-        say(`  service https://${httpsPort}, Origin Server Name ${domain}, No TLS Verify on`)
+        say(`The proxy answers for ${domain} on this host with the brand ${brand.name}. ${url} was not tried`)
+        say(published(domain, httpsPort))
       } else {
         say(`${url} answers over HTTPS with the brand ${brand.name}`)
       }

@@ -10,7 +10,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { APP_ROLE, layoutOf, networkName, parseEnv, siteText, VOLUMES, VOLUME_LABEL, volumeName } from '../ops/installation'
+import { APP_ROLE, caddyfile, layoutOf, networkName, parseEnv, siteText, VOLUMES, VOLUME_LABEL, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import { shown } from './helpers/ops-output'
 import { freePort } from './helpers/postgres-proof'
@@ -300,13 +300,29 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       expect(got['x-forwarded-proto']).toBe('https')
 
       // Behind Cloudflare's tunnel the visitor is the one Cloudflare names, and only that one.
-      writeFileSync(site, siteText(echo, 'echo.example.test', 'internal', true), { mode: 0o644 })
-      await reload()
       const visitor = '198.51.100.7'
-      await expect.poll(async () => {
+      const seen = async (): Promise<string> => {
         const { text } = await ask('echo.example.test', '/', { headers: { ...headers, 'cf-connecting-ip': visitor } })
         return text
-      }, { interval: 250, timeout: 30_000 }).toContain(`"x-forwarded-for":"${visitor}"`)
+      }
+      await expect(seen()).resolves.not.toContain(`"x-forwarded-for":"${visitor}"`)
+      const conf = join(root, '_proxy', 'conf', 'Caddyfile')
+      writeFileSync(conf, caddyfile(true))
+      await reload()
+      await expect.poll(seen, { interval: 250, timeout: 30_000 }).toContain(`"x-forwarded-for":"${visitor}"`)
+      // Someone who opened the address over plain HTTP is sent to HTTPS, which Caddy can't see for itself there.
+      const before = readFileSync(site)
+      writeFileSync(site, siteText(echo, 'echo.example.test', 'internal', true))
+      await reload()
+      await expect.poll(async () => {
+        const { status } = await ask('echo.example.test', '/', { headers: { 'x-forwarded-proto': 'http' } })
+        return status
+      }, { interval: 250, timeout: 30_000 }).toBe(308)
+      writeFileSync(site, before)
+      // Without it nobody is believed again, and the site itself didn't change.
+      writeFileSync(conf, caddyfile(false))
+      await reload()
+      await expect.poll(seen, { interval: 250, timeout: 30_000 }).not.toContain(`"x-forwarded-for":"${visitor}"`)
     } finally {
       rmSync(site, { force: true })
       await docker('rm', '--force', `popos-${echo}`)

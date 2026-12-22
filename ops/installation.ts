@@ -383,10 +383,14 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ${MIGRATION_ROLE} IN SCHEMA meta GRANT SELECT 
 
 // No access log. The error log names the address asked for and the page it was asked from, and pairing and invite links
 // carry their codes there.
-export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has its own file in sites/.
+//
+// Who the visitor is gets decided here, for every site at once: the next run after a change of the tunnel settles it for
+// the installations that nobody ran again too. Behind the tunnel every request comes from this host, and Cloudflare says
+// who asked in a header of its own.
+export const caddyfile = (tunnel: boolean): string => `# Written by ops/new-client.ts. Each installation has its own file in sites/.
 {
 	skip_install_trust
-	log default {
+${tunnel ? '\tservers {\n\t\ttrusted_proxies static private_ranges\n\t\tclient_ip_headers Cf-Connecting-Ip\n\t}\n' : ''}	log default {
 		output stderr
 		format filter {
 			request>uri regexp \\?.* ?hidden
@@ -397,13 +401,15 @@ export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has 
 import sites/*.caddy
 `
 
-// Behind a tunnel every request comes from this host, and who asked is in Cloudflare's own header.
+// Behind the tunnel a visitor on plain HTTP also arrives here over HTTPS, and Cloudflare says so.
 export function siteText(slug: string, domain: string, tls: Tls, tunnel = false): string {
+  const toHttps = tunnel ? `\t@plain header X-Forwarded-Proto http\n\tredir @plain https://${domain}{uri} 308\n` : ''
   return `${domain} {
-${tls === 'internal' ? '\ttls internal\n' : ''}	respond /readyz 404
+${tls === 'internal' ? '\ttls internal\n' : ''}${toHttps}	respond /readyz 404
 	reverse_proxy popos-${slug}:7337 {
 		flush_interval -1
-${tunnel ? '\t\theader_up X-Forwarded-For {header.Cf-Connecting-Ip}\n' : ''}	}
+		header_up X-Forwarded-For {client_ip}
+	}
 }
 `
 }
@@ -431,3 +437,16 @@ export function parsePort(value: string, name: string): { host: string; port: nu
   const host = match[1]
   return { host: !host || host === '0.0.0.0' ? '127.0.0.1' : host, port }
 }
+
+// Where the host's proxy listens and whether it is behind a tunnel, from its settings.env. Checked before anything is made.
+export function proxyAt(settings: Env): { httpPort: string; https: { host: string; port: number }; httpsPort: string; tunnel: boolean } {
+  const httpPort = settings.POPOS_HTTP_PORT ?? '80'
+  const httpsPort = settings.POPOS_HTTPS_PORT ?? '443'
+  parsePort(httpPort, 'POPOS_HTTP_PORT')
+  const https = parsePort(httpsPort, 'POPOS_HTTPS_PORT')
+  return { httpPort, https, httpsPort, tunnel: checkTunnel(settings.POPOS_TUNNEL, [httpPort, httpsPort]) }
+}
+
+// What the operator sets in Cloudflare, by the names its panel uses.
+export const published = (domain: string, httpsPort: string): string =>
+  `In the tunnel, publish ${domain} with service https://${httpsPort}, Origin Server Name ${domain}, and TLS certificate verification disabled`

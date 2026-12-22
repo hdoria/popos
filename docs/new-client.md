@@ -138,7 +138,9 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 ### Behind Cloudflare's tunnel
 
-On a host that opens no ports, a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) can be the only way in. `cloudflared` has to run on the same host. Docker publishes ports past the rules of `ufw`, so keep the proxy on `127.0.0.1`. Create `<root>/_proxy/settings.env` before the first run, or change it and run the command again for each installation:
+On a host that opens no ports, a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) can be the only way in. Docker publishes ports past the rules of `ufw`, so the proxy has to stay on `127.0.0.1`. `cloudflared` has to reach that address: run it as a service of the host, or in a container with `--network host`.
+
+Create `<root>/_proxy/settings.env` before the first run, or change it and run the command again for each installation:
 
 ```bash
 POPOS_HTTP_PORT=127.0.0.1:8080
@@ -146,18 +148,22 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 POPOS_TUNNEL=cloudflare
 ```
 
-Then add a public hostname to the tunnel for each installation:
+Then add a published application to the tunnel for each installation. Older panels call it a public hostname.
 
 | | |
 |---|---|
 | Hostname | The installation's domain |
 | Service | `https://127.0.0.1:8443` |
 | Origin Server Name | The installation's domain |
-| No TLS Verify | On. The certificate is of the proxy's own authority and never leaves the host. |
+| Disable TLS certificate verification (No TLS Verify) | On. The certificate is of the proxy's own authority and never leaves the host. |
 
-This is for the whole host. Every address loses the port, `--tls` has no effect, and Let's Encrypt is not used. The command checks the proxy on this host and doesn't try the public address.
+This is for the whole host. Every address loses the port, plain HTTP is sent to HTTPS, and Let's Encrypt is not used. `--tls` is kept for the day the tunnel goes. The command checks the proxy on this host and doesn't try the public address.
 
-The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. With the ports on another address, anyone could write that header and get around the limit on wrong guesses, so the command refuses them. A program on the host, or a server on the proxy's networks, can still write it.
+From the first run on, no installation answers outside the tunnel. Until you run the command for each of the others, all visitors of one of them count as the same address, and share the limit on wrong guesses.
+
+The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. With the ports on another address, anyone could write that header and get around the limit, so the command refuses them. A program on the host, or a server on the proxy's networks, can still write it. In Cloudflare, leave the *Remove visitor IP headers* transform off, or all visitors count as one address, and don't set *Pseudo IPv4* to overwrite headers.
+
+**To stop using the tunnel**, remove `POPOS_TUNNEL`, set the ports, point each domain at the host and run the command for each installation. Before it opens the ports, the first run makes the proxy stop believing that header, for every site.
 
 ## Change it later
 

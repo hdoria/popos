@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, test } from 'vitest'
-import { checkDomain, checkRoot, checkSlug, checkTunnel, layoutOf, networkName, parseEnv, parsePort, readEnv, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
+import { caddyfile, checkDomain, checkRoot, checkSlug, checkTunnel, layoutOf, networkName, parseEnv, parsePort, readEnv, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
 import { type Docker, dockerEnv, failure, newClient, parseOptions, UsageError } from '../ops/new-client'
 import { POSTGRES_IMAGE } from './helpers/postgres-proof'
 
@@ -80,9 +80,12 @@ it('asks for its own certificate only when told to, and never serves the health 
   expect(siteText('acme', 'chat.acme.com', 'public')).toContain('respond /readyz 404')
 })
 
-test("reads Cloudflare's word on who is visiting only behind its tunnel", () => {
-  expect(siteText('acme', 'chat.acme.com', 'internal')).not.toContain('Cf-Connecting-Ip')
-  expect(siteText('acme', 'chat.acme.com', 'internal', true)).toContain('header_up X-Forwarded-For {header.Cf-Connecting-Ip}')
+test("reads Cloudflare's word on who is visiting only behind its tunnel, for every site at once", () => {
+  expect(caddyfile(false)).not.toContain('client_ip_headers')
+  expect(caddyfile(true)).toContain('client_ip_headers Cf-Connecting-Ip')
+  // A site never says it: one that nobody ran again would go on believing it once the tunnel is gone.
+  expect(siteText('acme', 'chat.acme.com', 'internal')).toContain('header_up X-Forwarded-For {client_ip}')
+  expect(siteText('acme', 'chat.acme.com', 'internal', true)).not.toContain('Cf-Connecting-Ip')
 })
 
 it('runs the PostgreSQL the proof ran', () => {
@@ -526,10 +529,32 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     // Let's Encrypt has no part in it.
     expect(said.join('\n')).not.toContain('Encrypt')
     const layout = layoutOf(checkRoot(root), 'acme')
-    expect(readEnv(layout.settings)).toMatchObject({ POPOS_TLS: 'internal', POPOS_URL: 'https://chat.acme.com' })
-    expect(readFileSync(layout.site).toString()).toContain('Cf-Connecting-Ip')
+    expect(readEnv(layout.settings)).toMatchObject({ POPOS_TLS: 'public', POPOS_URL: 'https://chat.acme.com' })
+    expect(readFileSync(layout.site).toString()).toContain('tls internal')
+    expect(readFileSync(layout.site).toString()).toContain('redir @plain https://chat.acme.com{uri} 308')
+    const conf = join(layout.proxyConf, 'Caddyfile')
+    expect(readFileSync(conf).toString()).toContain('Cf-Connecting-Ip')
     // Kept for the runs that follow.
     expect(readEnv(settings).POPOS_TUNNEL).toBe('cloudflare')
+
+    // Without the tunnel, a run for another installation is enough for this one's site too, even one cut short as the
+    // proxy opens its ports.
+    writeFileSync(settings, 'POPOS_HTTP_PORT=80\nPOPOS_HTTPS_PORT=127.0.0.1:1\n')
+    const believed: boolean[] = []
+    const cut: Docker = async (args, o) => {
+      if (/proxy\.yaml (?:create|up)/u.test(args.join(' '))) {
+        believed.push([conf, layout.site].some((file) => readFileSync(file).toString().includes('Cf-Connecting-Ip')))
+        throw new Error('stopped')
+      }
+      return await docker(args, o)
+    }
+    const globex = parseOptions(['globex', '--domain', 'chat.globex.com', '--brand', brand, '--root', root])
+    await expect(newClient(globex, { docker: cut, say: () => {} })).rejects.toThrow('stopped')
+    expect(believed).toStrictEqual([false])
+
+    // And its certificate is Let's Encrypt's again, as first asked.
+    await run('acme')
+    expect(readFileSync(layout.site).toString()).not.toContain('tls internal')
   })
 
   it.each(['installation.env', 'postgres-password'])('refuses to make another %s over existing data', async (file) => {
