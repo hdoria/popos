@@ -6,6 +6,7 @@
 // POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,7 +25,10 @@ import {
 
 import { isRecord } from "../src/core/ai/service";
 import type { HttpAnswer, Probe, Transport } from "../src/core/ai/service";
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  PostgresAdministration,
+  shareAdministration,
+} from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
@@ -34,6 +38,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { AdministrationRefusal } from "../src/shared/administration";
 import { AgentRefusal } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
@@ -66,6 +71,8 @@ const GEMINI: AiChoice = {
   provider: "gemini",
 };
 const MIGRATION = 54;
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 interface Sent {
   body: Record<string, unknown>;
@@ -161,7 +168,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const sent: Sent[] = [];
       const probed: string[] = [];
       const answering = { with: o.answer ?? (() => words("Hello")) };
-      const check = { status: o.probe ?? 200 };
+      const check: { status: number; with?: Probe } = {
+        status: o.probe ?? 200,
+      };
       const transport: Transport = async (url, init): Promise<HttpAnswer> => {
         const one = {
           body: bodyOf(init.body),
@@ -172,9 +181,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const body = await answering.with(one);
         return { json: async () => body, status: 200 };
       };
-      const probe: Probe = async (url) => {
+      const probe: Probe = async (url, init) => {
         probed.push(url);
-        return { status: check.status };
+        return (
+          (await check.with?.(url, init)) ?? {
+            json: async () => ({}),
+            status: check.status,
+          }
+        );
       };
       const serverKey =
         o.serverKey ?? Buffer.from(installation.secrets.serverKey, "base64");
@@ -609,22 +623,201 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         default: null,
         serverModel: "gpt-5.5",
       });
-      // A key saved here comes first, and removing it goes back to the server's.
-      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "openai" });
-      await s.ai.setDefault(FIXTURE.owner, {
-        model: AI_CATALOG.openai.models[0].id,
-        provider: "openai",
-      });
-      await s.ask(agent.id);
-      expect(s.sent[1]?.headers).toContain(KEY);
-      await s.ai.remove(FIXTURE.owner, "openai");
-      await s.ask(agent.id);
-      expect(s.sent[2]?.headers).toContain(ENV_KEY);
       await s.ai.setDefault(FIXTURE.owner, null);
       const none = await server();
       await expect(
         refusal(none.ai.setDefault(FIXTURE.owner, null))
       ).resolves.toBe("invalid");
+    }, 60_000);
+
+    it("uses the key saved here before the server's own, with no default chosen", async () => {
+      const env = {
+        TUCANO_OPENAI_API_KEY: ENV_KEY,
+        TUCANO_OPENAI_MODEL: "gpt-5.5",
+      };
+      const answer = () => responses("Hello");
+      const s = await server({ answer, env });
+      const agent = await s.agents.create(FIXTURE.owner, {
+        handle: "saved-first",
+        name: "Saved",
+      });
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "openai" });
+      await expect(s.ai.settings(FIXTURE.owner)).resolves.toMatchObject({
+        default: null,
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
+      expect(s.sent[0]?.headers).toContain(KEY);
+      expect(s.sent[0]?.body.model).toBe("gpt-5.5");
+
+      const stopped = async (on: typeof s) => {
+        const before = on.sent.length;
+        await expect(on.ask(agent.id)).resolves.toMatchObject({
+          reason: "provider-unavailable",
+          status: "failed",
+        });
+        expect(on.sent).toHaveLength(before);
+      };
+      await sql.query("UPDATE ai_connections SET status = 'review'");
+      await stopped(s);
+      await s.ai.check(FIXTURE.owner, "openai");
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
+      expect(s.sent[1]?.headers).toContain(KEY);
+      await s.replies.stop();
+
+      // Nor is the server's key used when the saved one can't be read, by
+      // default or for an agent that chose OpenAI itself.
+      const other = await server({
+        answer,
+        env,
+        serverKey: Buffer.alloc(32, 7),
+      });
+      await stopped(other);
+      const model = AI_CATALOG.openai.models[0].id;
+      await other.agents.update(FIXTURE.owner, agent.id, {
+        ai: { model, provider: "openai" },
+      });
+      await stopped(other);
+      await other.agents.update(FIXTURE.owner, agent.id, { ai: null });
+      await other.ai.remove(FIXTURE.owner, "openai");
+      await expect(other.ask(agent.id)).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(other.sent[0]?.headers).toContain(ENV_KEY);
+    }, 60_000);
+
+    it("sums up a thread of a DM through the provider of its own agent", async () => {
+      const s = await server({
+        answer: ({ url }) =>
+          url.includes("anthropic") ? words("Claude") : geminiSays("Gemini"),
+      });
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
+      await s.ai.connect(FIXTURE.owner, {
+        key: GEMINI_KEY,
+        provider: "gemini",
+      });
+      const agent = await s.agents.create(FIXTURE.owner, {
+        ai: GEMINI,
+        handle: "threads",
+        name: "Threads",
+      });
+      const who = { id: FIXTURE.member };
+      const dm = await s.agents.openDm(who.id, agent.id);
+      const root = await s.chat.sendMessage(who, {
+        conversationId: dm.id,
+        text: "A private question",
+      });
+      await s.replies.idle();
+      await new ThreadSummaries(s.pool, s.ai).summarize(
+        who.id,
+        root?.id ?? ""
+      );
+      expect(s.sent.map((x) => new URL(x.url).host)).toStrictEqual([
+        "generativelanguage.googleapis.com",
+        "generativelanguage.googleapis.com",
+      ]);
+      expect(JSON.stringify(s.sent[1]?.body)).toContain("A private question");
+    }, 60_000);
+
+    it("looks at the files again right before they would leave", async () => {
+      const before = await server();
+      await before.ai.connect(FIXTURE.owner, {
+        key: KEY,
+        provider: "deepseek",
+      });
+      const { models } = AI_CATALOG.deepseek;
+      const agent = await before.agents.create(FIXTURE.owner, {
+        ai: { model: models[0].id, provider: "deepseek" },
+        handle: "late-change",
+        name: "Late",
+      });
+      const who = { id: FIXTURE.member };
+      const dm = await before.agents.openDm(who.id, agent.id);
+      // Written while nothing answers, then the agent gets a model of words.
+      await before.replies.stop();
+      await answerRpc(before.chat, who, "sendMessage", {
+        conversationId: dm.id,
+        images: [{ data: PNG, mime: "image/png", name: "a.png" }],
+        shareFiles: true,
+        text: "Look",
+      });
+      const textOnly = models.find((m) => !m.images);
+      await before.agents.update(FIXTURE.owner, agent.id, {
+        ai: { model: textOnly?.id, provider: "deepseek" },
+      });
+      const after = await server();
+      await after.replies.idle();
+      const [last] = await after.replies.replies(who.id, dm.id);
+      expect(last).toMatchObject({
+        reason: "files-unsupported",
+        status: "failed",
+      });
+      expect(after.sent).toStrictEqual([]);
+    }, 60_000);
+
+    it("changes nothing while a call that may read the keys is being sent", async () => {
+      const s = await server();
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
+      const changes = [
+        async () => {
+          await s.ai.setDefault(FIXTURE.owner, null).catch(() => {});
+        },
+        async () => {
+          await s.ai.check(FIXTURE.owner, "anthropic");
+        },
+        async () => {
+          const key = OTHER_KEY;
+          await s.ai.connect(FIXTURE.owner, { key, provider: "anthropic" });
+        },
+        async () => {
+          await s.ai.remove(FIXTURE.owner, "anthropic");
+        },
+      ];
+      for (const change of changes) {
+        const reader = await sql.connect();
+        try {
+          await reader.query("BEGIN");
+          await shareAdministration(reader);
+          let settled = false;
+          const changing = change().then(() => {
+            settled = true;
+          });
+          await expect
+            .poll(async () => {
+              const { rows } = await sql.query(
+                "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+              );
+              return settled ? "went ahead" : rows.length;
+            })
+            .toBe(1);
+          await reader.query("COMMIT");
+          await changing;
+        } finally {
+          reader.release();
+        }
+      }
+    }, 60_000);
+
+    it("gives up on a check the provider doesn't answer within 15 seconds", async () => {
+      const s = await server();
+      const late = new AbortController();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+        ms === 15_000 ? late.signal : timeout(ms)
+      );
+      s.check.with = async (_url, { signal }) => {
+        const gone = once(signal, "abort");
+        late.abort();
+        await gone;
+        throw new Error("aborted");
+      };
+      await expect(
+        refusal(
+          s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" })
+        )
+      ).resolves.toBe(L("core.ai.checkFailed"));
+      await expect(s.ai.settings(FIXTURE.owner)).resolves.toMatchObject({
+        connections: [],
+      });
     }, 60_000);
 
     it("says before sending that a model doesn't take the files", async () => {
@@ -638,11 +831,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const who = { id: FIXTURE.member };
       const dm = await s.agents.openDm(who.id, agent.id);
-      const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       const send = answerRpc(s.chat, who, "sendMessage", {
         conversationId: dm.id,
-        images: [{ data: png, mime: "image/png", name: "a.png" }],
+        images: [{ data: PNG, mime: "image/png", name: "a.png" }],
         shareFiles: true,
         text: "Look",
       });

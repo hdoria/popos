@@ -44,7 +44,11 @@ import type { AiKeys } from "./ai-keys";
 import type { AiServices, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
-import { OPENAI_KEY_ENV, openAiService } from "./openai-responses";
+import {
+  OPENAI_KEY_ENV,
+  openAiService,
+  responsesService,
+} from "./openai-responses";
 import { Refusal } from "./refusal";
 import { agents, aiConnections, aiDefault } from "./schema";
 import { transaction } from "./transaction";
@@ -122,7 +126,7 @@ export class PostgresAiConnections implements AiServices {
   private readonly probe: Probe;
   // What the server's own settings name, and their key, for an agent that
   // chose one of OpenAI's models.
-  private readonly own: { key: string; service: AgentService } | undefined;
+  private readonly own: { key: string; model: string } | undefined;
   private readonly pool: Pool;
   private connected = false;
 
@@ -131,10 +135,10 @@ export class PostgresAiConnections implements AiServices {
     this.keys = o.keys;
     this.transport = o.transport ?? fetchTransport;
     this.probe = o.probe ?? fetchTransport;
-    const service = openAiService(o.env ?? {}, this.transport);
+    const model = openAiService(o.env ?? {}, this.transport)?.model;
     const key = o.env?.[OPENAI_KEY_ENV]?.trim();
     this.own =
-      service !== undefined && key !== undefined ? { key, service } : undefined;
+      model !== undefined && key !== undefined ? { key, model } : undefined;
   }
 
   // Once, before anyone connects: whether anything is connected here.
@@ -169,19 +173,23 @@ export class PostgresAiConnections implements AiServices {
     choice: AiChoice | null
   ): Promise<AgentService | Unanswered> {
     const use = choice ?? (await defaultIn(db));
-    if (use === null) {
-      return this.own?.service ?? "not-configured";
+    const { own } = this;
+    if (use === null && own === undefined) {
+      return "not-configured";
     }
-    const [row] = await db
-      .select()
-      .from(aiConnections)
-      .where(eq(aiConnections.provider, use.provider));
-    const key =
-      row === undefined ? this.serverKey(use.provider) : this.keyOf(row);
+    const provider = use?.provider ?? "openai";
+    const row = await connectionOf(db, provider);
+    const key = row === undefined ? this.serverKey(provider) : this.keyOf(row);
     if (key === undefined || (row !== undefined && row.status !== "ready")) {
       return "provider-unavailable";
     }
-    return serviceFor(use, key, this.transport) ?? "provider-unavailable";
+    // With no default chosen, the server's own model, which the list may not
+    // have, through the key saved here when there is one.
+    const service =
+      use === null
+        ? own && responsesService({ key, model: own.model }, this.transport)
+        : serviceFor(use, key, this.transport);
+    return service ?? "provider-unavailable";
   }
 
   private serverKey(provider: AiProvider): string | undefined {
@@ -235,7 +243,7 @@ export class PostgresAiConnections implements AiServices {
         return {
           connections,
           default: await defaultIn(db),
-          ...(this.own ? { serverModel: this.own.service.model } : {}),
+          ...(this.own ? { serverModel: this.own.model } : {}),
         };
       },
       SNAPSHOT
@@ -257,7 +265,7 @@ export class PostgresAiConnections implements AiServices {
           .select({ provider: aiConnections.provider })
           .from(aiConnections);
         const own = this.own && {
-          model: this.own.service.model,
+          model: this.own.model,
           provider: "openai" as const,
         };
         return {

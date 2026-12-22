@@ -183,10 +183,13 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
     }
     setBusy(false);
   };
+  const answers =
+    choice?.provider ??
+    (settings.serverModel === undefined ? undefined : "openai");
   const stopped =
-    choice !== null &&
+    answers !== undefined &&
     !settings.connections.some(
-      (c) => c.provider === choice.provider && c.state === "ready"
+      (c) => c.provider === answers && c.state === "ready"
     );
   return (
     <div className="ai-providers__default">
