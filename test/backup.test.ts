@@ -272,6 +272,13 @@ describe('what a restore says was taken away', () => {
     expect(reportText({ ...none, teams: [], noTeams: true }, at)).not.toContain('before teams')
   })
 
+  it('reads a report from an image older than this checkout', () => {
+    // As the versions before teams, and before `still`, wrote it.
+    const cut = [{ name: 'Caio', permissions: [], more: [], sees: true, folders: [] }]
+    const old = JSON.parse(JSON.stringify({ removed: [], purged: [], demoted: [], agents: [], members: [], cut })) as Parameters<typeof reportText>[0]
+    expect(reportText(old, at)).toContain('  Caio: sees fewer agents and channels\n')
+  })
+
   it('is that nobody knows, and what to look at, without a list of who may do what', () => {
     const text = reportText(undefined, { ...at, people: undefined })
     for (const kind of [/CHECK before letting anyone in/, /removed/, /admins/, /permissions cut from a role/, /stopped seeing/, /out of a team/, /folders closed/, /archived/, /moved to a narrower folder/]) expect(text).toMatch(kind)

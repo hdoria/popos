@@ -78,8 +78,11 @@ export async function readAccessList(db: { query<R extends object>(sql: string):
   return (await db.query<{ list: AccessList }>(accessSql(teams ? TEAMS_SQL : "'[]'::jsonb"))).rows[0]!.list
 }
 
-export function parseAccessList(text: string): AccessList {
-  const list = JSON.parse(text) as Partial<AccessList> | null
+export const parseAccessList = (text: string): AccessList => checkAccessList(JSON.parse(text))
+
+// One made by another version may lack what came later.
+export function checkAccessList(value: unknown): AccessList {
+  const list = value as Partial<AccessList> | null
   if (list?.format !== 1 || ![list.people, list.members, list.roles, list.folders, list.agents, list.teams ?? []].every(Array.isArray)) throw new Error('The list of who may do what was made by another version. Use the checkout it was made with, or a newer one')
   return { ...list, ...(list.teams ? {} : { teams: [], noTeams: true }) } as AccessList
 }

@@ -10,7 +10,7 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
-import { type AccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
+import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
 export interface Reconciled {
@@ -138,7 +138,9 @@ export interface Lowered {
 // Everything taken away after the copy, taken away again: removals, purges and demotions by the owner under the usual
 // rules, then every grant the later list lacks. It never gives anyone more than the copy did. Run after reconcile, so
 // what these change is already closed.
-export async function applyStanding(admin: Pool, later: AccessList): Promise<Lowered> {
+export async function applyStanding(admin: Pool, sent: AccessList): Promise<Lowered> {
+  // The checkout that read it can be older than this server.
+  const later = checkAccessList(sent)
   const people = (await readAccessList(admin)).people
   const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents UNION ALL SELECT id, name FROM teams')).rows.map((r) => [r.id, r.name]))
   const name = (id: string): string => names.get(id) || id
