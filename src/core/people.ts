@@ -8,7 +8,6 @@ import { isLang, L, type Lang } from '../shared/lang'
 import { entryOf } from '../shared/connector-catalog'
 import { MENTION } from '../shared/mention-text'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
-import type { InboxDoc, InboxDocDate } from '../shared/docs'
 import { CODE_SPANS, scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Invite, type InviteInfo, type Memory, type Message, type MiniApp, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, proposalsOf } from '../shared/types'
 import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
@@ -216,8 +215,6 @@ export function personNamed(name: string, people: Person[]): Person | undefined 
 }
 
 export class People {
-  // Documentos' part of the inbox, set by the core once Documentos is open (a People made elsewhere, to check access, has none).
-  docsInbox?: (person: Person) => { documents: InboxDoc[]; docDates: InboxDocDate[] }
   // A person's own account on a connector that is each person's, set by the core with the connector manager:
   // how its connection is, or nothing when they connected none (a People made elsewhere knows of none).
   accountOf?: (connectorId: string, personId: string) => { status: Connector['status']; error?: string } | undefined
@@ -615,12 +612,7 @@ export class People {
     const proposals = isAdmin(person) ? this.forwardedProposals() : []
     const harness = this.harnessNotices(person)
     const joined = this.joinedNotices(person, now)
-    // Documents never break the inbox: if Documentos can't say, they are left out.
-    let docs: { documents: InboxDoc[]; docDates: InboxDocDate[] } | undefined
-    try {
-      docs = this.docsInbox?.(person)
-    } catch {}
-    return { approvals, questions, ...(answered.length ? { answered } : {}), ...(proposals.length ? { proposals } : {}), ...(harness.length ? { harness } : {}), ...(joined.length ? { joined } : {}), ...(docs?.documents.length ? { documents: docs.documents } : {}), ...(docs?.docDates.length ? { docDates: docs.docDates } : {}) }
+    return { approvals, questions, ...(answered.length ? { answered } : {}), ...(proposals.length ? { proposals } : {}), ...(harness.length ? { harness } : {}), ...(joined.length ? { joined } : {}) }
   }
 
   // What this person's harnesses changed over MCP since they last looked: one line per harness,

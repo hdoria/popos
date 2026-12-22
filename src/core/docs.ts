@@ -232,19 +232,8 @@ export class Docs extends DocsFiling {
     if (this.deps.people().some((p) => p.id !== whose && personMay(p, folders, d.folderId, 'view')))
       throw new UserError(L('core.docs.otherPeopleSeeThisDocument'))
   }
-  // For the team's log (src/core/index.ts), read before a change: a document as the index has it, a
-  // folder's own access, and a folder's path in words. Nothing here is given to a person as it is.
-  peek(docId: string): Doc | undefined {
-    return this.ready ? this.index.doc(docId) : undefined
-  }
-  folderAccess(folderId: string): FolderAccess | null | undefined {
-    return this.ready ? this.index.folders().find((f) => f.id === folderId)?.access : undefined
-  }
-  folderName(folderId: string): string {
-    return this.ready ? folderPath(this.index.folders(), folderId).join(' › ') : ''
-  }
-  // Where a document came from, when it was just moved out of the team's folders into a personal one:
-  // for the team's log, since from there on only its person reads its history. Null for any other move.
+  // Where a document came from, when it was just moved out of the team's folders into a personal one,
+  // since from there on only its person reads its history. Null for any other move.
   takenToPersonal(before: Doc, after: Doc): { name: string; folder: string } | null {
     const folders = this.index.folders()
     if (!effectiveAccess(folders, after.folderId).privateTo || effectiveAccess(folders, before.folderId).privateTo) return null
