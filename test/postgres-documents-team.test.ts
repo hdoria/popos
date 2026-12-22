@@ -50,8 +50,8 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
   let sql: Pool // with the migration credentials: looking from outside the application
   const pools: Pool[] = []
 
-  const server = async (o: DocumentsOptions = {}) => {
-    const pool = await startInstallation(alpha)
+  const server = async (o: DocumentsOptions = {}, installation = alpha) => {
+    const pool = await startInstallation(installation)
     pools.push(pool)
     const told: string[][] = []
     const docs = new PostgresDocuments(pool, { ...o, told: (ids) => void told.push([...ids].sort()) })
@@ -204,6 +204,50 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     expect(await why(s.docs.saveFolder(ana, { id: sub.id, parentId: other.id, name: 'Sub', rule: '' }))).toBe(ONLY_ADMIN)
   })
 
+  it('gives the same refusals for a missing document and one whose access was revoked', async () => {
+    const s = await server()
+    const { owner, member } = FIXTURE
+    const mine = personal(await s.docs.tree(member), member)
+    const top = await root_(s, 'Notas restritas', people({ [member]: 'edit' }))
+    const first = await s.docs.add(owner, { folderId: top.id, name: 'notas.txt', data: b64('Primeira') })
+    const file = { folderId: top.id, name: first.name }
+    const doc = await s.docs.addVersion(owner, { ...file, id: first.id, expectedVersion: first.version, data: b64('Segunda') })
+    expect(await s.docs.text(member, doc.id, 1)).toEqual({ text: 'Primeira' })
+    await s.docs.saveFolder(owner, { id: top.id, parentId: null, name: top.name, rule: '', access: people({}) })
+    const history = await s.docs.history(owner, doc.id)
+    const missing = '00000000-0000-4000-8000-000000000000'
+    const version = doc.version
+    s.told.length = 0
+    for (const id of [doc.id, missing]) {
+      expect(await why(s.docs.text(member, id))).toBe(GONE_DOC)
+      expect(await why(s.docs.text(member, id, 1))).toBe(GONE_DOC)
+      expect(await s.docs.file(member, id)).toBeUndefined()
+      expect(await s.docs.file(member, id, 1)).toBeUndefined()
+      expect(await why(s.docs.history(member, id))).toBe(GONE_DOC)
+      expect(await why(s.docs.rename(member, id, 'novo.txt'))).toBe(GONE_DOC)
+      expect(await why(s.docs.move(member, id, mine.id))).toBe(GONE_DOC)
+      expect(await why(s.docs.addVersion(member, { ...file, id, expectedVersion: version, data: b64('Terceira') }))).toBe(GONE_DOC)
+      expect(await why(s.docs.restoreVersion(member, { id, n: 1, folderId: top.id, expectedVersion: version }))).toBe(GONE_DOC)
+      expect(await why(s.docs.decide(member, { id, ok: true, version }))).toBe(GONE_DOC)
+      expect(await why(s.docs.makeOfficial(member, { id, version }))).toBe(GONE_DOC)
+      expect(await why(s.docs.toWiki(member, { id, version }))).toBe(GONE_DOC)
+      expect(await why(s.docs.trash(member, id))).toBe(GONE_DOC)
+    }
+    expect(s.told).toEqual([])
+    expect((await s.docs.tree(owner)).docs.find((d) => d.id === doc.id)).toEqual(doc)
+    expect(await s.docs.history(owner, doc.id)).toEqual(history)
+
+    await s.docs.trash(owner, doc.id)
+    s.told.length = 0
+    for (const id of [doc.id, missing]) {
+      expect(await why(s.docs.restore(member, id))).toBe(GONE_DOC)
+      expect(await why(s.docs.purge(member, id))).toBe(GONE_DOC)
+    }
+    expect(s.told).toEqual([])
+    expect((await s.docs.restore(owner, doc.id)).changed).toBe(true)
+    expect(await s.docs.text(owner, doc.id)).toEqual({ text: 'Segunda' })
+  })
+
   it('takes access back from the commit on, and tells whoever lost it, with an event that names nothing', async () => {
     const pool = await startInstallation(alpha)
     pools.push(pool)
@@ -320,6 +364,40 @@ describe.skipIf(!PROOF)('team folders in Documentos on PostgreSQL', () => {
     expect(await why(s.docs.purge(ana, doc.id))).toBe(ONLY_ADMIN)
     await s.docs.purge(FIXTURE.owner, doc.id)
     expect((await sql.query('SELECT count(*)::int AS n FROM documents WHERE id = $1', [doc.id])).rows[0].n).toBe(0)
+  })
+
+  it('lets the owner take a team file into a personal folder only as its sole reader, never the folder itself', async () => {
+    // Use the second installation so admins added in other cases cannot see this team folder.
+    const s = await server({}, loadProof(root)[1]!)
+    const { owner, member } = FIXTURE
+    const mine = personal(await s.docs.tree(owner), owner)
+    const top = await root_(s, 'Minutas ficticias', people({ [member]: 'view' }))
+    const doc = await s.docs.add(owner, { folderId: top.id, name: 'minuta.txt', data: b64('Minuta fictícia') })
+    const folder = { id: top.id, name: top.name, rule: '' }
+    s.told.length = 0
+    expect(await why(s.docs.saveFolder(owner, { ...folder, parentId: mine.id }))).toBe(NOT_ALLOWED)
+    expect(await why(s.docs.move(owner, doc.id, mine.id))).toBe('Other people see this document, so it does not go to a personal folder. First the owner or an admin makes its folder yours alone.')
+    expect(s.told).toEqual([])
+    expect((await s.docs.tree(member)).docs.find((d) => d.id === doc.id)).toEqual(doc)
+    expect(await s.docs.text(member, doc.id)).toEqual({ text: 'Minuta fictícia' })
+
+    await s.docs.saveFolder(owner, { ...folder, parentId: null, access: people({}) })
+    s.told.length = 0
+    expect(await why(s.docs.saveFolder(owner, { ...folder, parentId: mine.id }))).toBe(NOT_ALLOWED)
+    const moved = await s.docs.move(owner, doc.id, mine.id, undefined, Date.now(), { version: doc.version })
+    expect(moved.value).toMatchObject({ id: doc.id, folderId: mine.id, version: doc.version, hash: doc.hash })
+    expect(s.told).toEqual([[owner]])
+    expect((await s.pool.query('SELECT owner, team FROM documents WHERE id = $1', [doc.id])).rows[0]).toEqual({ owner, team: false })
+    expect(await s.docs.text(owner, doc.id)).toEqual({ text: 'Minuta fictícia' })
+    expect((await s.docs.history(owner, doc.id)).events.map((e) => e.action)).toEqual(['created', 'moved'])
+
+    // Restoring access to the original folder does not return the file or disclose its private move.
+    await s.docs.saveFolder(owner, { ...folder, parentId: null, access: people({ [member]: 'view' }) })
+    expect((await s.docs.tree(member)).docs.map(d => d.id)).not.toContain(doc.id)
+    expect(await why(s.docs.text(member, doc.id))).toBe(GONE_DOC)
+    expect(await why(s.docs.history(member, doc.id))).toBe(GONE_DOC)
+    await s.docs.move(owner, doc.id, top.id)
+    expect((await s.docs.history(member, doc.id)).events.map((e) => [e.action, e.detail])).toEqual([['created', ''], ['moved', top.name]])
   })
 
   it('names a folder in a file’s history only to whoever sees it now', async () => {

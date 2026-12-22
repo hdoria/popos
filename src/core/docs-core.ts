@@ -23,7 +23,6 @@ export interface DocsDeps {
   artifact: (id: string) => Artifact | undefined
   canSeeArtifact: (person: Person, artifact: Artifact) => boolean // the conversation it was shown in, as the person reads it
   emit: () => void
-  onSaved?: (doc: Doc, why: 'created' | 'version' | 'outside') => void // after every new document or new version (the cataloguer listens)
   onReview?: (doc: Doc, folder: DocFolder) => void // a document just began waiting for approval
 }
 
@@ -131,15 +130,7 @@ export class DocsCore {
     // Out of an approval folder: nothing waits any more (a draft is still a draft).
     return d.status === 'review' || d.status === 'official' ? NO_STATUS : keep
   }
-  // Tells the cataloguer and the approvers about a document just saved (never lets their trouble reach the save).
-  saved(doc: Doc, why: 'created' | 'version' | 'outside', waiting: boolean): void {
-    try {
-      this.deps.onSaved?.(doc, why)
-    } catch (e) {
-      console.warn('[docs] onSaved', e)
-    }
-    if (waiting) this.askReview(doc)
-  }
+  // Tells the approvers about a document waiting for them (never lets their trouble reach the save).
   askReview(doc: Doc): void {
     try {
       const folder = this.index.folders().find((f) => f.id === doc.folderId)
@@ -307,7 +298,7 @@ export class DocsCore {
     return { name: clean, kind }
   }
 
-  async create(p: { checkWrite?: (folderId: string) => void; folderId: string; name: string; data: Buffer; summary?: string; origin?: DocOrigin; by: string; note?: string; draft?: boolean; filing?: Doc['filing']; action?: Extract<DocAction, 'created' | 'saved-from-chat'> }): Promise<Doc> {
+  async create(p: { checkWrite?: (folderId: string) => void; folderId: string; name: string; data: Buffer; summary?: string; origin?: DocOrigin; by: string; note?: string; draft?: boolean; action?: Extract<DocAction, 'created' | 'saved-from-chat'> }): Promise<Doc> {
     const file = this.checkFile(p.name, p.data)
     // Extraction yields to folder moves, deletion and sharing changes. Resolve the final path only now.
     const text = await this.indexable(file.name, file.kind, p.data)
@@ -317,21 +308,19 @@ export class DocsCore {
     const name = uniqueName(file.name, this.nameTaken(folders, p.folderId))
     const path = this.place(safeJoin(this.folderDir(folders, p.folderId), name))
     writeFileSync(path, p.data, { mode: 0o600, flag: 'wx' })
-    return this.record({ folderId: p.folderId, name, kind: file.kind, data: p.data, text, summary: p.summary, origin: p.origin ?? {}, by: p.by, note: p.note ?? '', action: p.action ?? 'created', ...(p.draft ? { draft: true } : {}), ...(p.filing ? { filing: p.filing } : {}) })
+    return this.record({ folderId: p.folderId, name, kind: file.kind, data: p.data, text, summary: p.summary, origin: p.origin ?? {}, by: p.by, note: p.note ?? '', action: p.action ?? 'created', ...(p.draft ? { draft: true } : {}) })
   }
 
   // A file already in place (found by the scan, or just written): indexed as version 1.
-  record(p: { folderId: string; name: string; kind: DocKind; data: Buffer; text: string; summary?: string; origin?: DocOrigin; by: string; note?: string; action: DocAction; at?: number; draft?: boolean; filing?: Doc['filing'] }): Doc {
+  record(p: { folderId: string; name: string; kind: DocKind; data: Buffer; text: string; summary?: string; origin?: DocOrigin; by: string; note?: string; action: DocAction; at?: number; draft?: boolean }): Doc {
     const at = p.at ?? Date.now()
-    const auto = !p.summary?.trim()
     const origin = p.origin ?? {}
-    const doc: Doc = { id: randomUUID(), folderId: p.folderId, name: p.name, kind: p.kind, summary: (p.summary?.trim() || summaryOf(p.text)).slice(0, 500), size: p.data.length, hash: sha(p.data), version: 1, origin, createdBy: p.by, createdAt: at, updatedBy: p.by, updatedAt: at, trashedAt: null, ...this.statusOnSave(this.index.folders(), p.folderId, p.by, 1, { ...(p.draft ? { draft: true } : {}) }), routineId: origin.routineId ?? null, catalogedAt: null, filing: p.filing ?? null }
+    const doc: Doc = { id: randomUUID(), folderId: p.folderId, name: p.name, kind: p.kind, summary: (p.summary?.trim() || summaryOf(p.text)).slice(0, 500), size: p.data.length, hash: sha(p.data), version: 1, origin, createdBy: p.by, createdAt: at, updatedBy: p.by, updatedAt: at, trashedAt: null, ...this.statusOnSave(this.index.folders(), p.folderId, p.by, 1, { ...(p.draft ? { draft: true } : {}) }), routineId: origin.routineId ?? null, catalogedAt: null, filing: null }
     this.index.putDoc(doc)
-    this.index.setSummaryAuto(doc.id, auto)
     this.index.addVersion({ docId: doc.id, n: 1, at, by: p.by, note: p.note ?? '', size: doc.size, hash: doc.hash })
     this.index.addEvent({ docId: doc.id, at, by: p.by, action: p.action, detail: p.note ?? '' })
     this.reindex(doc, p.text)
-    this.saved(doc, p.by === OUTSIDE ? 'outside' : 'created', doc.status === 'review')
+    if (doc.status === 'review') this.askReview(doc)
     return doc
   }
 
@@ -345,7 +334,7 @@ export class DocsCore {
     const d = this.index.doc(stale.id)
     if (!d || d.trashedAt) throw new UserError(L('core.docsCore.thatDocumentDoesntExistOr'))
     p.checkWrite?.(d.folderId)
-    // The bytes changed (the check above only saw `stale`): the new version is catalogued again, so its dates are found.
+    // The bytes changed (the check above only saw `stale`): the new version is not marked as catalogued.
     const bytesChanged = sha(p.data) !== d.hash
     const folders = this.index.folders()
     const renamed = !!p.name && sameName(file.name) !== sameName(d.name)
@@ -357,14 +346,12 @@ export class DocsCore {
     writeFileSync(path, p.data, { mode: 0o600 })
     if (renamed && path !== current) rmSync(current, { force: true })
     const at = Date.now()
-    const keepSummary = !p.summary?.trim() && !!d.summary
     const next: Doc = { ...d, name, kind: file.kind, size: p.data.length, hash: sha(p.data), version: d.version + 1, summary: (p.summary?.trim() || (d.summary ? d.summary : summaryOf(text))).slice(0, 500), updatedBy: p.by, updatedAt: at, ...this.statusOnSave(folders, d.folderId, p.by, d.version + 1, { prev: d, ...(p.draft ? { draft: true } : {}) }), routineId: p.routineId ?? null, catalogedAt: bytesChanged ? null : d.catalogedAt }
     this.index.putDoc(next)
-    if (!keepSummary) this.index.setSummaryAuto(d.id, !p.summary?.trim())
     this.index.addVersion({ docId: d.id, n: next.version, at, by: p.by, note: p.note ?? '', size: next.size, hash: next.hash })
     this.index.addEvent({ docId: d.id, at, by: p.by, action: p.action ?? 'version', detail: p.detail ?? p.note ?? '' })
     this.reindex(next, text)
-    this.saved(next, p.by === OUTSIDE ? 'outside' : 'version', next.status === 'review')
+    if (next.status === 'review') this.askReview(next)
     return next
   }
 

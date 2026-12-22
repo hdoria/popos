@@ -1,10 +1,56 @@
 import { expect, it } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
-import { bodyOf } from '../src/core/postgres/documents-rules'
+import { checkZip, extractFile } from '../src/core/wiki-extract'
+import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
+import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
 const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
 const bytes = Buffer.from('example')
+
+it('extracts the words of a Word document for search and keeps no text from a damaged copy', async () => {
+  const name = 'contrato.docx'
+  const data = await wordFile()
+  const { kind } = fileKind(name, data)
+  expect(kind).toBe('docx')
+  expect(await bodyOf(kind, name, data, extractFile)).toBe('Cláusula sobre o pangolim')
+
+  // Remove the ZIP end record, leaving the signature and the paragraph intact.
+  const damaged = data.subarray(0, -22)
+  expect(fileKind(name, damaged).kind).toBe('docx')
+  expect(await bodyOf(kind, name, damaged, extractFile)).toBeNull()
+})
+
+it('recognizes a Word file but extracts no text when its ZIP declares 300 MiB unpacked', async () => {
+  const data = await oversizedWordFile()
+  const name = 'contrato.docx'
+  const { kind } = fileKind(name, data)
+  expect(kind).toBe('docx')
+  expect(() => checkZip(data)).toThrow()
+  await expect(extractFile(name, data)).rejects.toThrow()
+  expect(await bodyOf(kind, name, data, extractFile)).toBeNull()
+})
+
+it('allows 5000 ZIP entries and rejects 5001', () => {
+  // The size check inspects only the central directory and its end record.
+  const directory = (entries: number) => {
+    const end = entries * 46
+    const data = Buffer.alloc(end + 22)
+    for (let at = 0; at < end; at += 46) data.writeUInt32LE(0x02014b50, at)
+    data.writeUInt32LE(0x06054b50, end)
+    data.writeUInt16LE(entries, end + 10)
+    return data
+  }
+  expect(() => checkZip(directory(5000))).not.toThrow()
+  expect(() => checkZip(directory(5001))).toThrow()
+})
+
+it('accepts a small ZIP and rejects an unknown unpacked size', async () => {
+  const { data, firstSize } = await wordArchive()
+  expect(() => checkZip(data)).not.toThrow()
+  data.writeUInt32LE(0xffffffff, firstSize)
+  expect(() => checkZip(data)).toThrow()
+})
 
 it('bounds concurrent readers, stops a stalled parser and admits more work afterwards', async () => {
   const read = documentReader(worker('setInterval(() => {}, 1000)'), 100)

@@ -15,11 +15,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import type { AccessView, PendingInvite, RoleView } from '../src/shared/administration'
-import { noAccess, type Doc, type DocFolder, type DocsTree } from '../src/shared/docs'
+import { noAccess, type Doc, type DocFolder, type DocHit, type DocsTree } from '../src/shared/docs'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import type { Snapshot } from '../src/shared/rpc'
 import { openPage as openLine, type Page, waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
+import { wordFile } from './helpers/word-file'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -622,7 +623,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
 
   it('shows a document awaiting approval only to its reviewers in both inbox and snapshot', async () => {
     const author = await enroll('Helena Ficticia', 'member')
-    const admin = await open((await enroll('Livia Ficticia', 'admin')).key)
+    const reviewer = await enroll('Livia Ficticia', 'admin')
+    const admin = await open(reviewer.key)
     const outside = await open((await enroll('Dario Ficticio', 'member')).key)
     const editor = await open(author.key)
     const owner = await open(ownerKey)
@@ -631,12 +633,15 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
       access: { ...noAccess(), people: { [author.id]: 'edit' } }
     })
     const doc = await editor.call<Doc>('docAdd', {
-      folderId: folder.id, name: 'minuta.txt', data: Buffer.from('Minuta fictícia').toString('base64')
+      folderId: folder.id, name: 'minuta.docx', data: (await wordFile()).toString('base64')
     })
     expect(doc).toMatchObject({ folderId: folder.id, status: 'review', version: 1, statusBy: `person:${author.id}` })
     const hidden = await outside.call<DocsTree>('docs')
     expect(hidden.folders.map(f => f.id)).not.toContain(folder.id)
     expect(hidden.docs.map(d => d.id)).not.toContain(doc.id)
+    const search = (page: Page) => page.call<DocHit[]>('docSearch', { q: 'pangolim' })
+    expect(await search(editor)).toMatchObject([{ doc: { id: doc.id }, snippet: 'Cláusula sobre o pangolim' }])
+    expect(await search(outside)).toEqual([])
 
     const check = async (page: Page, waiting: boolean) => {
       const inbox = await page.call<Snapshot['inbox']>('inbox')
@@ -653,8 +658,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     }
     await check(owner, true)
     await check(admin, true)
-    expect(await owner.call<Doc>('docDecide', approve)).toMatchObject({
-      id: doc.id, status: 'official', officialVersion: doc.version, statusBy: `person:${ownerId}`
+    expect(await admin.call<Doc>('docDecide', approve)).toMatchObject({
+      id: doc.id, status: 'official', officialVersion: doc.version, statusBy: `person:${reviewer.id}`
     })
     await check(owner, false)
     await check(admin, false)

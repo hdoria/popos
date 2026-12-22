@@ -3,8 +3,8 @@
 import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import pg, { type Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresDocuments } from '../src/core/postgres/documents'
 import { inboxFor } from '../src/core/postgres/inbox'
@@ -17,7 +17,7 @@ import { serveDocuments } from '../src/server/postgres-documents'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { noAccess, type Doc, type FolderAccess } from '../src/shared/docs'
 import type { Method, Params, Result } from '../src/shared/rpc'
-import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, startInstallation } from './helpers/postgres-proof'
 
 const { owner, member, general } = FIXTURE
 const now = new Date(2030, 0, 7, 8).getTime()
@@ -32,13 +32,17 @@ const offered = (request: ReplyRequest): { n: number; path: string }[] => JSON.p
 describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and reminders on PostgreSQL', () => {
   let root = ''
   let pool: Pool
+  let sql: Pool
   let docs: PostgresDocuments
   let admin: PostgresAdministration
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'pg-document-arrivals-'))
     await prepareProof(root)
-    pool = await startInstallation(loadProof(root)[0]!)
+    const alpha = loadProof(root)[0]!
+    pool = await startInstallation(alpha)
+    sql = new pg.Pool(connection(alpha, 'admin'))
+    sql.on('error', () => undefined)
     docs = new PostgresDocuments(pool)
     admin = new PostgresAdministration(pool)
     await pool.query("INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ('scribe', 'Scribe', 'scribe', 1, 1)")
@@ -48,6 +52,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
 
   afterAll(async () => {
     await pool?.end()
+    await sql?.end()
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
@@ -56,6 +61,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     const methods = new Map<Method, PostgresMethod>()
     const calls: ReplyRequest[] = []
     const events: { type: string; to?: string }[] = []
+    const advice = vi.fn((pasta: number | null) => ({
+      resumo: note, nome: 'Suggested lease', pasta, datas: [{ data: '2030-01-08', o_que: what }]
+    }))
     serveDocuments({
       register: (key, answer) => void methods.set(key, answer),
       tell: (event, to) => void events.push({ type: event.type, to })
@@ -65,15 +73,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
         calls.push(request)
         const pasta = offered(request).find(f => f.path === target)?.n ?? null
         await wait
-        return { ok: true, cut: false, text: JSON.stringify({
-          resumo: note, nome: 'Suggested lease', pasta, datas: [{ data: '2030-01-08', o_que: what }]
-        }) }
+        return { ok: true, cut: false, text: JSON.stringify(advice(pasta)) }
       } }
     })
     const call = <M extends Method>(id: string, method: M, params: Params<M>) =>
       methods.get(method)!({ person: { id, role: id === owner ? 'owner' : 'member', name: 'Test', about: '' }, params, now }) as Promise<Result<M>>
     const arrive = (name: string, who: string = member) => call(who, 'docInboxAdd', { name, data, consent: true })
-    return { calls, events, call, arrive }
+    return { calls, events, call, arrive, advice }
   }
 
   const file = async (who: string, id: string) => (await docs.tree(who, now)).docs.find(d => d.id === id)
@@ -115,6 +121,26 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     }
     expect(events.length).toBeGreaterThan(0)
     expect(events.every(e => e.type === 'docs' && e.to === member)).toBe(true)
+  })
+
+  it('keeps a failed upload analysis private and sends only the next opted-in file on recovery', async () => {
+    const { call, calls, events, arrive, advice } = client()
+    advice.mockImplementationOnce(() => { throw new Error('private catalogue failure') })
+    const text = 'Private draft for review'
+    const doc = await call(member, 'docInboxAdd', { name: 'draft.txt', data: Buffer.from(text).toString('base64'), consent: true })
+    expect(calls).toHaveLength(1)
+    expect(await docs.text(member, doc.id)).toEqual({ text })
+    expect((await file(member, doc.id))?.filing).toEqual({ by: member, at: now, state: 'kept', note: L('core.documentCatalogue.kept') })
+    expect(await date(member, doc.id)).toBeUndefined()
+    expect(await file(owner, doc.id)).toBeUndefined()
+    await call(member, 'docInboxAdd', { name: 'local.txt', data: Buffer.from('Declined analysis').toString('base64'), consent: false })
+    expect(calls).toHaveLength(1)
+    const next = await arrive('next.txt')
+    expect(calls).toHaveLength(2)
+    expect(JSON.parse(calls[1]!.input[0]!.text)).toMatchObject({ name: next.name, text: body })
+    expect(JSON.stringify(calls[1])).not.toMatch(/Private draft for review|Declined analysis|draft\.txt|local\.txt/)
+    expect((await file(member, next.id))?.filing?.note).toBe(note)
+    expect(events.every(e => e.to === member)).toBe(true)
   })
 
   it('saves before dispatch, releases its locks, and rejects late advice after permission is withdrawn', async () => {
@@ -206,8 +232,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     expect(await upcoming(member, doc.id)).toMatchObject({ date: found, folderPath: [target.name], daysLeft: 1 })
     expect(await date(owner, doc.id)).toBeUndefined()
     expect(await upcoming(owner, doc.id)).toBeUndefined()
-    await expect(call(owner, 'docDateDismiss', { id: found.id })).rejects.toBeInstanceOf(Refusal)
-    await expect(call(owner, 'docRemind', { ...reminder(found.id), conversationId: 'owner-dm' })).rejects.toBeInstanceOf(Refusal)
+    const expectMissing = async (operation: Promise<unknown>) => {
+      await expect(operation).rejects.toBeInstanceOf(Refusal)
+      await expect(operation).rejects.toMatchObject({ message: L('core.docsCore.thatDocumentDoesntExistOr') })
+    }
+    for (const id of [found.id, 'missing-date']) {
+      await expectMissing(call(owner, 'docDateDismiss', { id }))
+      await expectMissing(call(owner, 'docRemind', { ...reminder(id), conversationId: 'owner-dm' }))
+    }
+    expect(await date(member, doc.id)).toEqual(found)
     await expect(call(owner, 'docUnfile', { id: doc.id, version: doc.version })).rejects.toBeInstanceOf(Refusal)
     await docs.saveFolder(owner, { ...target, access: { ...noAccess(), everyone: 'view' } })
     expect(await file(member, doc.id)).toMatchObject({ filing: null })
@@ -260,6 +293,37 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     await expect(call(member, 'docRemind', reminder(first.id))).rejects.toBeInstanceOf(Refusal)
   })
 
+  it('lists open dates in order from today through day 365 inclusive', async () => {
+    const { call, advice } = client()
+    const days = ['2031-01-10', '2030-01-14', '2030-01-08', '2031-01-09', '2030-01-09']
+    advice.mockReturnValueOnce({ resumo: note, nome: 'Deadlines', pasta: null, datas: days.map(data => ({ data, o_que: what })) })
+    const doc = await call(member, 'docInboxAdd', { name: 'dates.txt', data: Buffer.from(days.join(' ')).toString('base64'), consent: true })
+    expect((await docs.tree(member, now)).dates.filter(d => d.docId === doc.id)).toHaveLength(days.length)
+    const inbox = await inboxFor(pool, docs, member, new Date(2030, 0, 9, 15).getTime())
+    expect(inbox.docDates?.filter(d => d.doc.id === doc.id).map(d => [d.date.date, d.daysLeft])).toEqual([
+      ['2030-01-09', 0], ['2030-01-14', 5], ['2031-01-09', 365]
+    ])
+  })
+
+  it('keeps a dismissed date away after an identical upload, a restore from the trash and a new revision', async () => {
+    const { call, calls, arrive } = client()
+    const doc = await arrive('dismissed.txt')
+    await call(member, 'docDateDismiss', { id: (await date(member, doc.id))!.id })
+    const gone = async () => {
+      expect(await date(member, doc.id)).toBeUndefined()
+      expect(await upcoming(member, doc.id)).toBeUndefined()
+    }
+    const revision = { id: doc.id, name: doc.name, folderId: doc.folderId, expectedVersion: doc.version }
+    expect(await call(member, 'docAddVersion', { ...revision, data })).toEqual(doc)
+    await gone()
+    await docs.trash(member, doc.id, now)
+    await docs.restore(member, doc.id, now)
+    await gone()
+    await call(member, 'docAddVersion', { ...revision, data: Buffer.from(body + ' again').toString('base64') })
+    await gone()
+    expect(calls).toHaveLength(1)
+  })
+
   it('dismisses an open date and refuses to schedule it from a stale page', async () => {
     const { call, arrive } = client()
     const doc = await arrive('dismiss.txt')
@@ -289,6 +353,18 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document arrivals and re
     const reminders = () => pool.query('SELECT id FROM routines WHERE owner = $1 AND conversation_id = $2', [member, p.conversationId])
     expect((await reminders()).rows).toEqual([])
     events.length = 0
+    await sql.query(`
+      CREATE FUNCTION fail_reminder() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reminder commit failed'; END $$;
+      CREATE CONSTRAINT TRIGGER fail_reminder AFTER UPDATE ON document_dates DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION fail_reminder()`)
+    try {
+      await expect(call(member, 'docRemind', p)).rejects.toThrow('reminder commit failed')
+      expect((await reminders()).rows).toEqual([])
+      expect((await upcoming(member, doc.id))?.date).toMatchObject({ id, state: 'open', routineId: null })
+      expect(events).toEqual([])
+    } finally {
+      await sql.query('DROP TRIGGER fail_reminder ON document_dates; DROP FUNCTION fail_reminder()')
+    }
     const [first, second] = await Promise.all([call(member, 'docRemind', p), call(member, 'docRemind', p)])
     expect(second).toEqual(first)
     expect((await reminders()).rows).toEqual([{ id: first.routineId }])

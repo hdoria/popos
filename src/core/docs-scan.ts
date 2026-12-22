@@ -153,11 +153,10 @@ export async function scanDocs(core: DocsCore, full = false): Promise<boolean> {
       const next: Doc = { ...d, size: data.length, hash: sha(data), version: d.version + 1, updatedBy: OUTSIDE, updatedAt: at, summary: d.summary || summaryOf(text), catalogedAt: null, ...core.statusOnSave(index.folders(), d.folderId, OUTSIDE, d.version + 1, { prev: d }), routineId: null }
       index.putDoc(next)
       index.setDiskSignature(d.id, onDisk)
-      if (!d.summary) index.setSummaryAuto(d.id, true)
       index.addVersion({ docId: d.id, n: next.version, at, by: OUTSIDE, note: '', size: next.size, hash: next.hash })
       index.addEvent({ docId: d.id, at, by: OUTSIDE, action: 'version', detail: '' })
       core.reindex(next, text)
-      core.saved(next, 'outside', next.status === 'review')
+      if (next.status === 'review') core.askReview(next)
       changed = true
     } catch {}
   }
