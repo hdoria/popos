@@ -19,7 +19,7 @@ import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
 import { AGENT_LIMITS } from '../src/shared/agents'
-import { noAccess } from '../src/shared/docs'
+import { noAccess, shownFolderName } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -252,7 +252,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(await ask()).toMatchObject({ status: 'done' })
     const [bySuffix, ambiguous, missing] = bodies.slice(-3).map(result)
     expect(bySuffix).toEqual(matches)
-    expect(missing).toEqual({ available: false })
+    expect(missing).toEqual({ available: false, use: 'the folder id from docs_list' })
     expect(ambiguous).toEqual(missing)
     steps.push(() => read('docs_list', { folder: 'revisoes' }), () => read('docs_list', { folder: 'missing' }), () => read('docs_list', { folder: blocked.id }))
     expect(await ask()).toMatchObject({ status: 'done' })
@@ -279,7 +279,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     const full = hidden.name + '/' + shared.name
     steps.push(() => read('docs_list', { folder: full }), () => search(full), () => search(hidden.id))
     expect(await ask()).toMatchObject({ status: 'done' })
-    for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false })
+    for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false, use: 'the folder id from docs_list' })
   })
 
   it('takes back every folder name docs_list shows, even one with a separator or bidi controls', async () => {
@@ -304,6 +304,28 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask()).toMatchObject({ status: 'done' })
       bodies.slice(-pair.length).forEach((body, i) => expect(result(body).documents).toEqual([expect.objectContaining({ id: pair[i]![1].id })]))
     }
+  })
+
+  it('never lets a folder whose name is blank once loosened stand in for its parent', async () => {
+    const { ask, folder } = await setup('blank-names')
+    const top = await folder()
+    const blank = (await docs.saveFolder(owner, { parentId: top.id, name: '\u202e\u202c', rule: '' })).value
+    const arrow = (await docs.saveFolder(owner, { parentId: top.id, name: '›', rule: '' })).value
+    const inTop = await docs.add(owner, { folderId: top.id, name: 'top.txt', data: data('slate top') })
+    const inBlank = await docs.add(owner, { folderId: blank.id, name: 'blank.txt', data: data('slate blank') })
+    await docs.add(owner, { folderId: arrow.id, name: 'arrow.txt', data: data('slate arrow') })
+    steps.push(() => read('docs_list', { folder: top.id }), () => read('docs_list', { folder: top.name }),
+      () => read('docs_list', { folder: top.name + ' › ' + shownFolderName(blank.name) }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const [byId, byName, blankPath] = bodies.slice(-3).map(result)
+    steps.push(() => read('docs_list', { folder: top.name + ' › ›' }), () => read('docs_search', { folder: blank.id, query: 'slate' }))
+    expect(await ask()).toMatchObject({ status: 'done' })
+    const [arrowPath, blankById] = bodies.slice(-2).map(result)
+    expect(byId.folders).toEqual(expect.arrayContaining([{ id: blank.id, name: '' }, { id: arrow.id, name: '›' }]))
+    expect(byName).toEqual(byId)
+    expect(byName.documents).toEqual([expect.objectContaining({ id: inTop.id })])
+    for (const miss of [blankPath, arrowPath]) expect(miss).toEqual({ available: false, use: 'the folder id from docs_list' })
+    expect(blankById.documents).toEqual([expect.objectContaining({ id: inBlank.id })])
   })
 
   it.each(['docs_list', 'docs_search'])('drops an answer when a requested ancestor is renamed after %s', async tool => {

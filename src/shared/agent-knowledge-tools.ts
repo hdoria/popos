@@ -48,8 +48,15 @@ const value = (s: unknown, limit: number): s is string =>
 // The longest visible path: a name at every level a folder can be, each of its characters outside the BMP (two UTF-16
 // units), with a spaced separator between them.
 const FOLDER = (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 3)
-// A call's JSON may escape every unit of that path as \uXXXX.
-const ARGUMENTS_LIMIT = FOLDER * 6 + 1024
+// The longest value each argument may take, in UTF-16 units.
+const LONGEST = { query: 200, folder: FOLDER, thread: 1, skill: 40, page: 240, document: 128 }
+const longest = (key: string): number => {
+  if (!Object.hasOwn(LONGEST, key)) throw new Error(`no longest value for argument ${key}`)
+  return LONGEST[key as keyof typeof LONGEST]
+}
+// A call's JSON may escape every unit of every value as \uXXXX: six times the largest call's values, plus room for
+// its keys, quotes and spacing.
+const ARGUMENTS_LIMIT = 6 * Math.max(...Object.values(READ_TOOLS).map(t => t.parameters.required.reduce((n, k) => n + longest(k), 0))) + 1024
 // A folder as docs_list shows it: a name copied with bidi controls finds the same folder without them.
 const folder = (v: unknown): string | null | undefined => {
   if (v === null) return null
@@ -70,21 +77,21 @@ export function readCall(calls: readonly { name: string; arguments: string }[], 
   if (Object.keys(args).length !== keys.length || !keys.every(k => Object.hasOwn(args, k))) return
   switch (name) {
     case 'list_skills': return args.query === '' || value(args.query, 120) ? { name, query: args.query.trim() } : undefined
-    case 'read_skill': return value(args.skill, 40) && /^[a-z0-9-]+$/.test(args.skill) ? { name, skill: args.skill } : undefined
+    case 'read_skill': return value(args.skill, LONGEST.skill) && /^[a-z0-9-]+$/.test(args.skill) ? { name, skill: args.skill } : undefined
     case 'wiki_index': return { name }
     case 'search_memories':
     case 'search_threads':
-    case 'wiki_search': return value(args.query, 200) ? { name, query: args.query.trim() } : undefined
+    case 'wiki_search': return value(args.query, LONGEST.query) ? { name, query: args.query.trim() } : undefined
     case 'read_thread': return typeof args.thread === 'string' && ARGUMENTS.thread.enum.includes(args.thread) ? { name, thread: args.thread } : undefined
-    case 'wiki_read': return value(args.page, 240) ? { name, page: args.page.trim() } : undefined
+    case 'wiki_read': return value(args.page, LONGEST.page) ? { name, page: args.page.trim() } : undefined
     case 'docs_list': {
       const f = folder(args.folder)
       return f !== undefined ? { name, folder: f } : undefined
     }
     case 'docs_search': {
       const f = folder(args.folder)
-      return f !== undefined && value(args.query, 200) ? { name, folder: f, query: args.query.trim() } : undefined
+      return f !== undefined && value(args.query, LONGEST.query) ? { name, folder: f, query: args.query.trim() } : undefined
     }
-    case 'docs_read': return value(args.document, 128) ? { name, document: args.document.trim() } : undefined
+    case 'docs_read': return value(args.document, LONGEST.document) ? { name, document: args.document.trim() } : undefined
   }
 }

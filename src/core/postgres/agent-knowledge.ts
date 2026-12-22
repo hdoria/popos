@@ -70,6 +70,9 @@ async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<D
 }
 
 const missing = JSON.stringify({ available: false })
+// The same for a folder no id or path names alone (none, more than one, or a name that is blank once loosened): the
+// id docs_list gave for it always works.
+const missingFolder = JSON.stringify({ available: false, use: 'the folder id from docs_list' })
 
 // The service receives no recipe until it asks. Store only server-side
 // revision pointers alongside the result so an intervening edit revokes it.
@@ -134,7 +137,7 @@ async function documentResult(db: Tx, folders: DocFolder[], call: Extract<ReadCa
   const ref = call.name === 'docs_read' ? null : call.folder
   const allowed = new Set(folders.map(f => f.id))
   const selectedFolder = ref ? resolveDocFolder(ref, allowed, folders)?.id : undefined
-  if (ref && !selectedFolder) return { call, output: missing }
+  if (ref && !selectedFolder) return { call, output: missingFolder }
   const ids = !selectedFolder ? [...allowed]
     : call.name === 'docs_list' ? [selectedFolder] : [...subtree(folders, selectedFolder)]
   // Choose the readable version BEFORE filtering by text. A draft must not

@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAll, visibleFolderIds, type Requester } from '../shared/doc-access'
-import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, looseName, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
+import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, looseName, pathPieces, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { FolderAccessInput, Params } from '../shared/rpc'
@@ -426,9 +426,9 @@ export class Docs extends DocsFiling {
     const live = this.index.docs().filter((d) => !d.trashedAt && allowedIds.has(d.folderId))
     const byId = live.find((d) => d.id === text)
     if (byId) return byId
-    const parts = text.split(/[/›>]/).map((s) => s.trim()).filter(Boolean)
-    const name = looseName(parts.pop() ?? '')
-    if (!name) return undefined
+    const parts = pathPieces(text)
+    const name = parts?.pop()
+    if (!parts || !name) return undefined
     const folder = parts.length ? this.resolveFolder(parts.join('/'), allowedIds, all, pathIds) : undefined
     if (parts.length && !folder) return undefined
     const named = live.filter((d) => looseName(d.name) === name && (!folder || d.folderId === folder.id))

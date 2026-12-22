@@ -230,10 +230,15 @@ export const shownFolderName = (name: string): string => name.replace(BIDI_CONTR
 // A name with the accents and case gone, for finding a folder by what someone typed.
 export const looseName = (a: string): string => a.replace(BIDI_CONTROLS, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
-// A path as one key: its loose names between single slashes. A stored name never holds / or > (cleanName) but may
-// hold ›, so a name is split on the same separators as the path typed: a folder named "A › B" and "B" inside "A"
-// share a key, and a path naming either is ambiguous rather than the wrong one (the folder's id always works).
-const pathKey = (path: string): string => path.split(/[/›>]/).map(looseName).filter(Boolean).join('/')
+// A path as its loose names, or undefined when a piece is empty once loosened (a name of only bidi controls, accents or
+// separators): such a path does not name one folder for sure, so it names none and the folder's id is the way in. A
+// stored name never holds / or > (cleanName) but may hold ›, so a name is split on the same separators as a typed
+// path: a folder named "A › B" and "B" inside "A" share a key, and a path naming either is ambiguous rather than the
+// wrong one. A typed path may start with one /.
+export function pathPieces(path: string): string[] | undefined {
+  const pieces = path.trim().replace(/^\//, '').split(/[/›>]/).map(looseName)
+  return pieces.every(Boolean) ? pieces : undefined
+}
 
 // Only allowed folders can match. A path may include readable ancestors outside that set.
 // Prefer an id, then an exact path, then a unique suffix of a visible path.
@@ -241,9 +246,12 @@ export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: 
   const text = ref.trim()
   const byId = folders.find((f) => f.id === text && allowedIds.has(f.id))
   if (byId) return byId
-  const want = pathKey(text)
+  const want = pathPieces(text)?.join('/')
   if (!want) return undefined
-  const mine = folders.filter((f) => allowedIds.has(f.id)).map((f) => ({ f, key: pathKey(folderPathWithin(folders, f.id, pathIds).join('/')) }))
+  const mine = folders.filter((f) => allowedIds.has(f.id)).flatMap((f) => {
+    const key = pathPieces(folderPathWithin(folders, f.id, pathIds).join('/'))?.join('/')
+    return key ? [{ f, key }] : []
+  })
   const exact = mine.filter((x) => x.key === want)
   if (exact.length) return exact.length === 1 ? exact[0]!.f : undefined
   const tail = mine.filter((x) => x.key.endsWith(`/${want}`))

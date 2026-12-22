@@ -346,6 +346,31 @@ describe('resolveDocFolder', () => {
     expect(resolveDocFolder('sales', everyone, crowd)).toBe(sales)
   })
 
+  it('never resolves a path through a name that loosens to nothing, and points to the id instead', () => {
+    for (const blank of ['\u202e\u202c', '\u0301\u0300', '›', ' › ']) {
+      // A writable child whose name vanishes under a parent the agent may only see on the way.
+      const child = folder('child', 'reports', blank)
+      const crowd = [...tree, child]
+      expect(resolveDocFolder('Relatórios anuais', new Set(['child']), crowd, all)).toBeUndefined()
+      expect(resolveDocFolder('Operações/Relatórios anuais', new Set(['child']), crowd, all)).toBeUndefined()
+      expect(resolveDocFolder(`Relatórios anuais/${blank}`, new Set(['child']), crowd, all)).toBeUndefined()
+      expect(resolveDocFolder(`Relatórios anuais › ${shownFolderName(blank)}`, new Set(['child']), crowd, all)).toBeUndefined()
+      expect(resolveDocFolder('child', new Set(['child']), crowd, all)).toBe(child)
+      // With both allowed, the parent still answers to its own path and the child only to its id.
+      const both = new Set([...all, 'child'])
+      expect(resolveDocFolder('Relatórios anuais', both, crowd)).toBe(reports)
+      expect(resolveDocFolder('Operações/Relatórios anuais', both, crowd)).toBe(reports)
+      expect(resolveDocFolder(`Relatórios anuais/${blank}`, both, crowd)).toBeUndefined()
+      expect(resolveDocFolder('child', both, crowd)).toBe(child)
+    }
+  })
+
+  it('takes a path with one leading slash but not one with an empty piece', () => {
+    expect(resolveDocFolder('/Operações/Relatórios anuais', all, tree)).toBe(reports)
+    expect(resolveDocFolder('Operações//Relatórios anuais', all, tree)).toBeUndefined()
+    expect(resolveDocFolder('Relatórios anuais/', all, tree)).toBeUndefined()
+  })
+
   it('ignores bidi controls in stored names and in what was typed', () => {
     const tricky = folder('tricky', 'ops', 'Contratos \u202eftp.exe\u202c')
     const crowd = [...tree, tricky]

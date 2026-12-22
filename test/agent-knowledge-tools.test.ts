@@ -69,6 +69,15 @@ describe('knowledge tools', () => {
     expect(readCall([{ name: 'docs_search', arguments: escaped }], offered)).toEqual({ name: 'docs_search', query: 'review', folder })
   })
 
+  it('accepts the longest legal search when every unit of every argument is escaped', () => {
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join(' › ')
+    const query = '\u{1F50E}'.repeat(100)
+    const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
+    const args = `{ "query": "${escape(query)}", "folder": "${escape(folder)}" }`
+    expect(readCall([{ name: 'docs_search', arguments: args }], offered)).toEqual({ name: 'docs_search', query, folder })
+    expect(readCall([{ name: 'docs_search', arguments: args.replace('"query": "', '"query": "x') }], offered)).toBeUndefined()
+  })
+
   it('takes back a folder name with the bidi controls a stored name may hold, without them', () => {
     const name = 'Contratos \u202eftp.exe\u202c \u2066Q1\u2069\u200f'
     expect(readCall([call('docs_list', { folder: name })], offered)).toEqual({ name: 'docs_list', folder: 'Contratos ftp.exe Q1' })
