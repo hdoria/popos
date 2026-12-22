@@ -2,6 +2,7 @@
 // inside the documents folder.
 import { existsSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
+import { BIDI_CONTROLS } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import { clip } from './clip'
@@ -23,7 +24,8 @@ export const plain = (s: string, max: number): string => s.replace(/[@"`<>[\]{}]
 
 // What tells two names apart on a disk that ignores case and accents' spelling (macOS).
 export const sameName = (a: string): string => a.normalize('NFC').toLowerCase()
-export { looseName } from '../shared/docs'
+// A name with the accents, case and bidi controls gone, for finding a file by what someone typed.
+export const looseName = (a: string): string => a.replace(BIDI_CONTROLS, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 // `name`, or `name (2)`, `name (3)`… when `taken` says it's in use.
 export function uniqueName(name: string, taken: (candidate: string) => boolean): string {

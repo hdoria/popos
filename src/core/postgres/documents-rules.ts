@@ -9,7 +9,7 @@
 // control characters and no leading dot, so it is safe as a download's name and never names a place on a disk.
 import { createHash } from 'node:crypto'
 import { L } from '../../shared/lang'
-import { docKind, type DocKind, MAX_SERVER_DOC_BYTES } from '../../shared/docs'
+import { docKind, type DocKind, MAX_DOC_NAME, MAX_FOLDER_DEPTH, MAX_SERVER_DOC_BYTES } from '../../shared/docs'
 import { Refusal } from './refusal'
 
 export const DOC_LIMITS = {
@@ -21,8 +21,8 @@ export const DOC_LIMITS = {
   teamBytes: 4 * 1024 * 1024 * 1024, // all of the team's files, the trashed ones included
   teamFolders: 2_000, // the team's folders
   grants: 200, // people named on one folder's access
-  depth: 8, // folders inside folders, under the personal one or a team folder at the top
-  name: 120, // characters of a file's or a folder's name
+  depth: MAX_FOLDER_DEPTH, // folders inside folders, under the personal one or a team folder at the top
+  name: MAX_DOC_NAME, // characters of a file's or a folder's name
   rule: 5_000, // characters of what a folder is for
   summary: 2_000, // characters of a file's summary
   text: 400_000, // characters of text kept of one file

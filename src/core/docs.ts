@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { agentFolderIds, cleanFolderAccess, effectiveAccess, personMay, seenByAll, visibleFolderIds, type Requester } from '../shared/doc-access'
-import { actorOfAgent, actorOfPerson, docKind, folderPath, folderPathWithin, looseName, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
+import { actorOfAgent, actorOfPerson, docKind, folderDisplayPath, folderPath, folderPathKey, resolveDocFolder, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocOrigin, type DocsTree, type DocVersion, type FolderAccess } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { FolderAccessInput, Params } from '../shared/rpc'
@@ -16,7 +16,7 @@ import type { Agent, Person } from '../shared/types'
 import { gone, noFolder, trashedError as trashed, unsupported } from './docs-core'
 import { DocsIndex } from './docs-db'
 import { DocsFiling } from './docs-filing'
-import { safeJoin } from './docs-fs'
+import { looseName, safeJoin } from './docs-fs'
 import { ensureRoots, scanDocs } from './docs-scan'
 import { ftsQuery } from './wiki'
 
@@ -397,7 +397,7 @@ export class Docs extends DocsFiling {
   // ---------- agents ----------
   // Every call below is for an agent working for `requester` (null: a routine, working for no one); what it gets is
   // agentMayFor's. A folder or a document may be given by id or by path ("Financeiro/Relatórios", "Financeiro/maio.pdf"),
-  // as the agent saw it listed, with no regard to case or accents.
+  // as the agent saw it listed: a folder's path whole, a file's name with no regard to case or accents.
   // The folders an agent may use: `ids` (for `need`), and `readable` (what it may read): the paths it is shown are made of
   // the folders it can read, so a folder under one it can't read starts the path at its own name.
   private reach(agent: Agent, requester: Requester, need: 'read' | 'write'): { folders: DocFolder[]; ids: Set<string>; readable: Set<string> } {
@@ -407,18 +407,23 @@ export class Docs extends DocsFiling {
     const ids = need === 'read' ? readable : agentFolderIds(agent, this.deps.agents(), requester, folders, 'write')
     return { folders, ids, readable }
   }
-  private withPath = (folders: DocFolder[], f: DocFolder, readable: Set<string>): AgentFolder => ({ ...f, path: folderPathWithin(folders, f.id, readable).join('/') })
-  private pathIn = (folders: DocFolder[], d: Pick<Doc, 'folderId' | 'name'>, readable: Set<string>): string => [...folderPathWithin(folders, d.folderId, readable), d.name].join('/')
+  private withPath = (folders: DocFolder[], f: DocFolder, readable: Set<string>): AgentFolder => ({ ...f, path: folderDisplayPath(folders, f.id, readable) })
+  private pathIn = (folders: DocFolder[], d: Pick<Doc, 'folderId' | 'name'>, readable: Set<string>): string =>
+    readable.has(d.folderId) ? `${folderDisplayPath(folders, d.folderId, readable)}/${d.name}` : d.name
   // A newest version nobody approved yet (or a draft): its summary and indexed text are the unapproved one's, so an agent is not shown them.
   private unapproved = (d: Doc): boolean => (d.status === 'review' || d.status === 'draft') && d.officialVersion !== d.version
 
-  // A folder by id or path, among `allowedIds` (paths are read through `pathIds`: what the agent may read); undefined when none (or more than one) matches.
+  // A folder by id or by the path docs_list printed for it, among `allowedIds` (paths are read through `pathIds`: what the
+  // agent may read); undefined when none matches, or when more than one folder shows that path (the tools print no ids
+  // here, so there is nothing better to point to).
   resolveFolder(ref: string, allowedIds: Set<string>, folders?: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | undefined {
     this.need()
-    return resolveDocFolder(ref, allowedIds, folders ?? this.index.folders(), pathIds)
+    const found = resolveDocFolder(ref, allowedIds, folders ?? this.index.folders(), pathIds)
+    return found === 'ambiguous' ? undefined : found
   }
 
-  // A document by id or path, in the folders of `allowedIds` (a trashed one is never found this way).
+  // A document by id or path, in the folders of `allowedIds` (a trashed one is never found this way). A file's name never
+  // holds /, so the path's last / ends its folder's display path, which is matched whole.
   resolveDoc(ref: string, allowedIds: Set<string>, folders?: DocFolder[], pathIds: Set<string> = allowedIds): Doc | undefined {
     this.need()
     const all = folders ?? this.index.folders()
@@ -426,11 +431,12 @@ export class Docs extends DocsFiling {
     const live = this.index.docs().filter((d) => !d.trashedAt && allowedIds.has(d.folderId))
     const byId = live.find((d) => d.id === text)
     if (byId) return byId
-    const parts = text.split(/[/›>]/).map((s) => s.trim()).filter(Boolean)
-    const name = looseName(parts.pop() ?? '')
+    const path = folderPathKey(text)
+    const cut = path.lastIndexOf('/')
+    const name = looseName(path.slice(cut + 1))
     if (!name) return undefined
-    const folder = parts.length ? this.resolveFolder(parts.join('/'), allowedIds, all, pathIds) : undefined
-    if (parts.length && !folder) return undefined
+    const folder = cut >= 0 ? this.resolveFolder(path.slice(0, cut), allowedIds, all, pathIds) : undefined
+    if (cut >= 0 && !folder) return undefined
     const named = live.filter((d) => looseName(d.name) === name && (!folder || d.folderId === folder.id))
     return named.length === 1 ? named[0] : undefined
   }
