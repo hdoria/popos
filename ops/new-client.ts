@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
   CADDYFILE, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, layoutOf, newIdentity, parsePort,
-  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+  privateDir, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
 export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
@@ -109,8 +109,12 @@ const atLeast = (version: string, major: number, minor: number): boolean => {
   return a > major || (a === major && b >= minor)
 }
 
+export function checkPlatform(): void {
+  if (process.platform === 'win32') throw new Error('Run this on Linux or macOS. Windows is not supported')
+}
+
 export async function checkHost(run: Docker): Promise<void> {
-  if (process.platform === 'win32') throw new Error('Run this on the Linux or macOS machine that has the Docker engine')
+  checkPlatform()
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error(`Node.js 24 or newer is needed, not ${process.versions.node}`)
   // 28 is the first to keep the host itself out of an internal network. 2.24 is the first with optional env files.
   const engine = await run(['version', '--format', '{{.Server.Version}}'])
@@ -249,6 +253,10 @@ export async function install(options: Options, root: string, { docker: run, say
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
   say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"}`)
+  if (existsSync(layout.report)) {
+    say(readFileSync(layout.report, 'utf8').trim())
+    say(`That is ${layout.report}. Delete it once everyone is back in`)
+  }
   if (options.dryRun) {
     say('Everything checks out. Nothing was written or started (--dry-run).')
     return true
@@ -261,7 +269,8 @@ export async function install(options: Options, root: string, { docker: run, say
   const identity = readIdentity(layout.identity)
   const saveSettings = (values: Record<string, string>): void => writeFile(layout.settings, setEnv(existsSync(layout.settings) ? readFileSync(layout.settings, 'utf8') : SETTINGS_HEAD, values))
   saveSettings({
-    ...Object.fromEntries(Object.entries(EDITABLE).filter(([name]) => settings[name] === undefined)),
+    // Filled in once and then the operator's.
+    ...Object.fromEntries(Object.entries(usualSettings()).filter(([name]) => settings[name] === undefined)),
     POPOS_SLUG: slug, POPOS_DIR: layout.dir, POPOS_DOMAIN: domain, POPOS_URL: url, POPOS_TLS: tls, POPOS_PROXY: proxyName,
     POPOS_BRAND_DIR: brand.dir, POPOS_BRAND_DIGEST: brand.digest, POPOS_IMAGE: image
   })
@@ -344,11 +353,7 @@ export async function install(options: Options, root: string, { docker: run, say
   }
 }
 
-// What the operator may change by hand in settings.env. A run fills them in once and then leaves them alone.
-const EDITABLE = {
-  POPOS_SERVER_CPUS: '1', POPOS_SERVER_MEMORY: '1g', POPOS_DATABASE_CPUS: '1', POPOS_DATABASE_MEMORY: '1g', POPOS_LOCALE: 'pt', POPOS_TZ: 'UTC'
-}
-const SETTINGS_HEAD = `# The settings of this installation, read by deploy/compose.yaml. No secrets here.
+export const SETTINGS_HEAD = `# The settings of this installation, read by deploy/compose.yaml. No secrets here.
 # Change the limits, the language or the time zone and run ops/new-client.ts again. It rewrites the rest.
 `
 const PROXY_HEAD = `# The HTTPS proxy shared by the installations of this host, read by deploy/proxy.yaml.
