@@ -50,7 +50,7 @@ export interface Snapshot {
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
   demoServer?: { command: string; args: string[] } // the bundled demo connector, when available
   people: Person[] // everyone with access now (no keys)
-  former?: Pick<Person, 'id' | 'name'>[] // those who left (on PostgreSQL, the suspended): their names, for what they wrote before
+  former?: Pick<Person, 'id' | 'name'>[] // those without access any more: their names, for what they wrote before (on PostgreSQL, only who appears in what this person reads)
   you: string // the person this connection is
   needsName?: boolean // a server's first access: the owner hasn't said their name yet (setMyName)
   inbox: Inbox // what waits on this person: approvals they can decide, questions to them
@@ -525,7 +525,7 @@ export type CoreEvent =
   | { type: 'docs' } // a folder or a document changed: each page reads docs() again (it gets only what it may see)
   | { type: 'workspace_picture'; picture: string | null }
   | { type: 'person_picture'; id: string; picture: string | null } // one changed picture, never a roster refresh
-  | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name
+  | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)

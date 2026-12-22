@@ -9477,7 +9477,7 @@
   "ui.store.community.withdrawn": "Retirado",
   "ui.store.community.yourNameAndYourNetworksShow": "O seu nome e as suas redes aparecem no que você publica.",
   "ui.store.download": "Baixar",
-  "ui.store.goneLeft": "{gone} (saiu)",
+  "ui.store.goneLeft": "{gone} (sem acesso)",
   "ui.store.home.agents": "Agentes",
   "ui.store.home.askForAnAgentOrATeam": "Peça um agente ou um time",
   "ui.store.home.buildYourOwnWithTuca": "monte o seu com o Tuca",

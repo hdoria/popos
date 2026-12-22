@@ -7495,7 +7495,7 @@
   "ui.store.community.withdrawn": "Geri çekildi",
   "ui.store.community.yourNameAndYourNetworksShow": "Adın ve ağların yayımladıklarında görünür.",
   "ui.store.download": "İndir",
-  "ui.store.goneLeft": "{gone} (ayrıldı)",
+  "ui.store.goneLeft": "{gone} (erişimi yok)",
   "ui.store.home.agents": "Ajanlar",
   "ui.store.home.askForAnAgentOrATeam": "Bir ajan ya da ekip iste",
   "ui.store.home.buildYourOwnWithTuca": "Tuca ile kendininkini oluştur",

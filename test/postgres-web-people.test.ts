@@ -346,6 +346,8 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
       return { status: r.status, ...(r.status === 200 ? { key: ((await r.json()) as { key: string }).key } : {}) }
     }
     const status = async (key: string, path = '/session'): Promise<number> => (await fetch(base() + path, { headers: { cookie: `tucano=${key}`, origin: base() } })).status
+    const room = await owner.call<string>('createChannel', { name: 'recados' })
+    await pages[0]!.call('sendMessage', { conversationId: room, text: 'Bom dia' })
     await expect(pages[0]!.call('suspendPerson', { id: ownerId })).rejects.toThrow()
     await owner.call('suspendPerson', { id: nina.id })
     await waitFor('every page of theirs to close', () => pages.every((p) => p.ended()))

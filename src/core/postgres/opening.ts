@@ -32,6 +32,7 @@ import type { AgentServiceState, BoardReplyProgress } from '../../shared/agents'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { dmOwner, peopleFor } from '../people-rules'
 import { permissionsIn } from './administration'
+import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
 import { transaction } from './transaction'
@@ -45,7 +46,7 @@ export interface Opening {
   summaryFloor?: number
   you: string
   people: Person[]
-  former: Pick<Person, 'id' | 'name'>[] // the suspended, by name only
+  former: Pick<Person, 'id' | 'name'>[] // who no longer has access and appears in what this person reads (former-names.ts)
   conversations: Conversation[]
   messages: Message[]
   // Per conversation with older messages outside threads to page back to: from when its opening is whole.
@@ -120,16 +121,15 @@ export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_P
   return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
 }
 
-// The roster in an opening and in a people event, with the suspended people's names apart, for what they wrote. Only pair
-// labels need the names of those removed.
+// The roster in an opening and in a people event. Only pair labels need the names of those without access.
 // Keep pictures off the hot path: sending a message reads access, never the team's image data.
 export async function readProfiles(db: Pool | PoolClient, includeFormerNames = false) {
-  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; active: boolean; suspended: boolean }>(
+  const { rows } = await db.query<{ id: string; name: string; role: Role; about: string; picture: string | null; access: PersonAccess | null; chosen: PersonAccess | null; open_channels: string[]; active: boolean }>(
     `WITH p AS MATERIALIZED (
        SELECT id, name, role, about, effective_access(id, access) AS access, access AS chosen, created_at,
-              CASE WHEN active THEN picture END AS picture, active, suspended_at IS NOT NULL AS suspended
-         FROM people WHERE removed_at IS NULL OR $1)
-     SELECT id, name, role, about, access, chosen, picture, active, suspended,
+              CASE WHEN active THEN picture END AS picture, active
+         FROM people WHERE active OR $1)
+     SELECT id, name, role, about, access, chosen, picture, active,
             ARRAY(SELECT grant_id FROM jsonb_array_elements_text(
                     CASE WHEN jsonb_typeof(p.access->'channels') = 'array' THEN p.access->'channels' ELSE '[]'::jsonb END
                   ) grant_id
@@ -160,12 +160,11 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   // Their own entry tells the viewer's page what to show them, so there their teams count.
   const rosterFor = (viewer: Person): Person[] => peopleFor(viewer, roster.map(p =>
     p.id === viewer.id && viewer.access ? { ...p, access: { ...viewer.access, channels: stored.get(p.id)!.open_channels }, sees: undefined } : p))
-  const former = rows.filter((r) => r.suspended).map(({ id, name }) => ({ id, name }))
-  return { everyone, former, roster, rosterFor, names: new Map(rows.map((p) => [p.id, p.name])) }
+  return { everyone, roster, rosterFor, names: new Map(rows.map((p) => [p.id, p.name])) }
 }
 
 async function read(db: PoolClient, personId: string, page: number): Promise<Opening> {
-  const { everyone, former, rosterFor, names } = await readProfiles(db, true)
+  const { everyone, rosterFor, names } = await readProfiles(db, true)
   const person = everyone.find((p) => p.id === personId)
   if (!person) throw new Refusal(L('core.people.thatPersonIsNoLongerHere'))
   const ownerId = everyone.find((p) => p.role === 'owner')?.id ?? ''
@@ -220,6 +219,7 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const seen = new Set(agents.map((a) => a.id))
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
+  const former = (await formerNames(db, [person], ownerId))(person)
   return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: rosterFor(person), former, conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 

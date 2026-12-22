@@ -36,7 +36,7 @@ import { attachmentData } from './attachment-store'
 import { readableAttachments } from './history'
 import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversation, type AttachmentSource } from './document-attachments'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
-import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
+import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, showsGrantOf, shownTo, subtree, viewersOf, type World } from './document-access'
 import { conversationAt } from './chat'
 import type { AgentService } from './openai-responses'
 import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
@@ -1053,7 +1053,8 @@ function withAgents(w: World, asked: Asked, stored: FolderAccess | null): Folder
   const allAgents = allAgentsAsked === undefined ? stored?.allAgents : (allAgentsAsked ?? undefined)
   const kept = Object.entries(stored?.agents ?? {}).filter(([id]) => agentsAsked === undefined || !reachesAgent(w, id))
   const sent = Object.entries(agentsAsked ?? {}).filter(([id]) => reachesAgent(w, id))
-  return { ...access, ...(allAgents ? { allAgents } : {}), agents: Object.fromEntries([...kept, ...sent]) }
+  const unseen = Object.entries(stored?.people ?? {}).filter(([id]) => !showsGrantOf(w, id))
+  return { ...access, people: { ...access.people, ...Object.fromEntries(unseen) }, ...(allAgents ? { allAgents } : {}), agents: Object.fromEntries([...kept, ...sent]) }
 }
 
 const LEVELS: readonly DocLevel[] = ['view', 'edit']

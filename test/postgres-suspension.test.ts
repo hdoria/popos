@@ -25,6 +25,7 @@ import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
 import { PostgresTasks } from '../src/core/postgres/tasks'
 import { PostgresTeams } from '../src/core/postgres/teams'
 import { ThreadSummaries } from '../src/core/postgres/thread-summaries'
+import { PostgresWiki } from '../src/core/postgres/wiki'
 import { PostgresWikiCuration } from '../src/core/postgres/wiki-curation'
 import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import { Doors, signIn } from '../src/server/guard'
@@ -759,6 +760,58 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     // Let into the closed channel, the reader reads what was said there, and by whom.
     await boss.call('setChannelPeople', { id: closed, people: [owner, reader] })
     await waitFor('the reader to hear the name', () => told(page.events())?.length === 3)
+  }, 60_000)
+
+  it('names them in a pair, the wiki and the files each reader has, and in a search', async () => {
+    const s = await server()
+    const [away, left, reader, other] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const gone = [away, left]
+    const named = async (id: string): Promise<string[]> => (await s.chat.snapshot({ id })).former.map((p) => p.id).filter((p) => gone.includes(p)).sort()
+    const lose = async (): Promise<void> => {
+      await s.admin.suspendPerson(owner, away)
+      await s.admin.removePerson(owner, left)
+    }
+    const share = async (level: 'view' | 'edit', people: string[]) =>
+      (await s.docs.saveFolder(owner, { parentId: null, name: `Obras ${++n}`, rule: '', access: { people: Object.fromEntries(people.map((id) => [id, level])), agents: {} } })).value
+    const folder = await share('edit', [away, left, reader])
+    for (const id of gone) await s.docs.add(id, { folderId: folder.id, name: `planta-${++n}.txt`, data: b64(`planta ${n}`) })
+    const pairs = []
+    for (const id of gone) pairs.push(await s.channels.openPair({ id: other }, { personId: id }))
+    const open = await channel(s, 'obra')
+    for (const id of gone) await s.chat.sendMessage({ id }, { conversationId: open, text: `Alvenaria ${++n}` }, Date.now())
+    const stored = async (): Promise<number> => (await sql.query('SELECT 1 FROM document_folder_access WHERE folder_id = $1 AND person_id = $2', [folder.id, away])).rowCount!
+    await sql.query('DELETE FROM messages WHERE conversation_id = $1', [open])
+    await lose()
+
+    // The folder's files name them to whoever sees it, and the pairs to the other person in each.
+    expect(await named(reader)).toEqual([...gone].sort())
+    expect(await named(other)).toEqual([...gone].sort())
+    expect(await named(await newcomer(s, null))).toEqual([])
+    // A member is not shown a grant that says someone suspended is still here, and saving the folder keeps it.
+    const shown = (await s.docs.tree(reader)).folders.find((f) => f.id === folder.id)!
+    expect(Object.keys(shown.access!.people)).toEqual([reader])
+    await s.docs.saveFolder(reader, { id: folder.id, parentId: null, name: `${folder.name} 2`, rule: '', access: shown.access })
+    expect(await stored()).toBe(1)
+    const whole = (await s.docs.tree(owner)).folders.find((f) => f.id === folder.id)!
+    expect(Object.keys(whole.access!.people).sort()).toEqual([away, reader].sort())
+  }, 90_000)
+
+  it('names them in the wiki and in what a search finds', async () => {
+    const s = await server()
+    const [away, left, reader] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const open = await channel(s, 'busca')
+    const wiki = new PostgresWiki(s.pool)
+    for (const id of [away, left]) {
+      await wiki.save(id, { title: `Pagina ${++n}`, body: 'Como fazemos' })
+      await s.chat.sendMessage({ id }, { conversationId: open, text: 'Rejunte cinza' })
+    }
+    const names = (await sql.query<{ name: string }>('SELECT name FROM people WHERE id = ANY($1)', [[away, left]])).rows.map((p) => p.name).sort()
+    await s.admin.suspendPerson(owner, away)
+    await s.admin.removePerson(owner, left)
+    // Both hits say who wrote, the same way.
+    expect((await s.chat.searchMessages({ id: reader }, { q: 'rejunte' })).map((h) => h.author).sort()).toEqual(names)
+    await sql.query('DELETE FROM messages WHERE conversation_id = $1', [open])
+    expect((await s.chat.snapshot({ id: reader })).former.map((p) => p.name).filter((name) => names.includes(name)).sort()).toEqual(names)
   }, 60_000)
 
   it('keeps a closed channel and its keeper as they were, and gives nobody else the channel', async () => {
