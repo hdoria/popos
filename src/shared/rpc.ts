@@ -21,7 +21,7 @@ import type { AccountState } from './account'
 import type { AccessView, PendingInvite, Permission, RoleView } from './administration'
 import type { PeopleAndRoles, Theme } from './people-view'
 import type { SocialLinks } from './social'
-import type { EffectiveAccess, TeamView } from './teams'
+import type { EffectiveAccess, TeamLosses, TeamView } from './teams'
 import type { StoreAccount, StoreEntry, StoreLang, StorePublication, StoreSubmission } from './store-data'
 import type { StoreAdded, StoreReview } from './store-plan'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from './vault'
@@ -437,6 +437,7 @@ export interface Api {
   setTeamPeople(p: { id: string; add: string[]; remove: string[] }): void // an admin's, or whoever manages this team
   setTeamManagers(p: { id: string; add: string[]; remove: string[] }): void // an admin's
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
+  teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMyLanguage(p: { language: string }): void // the interface on my devices
@@ -535,5 +536,5 @@ type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> 
 export const _allEventsListed: _AllListed = true
 
 export type Request = { id: number; method: Method; params: unknown }
-export type Response = { id: number; result?: unknown; error?: string }
+export type Response = { id: number; result?: unknown; error?: string; code?: string } // code: with some refusals, which one it is
 export type Wire = Response | { event: CoreEvent }

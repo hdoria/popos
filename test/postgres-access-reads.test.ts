@@ -18,7 +18,7 @@ const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/person-purge.ts': { reads: 1, why: 'erases the selection of someone gone' },
   'src/core/postgres/restore.ts': { reads: 1, why: 'narrows the selection of a restored copy; teams are cut apart' },
   'src/core/postgres/standing.ts': { reads: 1, why: 'lists the selection and the teams apart, for a restore' },
-  'src/core/postgres/teams.ts': { reads: 2, why: 'says which access is direct, and picks out who has a selection' }
+  'src/core/postgres/teams.ts': { reads: 3, why: 'says which access is direct, picks out who has a selection, and says what is lost without the team' }
 }
 
 const PEOPLE = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(?:public\.)?"?people\b/i

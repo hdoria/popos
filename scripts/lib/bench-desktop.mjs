@@ -31,7 +31,8 @@ const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/wo
 export const person = { kind: 'person', id: 'reader' }
 export const agent = { kind: 'agent', id: 'lia' }
 
-export async function desktop(cwd, { channels, messages = [], since = {}, calls }) {
+// `opening` and `prefs` replace parts of the fixed opening, for a story that needs other people, agents or languages.
+export async function desktop(cwd, { channels, messages = [], since = {}, calls, opening = {}, prefs = {} }) {
   assert(existsSync(join(cwd, 'out/preload/connect.cjs')), 'Build a server-client desktop with npm run build in ' + cwd)
   const executablePath = createRequire(join(cwd, 'package.json'))('electron')
   const renderer = join(cwd, 'out/renderer')
@@ -42,8 +43,8 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls 
     agents: [{ id: agent.id, name: 'Lia', handle: 'lia', role: '', color: 'sky', modelId: 'sonnet', effort: 'low',
       instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false }],
     conversations: channels.map(id => ({ id, kind: 'channel', name: id, members: [agent.id], threads: !!calls.threadMessages })),
-    messages, since,
-  }, { name: 'Sam', installation: 'Benchmark', prefs: { language: 'en', theme: 'light' }, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
+    messages, since, ...opening,
+  }, { name: 'Sam', installation: 'Benchmark', prefs: { language: 'en', theme: 'light', ...prefs }, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
   snapshot.settings.holidayDecor = false
   const methods = { snapshot: () => snapshot, markRead: () => {}, ...calls }
   const token = randomBytes(24).toString('base64url')

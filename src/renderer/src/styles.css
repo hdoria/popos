@@ -6846,7 +6846,9 @@ table.csv th {
 .modal__actions { display: flex; align-items: center; gap: 8px; }
 .modal__lead {
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
 }
+.modal__head > strong { min-width: 0; overflow-wrap: anywhere; }
 /* What's new after an update: wider, and the notes scroll while the buttons stay. */
 .modal__card.whats-new {
   width: min(560px, calc(100vw - 32px));

@@ -418,6 +418,7 @@ export const NEEDS: Record<Method, Need> = {
   setTeamPeople: 'anyone',
   setTeamManagers: 'anyone',
   setTeamGrants: 'anyone',
+  teamLosses: 'anyone',
   effectiveAccess: 'anyone',
   setMyTheme: 'anyone',
   setMyLanguage: 'anyone',

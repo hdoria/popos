@@ -87,6 +87,18 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return shared ? L('ui.people.changedAChannelRoutine') : L('ui.people.changedAPersonalRoutine')
     case 'routine.removed':
       return shared ? L('ui.people.deletedAChannelRoutine') : L('ui.people.deletedAPersonalRoutine')
+    case 'team.created':
+      return L('ui.teamHistory.createdTeam')
+    case 'team.renamed':
+      return L('ui.teamHistory.renamedTeam')
+    case 'team.deleted':
+      return L('ui.teamHistory.deletedTeam')
+    case 'team.people':
+      return L('ui.teamHistory.changedTeamPeople')
+    case 'team.managers':
+      return L('ui.teamHistory.changedTeamManagers')
+    case 'team.grants':
+      return L('ui.teamHistory.changedTeamGrants')
     default:
       return L('ui.teamHistory.updated')
   }
@@ -245,6 +257,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           <option value="person">{L('ui.people.people')}</option>
           <option value="invite">{L('ui.people.invites')}</option>
           <option value="role">{L('ui.peopleRoles.customRoles')}</option>
+          {serves('teams') && <option value="team">{L('ui.teams.title')}</option>}
           <option value="members">{L('ui.peopleRoles.memberDefaults')}</option>
           <option value="agent">{L('ui.people.agents')}</option>
           <option value="document">{L('ui.people.documents')}</option>

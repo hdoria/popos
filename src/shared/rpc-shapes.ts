@@ -329,6 +329,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setTeamPeople: { id: 's', add: 'S', remove: 'S' },
   setTeamManagers: { id: 's', add: 'S', remove: 'S' },
   setTeamGrants: { id: 's', addAgents: 'S', removeAgents: 'S', addChannels: 'S', removeChannels: 'S' },
+  teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
   setMyTheme: { theme: '[system,light,dark]' },
   setMyLanguage: { language: 's' },

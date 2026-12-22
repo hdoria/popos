@@ -5,6 +5,7 @@ import { L } from '../../../shared/lang'
 import { isTeam, type Person, type PersonAccess } from '../../../shared/types'
 import { call } from '../rpc'
 import { toast, useStore } from '../store'
+import { TeamAdds } from './AccessOrigins'
 import { message } from './Invite'
 import { flipColleague, flipGroup, openGroups, sameAccess, tidyAccess } from './leve/team/people-data'
 import { Modal } from './Modal'
@@ -97,6 +98,7 @@ export function MemberAccessDialog({ person, onClose }: { person: Person; onClos
   return (
     <Modal title={L('ui.personAccess.whatNameSees', { name: person.name })} className="access-dialog" onClose={onClose}>
       <MemberAccessFields scope={scope} busy={busy} />
+      {scope.draft.mode === 'picked' && <TeamAdds personId={person.id} />}
       {error && <p role="alert" className="note note--error">{error}</p>}
       <footer className="modal__foot">
         <span className="grow" />

@@ -3,4 +3,8 @@
 // failure, and only the server's log says what it was: its words can name tables, hosts or files.
 export class Refusal extends Error {
   override name = 'Refusal'
+  // `code`: which of an administration's refusals it is, for a page that explains one of them.
+  constructor(message: string, readonly code?: string) {
+    super(message)
+  }
 }

@@ -108,7 +108,7 @@ describe('the PostgreSQL server and the SQLite core', () => {
     const email = { email: 'lia@example.com', emailBy: 'admin', emailAt: 123 }
     const access = { mode: 'picked' as const, sectors: [], agents: [], channels: ['c'] }
     const other = { id: 'p', role: 'member' } as const
-    for (const profile of [{ ...person, access }, { ...person, ...email }, { ...person, ...email, access }]) {
+    for (const profile of [{ ...person, access }, { ...person, access, sees: { ...access, agents: ['a'] } }, { ...person, ...email }, { ...person, ...email, access }]) {
       expect(rules.peopleFor(other, [profile])).toStrictEqual([person])
       for (const viewer of [person, { ...other, role: 'admin' }, { ...other, role: 'owner' }] as const)
         expect(rules.peopleFor(viewer, [profile])).toStrictEqual([profile])
