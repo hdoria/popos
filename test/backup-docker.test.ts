@@ -14,16 +14,21 @@ import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Age } from '../ops/age'
 import { DATABASE_FILE, type Manifest, MANIFEST_FILE } from '../ops/backup'
-import { layoutOf, parseEnv, VOLUMES, volumeName } from '../ops/installation'
+import { layoutOf, networkName, parseEnv, VOLUMES, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import type { DocFolder, Doc, DocsTree } from '../src/shared/docs'
 import type { RoleView } from '../src/shared/administration'
 import type { Snapshot } from '../src/shared/rpc'
 import type { Agent, WikiPage } from '../src/shared/types'
 import { openPage, type Page } from './helpers/postgres-page'
+import { shown } from './helpers/ops-output'
 import { freePort } from './helpers/postgres-proof'
 
 const REPO = join(import.meta.dirname, '..')
+const ends = async (code: number, command: Promise<{ code: number | null; out: string }>): Promise<void> => {
+  const r = await command
+  expect(r.code, shown(r.out)).toBe(code)
+}
 const docker = async (...args: string[]): Promise<string> => (await promisify(execFile)('docker', args, { env: dockerEnv(process.env), maxBuffer: 1 << 24 })).stdout.trim()
 const b64 = (text: string): string => Buffer.from(text).toString('base64')
 const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)) : [])
@@ -110,7 +115,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   async function dropInstallation(): Promise<void> {
     const names = (await docker('ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
     if (names.length) await docker('rm', '--force', ...names)
-    for (const what of await inUse()) await docker(what.endsWith('_database') ? 'network' : 'volume', 'rm', what)
+    for (const { proxy } of Object.values(hosts)) await docker('network', 'disconnect', networkName(slug), `${proxy}-caddy-1`).catch(() => undefined)
+    for (const what of await inUse()) await docker(/_(?:database|proxy)$/.test(what) ? 'network' : 'volume', 'rm', what)
   }
 
   beforeAll(async () => {
@@ -201,25 +207,25 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     keyFile = join(base, 'operator.key')
     expect((await run('backup', ['key', keyFile, '--root', hosts.old.root])).out).toContain('Make the key on your own machine')
     const made = await run('backup', ['key', keyFile, '--root', join(base, 'nowhere')])
-    expect(made.code).toBe(0)
+    expect(made.code, shown(made.out)).toBe(0)
     expect(statSync(keyFile).mode & 0o777).toBe(0o600)
     const secret = /AGE-SECRET-KEY-\S+/.exec(readFileSync(keyFile, 'utf8'))![0]
     secrets.push(secret)
     const recipient = /^age1\S+$/m.exec(made.out)![0]
-    expect((await backup('setup', '--recipient', `AGE-SECRET-KEY-1${'Q'.repeat(58)}`, '--dir', copies)).code).toBe(1)
+    await ends(1, backup('setup', '--recipient', `AGE-SECRET-KEY-1${'Q'.repeat(58)}`, '--dir', copies))
     expect((await backup('setup', '--recipient', recipient, '--dir', join(hosts.old.root, slug))).out).toContain('cannot share a folder')
     const set = await backup('setup', '--recipient', recipient, '--dir', copies)
-    expect(set.code).toBe(0)
+    expect(set.code, shown(set.out)).toBe(0)
     expect(set.out).toContain('no destination off this host is set')
     const status = await backup('status')
-    expect(status.code).toBe(1)
+    expect(status.code, shown(status.out)).toBe(1)
     expect(status.out).toMatch(/STALE backup\s+never/)
   }, 120_000)
 
   it('copies it while people write, and sends it off the host', async () => {
     const send = join(base, 'send')
     writeFileSync(send, `#!/bin/sh\nset -e\n[ ! -e '${base}/offline' ] || { echo 'no route' >&2; exit 1; }\nmkdir -p "$(dirname '${offsite}'"/$2")"\ncp -R "$1" '${offsite}'"/$2"\n`, { mode: 0o700 })
-    expect((await backup('setup', '--send', send)).code).toBe(0)
+    await ends(0, backup('setup', '--send', send))
     writeFileSync(join(base, 'offline'), '')
     const olga = await page('olga')
     let writing = true
@@ -235,14 +241,14 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     // Made and checked, and still an error: it's only on this host.
     expect(unsent.out).toContain('made and checked')
     expect(unsent.out).toContain('no route')
-    expect(unsent.code).toBe(1)
+    expect(unsent.code, shown(unsent.out)).toBe(1)
     rmSync(join(base, 'offline'))
     first = backups()[0]!
     const r = await backup('run')
     expect(r.out).toContain(`Sent off this host: ${slug}/backups/${first}`)
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(backups()).toHaveLength(2)
-    expect((await backup('status')).code).toBe(0)
+    await ends(0, backup('status'))
     for (const file of files(copies)) expect(statSync(file).mode & 0o777, file).toBe(0o600)
   }, 240_000)
 
@@ -251,18 +257,18 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     const partial = (): boolean => backups().some((name) => name.startsWith('.partial-'))
     const stopped = await run('backup', ['run', slug, '--root', hosts.old.root], { stop: { when: partial, signal: 'SIGTERM' } })
     expect(stopped.out).toContain('Interrupted')
-    expect(stopped.code).not.toBe(0)
+    expect(stopped.code, shown(stopped.out)).not.toBe(0)
     expect(files(copies).map((file) => [file, readFileSync(file).length, statSync(file).mtimeMs])).toEqual(before)
     await run('backup', ['run', slug, '--root', hosts.old.root], { stop: { when: partial, signal: 'SIGKILL' } })
     expect(partial()).toBe(true)
-    expect((await backup('status')).code).toBe(0)
+    await ends(0, backup('status'))
     // One that fails: the settings no longer say where the brand is.
     const settings = layoutOf(hosts.old.root, slug).settings
     const text = readFileSync(settings, 'utf8')
     writeFileSync(settings, text.replace(/^POPOS_BRAND_DIR=.*$/m, "POPOS_BRAND_DIR='/nowhere'"))
     const failed = await backup('run')
     writeFileSync(settings, text)
-    expect(failed.code).toBe(1)
+    expect(failed.code, shown(failed.out)).toBe(1)
     expect(failed.out).toContain('brand')
     expect(files(copies).map((file) => [file, readFileSync(file).length, statSync(file).mtimeMs])).toEqual(before)
   }, 240_000)
@@ -303,24 +309,24 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     const r = await backup('registry')
     expect(r.out).toContain('Revocation registry copied')
     expect(r.out).toContain('Sent off this host')
-    expect(r.code).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect((await backup('registry')).out).toContain('has not changed')
     // With the database down there is still a registry to copy.
     await docker('stop', `popos-${slug}-server-1`, `popos-${slug}-database-1`)
     const down = await backup('registry')
     expect(down.out).toContain('could not read from the database who may do what now')
-    expect(down.code).toBe(0)
-    expect((await backup('run')).code).toBe(1)
+    expect(down.code, shown(down.out)).toBe(0)
+    await ends(1, backup('run'))
     await docker('start', `popos-${slug}-database-1`, `popos-${slug}-server-1`)
     await expect.poll(async () => (await get('/session', 'olga')).status, { timeout: 60_000, interval: 500 }).toBe(200)
     // The newest backup knows how far the registry goes.
-    expect((await backup('run')).code).toBe(0)
+    await ends(0, backup('run'))
   }, 240_000)
 
   it('refuses to restore over it, then loses it', async () => {
     const running = await docker('inspect', '--format', '{{.Id}} {{.State.StartedAt}}', `popos-${slug}-server-1`)
     const over = await restore(offsite)
-    expect(over.code).toBe(1)
+    expect(over.code, shown(over.out)).toBe(1)
     expect(over.out).toContain('This host already has installation')
     expect(await docker('inspect', '--format', '{{.Id}} {{.State.StartedAt}}', `popos-${slug}-server-1`)).toBe(running)
     expect((await run('restore', [slug, '--from', offsite, '--root', hosts.old.root, '--key', keyFile, '--image', image])).out).toContain('already exists')
@@ -361,16 +367,29 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     for (const [name, args, why] of cases) {
       const r = await restore(...args)
       expect.soft(r.out, name).toMatch(why)
-      expect.soft(r.code, name).toBe(1)
+      expect.soft(r.code, `${name}: ${shown(r.out)}`).toBe(1)
     }
     expect(await inUse()).toEqual([])
     expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
   }, 240_000)
 
+  it('refuses a network left by another installation before it makes anything', async () => {
+    await docker('network', 'create', '--label', 'popos.installation=other-1', networkName(slug))
+    for (const more of [['--backup', first, '--dry-run'], ['--backup', first]]) {
+      const r = await restore(offsite, { more })
+      expect(r.out).toContain(`The network ${networkName(slug)} was not made for installation`)
+      expect(r.code, shown(r.out)).toBe(1)
+    }
+    expect(await inUse()).toEqual([networkName(slug)])
+    expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
+    await docker('network', 'rm', networkName(slug))
+  }, 60_000)
+
   it('says what it would do, and does none of it', async () => {
     const r = await restore(offsite, { key: '-', input: readFileSync(keyFile, 'utf8'), more: ['--backup', first, '--dry-run'] })
     expect(r.out).toContain('Everything opens and checks out')
-    expect(r.code).toBe(0)
+    expect(r.out).toContain(`network     ${networkName(slug)}, for its server and the proxy only`)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(await inUse()).toEqual([])
     expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
   }, 60_000)
@@ -386,7 +405,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(existsSync(layoutOf(hosts.clean.root, slug).dir)).toBe(false)
     const blank = await run('new-client', [slug, '--domain', domain, '--brand', join(base, 'brand'), '--root', hosts.clean.root, '--image', image])
     expect(blank.out).toContain('did not finish')
-    expect(blank.code).toBe(1)
+    expect(blank.code, shown(blank.out)).toBe(1)
   }, 240_000)
 
   const takenAway = [
@@ -414,7 +433,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     writeFileSync(blocked, '')
 
     const r = await restore(forged, { more: ['--backup', first] })
-    expect(r.code).toBe(1)
+    expect(r.code, shown(r.out)).toBe(1)
     expect(r.out).toContain('Removed what an earlier restore left unfinished')
     expect(r.out).toContain('values it should not for POPOS_TZ')
     expect(r.out).toContain('more than a restore takes: NODE_OPTIONS, TUCANO_URL')
@@ -430,7 +449,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(statSync(layout.report).mode & 0o777).toBe(0o600)
     rmSync(blocked)
     const resumed = await run('new-client', [slug, '--root', hosts.clean.root])
-    expect(resumed.code).toBe(0)
+    expect(resumed.code, shown(resumed.out)).toBe(0)
     for (const line of takenAway) expect.soft(resumed.out).toMatch(line)
     await dropInstallation()
     rmSync(layout.dir, { recursive: true })
@@ -439,7 +458,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   it('opens as the same installation, with everything in it', async () => {
     const r = await restore(offsite, { more: ['--backup', first] })
     expect(r.out).toMatch(/Restored in [\d.]+ s/)
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     for (const line of takenAway) expect.soft(r.out).toMatch(line)
     expect(r.out).not.toContain('CHECK')
     expect(await sql('SELECT name FROM people WHERE purged_at IS NOT NULL')).toBe('Davi Ficticia')
@@ -501,7 +520,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect((await run('restore', [slug, '--from', offsite, '--root', hosts.old.root, '--key', keyFile, '--image', image])).out).toContain('This host already has installation')
     expect(existsSync(stale)).toBe(false)
     expect((await get('/session', 'caio')).status).toBe(200)
-    expect((await run('new-client', [slug, '--root', hosts.clean.root])).code).toBe(0)
+    await ends(0, run('new-client', [slug, '--root', hosts.clean.root]))
     // The step that takes accesses away does nothing to one in use.
     const reconcile = `echo '{"state":{},"registry":"none"}' | node out/main/server.js reconcile`
     await expect(docker('exec', `popos-${slug}-server-1`, 'sh', '-c', reconcile)).rejects.toThrow(/lock|another server/i)
@@ -509,10 +528,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     const again = join(base, 'copies-again')
     mkdirSync(again)
     const recipient = /public key: (age1\S+)/.exec(readFileSync(keyFile, 'utf8'))![1]!
-    expect((await run('backup', ['setup', slug, '--root', hosts.clean.root, '--recipient', recipient, '--dir', again])).code).toBe(0)
+    await ends(0, run('backup', ['setup', slug, '--root', hosts.clean.root, '--recipient', recipient, '--dir', again]))
     const r = await run('backup', ['run', slug, '--root', hosts.clean.root])
     expect(r.out).toContain('no destination off this host is set')
-    expect(r.code, r.out).toBe(0)
+    expect(r.code, shown(r.out)).toBe(0)
     expect(await inUse()).toEqual(expect.arrayContaining(VOLUMES.map((v) => volumeName(slug, v))))
   }, 240_000)
 

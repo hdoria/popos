@@ -1,12 +1,12 @@
 # A company's installation in one command
 
-`new-client` makes a complete [installation](adr/0001-postgresql-por-instalacao.md) for one company on a Docker host: its own PostgreSQL, its server and its HTTPS address. Several installations can share the host. Run the same command again to finish an interrupted run, change the brand or the domain, or check that everything still answers. It keeps the id, the keys and the data, and it never deletes anything.
+`new-client` makes a complete [installation](adr/0001-postgresql-por-instalacao.md) for one company on a Docker host: its own PostgreSQL, its server and its HTTPS address. Several installations can share the host. Run the same command again to finish an interrupted run, change the brand or the domain, or check that everything still answers. It keeps the id, the keys and the data, and it never deletes data.
 
 This is part of the [pilot](plans/enterprise-pilot.md). [Set up backups](backup.md) before anyone uses it. Until a restore was tried on a real server, use fictional data.
 
 ## What you need
 
-- A Linux host with Docker Engine 28 and Docker Compose 2.24, or newer. macOS works for trying it out.
+- A Linux host with Docker Engine 28 and Docker Compose 2.31, or newer. The Docker command itself has to be 28 or newer too. The [Docker tests](#test-it) passed with Compose 2.31.0, 5.1.3 and 5.8.1. Older ones leave a running server on its old network. macOS works for trying it out.
 - Node.js 24 or newer, and a clone of this repository. `npm ci` is not needed.
 - A domain that points at the host, with ports 80 and 443 open to the internet. [Let's Encrypt](https://letsencrypt.org/docs/challenge-types/) uses them to issue the certificate.
 - The company's [brand folder](branding.md#a-companys-brand), readable by everyone (`chmod -R a+rX`). All of it is public.
@@ -70,6 +70,7 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 | `<root>/acme/settings.env` | The domain, brand, image and limits. No secrets. |
 | `<root>/_proxy/` | The proxy's settings and one site file per installation. No secrets. |
 | Volumes `popos-acme-database`, `popos-acme-state`, `popos-acme-revocations` | The data, `server.key` and the [revocation registry](server.md#the-revocation-registry). `docker compose down -v` leaves them alone. |
+| Network `popos-acme_proxy` | Only this server and the proxy. |
 | Containers `popos-acme-database-1`, `popos-acme-server-1` | PostgreSQL 18.7 and the server, from [`deploy/compose.yaml`](../deploy/compose.yaml). |
 | Container `popos-proxy-caddy-1` | The HTTPS proxy shared by the host, from [`deploy/proxy.yaml`](../deploy/proxy.yaml). |
 
@@ -85,9 +86,46 @@ The server reads its database URLs only from environment variables. They come fr
 
 ### HTTPS
 
-One [Caddy](https://caddyserver.com/docs/automatic-https) container answers on ports 80 and 443 for every installation, gets and renews the certificates, and passes each domain to its server. A host has only one port 443, so a proxy per installation would not work. The proxy reaches the servers by name on a Docker network, so installations need no host ports of their own.
+One [Caddy](https://caddyserver.com/docs/automatic-https) container answers on ports 80 and 443 for every installation, gets and renews the certificates, and passes each domain to its server. A host has only one port 443, so a proxy per installation would not work. Installations need no host ports of their own.
 
-The servers share that network, so one server can reach another's HTTP port without going through the proxy. It gets the same sign-in as anyone on the internet, but could give a false visitor address to the limit on wrong guesses.
+Each server shares a network with the proxy and with no other installation. So one company's server can't reach another's, by name or by address, except through its public site like anyone else. It still reaches the internet, for the model providers.
+
+The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. It doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
+
+### When the proxy stops
+
+| What happens | What the sites do |
+|---|---|
+| `new-client` for another installation | They keep answering, and open connections stay. The running proxy is only connected to one more network. |
+| The proxy or the host restarts | They come back by themselves. The proxy keeps its networks. |
+| The proxy's version, ports or limits change | The next `new-client`, for any installation, makes the proxy again. It is connected to every installation's network before it starts. All sites are down meanwhile, since only one container can hold port 443. |
+| Docker restarts | All sites are down until it and the containers are back, by themselves. |
+| The proxy was removed | They are down until the next `new-client`, for any installation, which brings all of them back. |
+| `new-client` is killed while it makes the proxy again | They can be down until the next `new-client`, for any installation. |
+
+Always start the proxy with `new-client` or `docker start`. Running Compose on `deploy/proxy.yaml` by hand can make a proxy that is on no installation's network.
+
+If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` ends by naming such installations and what to do.
+
+### Going back to an older version of `new-client`
+
+The version from before each installation had its own network puts the installation it runs for back on `popos-proxy`. It doesn't know the other networks. If it makes the proxy again, the installations that had already moved answer 502 until you run the current `new-client` for any one of them.
+
+### Installations from before each had its own network
+
+They shared the network `popos-proxy`, where one server could reach another. Run `npm run new-client -- acme` for each one, in any order. The new network is made and the proxy connected to it while the old server still answers. Then the server is made again on the new network, so that one site is down for as long as a server restart takes. The others keep running, moved or not. The data, the keys and the image stay. If a run is cut short, run it again.
+
+Until all have moved, those left can still reach each other. Each run names them. Afterwards `popos-proxy` stays as the proxy's own network, with nothing else on it. The proxy publishes its ports and asks for certificates through it.
+
+### How many fit on one host
+
+Each installation takes two Docker networks and the proxy takes one. Docker's [default address pools](https://docs.docker.com/engine/network/#automatic-subnet-allocation) have room for about 31, counting its own `bridge`. That makes 14 installations, fewer if other projects on the host have networks. An installation that doesn't fit is refused with an error, and the others keep running.
+
+Memory usually runs out first: 14 installations at the starting limits may use 28 GB. For more, add `default-address-pools` to `/etc/docker/daemon.json` with ranges your network doesn't use, and restart Docker. That takes every site on the host down until Docker and the containers are back. The setting below makes room for 256 networks of up to 253 containers. Networks that exist keep their addresses.
+
+```json
+{ "default-address-pools": [{ "base": "10.201.0.0/16", "size": 24 }] }
+```
 
 The proxy keeps no access log. Its error log leaves out what comes after `?` in an address, since pairing and invitation links carry their codes there.
 
@@ -112,6 +150,30 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
 
+## Remove one
+
+By hand, on purpose. Take a last [backup](backup.md) and keep it off the host if anyone may want the data. The order matters: the proxy leaves the network before the network goes. Use your `--root` in place of `~/.config/popos/installations`.
+
+```bash
+rm ~/.config/popos/installations/_proxy/conf/sites/acme.caddy
+proxy=$(docker ps --quiet --filter label=com.docker.compose.project=popos-proxy)
+docker exec "$proxy" caddy reload --config /etc/caddy/Caddyfile
+docker rm --force $(docker ps --all --quiet --filter label=com.docker.compose.project=popos-acme)
+docker network disconnect popos-acme_proxy "$proxy"
+docker network rm popos-acme_proxy popos-acme_database
+```
+
+The containers are found by label, because one keeps a temporary name if `new-client` is killed while Compose replaces it. If the proxy is not running, run `new-client` for another installation first.
+
+The site is off and the data is still there. The next two lines delete the data and the keys for good.
+
+```bash
+docker volume rm popos-acme-database popos-acme-state popos-acme-revocations
+rm -r ~/.config/popos/installations/acme
+```
+
+If the network was removed while the proxy was stopped, Docker refuses to start the proxy and says that a network was not found. Run `new-client` for any other installation, which makes the proxy again. `new-client` does the same for an installation's own stopped containers. The volumes stay.
+
 ## Published images
 
 Without `--image`, each host builds its own image. To run the same one everywhere, publish it once with the **Server image** workflow, by hand and from `main`:
@@ -134,11 +196,11 @@ After the first publication, look at the package's visibility on GitHub: a packa
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
 - Calls, corporate sign-in and monitoring.
-- A command that removes an installation. Do that by hand, on purpose.
+- A command that [removes an installation](#remove-one).
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, and restarts. It uses the proxy's own certificates and removes what it made.
+The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, restarts, a proxy made again, lost networks, removal, and the move from a shared network. It uses the proxy's own certificates and removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/new-client-docker.test.ts

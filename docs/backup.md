@@ -116,7 +116,7 @@ It then:
 2. makes the roles, restores the dump in one transaction, and compares every table with the copy;
 3. applies the migrations this version adds, and [takes away again](#who-gets-in-afterwards) what was taken away since;
 4. says what it took away, and keeps that in `<root>/acme/restore-report.txt`;
-5. starts the server and the proxy, and checks health and HTTPS.
+5. makes the [network between the server and the proxy](new-client.md#https), starts both, and checks health and HTTPS.
 
 Point the domain at the new host. If HTTPS isn't ready by the end, the data is already restored: run `npm run new-client -- acme` once the DNS is right. `--domain` restores to another address.
 
