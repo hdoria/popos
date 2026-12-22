@@ -5,8 +5,8 @@
 // The list holds the grants themselves (each role, the member defaults, each folder's own access), not only what they
 // add up to for each person, so a grant nobody holds at that moment is cut too.
 //
-// Something new that gives people access, as teams did, goes in four places: a field of AccessList, ACCESS_SQL,
-// `lesser` (and `permissionsOf`, `folderLevels` or `seenBy` when it gives those) and `cutAccess` in restore.ts.
+// Something new that gives people access, as teams did, goes in four places: a field of AccessList, accessSql (which
+// must still answer on a database without its table), `lesser` (and `permissionsOf`, `folderLevels` or `seenBy` when it gives those) and `cutAccess` in restore.ts.
 // test/postgres-standing.test.ts names every table and fails on a new one until someone has looked at it.
 import { permissionsFor } from '../../shared/administration'
 import type { DocLevel } from '../../shared/docs'
@@ -48,10 +48,17 @@ export interface AccessList {
   folders: FolderGrants[] // the team's
   agents: string[] // the ones not archived
   teams: TeamGrants[]
+  noTeams?: true // made by a checkout from before teams, so it can't tell whether there were any
 }
 
+const TEAMS_SQL = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id,
+    'people', ARRAY(SELECT person_id FROM team_people p WHERE p.team_id = t.id ORDER BY 1),
+    'managers', ARRAY(SELECT person_id FROM team_people p WHERE p.team_id = t.id AND p.manager ORDER BY 1),
+    'agents', ARRAY(SELECT agent_id FROM team_agents g WHERE g.team_id = t.id ORDER BY 1),
+    'channels', ARRAY(SELECT conversation_id FROM team_channels g WHERE g.team_id = t.id ORDER BY 1)) ORDER BY t.id), '[]') FROM teams t)`
+
 // One statement, so one point. jsonb writes the same content one way only, so an unchanged list has the same text.
-export const ACCESS_SQL = `SELECT jsonb_build_object(
+const accessSql = (teams: string): string => `SELECT jsonb_build_object(
   'format', 1,
   'people', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'role', p.role, 'removed', p.removed_at IS NOT NULL, 'purged', p.purged_at IS NOT NULL, 'access', p.access,
     'roles', ARRAY(SELECT role_id FROM person_roles r WHERE r.person_id = p.id ORDER BY 1)) ORDER BY p.id), '[]') FROM people p),
@@ -61,18 +68,20 @@ export const ACCESS_SQL = `SELECT jsonb_build_object(
     'people', CASE WHEN f.own_access THEN (SELECT coalesce(jsonb_object_agg(a.person_id, a.level), '{}') FROM document_folder_access a WHERE a.folder_id = f.id) ELSE '{}' END) ORDER BY f.id), '[]')
     FROM document_folders f WHERE f.team),
   'agents', (SELECT coalesce(jsonb_agg(id ORDER BY id), '[]') FROM agents WHERE archived_at IS NULL),
-  'teams', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id,
-    'people', ARRAY(SELECT person_id FROM team_people p WHERE p.team_id = t.id ORDER BY 1),
-    'managers', ARRAY(SELECT person_id FROM team_people p WHERE p.team_id = t.id AND p.manager ORDER BY 1),
-    'agents', ARRAY(SELECT agent_id FROM team_agents g WHERE g.team_id = t.id ORDER BY 1),
-    'channels', ARRAY(SELECT conversation_id FROM team_channels g WHERE g.team_id = t.id ORDER BY 1)) ORDER BY t.id), '[]') FROM teams t)
+  'teams', ${teams}
 ) AS list`
+
+// The list as the database has it now. The host's checkout makes the copies and can be newer than the server that
+// migrates the database (docs/new-client.md), so a table that came later may not be there yet: then there are no teams.
+export async function readAccessList(db: { query<R extends object>(sql: string): Promise<{ rows: R[] }> }): Promise<AccessList> {
+  const { teams } = (await db.query<{ teams: boolean }>("SELECT to_regclass('teams') IS NOT NULL AS teams")).rows[0]!
+  return (await db.query<{ list: AccessList }>(accessSql(teams ? TEAMS_SQL : "'[]'::jsonb"))).rows[0]!.list
+}
 
 export function parseAccessList(text: string): AccessList {
   const list = JSON.parse(text) as Partial<AccessList> | null
   if (list?.format !== 1 || ![list.people, list.members, list.roles, list.folders, list.agents, list.teams ?? []].every(Array.isArray)) throw new Error('The list of who may do what was made by another version. Use the checkout it was made with, or a newer one')
-  // One made before there were teams: nobody was in any.
-  return { ...list, teams: list.teams ?? [] } as AccessList
+  return { ...list, ...(list.teams ? {} : { teams: [], noTeams: true }) } as AccessList
 }
 
 const RANK = { view: 1, edit: 2 } as const
@@ -183,9 +192,10 @@ export function lesser(here: AccessList, later: AccessList): AccessList {
     }),
     agents: both(here.agents, later.agents),
     // A team deleted since is gone. In the others, whoever left, stopped managing or lost what it gave stays without it.
+    // Promotion ends managing, so someone promoted since and still in the team keeps it, like the rest of what they had.
     teams: here.teams.flatMap((t) => {
       const now = teams.get(t.id)
-      return now ? [{ id: t.id, people: both(t.people, now.people), managers: both(t.managers, now.managers), agents: both(t.agents, now.agents), channels: both(t.channels, now.channels) }] : []
+      return now ? [{ id: t.id, people: both(t.people, now.people), managers: t.managers.filter((id) => now.managers.includes(id) || (promoted.has(id) && now.people.includes(id))), agents: both(t.agents, now.agents), channels: both(t.channels, now.channels) }] : []
     })
   }
 }

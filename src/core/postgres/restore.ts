@@ -10,7 +10,7 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
 import { agentQuestions, agentReplies, agents, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
-import { ACCESS_SQL, type AccessList, folderLevels, lesser, permissionsOf, seenBy } from './standing'
+import { type AccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
 export interface Reconciled {
@@ -121,6 +121,7 @@ export interface Lowered {
   demoted: string[]
   agents: string[] // archived again
   teams: string[] // deleted again
+  noTeams: boolean // whether the list couldn't tell if they still existed
   members: string[] // the permissions every member had and no longer has
   cut: {
     name: string
@@ -128,23 +129,22 @@ export interface Lowered {
     // Of those, the ones they still had later, through another role: cut because this can't tell how to keep them.
     more: string[]
     sees: boolean // whether the agents and channels they see were narrowed
+    still: string[] // of the ones they lost, those they still saw later, by their selection or a team
     teams: { name: string; in: boolean }[] // left again, or, still in, no longer managed
     folders: { path: string; now: 'view' | null }[]
   }[]
 }
 
-const accessList = async (db: Pick<Pool, 'query'>): Promise<AccessList> => (await db.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list
-
 // Everything taken away after the copy, taken away again: removals, purges and demotions by the owner under the usual
 // rules, then every grant the later list lacks. It never gives anyone more than the copy did. Run after reconcile, so
 // what these change is already closed.
 export async function applyStanding(admin: Pool, later: AccessList): Promise<Lowered> {
-  const people = (await accessList(admin)).people
+  const people = (await readAccessList(admin)).people
   const names = new Map((await admin.query<{ id: string; name: string }>('SELECT id, name FROM people UNION ALL SELECT id, name FROM agents UNION ALL SELECT id, name FROM teams')).rows.map((r) => [r.id, r.name]))
   const name = (id: string): string => names.get(id) || id
   const then = new Map(later.people.map((p) => [p.id, p]))
   const owner = people.find((p) => p.role === 'owner' && !p.removed)
-  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], teams: [], members: [], cut: [] }
+  const out: Lowered = { removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: !!later.noTeams, members: [], cut: [] }
   const administration = new PostgresAdministration(admin)
   for (const here of people) {
     const to = then.get(here.id)
@@ -165,11 +165,11 @@ export async function applyStanding(admin: Pool, later: AccessList): Promise<Low
   }
   await transaction(admin, async (c) => {
     await lockAdministration(c)
-    const before = await accessList(c)
+    const before = await readAccessList(c)
     const after = lesser(before, later)
     await cutAccess(c, before, after)
     // What is in the database now, read again, has nothing left that the later list lacks.
-    const now = await accessList(c)
+    const now = await readAccessList(c)
     if (!isDeepStrictEqual(lesser(now, later), now)) throw new Error('Not everything taken away after the backup could be taken away again')
     Object.assign(out, await lowered(c, before, now, later, name))
   })
@@ -218,6 +218,12 @@ async function lowered(c: PoolClient, before: AccessList, after: AccessList, lat
     return names.join('/')
   }
   const [had, has] = [folderLevels(before), folderLevels(after)]
+  const channels = new Map((await c.query<{ id: string; name: string }>("SELECT id, name FROM conversations WHERE kind = 'channel' AND NOT closed AND NOT pair AND NOT archived")).rows.map((r) => [r.id, r.name]))
+  // What there is to see now, of a list's own ids: a member without a selection sees all of it.
+  const shown = (list: AccessList, id: string): string[] => {
+    const only = seenBy(list, id)
+    return [...after.agents.filter((x) => !only || only.agents.includes(x)), ...[...channels.keys()].filter((x) => !only || only.channels.includes(x))]
+  }
   const cut = before.people.flatMap((p, i) => {
     // Admins see every folder and hold every permission, whatever these say.
     if (p.removed || p.role !== 'member') return []
@@ -227,6 +233,7 @@ async function lowered(c: PoolClient, before: AccessList, after: AccessList, lat
       permissions,
       more: permissions.filter((x) => permissionsOf(later, p.id).includes(x)),
       sees: !isDeepStrictEqual(p.access, after.people[i]!.access) || !isDeepStrictEqual(seenBy(before, p.id), seenBy(after, p.id)),
+      still: less(shown(before, p.id), shown(after, p.id)).filter((x) => shown(later, p.id).includes(x)).map((x) => channels.get(x) ?? name(x)),
       // A deleted team is said once, for everyone.
       teams: before.teams.flatMap((t) => {
         const now = after.teams.find((a) => a.id === t.id)

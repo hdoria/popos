@@ -7,15 +7,16 @@ import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { applyStanding, type Lowered } from '../src/core/postgres/restore'
-import { ACCESS_SQL, type AccessList, type FolderGrants, lesser, parseAccessList, permissionsOf, seenBy } from '../src/core/postgres/standing'
+import { type AccessList, type FolderGrants, lesser, parseAccessList, permissionsOf, readAccessList, seenBy } from '../src/core/postgres/standing'
 import { PostgresTeams } from '../src/core/postgres/teams'
 import { restricted } from '../src/shared/access'
 import { PERMISSIONS } from '../src/shared/administration'
 import { approvalNeeded, personMay } from '../src/shared/doc-access'
 import type { DocFolder, DocLevel } from '../src/shared/docs'
 import type { PersonAccess } from '../src/shared/types'
-import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation } from './helpers/postgres-proof'
+import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, scratchDatabase } from './helpers/postgres-proof'
 
 // The app's own reading of a list.
 const shared = (list: AccessList): Pick<DocFolder, 'id' | 'parentId' | 'privateTo' | 'needsApproval' | 'access'>[] =>
@@ -94,7 +95,9 @@ describe('what a restore takes away', () => {
       expect(JSON.stringify(now)).not.toContain('nova')
       for (const t of now.teams) {
         const [was, then] = [here, later].map((l) => l.teams.find((x) => x.id === t.id)!)
-        for (const id of t.managers) expect(t.people.includes(id) && was!.managers.includes(id) && then!.managers.includes(id)).toBe(true)
+        const promoted = (id: string): boolean => later.people.find((p) => p.id === id)!.role === 'admin'
+        for (const id of was!.managers) expect(t.managers.includes(id)).toBe(then!.people.includes(id) && (then!.managers.includes(id) || promoted(id)))
+        for (const id of t.managers) expect(t.people.includes(id) && was!.managers.includes(id)).toBe(true)
       }
       expect(lesser(now, later)).toEqual(now)
       expect(lesser(here, structuredClone(here))).toEqual(here)
@@ -118,7 +121,7 @@ describe('what a restore takes away', () => {
     expect(() => lesser(here, { ...here, people: here.people.slice(1) })).toThrow(/lacks 1 of the people/)
     expect(parseAccessList(JSON.stringify(here))).toEqual(here)
     // Made before there were teams.
-    expect(parseAccessList(JSON.stringify({ ...here, teams: undefined }))).toEqual({ ...here, teams: [] })
+    expect(parseAccessList(JSON.stringify({ ...here, teams: undefined }))).toEqual({ ...here, teams: [], noTeams: true })
     for (const text of ['[]', 'null', '{"format":2}', '{"format":1,"people":[]}']) expect(() => parseAccessList(text)).toThrow(/another version/)
   })
 
@@ -155,7 +158,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     p.on('error', () => undefined)
     return p
   }
-  const listOf = async (db: pg.Pool): Promise<AccessList> => (await db.query<{ list: AccessList }>(ACCESS_SQL)).rows[0]!.list
+  const listOf = (db: pg.Pool): Promise<AccessList> => readAccessList(db)
   const may = async (id: string): Promise<string[]> => (await new PostgresAdministration(copy).access(id))!.permissions
   const folder = (id: string, parent: string | null, own: boolean, everyone: DocLevel | null): Promise<unknown> =>
     original.query('INSERT INTO document_folders (id, parent_id, name, created_at, team, own_access, everyone) VALUES ($1, $2, $1, 1, true, $3, $4)', [id, parent, own, everyone])
@@ -189,11 +192,14 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
       await teams.setGrants(FIXTURE.owner, id, { agents: { add: ['lia', 'leo'], remove: [] }, channels: { add: [FIXTURE.general], remove: [] } })
       return id
     }
-    for (const id of ['fabi', 'gil']) {
+    for (const id of ['fabi', 'gil', 'hugo', 'iris']) {
       await original.query("INSERT INTO people (id, name, role, created_at) VALUES ($1, initcap($1) || ' Ficticia', 'member', 1)", [id])
       await admin.setPersonAccess(FIXTURE.owner, id, { mode: 'picked', sectors: [], agents: [], channels: [] })
     }
-    const [sales, support, field] = [await give('Vendas', ['fabi', 'gil'], ['gil']), await give('Suporte', ['gil'], ['gil']), await give('Campo', ['fabi'], [])]
+    const [sales, support, field] = [await give('Vendas', ['fabi', 'gil', 'hugo'], ['gil', 'hugo']), await give('Suporte', ['gil'], ['gil']), await give('Campo', ['fabi'], [])]
+
+    // Sees everything in the copy, and later only what a team gives.
+    await original.query("UPDATE people SET access = NULL WHERE id = 'iris'")
 
     // The copy: the database as it was, whole.
     await original.end()
@@ -221,9 +227,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     teams = new PostgresTeams(original)
     await teams.setPeople(FIXTURE.owner, sales, { add: [], remove: ['fabi'] })
     await teams.setManagers(FIXTURE.owner, sales, { add: [], remove: ['gil'] })
-    await teams.setGrants(FIXTURE.owner, sales, { agents: none, channels: { add: [], remove: [FIXTURE.general] } })
+    await admin.setBaseRole(FIXTURE.owner, 'hugo', 'admin')
+    await admin.setPersonAccess(FIXTURE.owner, 'iris', { mode: 'picked', sectors: [], agents: [], channels: [] })
+    await teams.setGrants(FIXTURE.owner, sales, { agents: { add: [], remove: ['lia'] }, channels: { add: [], remove: [FIXTURE.general] } })
     await teams.setGrants(FIXTURE.owner, support, { agents: none, channels: { add: [], remove: [FIXTURE.general] } })
-    await teams.setPeople(FIXTURE.owner, support, { add: ['fabi'], remove: [] })
+    await teams.setPeople(FIXTURE.owner, support, { add: ['fabi', 'iris'], remove: [] })
     await teams.deleteTeam(FIXTURE.owner, field)
     report = await applyStanding(copy, parseAccessList(JSON.stringify(await listOf(original))))
   }, 300_000)
@@ -262,7 +270,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
     const list = await listOf(copy)
     expect(list.teams).toHaveLength(2)
     expect(list.teams).toEqual(expect.arrayContaining([
-      expect.objectContaining({ people: ['gil'], managers: [], agents: ['leo', 'lia'], channels: [] }),
+      // Promoted since, which ended the managing: a member again here, as in the copy, and still managing.
+      expect.objectContaining({ people: ['gil', 'hugo'], managers: ['hugo'], agents: ['leo'], channels: [] }),
       expect.objectContaining({ people: ['gil'], managers: ['gil'], agents: ['leo', 'lia'], channels: [] })
     ]))
     expect(seenBy(list, 'fabi')).toEqual({ agents: [], channels: [] })
@@ -272,8 +281,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
 
   it('says all of it by name', () => {
     expect(report.teams).toEqual(['Campo'])
-    expect(report.cut.find((c) => c.name === 'Fabi Ficticia')).toMatchObject({ sees: true, teams: [{ name: 'Vendas', in: false }] })
-    expect(report.cut.find((c) => c.name === 'Gil Ficticia')).toMatchObject({ sees: true, teams: [{ name: 'Vendas', in: true }] })
+    expect(report.cut.find((c) => c.name === 'Fabi Ficticia')).toMatchObject({ sees: true, still: ['lia'], teams: [{ name: 'Vendas', in: false }] })
+    expect(report.cut.find((c) => c.name === 'Gil Ficticia')).toMatchObject({ sees: true, still: [], teams: [{ name: 'Vendas', in: true }] })
+    expect(report.cut.find((c) => c.name === 'Iris Ficticia')).toMatchObject({ sees: true, still: ['lia'], teams: [] })
     expect(report).toMatchObject({ removed: ['Eva Ficticia'], demoted: ['Bia Ficticia'], agents: ['leo'], members: ['create_channels'] })
     const cut = (name: string): Lowered['cut'][number] => report.cut.find((c) => c.name === `${name} Ficticia`)!
     expect(cut('Caio')).toMatchObject({
@@ -286,7 +296,21 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('a copy on PostgreSQL and
 
   it('changes nothing for a list that lacks nothing', async () => {
     const before = await listOf(copy)
-    expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], demoted: [], agents: [], teams: [], members: [], cut: [] })
+    expect(await applyStanding(copy, before)).toEqual({ removed: [], purged: [], demoted: [], agents: [], teams: [], noTeams: false, members: [], cut: [] })
     expect(await listOf(copy)).toEqual(before)
   })
+
+  // The host's checkout makes the copies, and can be newer than the server that migrates the database.
+  it('still lists who may do what in a database from before teams', async () => {
+    const scratch = await scratchDatabase(alpha, original)
+    try {
+      await migrate(scratch.pool, loadMigrations().filter((m) => m.version < 53))
+      await scratch.pool.query("INSERT INTO people (id, name, role, created_at) VALUES ('ana', 'Ana Ficticia', 'member', 1)")
+      const list = parseAccessList(JSON.stringify(await readAccessList(scratch.pool)))
+      expect(list).toMatchObject({ people: [{ id: 'ana', role: 'member' }], teams: [] })
+      expect(list.noTeams).toBeUndefined()
+    } finally {
+      await scratch.drop()
+    }
+  }, 60_000)
 })

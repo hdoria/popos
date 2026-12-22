@@ -361,14 +361,14 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
       ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
       ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
       ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
-      ...(people.teams.length ? [`deleted teams: ${list(people.teams)}`] : []),
+      ...(people.teams.length ? [`deleted teams: ${list(people.teams)}${people.noTeams ? '. The list was made by a checkout from before teams, so it cannot tell whether they still existed: make them again if they did' : ''}`] : []),
       ...(people.members.length ? [`every member may no longer: ${list(people.members)}`] : []),
       ...people.cut.map((p) => `${p.name}: ${[
         ...(p.permissions.length ? [`may no longer ${list(p.permissions)}`] : []),
         ...(p.sees ? ['sees fewer agents and channels'] : []),
         ...(p.teams.length ? [`teams ${list(p.teams.map((t) => `${t.name} (${t.in ? 'no longer manages' : 'left'})`))}`] : []),
         ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
-      ].join('; ')}${p.more.length ? `. They still had ${list(p.more)} another way, so give it back if it is right` : ''}`)
+      ].join('; ')}${p.more.length + p.still.length ? `. They still had ${list([...p.more, ...p.still])} another way, so give it back if it is right` : ''}`)
     ]
     lines.push(each.length ? `Taken away again, because the list of who may do what of ${when(at.people)} no longer has it:` : `The list of who may do what of ${when(at.people)} takes nothing else away.`, ...each.map((l) => `  ${l}`))
   } else {
