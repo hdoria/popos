@@ -209,3 +209,86 @@
 .ai-providers__default select {
   max-width: 100%;
 }
+
+/* Connected services (components/Connections.tsx, ConnectService.tsx and ConnectionDialog.tsx). */
+.connections__own {
+  width: 30px;
+  height: 30px;
+}
+.modal__card.connect-service,
+.modal__card.connection {
+  width: min(680px, calc(100vw - 32px));
+}
+.connect-service__catalog {
+  align-content: start;
+}
+.connect-service__catalog .catalog__grid {
+  max-height: min(460px, 55dvh);
+  overflow-y: auto;
+}
+.connect-service__about {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.connect-service__app {
+  margin: 14px 0;
+}
+.connect-service__app h3,
+.connection__part h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.connect-service__steps {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.connection__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.connection__part {
+  margin-bottom: 16px;
+}
+.connection__part summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.connection__agent select {
+  flex: none;
+  max-width: 60%;
+}
+.connection__tools {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.connection__tools li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.connection__tools .tag {
+  flex: none;
+}
+.connection__tool {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.connection__name {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
