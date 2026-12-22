@@ -33,6 +33,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   const role = base === 'admin' || base === 'member' ? roleLabel(base).toLowerCase() : undefined
   const text = (key: string): string | undefined => (typeof e.detail?.[key] === 'string' ? (e.detail[key] as string) : undefined)
   const [name, folder] = [text('name'), text('folder')]
+  const shared = e.detail?.scope === 'channel'
   switch (e.kind) {
     case 'person.joined':
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
@@ -81,7 +82,11 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'document.deleted':
       return name ? L('ui.people.deletedTheDocumentNamedFor', { named: name, hasFolder: !!folder, folder }) : L('ui.people.deletedADocumentForGood')
     case 'routine.created':
-      return L('ui.people.createdAPersonalRoutine')
+      return shared ? L('ui.people.createdAChannelRoutine') : L('ui.people.createdAPersonalRoutine')
+    case 'routine.updated':
+      return shared ? L('ui.people.changedAChannelRoutine') : L('ui.people.changedAPersonalRoutine')
+    case 'routine.removed':
+      return shared ? L('ui.people.deletedAChannelRoutine') : L('ui.people.deletedAPersonalRoutine')
     default:
       return L('ui.teamHistory.updated')
   }

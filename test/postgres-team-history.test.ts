@@ -66,20 +66,33 @@ describe('team history for a signed-in page', () => {
     ])
   })
 
+  it('shows only whose a routine is, and never which', async () => {
+    const { call } = scripted([['owner']], [
+      ['4', '4', 'a', 'routine.created', null, '{"scope":"me","name":"secret"}'],
+      ['3', '3', 'a', 'routine.updated', null, '{"scope":"channel","agentId":"secret"}'],
+      ['2', '2', 'a', 'routine.removed', null, '{"scope":"secret"}'],
+      ['1', '1', 'a', 'routine.removed', null, null]
+    ])
+    expect(await call('activity')).toEqual([
+      { id: '4', at: 4, personId: 'a', kind: 'routine.created', detail: { scope: 'me' } },
+      { id: '3', at: 3, personId: 'a', kind: 'routine.updated', detail: { scope: 'channel' } },
+      { id: '2', at: 2, personId: 'a', kind: 'routine.removed' },
+      { id: '1', at: 1, personId: 'a', kind: 'routine.removed' }
+    ])
+  })
+
   it('shows only the names a team document entry may show, and never its target', async () => {
     const { call } = scripted([['owner']], [
       ['5', '5', 'a', 'document.folder_access', null, '{"name":"Finance › Payroll","people":["b"]}'],
       ['4', '4', 'a', 'document.to_personal', null, '{"folder":"Finance","name":"secret.txt"}'],
       ['3', '3', 'a', 'document.deleted', null, '{"name":"old.txt","folder":"Finance","body":"secret"}'],
-      ['2', '2', 'a', 'document.deleted', null, '{"name":{"secret":1}}'],
-      ['1', '1', 'a', 'routine.created', null, '{"scope":"me","name":"secret"}']
+      ['2', '2', 'a', 'document.deleted', null, '{"name":{"secret":1}}']
     ])
     expect(await call('activity')).toEqual([
       { id: '5', at: 5, personId: 'a', kind: 'document.folder_access', detail: { name: 'Finance › Payroll' } },
       { id: '4', at: 4, personId: 'a', kind: 'document.to_personal', detail: { folder: 'Finance' } },
       { id: '3', at: 3, personId: 'a', kind: 'document.deleted', detail: { name: 'old.txt', folder: 'Finance' } },
-      { id: '2', at: 2, personId: 'a', kind: 'document.deleted', detail: {} },
-      { id: '1', at: 1, personId: 'a', kind: 'routine.created' }
+      { id: '2', at: 2, personId: 'a', kind: 'document.deleted', detail: {} }
     ])
   })
 

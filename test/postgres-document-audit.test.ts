@@ -258,7 +258,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('the team log of Document
       const { routineId } = await remind(member, id)
       expect(await remind(member, id)).toEqual({ routineId })
       expect(await log()).toEqual([entry('routine.created', routineId, { scope: 'me' }, member)])
-      expect(await call(owner, 'activity', { kind: 'routine' })).toEqual([expect.not.objectContaining({ detail: expect.anything() })])
+      expect(await call(owner, 'activity', { kind: 'routine' })).toEqual([expect.objectContaining({ kind: 'routine.created', personId: member, detail: { scope: 'me' } })])
     })
 
     it('records nothing when it is refused or rolled back', async () => {

@@ -33,8 +33,8 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     await store.watch(person.id, id, on)
     changed(person.id)
   })
-  pages.register('removeRoutine', async ({ person, params }) => {
-    const shared = await store.remove(person.id, checked('removeRoutine', params).id)
+  pages.register('removeRoutine', async ({ person, params, now }) => {
+    const shared = await store.remove(person.id, checked('removeRoutine', params).id, now)
     changed(shared ? undefined : person.id)
   })
   pages.register('runRoutine', async ({ person, params, now }) => {
