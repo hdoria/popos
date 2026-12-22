@@ -237,10 +237,46 @@ export function writeOnce(path: string, text: () => string): void {
   chmodSync(path, 0o600)
 }
 
-// The installation already serving `domain` from this root, if another one does.
+// The installation of this root that `domain` belongs to, if another one's. A run cut short while changing a domain
+// leaves the new one in the settings and the old one in the proxy's site, so both count.
 export function domainTaken(root: string, slug: string, domain: string): string | undefined {
   if (!existsSync(root)) return undefined
-  return readdirSync(root).find((name) => name !== slug && name !== `_restoring-${slug}` && readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain)
+  const served = (name: string): boolean => {
+    const { site } = layoutOf(root, name)
+    return existsSync(site) && readFileSync(site, 'utf8').startsWith(`${domain} {`)
+  }
+  return readdirSync(root).find((name) => name !== slug && name !== `_restoring-${slug}` && (readEnv(join(root, name, 'settings.env'))['POPOS_DOMAIN'] === domain || served(name)))
+}
+
+export const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+// One run at a time per root, since they share the proxy and its domains. Each run leaves a file with its process id
+// before it looks for others, so of two that start together at least one sees the other. A killed run's file is
+// dropped by the next. Returns what ends the turn.
+export function takeTurn(root: string): () => void {
+  const prefix = '.running-'
+  const mine = `${prefix}${process.pid}-${randomBytes(4).toString('hex')}`
+  const done = (): void => rmSync(join(root, mine), { force: true })
+  closeSync(openSync(join(root, mine), 'wx', 0o600))
+  try {
+    for (const name of readdirSync(root)) {
+      if (!name.startsWith(prefix) || name === mine) continue
+      const pid = parseInt(name.slice(prefix.length), 10)
+      if (running(pid)) throw new Error(`Another command is working on ${root} (process ${pid}). Wait for it and run this again. If that process is something else, delete ${join(root, name)}`)
+      rmSync(join(root, name), { force: true })
+    }
+  } catch (error) {
+    done()
+    throw error
+  }
+  return done
 }
 
 // Two roles and their database, on any state a run cut short left. The server migrates as the first, which owns

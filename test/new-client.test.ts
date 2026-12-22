@@ -1,11 +1,12 @@
 // ops/new-client.ts without Docker: what it accepts, what a dry run leaves behind, when it refuses, and that a run
 // cut short anywhere is finished by the next one with the same secrets. A made-up Docker stands in and remembers
 // its volumes. The real thing is test/new-client-docker.test.ts.
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { checkDomain, checkRoot, checkSlug, layoutOf, parseEnv, parsePort, readIdentity, setEnv, siteText } from '../ops/installation'
+import { checkDomain, checkRoot, checkSlug, layoutOf, parseEnv, parsePort, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
 import { type Docker, dockerEnv, newClient, parseOptions, UsageError } from '../ops/new-client'
 import { POSTGRES_IMAGE } from './helpers/postgres-proof'
 
@@ -66,6 +67,8 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
   let calls: { args: string[]; input: string }[] = []
   let volumes: Map<string, string>
   let people = 0
+  let owners = 0
+  let keyLeft = false
   // The call that fails, as if the run had been stopped there.
   let stopAt = Infinity
 
@@ -77,8 +80,15 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     if (line.startsWith('compose version')) return '5.8.1'
     if (line.startsWith('volume ls')) return [...volumes].map(([name, id]) => `${name}\t${id}`).join('\n')
     if (line.startsWith('volume create')) volumes.set(args.at(-1)!, args[3]!.split('=')[1]!)
-    if (line.includes(' owner ')) people = 1
-    if (line.endsWith('SELECT count(*) FROM people')) return String(people)
+    if (line.includes(' owner ')) {
+      if (keyLeft) throw new Error('owner.key already exists')
+      people = owners = 1
+    }
+    if (line.includes('mv /state/owner.key') && keyLeft) {
+      keyLeft = false
+      return 'moved'
+    }
+    if (line.includes('SELECT count(*)')) return `${people}|${owners}`
     return ''
   }
   const run = (...argv: string[]): Promise<boolean> => newClient(parseOptions([...argv, '--root', root]), { docker, say: (l) => said.push(l), httpsWaitMs: 0 })
@@ -98,7 +108,8 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     said = []
     calls = []
     volumes = new Map()
-    people = 0
+    people = owners = 0
+    keyLeft = false
     stopAt = Infinity
     // Nothing listens on port 1, so HTTPS is never there and no other server of this machine is asked.
     mkdirSync(join(root, '_proxy'), { recursive: true })
@@ -154,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     for (let step = 0; step < steps; step++) {
       rmSync(join(root, 'acme'), { recursive: true, force: true })
       volumes = new Map()
-      people = 0
+      people = owners = 0
       calls = []
       stopAt = step
       await install('--owner', 'Ana Ficticia').catch(() => undefined)
@@ -232,6 +243,52 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     await install()
     await expect(run('globex', '--domain', 'chat.acme.com', '--brand', brand)).rejects.toThrow(/already belongs to installation acme/)
     expect(existsSync(join(root, 'globex'))).toBe(false)
+  })
+
+  it('keeps a domain the proxy still serves after a change of domain was cut short', async () => {
+    await install()
+    const { site } = layoutOf(checkRoot(root), 'acme')
+    calls = []
+    stopAt = 9
+    await expect(run('acme', '--domain', 'novo.acme.com')).rejects.toThrow('stopped')
+    stopAt = Infinity
+    expect(parseEnv(readFileSync(join(root, 'acme', 'settings.env'), 'utf8'))['POPOS_DOMAIN']).toBe('novo.acme.com')
+    expect(readFileSync(site, 'utf8')).toContain('chat.acme.com {')
+    for (const domain of ['chat.acme.com', 'novo.acme.com']) await expect(run('globex', '--domain', domain, '--brand', brand), domain).rejects.toThrow(/already belongs to installation acme/)
+    // Finishing the change frees the old one.
+    await run('acme')
+    await run('globex', '--domain', 'chat.acme.com', '--brand', brand)
+    expect(readFileSync(layoutOf(checkRoot(root), 'globex').site, 'utf8')).toContain('chat.acme.com {')
+  })
+
+  it('runs one at a time on a root, and is not held by a run that was killed', async () => {
+    const both = await Promise.allSettled([install(), run('globex', '--domain', 'chat.acme.com', '--brand', brand)])
+    expect(both.filter((r) => r.status === 'rejected').map((r) => String(r.reason))).toEqual([expect.stringMatching(/Another command is working on/)])
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    writeFileSync(join(root, `.running-${gone}-aa`), '')
+    await install()
+    expect(readdirSync(root).filter((name) => name.startsWith('.running-'))).toEqual([])
+    const done = takeTurn(checkRoot(root))
+    expect(await install('--dry-run')).toBe(true)
+    done()
+  })
+
+  it('activates the owner after an activation cut short left its key', async () => {
+    await install()
+    keyLeft = true
+    await run('acme', '--owner', 'Ana Ficticia')
+    expect(said.join('\n')).toMatch(/cut short before.*owner\.key\.unused-\d+[^]*Owner activated: Ana Ficticia/)
+  })
+
+  it('does not call an owner active when the installation has people and none', async () => {
+    await install()
+    people = 2
+    said = []
+    calls = []
+    await run('acme', '--owner', 'Ana Ficticia')
+    expect(said.join('\n')).toContain('no active owner')
+    expect(said.join('\n')).not.toMatch(/already active|activated|one-time link/)
+    expect(calls.some((c) => c.args.includes('owner'))).toBe(false)
   })
 
   it('refuses the proxy of another root', async () => {

@@ -162,7 +162,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     const first = await newClient(install(beta, '--image', image))
     expect(first.out).toContain('Nobody is in it yet')
     expect(first.code).toBe(0)
+    // As an activation killed between writing the key and its commit leaves it.
+    await docker('exec', `popos-${beta}-server-1`, 'sh', '-c', 'echo unused > /state/owner.key')
     const second = await newClient([beta, '--owner', 'Bia Ficticia'])
+    expect(second.out).toContain('An activation was cut short before')
     expect(second.out).toContain('Owner activated: Bia Ficticia')
     expect(second.code).toBe(0)
   }, 300_000)

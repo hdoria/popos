@@ -7,7 +7,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rea
 import { join } from 'node:path'
 import type { RegistryMark } from '../src/core/postgres/revocations'
 import { type Sum, sumOf } from './age'
-import { writeFile } from './installation'
+import { running, writeFile } from './installation'
 
 export type Kind = 'backups' | 'registry'
 export const DAY = 86_400_000
@@ -84,15 +84,6 @@ export async function verify(copy: GoodCopy): Promise<string | undefined> {
   return undefined
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 // Makes a copy: `fill` writes the encrypted files into a folder with another name, which takes the copy's name only
 // once every file was read back from disk and matched. What a run killed outright left is taken away by the next.
 export async function publish(home: string, kind: Kind, at: number, fill: (dir: string) => Promise<Omit<Index, 'format' | 'kind' | 'takenAt'>>): Promise<GoodCopy> {
@@ -100,7 +91,7 @@ export async function publish(home: string, kind: Kind, at: number, fill: (dir: 
   mkdirSync(base, { recursive: true, mode: 0o700 })
   for (const name of readdirSync(base)) {
     const pid = /^\.partial-.*-(\d+)$/.exec(name)?.[1]
-    if (pid && !alive(Number(pid))) rmSync(join(base, name), { recursive: true, force: true })
+    if (pid && !running(Number(pid))) rmSync(join(base, name), { recursive: true, force: true })
   }
   const name = copyName(at)
   const temp = join(base, `.partial-${name}-${process.pid}`)

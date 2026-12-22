@@ -24,12 +24,14 @@ npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --own
 
 The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again.
 
+One run at a time can work on a host's installations. Another one started meanwhile stops and says so, before changing anything.
+
 The slug names the containers, the volumes and the folder. It can't change later.
 
 | Option | |
 |---|---|
 | `--domain`, `--brand` | Required the first time. Use absolute paths for the brand. |
-| `--owner "Name"` | Activates the first owner if the installation has nobody. With someone already there, it changes nothing. |
+| `--owner "Name"` | Activates the first owner if the installation has nobody. With someone already there, it changes nothing. If an earlier activation was cut short, its unused key is renamed first. |
 | `--dry-run` | Checks and reports only. |
 | `--root <folder>` | Where the installations keep their files. The default is `~/.config/popos/installations`. It can't be inside a Git checkout. |
 | `--image <ref>` | Runs that image instead of building one. |
