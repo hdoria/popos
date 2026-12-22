@@ -58,19 +58,19 @@ describe('knowledge tools', () => {
     for (const name of ['docs_list', 'docs_search']) {
       const args = name === 'docs_list' ? {} : { query: 'review' }
       expect(readCall([call(name, { ...args, folder: ' ' + folder + ' ' })], offered)).toEqual({ name, ...args, folder })
-      expect(readCall([call(name, { ...args, folder: 'x'.repeat(2188) })], offered)).toBeUndefined()
+      expect(readCall([call(name, { ...args, folder: 'x'.repeat((MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1) + 1) })], offered)).toBeUndefined()
     }
   })
 
   it('accepts the longest legal path: every level a name of characters outside the BMP, escaped or not', () => {
-    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join(' › ')
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join('/')
     const escaped = JSON.stringify({ query: 'review', folder }).replace(/[\ud800-\udfff]/g, c => '\\u' + c.charCodeAt(0).toString(16))
     expect(readCall([call('docs_list', { folder: ' ' + folder + ' ' })], offered)).toEqual({ name: 'docs_list', folder })
     expect(readCall([{ name: 'docs_search', arguments: escaped }], offered)).toEqual({ name: 'docs_search', query: 'review', folder })
   })
 
   it('accepts the longest legal search when every unit of every argument is escaped', () => {
-    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join(' › ')
+    const folder = Array.from({ length: MAX_FOLDER_DEPTH + 1 }, () => '\u{1F4C1}'.repeat(MAX_DOC_NAME)).join('/')
     const query = '\u{1F50E}'.repeat(100)
     const escape = (v: string) => [...Array(v.length).keys()].map(i => '\\u' + v.charCodeAt(i).toString(16).padStart(4, '0')).join('')
     const args = `{ "query": "${escape(query)}", "folder": "${escape(folder)}" }`

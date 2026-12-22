@@ -227,33 +227,30 @@ export const MAX_FOLDER_DEPTH = 8
 export const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 export const shownFolderName = (name: string): string => name.replace(BIDI_CONTROLS, '')
 
-// A name with the accents and case gone, for finding a folder by what someone typed.
-export const looseName = (a: string): string => a.replace(BIDI_CONTROLS, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+// A folder's path as an agent is shown it: the names it may read from the top down, each as shown, joined by /. A
+// stored name never holds / (cleanName), but nothing here relies on it: a path is only ever compared whole.
+export const folderDisplayPath = (folders: Pick<DocFolder, 'id' | 'parentId' | 'name'>[], folderId: string | null, readable: Set<string>): string =>
+  folderPathWithin(folders, folderId, readable).map(shownFolderName).join('/')
 
-// A path as its loose names, or undefined when a piece is empty once loosened (a name of only bidi controls, accents or
-// separators): such a path does not name one folder for sure, so it names none and the folder's id is the way in. A
-// stored name never holds / or > (cleanName) but may hold ›, so a name is split on the same separators as a typed
-// path: a folder named "A › B" and "B" inside "A" share a key, and a path naming either is ambiguous rather than the
-// wrong one. A typed path may start with one /.
-export function pathPieces(path: string): string[] | undefined {
-  const pieces = path.trim().replace(/^\//, '').split(/[/›>]/).map(looseName)
-  return pieces.every(Boolean) ? pieces : undefined
-}
+// A folder path, typed or shown, as it is compared: one way of writing its letters, no bidi controls, no spaces around it.
+export const folderPathKey = (path: string): string => shownFolderName(path.normalize('NFC')).trim()
+// The same with case, accents and runs of spaces gone, for a path typed by hand. Still the whole string, never its pieces.
+const loosePathKey = (key: string): string => key.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ')
 
-// Only allowed folders can match. A path may include readable ancestors outside that set.
-// Prefer an id, then an exact path, then a unique suffix of a visible path.
-export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | undefined {
-  const text = ref.trim()
-  const byId = folders.find((f) => f.id === text && allowedIds.has(f.id))
-  if (byId) return byId
-  const want = pathPieces(text)?.join('/')
-  if (!want) return undefined
-  const mine = folders.filter((f) => allowedIds.has(f.id)).flatMap((f) => {
-    const key = pathPieces(folderPathWithin(folders, f.id, pathIds).join('/'))?.join('/')
-    return key ? [{ f, key }] : []
-  })
-  const exact = mine.filter((x) => x.key === want)
-  if (exact.length) return exact.length === 1 ? exact[0]!.f : undefined
-  const tail = mine.filter((x) => x.key.endsWith(`/${want}`))
-  return tail.length === 1 ? tail[0]!.f : undefined
+// The folder an agent named, among `allowedIds`, by id or by its display path (read through `pathIds`, what the agent
+// may read), compared whole: first the readable folders whose path is the same string once both go through
+// folderPathKey, and only when there are none, through loosePathKey as well. Never a piece of a path or a suffix. The
+// round that matched decides: one folder is the answer if it is allowed (a folder the agent only reads is never swapped
+// for an allowed lookalike), more than one is 'ambiguous', each still answering to its id. A path docs_list showed,
+// copied back, therefore names its own folder or none; so does an id, which is 'ambiguous' too when it is also another
+// folder's path. Undefined when nothing matches.
+export function resolveDocFolder(ref: string, allowedIds: Set<string>, folders: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | 'ambiguous' | undefined {
+  const want = folderPathKey(ref)
+  const seen = folders.filter((f) => allowedIds.has(f.id) || pathIds.has(f.id)).map((f) => ({ f, key: folderPathKey(folderDisplayPath(folders, f.id, pathIds)) }))
+  let named = seen.filter((x) => x.key === want)
+  if (!named.length) named = seen.filter((x) => loosePathKey(x.key) === loosePathKey(want))
+  const byPath = named.length > 1 ? 'ambiguous' : named[0] && allowedIds.has(named[0].f.id) ? named[0].f : undefined
+  const byId = folders.find((f) => f.id === ref.trim() && allowedIds.has(f.id))
+  if (!byId) return byPath
+  return named.length && (named.length > 1 || named[0]!.f !== byId) ? 'ambiguous' : byId
 }

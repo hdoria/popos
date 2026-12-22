@@ -3,7 +3,7 @@
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentFolderIds, agentMay, agentMayFor, approvalNeeded, cleanFolderAccess, effectiveAccess, mayApprove, personMay, visibleFolderIds, type Who } from '../src/shared/doc-access'
-import { acceptsDoc, DOC_EXTENSIONS, docKind, folderPath, folderPathWithin, noAccess, parseActor, resolveDocFolder, shownFolderName, type DocFolder, type FolderAccess } from '../src/shared/docs'
+import { acceptsDoc, DOC_EXTENSIONS, docKind, folderDisplayPath, folderPath, folderPathWithin, MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess, parseActor, resolveDocFolder, type DocFolder, type FolderAccess } from '../src/shared/docs'
 import { cleanFileName, cleanName, isInside, looseName, plain, safeJoin, uniqueName } from '../src/core/docs-fs'
 
 type Lite = Pick<DocFolder, 'id' | 'parentId' | 'access' | 'privateTo'>
@@ -293,92 +293,114 @@ describe('folder paths', () => {
 describe('resolveDocFolder', () => {
   const folder = (id: string, parent: string | null, name: string): DocFolder =>
     ({ ...dir(id, parent, null), name, rule: '', needsApproval: false, createdBy: 'person:ana', createdAt: 1 })
+  const ops = folder('ops', null, 'Operações')
   const reports = folder('reports', 'ops', 'Relatórios anuais')
-  const tree = [folder('ops', null, 'Operações'), reports, folder('signed', 'reports', 'Assinados')]
+  const tree = [ops, reports, folder('signed', 'reports', 'Assinados')]
   const all = new Set(tree.map(f => f.id))
+  const idsOf = (fs: DocFolder[]) => new Set(fs.map(f => f.id))
+  const at = (...args: Parameters<typeof resolveDocFolder>) => {
+    const found = resolveDocFolder(...args)
+    return typeof found === 'object' ? found.id : found
+  }
 
-  it('prefers an allowed id over a matching name and ignores a hidden id', () => {
-    const sameName = folder('other', null, 'reports')
-    expect(resolveDocFolder(' reports ', new Set([...all, 'other']), [...tree, sameName])).toBe(reports)
+  it('opens an allowed folder by its id and ignores a hidden id', () => {
+    expect(resolveDocFolder(' reports ', all, tree)).toBe(reports)
     expect(resolveDocFolder('reports', new Set(['ops']), tree)).toBeUndefined()
   })
 
-  it('matches names, paths and unique suffixes regardless of case, accents and extra spaces', () => {
-    expect(resolveDocFolder('OPERACOES', all, tree)?.id).toBe('ops')
-    expect(resolveDocFolder('operacoes / RELATORIOS   anuais', all, tree)).toBe(reports)
-    expect(resolveDocFolder('Operações › Relatórios anuais › assinados', all, tree)?.id).toBe('signed')
-    expect(resolveDocFolder('Relatorios anuais > assinados', all, tree)?.id).toBe('signed')
-    expect(resolveDocFolder(' / ', all, tree)).toBeUndefined()
+  it('shows a path as the readable names from the top, as shown, joined by /', () => {
+    const tricky = folder('tricky', 'reports', 'Q1 › \u202eftp.exe\u202c')
+    const crowd = [...tree, tricky]
+    expect(folderDisplayPath(crowd, 'tricky', idsOf(crowd))).toBe('Operações/Relatórios anuais/Q1 › ftp.exe')
+    expect(folderDisplayPath(crowd, 'tricky', new Set(['reports', 'tricky']))).toBe('Relatórios anuais/Q1 › ftp.exe')
   })
 
-  it('stops at a hidden parent but can use readable ancestors without selecting them', () => {
+  it('takes the display path whole, trimmed, in any form, case or accents, but never a piece or a suffix of one', () => {
+    expect(resolveDocFolder('Operações/Relatórios anuais', all, tree)).toBe(reports)
+    expect(resolveDocFolder('operacoes/RELATORIOS   anuais', all, tree)).toBe(reports)
+    expect(resolveDocFolder('  Operações/Relatórios anuais ', all, tree)).toBe(reports)
+    expect(resolveDocFolder('Operações/Relatórios anuais'.normalize('NFD'), all, tree)).toBe(reports)
+    expect(resolveDocFolder('Opera\u2066ções\u2069/Relatórios anuais', all, tree)).toBe(reports)
+    for (const near of ['Relatórios anuais', 'Operações › Relatórios anuais', 'Operações > Relatórios anuais', '/Operações/Relatórios anuais',
+      'Operações//Relatórios anuais', 'Operações/Relatórios anuais/', 'Operações / Relatórios anuais', 'Assinados', ''])
+      expect(resolveDocFolder(near, all, tree)).toBeUndefined()
+  })
+
+  it('starts the path at the nearest readable ancestor and never selects a folder only read on the way', () => {
     const allowed = new Set(['reports'])
     expect(resolveDocFolder('Relatórios anuais', allowed, tree)).toBe(reports)
     expect(resolveDocFolder('Operações/Relatórios anuais', allowed, tree)).toBeUndefined()
     expect(resolveDocFolder('Operações/Relatórios anuais', allowed, tree, all)).toBe(reports)
+    expect(resolveDocFolder('Relatórios anuais', allowed, tree, all)).toBeUndefined()
     expect(resolveDocFolder('Operações', allowed, tree, all)).toBeUndefined()
   })
 
-  it('rejects ambiguous suffixes and exact paths, preferring a single exact path over suffixes', () => {
-    const other = folder('other', 'ops', 'Assinados')
-    const both = new Set([...all, 'other'])
-    expect(resolveDocFolder('Assinados', both, [...tree, other])).toBeUndefined()
-    expect(resolveDocFolder('Assinados', all, [...tree, other])?.id).toBe('signed')
-    expect(resolveDocFolder('Assinados', new Set(['signed', 'other']), [...tree, other])).toBeUndefined()
-    const root = folder('root', null, 'Assinados')
-    expect(resolveDocFolder('Assinados', new Set([...both, 'root']), [...tree, other, root])).toBe(root)
+  it('never swaps a folder the agent only reads for an allowed lookalike, nor picks one of two that show alike', () => {
+    const cafes = [folder('ro', null, 'Café'), folder('rw', null, 'Cafe'), folder('roX', null, 'X'), folder('rwX', null, 'X\u202e')]
+    const readable = idsOf(cafes)
+    const writable = new Set(['rw', 'rwX'])
+    expect(at('Café', writable, cafes, readable)).toBeUndefined()
+    expect(at('Cafe', writable, cafes, readable)).toBe('rw')
+    expect(at('X', writable, cafes, readable)).toBe('ambiguous')
+    expect(at('rwX', writable, cafes, readable)).toBe('rwX')
   })
 
-  it('finds a folder whose name holds a path separator, and never a different one in its place', () => {
-    const quarter = folder('quarter', 'ops', 'Q1 › Vendas')
-    const q1 = folder('q1', 'ops', 'Q1')
-    const sales = folder('sales', 'q1', 'Vendas')
-    const alone = new Set([...all, 'quarter'])
-    expect(resolveDocFolder('Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
-    expect(resolveDocFolder('Operações › Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
-    expect(resolveDocFolder('Operações/Q1 › Vendas', alone, [...tree, quarter])).toBe(quarter)
-    // "Q1 › Vendas" now names two folders: neither is chosen, and each still answers to its id.
-    const crowd = [...tree, quarter, q1, sales]
-    const everyone = new Set(crowd.map(f => f.id))
-    expect(resolveDocFolder('Q1 › Vendas', everyone, crowd)).toBeUndefined()
-    expect(resolveDocFolder('Operações › Q1 › Vendas', everyone, crowd)).toBeUndefined()
-    expect(resolveDocFolder('quarter', everyone, crowd)).toBe(quarter)
-    expect(resolveDocFolder('sales', everyone, crowd)).toBe(sales)
+  it('calls an id that is also another folder\'s path ambiguous', () => {
+    const clash = [...tree, folder('Assinados', null, 'Outro'), folder('sneaky', null, 'reports')]
+    const ids = idsOf(clash)
+    expect(at('reports', ids, clash)).toBe('ambiguous')
+    expect(at('signed', ids, clash)).toBe('signed')
+    expect(at('Operações/Relatórios anuais', ids, clash)).toBe('reports')
   })
 
-  it('never resolves a path through a name that loosens to nothing, and points to the id instead', () => {
-    for (const blank of ['\u202e\u202c', '\u0301\u0300', '›', ' › ']) {
-      // A writable child whose name vanishes under a parent the agent may only see on the way.
-      const child = folder('child', 'reports', blank)
-      const crowd = [...tree, child]
-      expect(resolveDocFolder('Relatórios anuais', new Set(['child']), crowd, all)).toBeUndefined()
-      expect(resolveDocFolder('Operações/Relatórios anuais', new Set(['child']), crowd, all)).toBeUndefined()
-      expect(resolveDocFolder(`Relatórios anuais/${blank}`, new Set(['child']), crowd, all)).toBeUndefined()
-      expect(resolveDocFolder(`Relatórios anuais › ${shownFolderName(blank)}`, new Set(['child']), crowd, all)).toBeUndefined()
-      expect(resolveDocFolder('child', new Set(['child']), crowd, all)).toBe(child)
-      // With both allowed, the parent still answers to its own path and the child only to its id.
-      const both = new Set([...all, 'child'])
-      expect(resolveDocFolder('Relatórios anuais', both, crowd)).toBe(reports)
-      expect(resolveDocFolder('Operações/Relatórios anuais', both, crowd)).toBe(reports)
-      expect(resolveDocFolder(`Relatórios anuais/${blank}`, both, crowd)).toBeUndefined()
-      expect(resolveDocFolder('child', both, crowd)).toBe(child)
-    }
+  // Every folder answers to the path it is shown with, copied back as is, however odd its own name or its ancestors'
+  // names: a › inside a name, bidi controls, a name that is blank once shown, only combining marks, the deepest and
+  // longest path there can be.
+  const odd = ['Q1 › Vendas', 'Contratos \u202eftp.exe\u202c', '\u202e\u202c', '›', 'A ›', '\u0301\u0300']
+  const crowd = [...tree, ...odd.flatMap((name, i) => [folder(`odd${i}`, 'ops', name), folder(`clean${i}`, `odd${i}`, 'Limpo')])]
+  for (let depth = 0; depth <= MAX_FOLDER_DEPTH; depth++)
+    crowd.push(folder(`deep${depth}`, depth ? `deep${depth - 1}` : null, String(depth % 10) + '\u{1F4C1}'.repeat(MAX_DOC_NAME - 1)))
+  const everyone = idsOf(crowd)
+
+  it('opens every folder by the path it is shown with, and descendants of oddly named folders too', () => {
+    const paths = crowd.map(f => folderDisplayPath(crowd, f.id, everyone))
+    expect(new Set(paths).size).toBe(crowd.length)
+    for (const [i, f] of crowd.entries()) expect(resolveDocFolder(paths[i]!, everyone, crowd)).toBe(f)
+    // A blank or separator-only child never takes its parent's place, and what sits under it stays reachable.
+    expect(resolveDocFolder('Operações', everyone, crowd)).toBe(ops)
+    expect(at('Operações//Limpo', everyone, crowd)).toBe('clean2')
+    expect(at('Operações/›/Limpo', everyone, crowd)).toBe('clean3')
+    expect(at('Operações/A ›/Limpo', everyone, crowd)).toBe('clean4')
+    expect(at('Operações/Q1 › Vendas/Limpo', everyone, crowd)).toBe('clean0')
+    // The stored name, bidi controls and all, finds the folder shown without them.
+    expect(at('Operações/Contratos \u202eftp.exe\u202c', everyone, crowd)).toBe('odd1')
+    expect(at('Operações/Contratos ftp.exe', everyone, crowd)).toBe('odd1')
+    // The deepest path, as long as one can be.
+    const deepest = folderDisplayPath(crowd, `deep${MAX_FOLDER_DEPTH}`, everyone)
+    expect([...deepest]).toHaveLength((MAX_FOLDER_DEPTH + 1) * MAX_DOC_NAME + MAX_FOLDER_DEPTH)
+    expect(at(deepest, everyone, crowd)).toBe(`deep${MAX_FOLDER_DEPTH}`)
+    // Only the part of the path that is shown counts.
+    const tail = new Set([...everyone].filter(id => id !== 'ops'))
+    expect(at('Q1 › Vendas/Limpo', tail, crowd)).toBe('clean0')
+    expect(resolveDocFolder('Operações/Q1 › Vendas/Limpo', tail, crowd)).toBeUndefined()
   })
 
-  it('takes a path with one leading slash but not one with an empty piece', () => {
-    expect(resolveDocFolder('/Operações/Relatórios anuais', all, tree)).toBe(reports)
-    expect(resolveDocFolder('Operações//Relatórios anuais', all, tree)).toBeUndefined()
-    expect(resolveDocFolder('Relatórios anuais/', all, tree)).toBeUndefined()
-  })
-
-  it('ignores bidi controls in stored names and in what was typed', () => {
-    const tricky = folder('tricky', 'ops', 'Contratos \u202eftp.exe\u202c')
-    const crowd = [...tree, tricky]
-    const everyone = new Set(crowd.map(f => f.id))
-    expect(shownFolderName(tricky.name)).toBe('Contratos ftp.exe')
-    expect(resolveDocFolder('Contratos ftp.exe', everyone, crowd)).toBe(tricky)
-    expect(resolveDocFolder(tricky.name, everyone, crowd)).toBe(tricky)
-    expect(resolveDocFolder('Opera\u2066ções\u2069/Contratos ftp.exe', everyone, crowd)).toBe(tricky)
+  it('refuses a path that more than one folder shows, and each still opens by its id', () => {
+    // Two names shown alike, and two folders whose hidden parents leave each at the top under the same name.
+    const twins = [...tree, folder('sales', 'ops', 'Vendas'), folder('lookalike', 'ops', 'Ven\u202edas'),
+      folder('hiddenA', null, 'A'), folder('hiddenB', null, 'B'), folder('pubA', 'hiddenA', 'Público'), folder('pubB', 'hiddenB', 'Público')]
+    const seen = new Set([...all, 'sales', 'lookalike', 'pubA', 'pubB'])
+    expect(resolveDocFolder('Operações/Vendas', seen, twins)).toBe('ambiguous')
+    expect(resolveDocFolder('Público', seen, twins)).toBe('ambiguous')
+    for (const id of ['sales', 'lookalike', 'pubA', 'pubB']) expect(resolveDocFolder(id, seen, twins)).toBe(twins.find(f => f.id === id))
+    // A path as shown wins over one that only matches without case or accents; typed loosely, both match.
+    const cased = [...tree, folder('upper', 'ops', 'Vendas'), folder('lower', 'ops', 'vendas')]
+    const casedIds = idsOf(cased)
+    expect(at('Operações/vendas', casedIds, cased)).toBe('lower')
+    expect(at('Operações/Vendas', casedIds, cased)).toBe('upper')
+    expect(at('operacoes/VENDAS', casedIds, cased)).toBe('ambiguous')
+    // With only one of them allowed there is nothing to choose between.
+    expect(resolveDocFolder('Público', new Set(['pubA']), twins)).toBe(twins.find(f => f.id === 'pubA'))
   })
 })
 

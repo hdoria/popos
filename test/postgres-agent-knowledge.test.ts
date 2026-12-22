@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
+import { MAX_READS } from '../src/core/postgres/agent-knowledge'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresDocuments } from '../src/core/postgres/documents'
@@ -19,7 +20,7 @@ import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
 import { AGENT_LIMITS } from '../src/shared/agents'
-import { noAccess, shownFolderName } from '../src/shared/docs'
+import { MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
 import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
@@ -213,7 +214,21 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies.at(-1)!).documents).toContainEqual(expect.objectContaining({ id: d.id, excerpt: 'official-birch' }))
   })
 
-  it('lists one folder by id or path and searches its readable descendants by full path or unique suffix', async () => {
+  // Runs the reads a few at a time (an answer takes at most MAX_READS) and returns what each one sent back.
+  async function readAll(ask: () => Promise<unknown>, calls: [string, object][]) {
+    const out: any[] = []
+    for (let i = 0; i < calls.length; i += MAX_READS) {
+      const chunk = calls.slice(i, i + MAX_READS)
+      for (const [name, args] of chunk) steps.push(() => read(name, args))
+      expect(await ask()).toMatchObject({ status: 'done' })
+      out.push(...bodies.slice(-chunk.length).map(result))
+    }
+    return out
+  }
+  const unknownFolder = { available: false }
+  const ambiguousFolder = { available: false, ambiguous: true, use: 'the folder id from docs_list' }
+
+  it('lists one folder by id or display path and searches its readable descendants by the whole path only', async () => {
     const { actor, ask, folder } = await setup('pathreader')
     const top = await folder()
     const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
@@ -231,32 +246,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     await put(other.id, 'elsewhere.txt')
     await put(blocked.id, 'restricted.txt')
 
-    const suffix = 'OPERACOES/revisoes'
-    const path = top.name + '/' + suffix
-    const search = (folder: string) => read('docs_search', { folder, query: 'quartz' })
-    steps.push(() => read('docs_list', { folder: target.id }), () => read('docs_list', { folder: path }), () => search(path))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    const listing = result(bodies[1]!)
-    expect(listing).toEqual({
-      folders: [{ id: month.id, name: month.name }],
+    const path = [top.name, area.name, target.name].join('/')
+    const search = (folder: string): [string, object] => ['docs_search', { folder, query: 'quartz' }]
+    const [byId, byPath, matches] = await readAll(ask, [['docs_list', { folder: target.id }], ['docs_list', { folder: path }], search(path)])
+    expect(byId).toEqual({
+      folders: [{ id: month.id, name: month.name, path: path + '/' + month.name }],
       documents: [expect.objectContaining({ id: direct.id, name: direct.name, folder: target.id })]
     })
-    expect(result(bodies[2]!)).toEqual(listing)
-    const matches = result(bodies[3]!)
+    expect(byPath).toEqual(byId)
     expect(matches.documents).toHaveLength(3)
     expect(matches.documents).toEqual(expect.arrayContaining([direct, nested, deep].map(d =>
       expect.objectContaining({ id: d.id, name: d.name, folder: d.folderId, excerpt: 'quartz ' + d.name }))))
     for (const value of [blocked.id, blocked.name, 'restricted.txt', 'elsewhere.txt']) expect(JSON.stringify(bodies)).not.toContain(value)
 
-    steps.push(() => search(suffix), () => search('revisoes'), () => search('missing'))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    const [bySuffix, ambiguous, missing] = bodies.slice(-3).map(result)
-    expect(bySuffix).toEqual(matches)
-    expect(missing).toEqual({ available: false, use: 'the folder id from docs_list' })
-    expect(ambiguous).toEqual(missing)
-    steps.push(() => read('docs_list', { folder: 'revisoes' }), () => read('docs_list', { folder: 'missing' }), () => read('docs_list', { folder: blocked.id }))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    for (const body of bodies.slice(-3)) expect(result(body)).toEqual(missing)
+    // Typed by hand, without case or accents, the whole path still finds it; a suffix or a lone name never does.
+    const [loose, ...misses] = await readAll(ask, [search(path.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()),
+      search('Operações/Revisões'), search('Revisões'), search('missing'), search(path + '/'),
+      ['docs_list', { folder: 'Revisões' }], ['docs_list', { folder: blocked.id }]])
+    expect(loose).toEqual(matches)
+    for (const miss of misses) expect(miss).toEqual(unknownFolder)
   })
 
   it('starts a visible path below a hidden ancestor and refuses to resolve that ancestor', async () => {
@@ -267,66 +275,73 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       access: { ...noAccess(), people: { [actor]: 'view' }, agents: { [agent.id]: 'read' } } })).value
     const visible = await docs.add(owner, { folderId: shared.id, name: 'note.txt', data: data('amber note') })
     await docs.add(owner, { folderId: hidden.id, name: 'sealed.txt', data: data('amber secret') })
-    const search = (folder: string) => read('docs_search', { folder, query: 'amber' })
-    steps.push(() => read('docs_list', { folder: null }), () => read('docs_list', { folder: 'publico' }), () => search('publico'))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    expect(result(bodies[1]!).folders).toContainEqual({ id: shared.id, name: shared.name })
-    expect(bodies).toHaveLength(4)
-    for (const body of bodies.slice(2)) expect(result(body).documents).toEqual([expect.objectContaining({ id: visible.id })])
+    const search = (folder: string): [string, object] => ['docs_search', { folder, query: 'amber' }]
+    const [roots, ...found] = await readAll(ask, [['docs_list', { folder: null }], ['docs_list', { folder: 'Público' }], search('Público')])
+    expect(roots.folders).toContainEqual({ id: shared.id, name: shared.name, path: shared.name })
+    for (const r of found) expect(r.documents).toEqual([expect.objectContaining({ id: visible.id })])
     const sent = JSON.stringify(bodies)
     for (const value of [hidden.name, hidden.id, 'sealed.txt', 'amber secret']) expect(sent).not.toContain(value)
 
     const full = hidden.name + '/' + shared.name
-    steps.push(() => read('docs_list', { folder: full }), () => search(full), () => search(hidden.id))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    for (const body of bodies.slice(-3)) expect(result(body)).toEqual({ available: false, use: 'the folder id from docs_list' })
+    for (const r of await readAll(ask, [['docs_list', { folder: full }], search(full), search(hidden.id)])) expect(r).toEqual(unknownFolder)
   })
 
-  it('takes back every folder name docs_list shows, even one with a separator or bidi controls', async () => {
-    const { ask, folder } = await setup('copied-names')
-    const top = await folder()
-    const child = async (parentId: string, name: string) => (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
-    const quarter = await child(top.id, 'Q1 › Vendas')
-    const tricky = await child(top.id, 'Contratos \u202eftp.exe\u202c')
-    expect(tricky.name).toContain('\u202e')
-    const inQuarter = await docs.add(owner, { folderId: quarter.id, name: 'q1.txt', data: data('cobalt q1') })
-    const inTricky = await docs.add(owner, { folderId: tricky.id, name: 'contract.txt', data: data('cobalt contract') })
-    steps.push(() => read('docs_list', { folder: top.id }))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    const shown = result(bodies.at(-1)!).folders as { id: string; name: string }[]
-    expect(shown).toEqual(expect.arrayContaining([{ id: quarter.id, name: 'Q1 › Vendas' }, { id: tricky.id, name: 'Contratos ftp.exe' }]))
-    expect(JSON.stringify(bodies)).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
-
-    // The name as shown, the name as stored and the full path all find the same folder.
-    const refs = [['Q1 › Vendas', inQuarter], [top.name + ' › Q1 › Vendas', inQuarter], ['Contratos ftp.exe', inTricky], [tricky.name, inTricky]] as const
-    for (const pair of [refs.slice(0, 2), refs.slice(2)]) {
-      for (const [ref] of pair) steps.push(() => read('docs_search', { folder: ref, query: 'cobalt' }))
-      expect(await ask()).toMatchObject({ status: 'done' })
-      bodies.slice(-pair.length).forEach((body, i) => expect(result(body).documents).toEqual([expect.objectContaining({ id: pair[i]![1].id })]))
+  it('refuses a path two readable folders show and points to their ids, which still work', async () => {
+    const { actor, agent, ask } = await setup('twins')
+    const twin = async (n: string) => {
+      const parent = (await docs.saveFolder(owner, { parentId: null, name: 'Sealed ' + n + ' ' + agent.id, rule: '' })).value
+      const f = (await docs.saveFolder(owner, { parentId: parent.id, name: 'Público', rule: '',
+        access: { ...noAccess(), people: { [actor]: 'view' }, agents: { [agent.id]: 'read' } } })).value
+      return { f, d: await docs.add(owner, { folderId: f.id, name: n + '.txt', data: data('teal ' + n) }) }
     }
+    const [a, b] = [await twin('a'), await twin('b')]
+    const [roots, list, search, byA, byB] = await readAll(ask, [['docs_list', { folder: null }], ['docs_list', { folder: 'Público' }],
+      ['docs_search', { folder: 'público', query: 'teal' }], ['docs_list', { folder: a.f.id }], ['docs_list', { folder: b.f.id }]])
+    expect(roots.folders).toEqual(expect.arrayContaining([a, b].map(({ f }) => ({ id: f.id, name: 'Público', path: 'Público' }))))
+    expect(list).toEqual(ambiguousFolder)
+    expect(search).toEqual(ambiguousFolder)
+    expect(byA.documents).toEqual([expect.objectContaining({ id: a.d.id })])
+    expect(byB.documents).toEqual([expect.objectContaining({ id: b.d.id })])
   })
 
-  it('never lets a folder whose name is blank once loosened stand in for its parent', async () => {
-    const { ask, folder } = await setup('blank-names')
+  // Every path docs_list shows, copied back as it came, lists that same folder: names with a separator, bidi controls,
+  // names blank once shown, only combining marks, what sits under all of them, and the deepest, longest path there is.
+  it('opens every folder by the path docs_list shows for it', async () => {
+    const { ask, folder } = await setup('copy-back')
     const top = await folder()
-    const blank = (await docs.saveFolder(owner, { parentId: top.id, name: '\u202e\u202c', rule: '' })).value
-    const arrow = (await docs.saveFolder(owner, { parentId: top.id, name: '›', rule: '' })).value
-    const inTop = await docs.add(owner, { folderId: top.id, name: 'top.txt', data: data('slate top') })
-    const inBlank = await docs.add(owner, { folderId: blank.id, name: 'blank.txt', data: data('slate blank') })
-    await docs.add(owner, { folderId: arrow.id, name: 'arrow.txt', data: data('slate arrow') })
-    steps.push(() => read('docs_list', { folder: top.id }), () => read('docs_list', { folder: top.name }),
-      () => read('docs_list', { folder: top.name + ' › ' + shownFolderName(blank.name) }))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    const [byId, byName, blankPath] = bodies.slice(-3).map(result)
-    steps.push(() => read('docs_list', { folder: top.name + ' › ›' }), () => read('docs_search', { folder: blank.id, query: 'slate' }))
-    expect(await ask()).toMatchObject({ status: 'done' })
-    const [arrowPath, blankById] = bodies.slice(-2).map(result)
-    expect(byId.folders).toEqual(expect.arrayContaining([{ id: blank.id, name: '' }, { id: arrow.id, name: '›' }]))
-    expect(byName).toEqual(byId)
-    expect(byName.documents).toEqual([expect.objectContaining({ id: inTop.id })])
-    for (const miss of [blankPath, arrowPath]) expect(miss).toEqual({ available: false, use: 'the folder id from docs_list' })
-    expect(blankById.documents).toEqual([expect.objectContaining({ id: inBlank.id })])
-  })
+    const made: { id: string; name: string }[] = [top]
+    const child = async (parentId: string, name: string) => {
+      const f = (await docs.saveFolder(owner, { parentId, name, rule: '' })).value
+      made.push(f)
+      await docs.add(owner, { folderId: f.id, name: 'in-' + made.length + '.txt', data: data('onyx ' + made.length) })
+      return f
+    }
+    const odd = ['Q1 › Vendas', 'Contratos \u202eftp.exe\u202c', '\u202e\u202c', '›', 'A ›', '\u0301\u0300']
+    for (const name of odd) await child((await child(top.id, name)).id, 'Limpo')
+    let at = top.id
+    for (let depth = 1; depth <= MAX_FOLDER_DEPTH; depth++) at = (await child(at, String(depth) + '\u{1F4C1}'.repeat(MAX_DOC_NAME - 1))).id
+    expect(made.find(f => f.name.includes('\u202e'))?.name).toContain('\u202e')
+
+    // Each folder's path comes from its parent's listing (the top one's from the list of roots).
+    const listings = await readAll(ask, [['docs_list', { folder: null }], ...made.map(f => ['docs_list', { folder: f.id }] as [string, object])])
+    const shown = new Map<string, string>()
+    for (const l of listings) for (const f of l.folders as { id: string; path: string }[]) shown.set(f.id, f.path)
+    const paths = made.map(f => shown.get(f.id)!)
+    expect(paths.every(Boolean)).toBe(true)
+    expect(new Set(paths).size).toBe(made.length)
+    expect(JSON.stringify(listings)).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/)
+    expect(paths).toEqual(expect.arrayContaining([top.name, top.name + '/Q1 › Vendas/Limpo', top.name + '/Contratos ftp.exe', top.name + '/',
+      top.name + '//Limpo', top.name + '/›/Limpo', top.name + '/A ›/Limpo']))
+    const deepest = paths.at(-1)!
+    expect([...deepest]).toHaveLength([...top.name].length + MAX_FOLDER_DEPTH * (MAX_DOC_NAME + 1))
+
+    const copied = await readAll(ask, paths.map(path => ['docs_list', { folder: path }] as [string, object]))
+    copied.forEach((r, i) => expect(r).toEqual(listings[i + 1]))
+    // The stored name, bidi controls and all, opens the folder shown without them.
+    const tricky = made.find(f => f.name.includes('\u202e') && f.name.startsWith('Contratos'))!
+    const [stored] = await readAll(ask, [['docs_list', { folder: top.name + '/' + tricky.name }]])
+    expect(stored).toEqual(listings[made.indexOf(tricky) + 1])
+  }, 120_000)
 
   it.each(['docs_list', 'docs_search'])('drops an answer when a requested ancestor is renamed after %s', async tool => {
     const { ask, folder } = await setup(tool === 'docs_list' ? 'path-list' : 'path-search')
@@ -355,7 +370,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     })
     expect(await ask()).toMatchObject({ status: 'refused', reason: 'revoked', answer_id: null })
     const sent = result(bodies[1]!)
-    if (tool === 'docs_list') expect(sent.folders).toEqual([{ id: child.id, name: child.name }])
+    if (tool === 'docs_list') expect(sent.folders).toEqual([{ id: child.id, name: child.name, path: [top.name, section.name, child.name].join('/') }])
     else expect(sent.documents).toEqual([expect.objectContaining({ id: doc.id })])
     steps.push(() => read('docs_read', { document: doc.id }))
     expect(await ask()).toMatchObject({ status: 'done' })
@@ -1009,7 +1024,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       return answer
     })
     expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
-    expect(result(bodies.at(-1)!).folders).toEqual([{ id: branch.id, name: 'Original label' }])
+    expect(result(bodies.at(-1)!).folders).toEqual([{ id: branch.id, name: 'Original label', path: f.name + '/Original label' }])
     steps.push(() => read('docs_read', { document: d.id }), async () => {
       await docs.trash(owner, d.id)
       return answer

@@ -4,7 +4,7 @@ import { BIDI_CONTROLS, MAX_DOC_NAME, MAX_FOLDER_DEPTH } from './docs'
 // permissions, audience and the version to read come from the server.
 const ARGUMENTS = {
   string: { type: 'string' },
-  folder: { type: ['string', 'null'], description: 'A folder id, a visible path separated by /, a unique folder name or null for all available folders.' },
+  folder: { type: ['string', 'null'], description: 'A folder id or path exactly as docs_list returned it, or null for all available folders.' },
   thread: { type: 'string', enum: ['1', '2', '3', '4', '5'], description: 'A result key returned by search_threads in this reply.' }
 }
 function tool<N extends string>(name: N, description: string, args: Record<string, keyof typeof ARGUMENTS>) {
@@ -45,9 +45,9 @@ export type ReadCall =
 
 const value = (s: unknown, limit: number): s is string =>
   typeof s === 'string' && s.length <= limit && !!s.trim() && !/[\u0000-\u001f\u007f\u2028-\u202e\u2066-\u2069\p{Surrogate}]/u.test(s)
-// The longest visible path: a name at every level a folder can be, each of its characters outside the BMP (two UTF-16
-// units), with a spaced separator between them.
-const FOLDER = (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 3)
+// The longest display path (folderDisplayPath): a name at every level a folder can be, each of its characters outside
+// the BMP (two UTF-16 units), with a / between them.
+const FOLDER = (MAX_FOLDER_DEPTH + 1) * (MAX_DOC_NAME * 2 + 1)
 // The longest value each argument may take, in UTF-16 units.
 const LONGEST = { query: 200, folder: FOLDER, thread: 1, skill: 40, page: 240, document: 128 }
 const longest = (key: string): number => {
