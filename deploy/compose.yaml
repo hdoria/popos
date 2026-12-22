@@ -1,6 +1,6 @@
 # One company's installation: its PostgreSQL, its server and nothing else. ops/new-client.ts makes the volumes,
-# the settings and the secrets this file asks for, and runs it (docs/new-client.md). HTTPS is the shared
-# proxy's (deploy/proxy.yaml), so nothing here publishes a port.
+# the network to the proxy, the settings and the secrets this file asks for, and runs it (docs/new-client.md).
+# HTTPS is the shared proxy's (deploy/proxy.yaml), so nothing here publishes a port.
 name: popos-${POPOS_SLUG:?Run ops/new-client.ts}
 
 x-logging: &logging
@@ -75,7 +75,7 @@ services:
           create_host_path: false
     networks:
       database: {}
-      sites:
+      proxy:
         aliases: ['popos-${POPOS_SLUG}']
     # The image's own check, asked more often while the server starts.
     healthcheck:
@@ -100,8 +100,10 @@ networks:
     internal: true
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
-  sites:
-    name: ${POPOS_PROXY:?Run ops/new-client.ts}
+  # Only this server and the proxy, so no other installation reaches the server. TUCANO_TRUST_PROXY relies on it: the
+  # server takes the visitor's address from whoever can connect. External, because the proxy is on it too.
+  proxy:
+    name: popos-${POPOS_SLUG}_proxy
     external: true
 
 # External, so neither a missing volume starts a blank installation nor `docker compose down -v` takes a full one.

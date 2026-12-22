@@ -1,5 +1,6 @@
 # The one HTTPS proxy of a Docker host, shared by its installations (docs/new-client.md). It reaches each server
-# by name on the network it owns. ops/new-client.ts writes one site per installation and reloads it.
+# by name on that installation's own network, which ops/new-client.ts makes and connects it to: a proxy made from this
+# file alone is on none of them. The same command writes one site per installation and reloads it.
 name: ${POPOS_PROXY:?Run ops/new-client.ts}
 
 services:
@@ -47,6 +48,8 @@ services:
         max-file: '3'
 
 networks:
+  # The proxy's own, for the ports it publishes and for asking for certificates. Servers made before each had a network
+  # of its own are still here until new-client runs for them. Its name stays, so moving them never remakes the proxy.
   sites:
     name: ${POPOS_PROXY}
 

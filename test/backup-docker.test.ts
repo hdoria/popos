@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Age } from '../ops/age'
 import { DATABASE_FILE, type Manifest, MANIFEST_FILE } from '../ops/backup'
-import { layoutOf, parseEnv, VOLUMES, volumeName } from '../ops/installation'
+import { layoutOf, networkName, parseEnv, VOLUMES, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import type { DocFolder, Doc, DocsTree } from '../src/shared/docs'
 import type { RoleView } from '../src/shared/administration'
@@ -110,7 +110,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   async function dropInstallation(): Promise<void> {
     const names = (await docker('ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
     if (names.length) await docker('rm', '--force', ...names)
-    for (const what of await inUse()) await docker(what.endsWith('_database') ? 'network' : 'volume', 'rm', what)
+    for (const { proxy } of Object.values(hosts)) await docker('network', 'disconnect', networkName(slug), `${proxy}-caddy-1`).catch(() => undefined)
+    for (const what of await inUse()) await docker(/_(?:database|proxy)$/.test(what) ? 'network' : 'volume', 'rm', what)
   }
 
   beforeAll(async () => {
@@ -367,9 +368,22 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
   }, 240_000)
 
+  it('refuses a network left by another installation before it makes anything', async () => {
+    await docker('network', 'create', '--label', 'popos.installation=other-1', networkName(slug))
+    for (const more of [['--backup', first, '--dry-run'], ['--backup', first]]) {
+      const r = await restore(offsite, { more })
+      expect(r.out).toContain(`The network ${networkName(slug)} was not made for installation`)
+      expect(r.code).toBe(1)
+    }
+    expect(await inUse()).toEqual([networkName(slug)])
+    expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
+    await docker('network', 'rm', networkName(slug))
+  }, 60_000)
+
   it('says what it would do, and does none of it', async () => {
     const r = await restore(offsite, { key: '-', input: readFileSync(keyFile, 'utf8'), more: ['--backup', first, '--dry-run'] })
     expect(r.out).toContain('Everything opens and checks out')
+    expect(r.out).toContain(`network     ${networkName(slug)}, for its server and the proxy only`)
     expect(r.code).toBe(0)
     expect(await inUse()).toEqual([])
     expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])

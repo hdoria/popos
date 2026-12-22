@@ -76,6 +76,7 @@ Revisar o uso do nome em [`src/main/index.ts`](../../src/main/index.ts) e [`src/
 #### Instalação e recuperação
 
 - [x] Criar `ops/new-client.ts` e `deploy/compose.yaml` com limites por instalação. Reutilizar `src/server/brand.ts`. O comando proposto `new-client <slug> --dry-run` valida domínio e marca. Ao instalar, gerar segredos fora do Git, configurar HTTPS e verificar a saúde dos serviços. Entregar a ativação inicial ao dono. Rodar 2 vezes deve preservar dados, identidade e chaves. **Feito** em 22/12/2026, ver [como usar](../new-client.md). O teste com Docker cria duas empresas lado a lado e confere isolamento, repetição, interrupção e reinício.
+  - [x] Dar a cada instalação uma rede só dela com o proxy. O servidor de uma empresa não alcança o de outra, por nome nem por IP. Ver [como mover as antigas e quantas cabem por máquina](../new-client.md#https).
   - [ ] Validar numa VPS real, com domínio público e certificado do Let's Encrypt. Até aqui o HTTPS só foi testado com a autoridade interna do proxy.
   - [ ] Medir os limites de CPU e memória com várias instalações em uso. Os valores iniciais são estimativas.
   - [ ] Publicar a imagem do servidor com versão fixa. Hoje cada máquina constrói a sua a partir do repositório.

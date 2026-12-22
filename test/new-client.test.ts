@@ -1,13 +1,13 @@
 // ops/new-client.ts without Docker: what it accepts, what a dry run leaves behind, when it refuses, and that a run
 // cut short anywhere is finished by the next one with the same secrets. A made-up Docker stands in and remembers
-// its volumes. The real thing is test/new-client-docker.test.ts.
+// its volumes, its networks and what the proxy is on. The real thing is test/new-client-docker.test.ts.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { checkDomain, checkRoot, checkSlug, layoutOf, parseEnv, parsePort, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
-import { type Docker, dockerEnv, newClient, parseOptions, UsageError } from '../ops/new-client'
+import { checkDomain, checkRoot, checkSlug, layoutOf, networkName, parseEnv, parsePort, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
+import { type Docker, dockerEnv, failure, newClient, parseOptions, UsageError } from '../ops/new-client'
 import { POSTGRES_IMAGE } from './helpers/postgres-proof'
 
 const REPO = join(import.meta.dirname, '..')
@@ -73,6 +73,20 @@ it('runs the PostgreSQL the proof ran', () => {
   expect(readFileSync(join(REPO, 'deploy', 'compose.yaml'), 'utf8')).toContain(`image: ${POSTGRES_IMAGE}`)
 })
 
+it('puts the server on the network it makes for it, and never on the one that installations shared', () => {
+  const [client, proxy] = ['compose.yaml', 'proxy.yaml'].map((file) => readFileSync(join(REPO, 'deploy', file), 'utf8')) as [string, string]
+  expect(client).toContain(`name: ${networkName('${POPOS_SLUG}')}\n    external: true`)
+  expect(client).not.toContain('POPOS_PROXY')
+  // The proxy's own keeps its name and its key, or moving an old installation would make the proxy again.
+  expect(proxy).toMatch(/networks: \[sites\][^]*\n  sites:\n    name: \$\{POPOS_PROXY\}\n/)
+})
+
+it('says what to do when Docker has no addresses left for a network', () => {
+  const said = failure(['network', 'create', 'popos-acme_proxy'], 'Error response from daemon: all predefined address pools have been fully subnetted\n')
+  expect(said).toMatch(/^docker network create failed: .*fully subnetted\n.*default-address-pools/)
+  expect(failure(['network', 'create', 'x'], 'denied')).toBe('docker network create failed: denied')
+})
+
 // The command is for Linux and macOS.
 describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () => {
   let base = ''
@@ -81,6 +95,14 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
   let said: string[] = []
   let calls: { args: string[]; input: string }[] = []
   let volumes: Map<string, string>
+  let networks: Map<string, { id: string; installation: string }>
+  let made = 0
+  // The proxy's container: the networks it is on by name, with the id each had. None until the first run.
+  let proxy: { on: Map<string, string>; running: boolean } | undefined
+  // Servers still on the network that installations shared.
+  let sharing: string[] = []
+  // What the proxy was on each time it was started, and never what it lost while running.
+  let served: string[][] = []
   let people = 0
   let owners = 0
   let keyLeft = false
@@ -95,6 +117,22 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     if (line.startsWith('compose version')) return '5.8.1'
     if (line.startsWith('volume ls')) return [...volumes].map(([name, id]) => `${name}\t${id}`).join('\n')
     if (line.startsWith('volume create')) volumes.set(args.at(-1)!, args[3]!.split('=')[1]!)
+    if (line.startsWith('network ls')) return [...networks].map(([name, n]) => `${name}\t${n.id}\t${n.installation}`).join('\n')
+    if (line.startsWith('network create')) networks.set(args.at(-1)!, { id: `n${++made}`, installation: args[3]!.split('=')[1]! })
+    if (line.startsWith('network connect')) {
+      expect(args).toContain('--gw-priority=-1')
+      proxy!.on.set(args.at(-2)!, networks.get(args.at(-2)!)!.id)
+    }
+    if (line.startsWith('network disconnect')) proxy!.on.delete(args.at(-2)!)
+    if (line.startsWith('ps') && line.includes('network=popos-proxy')) return ['popos-proxy-caddy-1', ...sharing].join('\n')
+    if (args[0] === 'inspect') return JSON.stringify(Object.fromEntries([...proxy!.on].map(([name, id]) => [name, { NetworkID: id }])))
+    if (/proxy\.yaml (?:create|up)/.test(line)) proxy ??= { on: new Map([['popos-proxy', '']]), running: false }
+    if (line.includes('proxy.yaml ps')) return 'the-proxy'
+    if (line.includes('proxy.yaml up')) {
+      for (const [name, id] of proxy!.on) if (name !== 'popos-proxy' && networks.get(name)?.id !== id) throw new Error(`network ${id} not found`)
+      if (!proxy!.running) served.push([...proxy!.on.keys()].sort())
+      proxy!.running = true
+    }
     if (line.includes(' owner ')) {
       if (keyLeft) throw new Error('owner.key already exists')
       people = owners = 1
@@ -110,7 +148,7 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
   const install = (...more: string[]): Promise<boolean> => run('acme', '--domain', 'chat.acme.com', '--brand', brand, ...more)
   const tree = (): string[] => readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()
   const secrets = (): string => readFileSync(layoutOf(checkRoot(root), 'acme').identity, 'utf8') + readFileSync(layoutOf(checkRoot(root), 'acme').password, 'utf8')
-  const changes = (): string[] => calls.map((c) => c.args.join(' ')).filter((l) => / (?:up|exec|create|build)\b|^build/.test(` ${l}`))
+  const changes = (): string[] => calls.map((c) => c.args.join(' ')).filter((l) => / (?:up|exec|create|build|connect|disconnect)\b|^build/.test(` ${l}`))
 
   beforeEach(() => {
     base = mkdtempSync(join(tmpdir(), 'new-client-'))
@@ -123,6 +161,10 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     said = []
     calls = []
     volumes = new Map()
+    networks = new Map()
+    proxy = undefined
+    sharing = []
+    served = []
     people = owners = 0
     keyLeft = false
     stopAt = Infinity
@@ -180,6 +222,8 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     for (let step = 0; step < steps; step++) {
       rmSync(join(root, 'acme'), { recursive: true, force: true })
       volumes = new Map()
+      networks = new Map()
+      proxy = undefined
       people = owners = 0
       calls = []
       stopAt = step
@@ -192,8 +236,84 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
       if (kept) expect(secrets(), `stopped at ${step}`).toBe(kept)
       for (const [name, id] of made) expect(volumes.get(name)).toBe(id)
       expect([volumes.size, people]).toEqual([3, 1])
+      expect([[...networks.keys()], [...proxy!.on.keys()], proxy!.running], `stopped at ${step}`).toEqual([['popos-acme_proxy'], ['popos-proxy', 'popos-acme_proxy'], true])
     }
   }, 60_000)
+
+  it('connects a running proxy to a new installation and leaves the others alone', async () => {
+    await install()
+    const [acme, before] = [networks.get('popos-acme_proxy'), proxy]
+    calls = []
+    await run('globex', '--domain', 'chat.globex.com', '--brand', brand)
+    expect(calls.filter((c) => /^network (?:create|connect|disconnect)/.test(c.args.join(' '))).map((c) => c.args.slice(1).join(' '))).toEqual([expect.stringMatching(/^create --label popos\.installation=globex-\w+ popos-globex_proxy$/), 'connect --gw-priority=-1 popos-globex_proxy the-proxy'])
+    expect(proxy).toBe(before)
+    expect(networks.get('popos-acme_proxy')).toEqual(acme)
+    // Nothing to do the second time.
+    calls = []
+    await run('acme')
+    expect(calls.some((c) => /^network (?:create|connect|disconnect)/.test(c.args.join(' ')))).toBe(false)
+  })
+
+  it('starts a proxy that was made again only once it is on every network, wherever a run is cut short', async () => {
+    await install()
+    await run('globex', '--domain', 'chat.globex.com', '--brand', brand)
+    calls = []
+    await run('acme')
+    const steps = calls.length
+    served = []
+    for (let step = 0; step <= steps; step++) {
+      proxy = undefined
+      calls = []
+      stopAt = step
+      await run('acme').catch(() => undefined)
+      stopAt = Infinity
+      await run('acme')
+    }
+    expect(served.length).toBeGreaterThan(steps)
+    for (const on of served) expect(on).toEqual(['popos-acme_proxy', 'popos-globex_proxy', 'popos-proxy'])
+  }, 60_000)
+
+  it("starts the proxy when another installation's network is gone, and makes its own again", async () => {
+    await install()
+    await run('globex', '--domain', 'chat.globex.com', '--brand', brand)
+    networks.delete('popos-acme_proxy')
+    proxy!.running = false
+    await run('globex')
+    expect([...proxy!.on.keys()].sort()).toEqual(['popos-globex_proxy', 'popos-proxy'])
+    // Under the same name, and another network to Docker.
+    networks.delete('popos-globex_proxy')
+    proxy!.running = false
+    await run('globex')
+    await run('acme')
+    for (const name of ['popos-acme_proxy', 'popos-globex_proxy']) expect(proxy!.on.get(name), name).toBe(networks.get(name)!.id)
+  })
+
+  it('refuses a network made for another installation, before anything else, and on a dry run too', async () => {
+    networks.set('popos-acme_proxy', { id: 'n0', installation: 'acme-older' })
+    for (const more of [['--dry-run'], []]) await expect(install(...more)).rejects.toThrow(/popos-acme_proxy was not made for this installation.*Remove one/)
+    expect(existsSync(join(root, 'acme'))).toBe(false)
+    expect(changes()).toEqual([])
+    networks.clear()
+    await install()
+    networks.set('popos-acme_proxy', { id: 'n0', installation: '' })
+    calls = []
+    await expect(install()).rejects.toThrow(/popos-acme_proxy was not made for installation acme-/)
+    expect(changes()).toEqual([])
+  })
+
+  it('says which installations still share a network, before and after moving one', async () => {
+    await install()
+    sharing = ['popos-acme-server-1', 'popos-globex-server-1']
+    said = []
+    await run('acme', '--dry-run')
+    expect(said.join('\n')).toMatch(/network +popos-acme_proxy \(kept\).*It leaves popos-proxy/)
+    await run('acme')
+    expect(said).toContain('Still sharing the network popos-proxy, where they reach each other: popos-globex-server-1. Run new-client for each')
+    sharing = []
+    said = []
+    await run('acme')
+    expect(said.join('\n')).not.toMatch(/Still sharing|It leaves/)
+  })
 
   it('keeps everything on a second run, and takes no second owner', async () => {
     await install('--owner', 'Ana Ficticia')

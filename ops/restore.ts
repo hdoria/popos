@@ -18,10 +18,10 @@ import { Age, checkKey, counted, opening, readAll, start, together } from './age
 import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, parseEnv, privateDir, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
-import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
+import { buildImage, checkHost, chooseImage, composeIn, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
 
 export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <file or -> [options]
 
@@ -127,8 +127,8 @@ function checkManifest(text: string, copy: GoodCopy, slug: string): Manifest {
   return m
 }
 
-// What a restore that did not finish made, and only that: its marker's id is on each volume. The containers and the
-// network only have this slug's names, so they go unless a volume says that another installation took them since.
+// What a restore that did not finish made, and only that: its marker's id is on each volume. The network to the proxy
+// comes later, with new-client. The containers and the database's network only have this slug's names, so they go unless a volume says that another installation took them since.
 async function removeUnfinished(slug: string, layout: Layout, run: Docker): Promise<void> {
   const { id } = JSON.parse(readFileSync(join(layout.restoring, MARKER), 'utf8')) as { id: string }
   const volumes = lines(await run(['volume', 'ls', '--filter', `label=${RESTORE_LABEL}=${id}`, '--format', '{{.Name}}'])).filter((v) => VOLUMES.some((name) => volumeName(slug, name) === v))
@@ -148,6 +148,15 @@ async function taken(slug: string, layout: Layout, run: Docker): Promise<string 
   if (volumes.length) return `the volumes ${volumes.join(', ')} already exist`
   const containers = lines(await run(['ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}']))
   return containers.length ? `the containers ${containers.join(', ')} already exist` : undefined
+}
+
+// A network left here by the same installation is used again. Another one's would only be refused by new-client, once
+// the data is back.
+async function checkNetwork(slug: string, id: string, run: Docker): Promise<boolean> {
+  const found = (await networksOn(run)).find((n) => n.name === networkName(slug))
+  const other = otherNetwork(slug, found?.installation, id)
+  if (other) throw new Error(`${other}. Nothing was restored`)
+  return !!found
 }
 
 // True when everything answers; false when only HTTPS doesn't yet, as with new-client.
@@ -200,6 +209,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     const why = await taken(slug, layout, run)
     if (why) throw new Error(`This host already has installation ${slug}: ${why}. A restore never writes over one. Use a host without it`)
   } else if (existsSync(layout.dir)) throw new Error(`${layout.dir} already exists. A restore never writes over an installation`)
+  const kept = await checkNetwork(slug, own.id, run)
   const other = domainTaken(root, slug, domain)
   if (other) throw new Error(`${domain} already belongs to installation ${other}`)
   const { image, build } = await chooseImage(run, o.image, undefined)
@@ -212,6 +222,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`  address     https://${domain}`)
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
+  say(`  network     ${networkName(slug)}${kept ? ' (kept)' : ''}, for its server and the proxy only`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}`)
   if (registry.index.takenAt < manifest.takenAt) say('WARNING: the registry copy is older than the backup. Nothing says what was taken away after the backup')
   if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
@@ -273,7 +284,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     const stagingSettings = join(layout.restoring, 'settings.env')
     const saveSettings = (dir: string, more: Env = {}): void =>
       writeFile(stagingSettings, setEnv(SETTINGS_HEAD, {
-        ...settings, POPOS_SLUG: slug, POPOS_DIR: dir, POPOS_DOMAIN: domain, POPOS_URL: `https://${domain}`, POPOS_TLS: tls, POPOS_PROXY: readEnv(layout.proxySettings)['POPOS_PROXY'] ?? 'popos-proxy',
+        ...settings, POPOS_SLUG: slug, POPOS_DIR: dir, POPOS_DOMAIN: domain, POPOS_URL: `https://${domain}`, POPOS_TLS: tls,
         POPOS_BRAND_DIR: join(dir, 'brand'), POPOS_IMAGE: image, ...more
       }))
     saveSettings(layout.restoring)

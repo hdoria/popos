@@ -10,7 +10,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { APP_ROLE, layoutOf, parseEnv, VOLUMES, volumeName } from '../ops/installation'
+import { APP_ROLE, layoutOf, networkName, parseEnv, VOLUMES, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import { freePort } from './helpers/postgres-proof'
 
@@ -99,6 +99,47 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     }
   }
   const containers = (slug: string): Promise<string> => docker('inspect', '--format', '{{.Id}} {{.State.StartedAt}}', `popos-${slug}-server-1`, `popos-${slug}-database-1`)
+  // Whether a container gets a connection. A name that nothing answers to is closed too.
+  const reach = (from: string[], host: string, port: number): Promise<string> => {
+    const script = `const s=require('net').connect(${port},'${host}');s.setTimeout(3000);s.on('connect',()=>{console.log('open');process.exit()});s.on('timeout',()=>{console.log('closed');process.exit()});s.on('error',()=>{console.log('closed');process.exit()})`
+    return docker(...from, 'node', '-e', script)
+  }
+  const other = (slug: string): string => (slug === alpha ? beta : alpha)
+  const addressOn = (container: string, network: string): Promise<string> => docker('inspect', '--format', `{{with index .NetworkSettings.Networks "${network}"}}{{.IPAddress}}{{end}}`, container)
+  const networksOf = async (container: string): Promise<string[]> => (await docker('inspect', '--format', '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}', container)).split('\n').sort()
+  const proxyId = (): Promise<string> => docker('inspect', '--format', '{{.Id}}', `${proxy}-caddy-1`)
+  const answers = async (slug: string): Promise<void> => {
+    await expect.poll(async () => (await ask(domain[slug]!, '/session', { key: keys[slug]! }).catch(() => undefined))?.status, { timeout: 30_000, interval: 250 }).toBe(200)
+  }
+  // The other server is out of reach by either of its names and by its address, which its own server does reach.
+  async function apart(slug: string): Promise<void> {
+    const server = `popos-${slug}-server-1`
+    const address = await addressOn(server, networkName(slug))
+    expect(address).toMatch(/^[\d.]+$/)
+    for (const host of [`popos-${slug}`, server, address]) {
+      expect(await reach(['exec', server], host, 7337), host).toBe('open')
+      expect(await reach(['exec', `popos-${other(slug)}-server-1`], host, 7337), host).toBe('closed')
+    }
+  }
+  // An open live stream, and whether it was cut.
+  async function listen(slug: string): Promise<{ cut: () => boolean; stop: () => void }> {
+    const ca = await docker('exec', `${proxy}-caddy-1`, 'cat', '/data/caddy/pki/authorities/local/root.crt')
+    let cut = false
+    const req = request({ host: '127.0.0.1', port: httpsPort, servername: domain[slug]!, path: '/events', ca, agent: false, headers: { host: `${domain[slug]}:${httpsPort}`, cookie: `tucano=${keys[slug]}` } })
+    req.on('close', () => (cut = true))
+    req.on('error', () => undefined)
+    await new Promise<void>((resolve, reject) => {
+      req.on('response', (res) => {
+        res.on('error', () => undefined)
+        res.resume()
+        if (res.statusCode === 200) resolve()
+        else reject(new Error(`/events answered ${res.statusCode}`))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    return { cut: () => cut, stop: () => void req.destroy() }
+  }
   const ours = async (): Promise<string[]> => (await docker('volume', 'ls', '--format', '{{.Name}}')).split('\n').filter((v) => v.includes(tag))
 
   beforeAll(async () => {
@@ -118,12 +159,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     for (const slug of [alpha, beta]) {
       const names = (await docker('ps', '--all', '--filter', `label=com.docker.compose.project=popos-${slug}`, '--format', '{{.Names}}')).split('\n').filter(Boolean)
       if (names.length) await quiet('rm', '--force', ...names)
-      if (names.length) await quiet('network', 'rm', `popos-${slug}_database`)
     }
-    if (await docker('ps', '--all', '--quiet', '--filter', `name=^${proxy}-caddy-1$`)) {
-      await quiet('rm', '--force', `${proxy}-caddy-1`)
-      await quiet('network', 'rm', proxy)
-    }
+    if (await docker('ps', '--all', '--quiet', '--filter', `name=^${proxy}-caddy-1$`)) await quiet('rm', '--force', `${proxy}-caddy-1`)
+    const networks = (await docker('network', 'ls', '--format', '{{.Name}}')).split('\n').filter((name) => name.includes(tag))
+    if (networks.length) await quiet('network', 'rm', ...networks)
     const volumes = await ours()
     if (volumes.length) await quiet('volume', 'rm', ...volumes)
     if (builtHere) await quiet('image', 'rm', image)
@@ -136,6 +175,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(r.code).toBe(0)
     expect(existsSync(join(root, alpha))).toBe(false)
     expect(await ours()).toEqual([])
+    expect(await docker('network', 'ls', '--format', '{{.Name}}')).not.toContain(tag)
     image = /image\s+(\S+)/.exec(r.out)![1]!
     builtHere = r.out.includes('(built from this checkout)')
   }, 120_000)
@@ -144,7 +184,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     const layout = layoutOf(root, alpha)
     const files = (): string => hash(readFileSync(layout.identity) + '\n' + readFileSync(layout.password))
     let before: string | undefined
-    for (const step of ['Files and volumes ready', 'Proxy ready', 'Database ready', 'Server ready']) {
+    for (const step of ['Files, volumes and network ready', 'Proxy ready', 'Database ready', 'Server ready']) {
       expect((await newClient(install(alpha), step)).out).not.toContain('one-time link')
       before ??= files()
       expect(files(), step).toBe(before)
@@ -195,13 +235,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   }, 60_000)
 
   it('keeps each database to its own server', async () => {
-    const reach = (from: string[], host: string, port: number): Promise<string> => {
-      const script = `const s=require('net').connect(${port},'${host}');s.setTimeout(3000);s.on('connect',()=>{console.log('open');process.exit()});s.on('timeout',()=>{console.log('closed');process.exit()});s.on('error',()=>{console.log('closed');process.exit()})`
-      return docker(...from, 'node', '-e', script)
-    }
     for (const slug of [alpha, beta]) {
       const database = `popos-${slug}-database-1`
-      const other = slug === alpha ? beta : alpha
       expect(JSON.parse(await docker('inspect', '--format', '{{json .HostConfig.PortBindings}}', database))).toEqual({})
       expect(await docker('inspect', '--format', '{{json .HostConfig.PortBindings}}', `popos-${slug}-server-1`)).toMatch(/^(\{\}|null)$/)
       const address = await docker('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', database)
@@ -209,7 +244,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       // Its own server reaches it, so the address is right. The host and the other server don't.
       expect(await reach(['exec', `popos-${slug}-server-1`], address, 5432)).toBe('open')
       expect(await reach(['run', '--rm', '--network', 'host', image], address, 5432)).toBe('closed')
-      expect(await reach(['exec', `popos-${other}-server-1`], address, 5432)).toBe('closed')
+      expect(await reach(['exec', `popos-${other(slug)}-server-1`], address, 5432)).toBe('closed')
     }
     // Even next to the other database, one's credentials open nothing. The URL goes through standard input.
     const login = (url: string, slug: string): Promise<number | null> => new Promise((resolve) => {
@@ -221,6 +256,98 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(await login(url, alpha)).toBe(0)
     expect(await login(url, beta)).not.toBe(0)
   }, 120_000)
+
+  it('keeps each server to the proxy, and lets it out to the internet', async () => {
+    for (const slug of [alpha, beta]) {
+      expect(await networksOf(`popos-${slug}-server-1`)).toEqual([`popos-${slug}_database`, networkName(slug)])
+      await apart(slug)
+      // What the images themselves come from, as a model provider would be.
+      expect(await reach(['exec', `popos-${slug}-server-1`], 'registry-1.docker.io', 443)).toBe('open')
+    }
+    expect(await networksOf(`${proxy}-caddy-1`)).toEqual([proxy, networkName(alpha), networkName(beta)].sort())
+  }, 120_000)
+
+  it('serves both after the proxy restarts, is removed, or is made again with other settings', async () => {
+    const running = await Promise.all([alpha, beta].map(containers))
+    let id = await proxyId()
+    await docker('restart', `${proxy}-caddy-1`)
+    for (const slug of [alpha, beta]) await answers(slug)
+    expect(await proxyId()).toBe(id)
+    // The run is for one of them, and brings the other's site back too.
+    await docker('rm', '--force', `${proxy}-caddy-1`)
+    expect((await newClient([alpha])).code).toBe(0)
+    await answers(beta)
+    expect(await proxyId()).not.toBe(id)
+    id = await proxyId()
+    const { proxySettings } = layoutOf(root, alpha)
+    writeFileSync(proxySettings, `${readFileSync(proxySettings, 'utf8')}POPOS_PROXY_MEMORY=200m\n`)
+    expect((await newClient([beta])).code).toBe(0)
+    await answers(alpha)
+    expect(await proxyId()).not.toBe(id)
+    expect(await Promise.all([alpha, beta].map(containers))).toEqual(running)
+  }, 240_000)
+
+  it('moves installations that shared a network one at a time, and cuts nobody else', async () => {
+    // As every installation was made before each had its own: the server beside the others, on the proxy's.
+    const compose = join(REPO, 'deploy', 'compose.yaml')
+    const shared = join(base, 'shared.yaml')
+    writeFileSync(shared, readFileSync(compose, 'utf8').replace('name: popos-${POPOS_SLUG}_proxy', `name: ${proxy}`))
+    for (const slug of [alpha, beta]) {
+      await docker('compose', '--progress', 'quiet', '--env-file', layoutOf(root, slug).settings, '--file', shared, 'up', '--detach', '--wait', 'server')
+      await docker('network', 'disconnect', networkName(slug), `${proxy}-caddy-1`)
+      await docker('network', 'rm', networkName(slug))
+    }
+    expect(await networksOf(`${proxy}-caddy-1`)).toEqual([proxy])
+    for (const slug of [alpha, beta]) {
+      await answers(slug)
+      expect(await reach(['exec', `popos-${other(slug)}-server-1`], `popos-${slug}`, 7337)).toBe('open')
+    }
+    const before = [await identity(alpha), await identity(beta)]
+    const [id, betaRuns] = [await proxyId(), await containers(beta)]
+    const stream = await listen(beta)
+    try {
+      expect((await newClient([alpha, '--dry-run'])).out).toContain(`It leaves ${proxy}`)
+      expect(await networksOf(`popos-${alpha}-server-1`)).toContain(proxy)
+      for (const step of ['Files, volumes and network ready', 'Proxy ready', 'Database ready']) {
+        await newClient([alpha], step)
+        // Still where it was, and served.
+        for (const slug of [alpha, beta]) await answers(slug)
+      }
+      const moved = await newClient([alpha])
+      expect(moved.out).toContain(`Still sharing the network ${proxy}, where they reach each other: popos-${beta}-server-1.`)
+      expect(moved.code).toBe(0)
+      // One of each kind, side by side.
+      for (const slug of [alpha, beta]) await answers(slug)
+      expect(await networksOf(`popos-${alpha}-server-1`)).toEqual([`popos-${alpha}_database`, networkName(alpha)])
+      const address = { [alpha]: await addressOn(`popos-${alpha}-server-1`, networkName(alpha)), [beta]: await addressOn(`popos-${beta}-server-1`, proxy) }
+      for (const slug of [alpha, beta]) for (const host of [`popos-${slug}`, address[slug]!]) expect(await reach(['exec', `popos-${other(slug)}-server-1`], host, 7337), host).toBe('closed')
+      expect(await containers(beta)).toBe(betaRuns)
+      expect(stream.cut()).toBe(false)
+    } finally {
+      stream.stop()
+    }
+    const last = await newClient([beta])
+    expect(last.out).not.toContain('Still sharing')
+    expect(last.code).toBe(0)
+    for (const slug of [alpha, beta]) {
+      await answers(slug)
+      await apart(slug)
+    }
+    expect(await docker('ps', '--all', '--filter', `network=${proxy}`, '--format', '{{.Names}}')).toBe(`${proxy}-caddy-1`)
+    expect(await proxyId()).toBe(id)
+    expect([await identity(alpha), await identity(beta)]).toEqual(before)
+  }, 420_000)
+
+  it("starts the proxy again when a stopped installation's network is gone, and makes the network again", async () => {
+    await docker('stop', `${proxy}-caddy-1`, `popos-${alpha}-server-1`)
+    await docker('network', 'rm', networkName(alpha))
+    await expect(docker('start', `${proxy}-caddy-1`)).rejects.toThrow(/not found/)
+    expect((await newClient([beta])).code).toBe(0)
+    await answers(beta)
+    expect((await newClient([alpha])).code).toBe(0)
+    for (const slug of [alpha, beta]) await answers(slug)
+    await apart(alpha)
+  }, 180_000)
 
   it('runs the application with a role that only reads and writes rows', async () => {
     const as = (query: string): Promise<string> => sql(alpha, `SET ROLE ${APP_ROLE}; ${query}`)
