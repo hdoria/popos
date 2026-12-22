@@ -45,15 +45,24 @@ function directReads(source: string): string[] {
     if (node.type !== 'VariableDeclarator' || !isNode(init) || init.type !== 'CallExpression' || text(init['callee']) !== 'alias') return
     if (tables.has(text((init['arguments'] as Node[])[0]))) tables.add(text(node['id']))
   })
+  // The first call of a query, db.select() in db.select().from(a).innerJoin(b), and what it was given.
+  const startOf = (call: Node): [string, Node[]] => {
+    const on = (call['callee'] as Node)['object']
+    return isNode(on) && on.type === 'CallExpression' && isNode(on['callee']) && on['callee'].type === 'MemberExpression'
+      ? startOf(on) : [text((call['callee'] as Node)['property']), call['arguments'] as Node[]]
+  }
   const found: string[] = []
   walk(program, (node) => {
     const at = (what: string): void => void found.push(`${node.loc.start.line}: ${what}`)
-    if (node.type === 'MemberExpression' && text(node['property']) === 'access' && tables.has(text(node['object']))) at(text(node))
+    if (node.type === 'MemberExpression' && /^['"]?access['"]?$/.test(text(node['property'])) && tables.has(text(node['object']))) at(text(node))
     const callee = node['callee']
+    if (node.type === 'CallExpression' && text(callee) === 'getTableColumns' && tables.has(text((node['arguments'] as Node[])[0]))) at('every column of people')
     if (node.type === 'CallExpression' && isNode(callee) && callee.type === 'MemberExpression' && isNode(callee['object'])) {
       const [method, on, arg] = [text(callee['property']), callee['object'], text((node['arguments'] as Node[])[0])]
       const onArgs = (on['arguments'] ?? []) as Node[]
-      if (method === 'from' && tables.has(arg) && /\.select$/.test(text(on['callee'])) && !onArgs.length) at('select() from people')
+      const [first, args] = startOf(node)
+      if (/^(from|\w*[jJ]oin)$/.test(method!) && tables.has(arg!) && first === 'select' && !args.length) at('select() from people')
+      if (method === 'returning' && !arg && args.some((a) => tables.has(text(a)))) at('returning() from people')
       if (method === 'set' && /\.update$/.test(text(on['callee'])) && tables.has(text(onArgs[0])) && /\baccess\b/.test(arg)) at('update people set access')
     }
     if ((node.type === 'StringLiteral' || node.type === 'TemplateLiteral') && PEOPLE.test(text(node))) {
@@ -94,6 +103,10 @@ describe('reading what someone sees on PostgreSQL', () => {
       `${drizzle}db.select({ access: who.access }).from(who)`,
       `${drizzle}const reader = alias(who, 'reader'); sql\`\${reader.access}\``,
       `${drizzle}db.select().from(who)`,
+      `${drizzle}db.select().from(messages).innerJoin(who, eq(who.id, messages.authorId))`,
+      `${drizzle}db.update(who).set({ name }).where(eq(who.id, id)).returning()`,
+      `${drizzle}db.select(getTableColumns(who)).from(who)`,
+      `${drizzle}const a = who['access']`,
       `${drizzle}db.update(who).set({ access: null })`
     ]) expect(directReads(source), source).not.toEqual([])
     for (const source of [
@@ -101,7 +114,8 @@ describe('reading what someone sees on PostgreSQL', () => {
       "c.query('SELECT access FROM invites')",
       "c.query('SELECT id, name FROM people')",
       "// SELECT access FROM people\nconst a = person.access",
-      `${drizzle}db.select({ id: who.id }).from(who)`
+      `${drizzle}db.select({ id: who.id }).from(who)`,
+      `${drizzle}db.update(who).set({ name }).returning({ id: who.id })`
     ]) expect(directReads(source), source).toEqual([])
   })
 })

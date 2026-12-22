@@ -275,8 +275,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     expect(await refused(s.teams.setGrants(owner, id, { agents: { add: ['missing'], remove: [] }, channels: none }))).toBe('invalid')
 
     // Closing: gone for whoever only the team let in, without a trace in any view, and back if it opens again.
+    s.heard.length = 0
     await s.chat.setChannelPeople({ id: owner }, { id: room, people: [] })
     await s.chat.idle()
+    expect(s.heard.filter((d) => d.to === ana && (d.event.type === 'conversation_removed' || d.event.type === 'conversation')).map((d) => d.event.type)).toEqual(['conversation_removed'])
     expect((await opening(s, ana)).conversations).toEqual([kept])
     // The one source everything reads leaves it out by itself, whatever each reader checks after.
     expect((await sql.query('SELECT effective_access(id, access) AS now FROM people WHERE id = $1', [ana])).rows[0].now.channels).toEqual([kept])
@@ -297,6 +299,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     await s.agents.archive(owner, bot, true)
     await s.agents.delete(owner, bot)
     expect((await sql.query('SELECT 1 FROM team_agents WHERE agent_id = $1', [bot])).rowCount).toBe(0)
+    s.heard.length = 0
+    await s.channels.deleteConversation({ id: owner }, { id: kept })
+    await s.chat.idle()
+    expect(s.heard.some((d) => d.to === ana && d.event.type === 'conversation_removed' && d.event.id === kept)).toBe(true)
+    expect((await sql.query('SELECT 1 FROM team_channels WHERE conversation_id = $1', [kept])).rowCount).toBe(0)
+    expect(await opening(s, ana)).toMatchObject({ agents: [], conversations: [room] })
   }, 90_000)
 
   it('gives a manager their team’s people and nothing else', async () => {
