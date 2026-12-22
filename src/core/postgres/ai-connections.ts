@@ -147,6 +147,7 @@ export class PostgresAiConnections implements AiServices {
   private readonly own: { key: string; model: string } | undefined;
   private readonly pool: Pool;
   private connected = false;
+  private loading: Promise<void> = Promise.resolve();
 
   constructor(pool: Pool, o: AiConnectionsOptions) {
     this.pool = pool;
@@ -159,8 +160,18 @@ export class PostgresAiConnections implements AiServices {
       model !== undefined && key !== undefined ? { key, model } : undefined;
   }
 
-  // Once, before anyone connects: whether anything is connected here.
+  // Whether anything is connected here: before anyone connects, and after each
+  // change. One read at a time, in the order asked: two finishing out of order
+  // would leave what the older one saw.
   async load(): Promise<void> {
+    const loading = this.readAfter(this.loading);
+    this.loading = loading;
+    await loading;
+  }
+
+  private async readAfter(previous: Promise<void>): Promise<void> {
+    // Whoever asked for the previous read hears that it failed.
+    await Promise.allSettled([previous]);
     await transaction(
       this.pool,
       async (c) => {

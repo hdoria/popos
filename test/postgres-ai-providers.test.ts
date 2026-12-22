@@ -13,6 +13,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
+import type { PoolClient } from "pg";
 import {
   afterAll,
   afterEach,
@@ -139,6 +140,31 @@ const everything = async (pool: Pool): Promise<string> => {
   );
   return JSON.stringify(all.map((r) => r.rows as unknown));
 };
+
+// A connection that says when it read a table, and gives what it read only
+// once released.
+const heldAt = (
+  client: PoolClient,
+  table: string,
+  steps: EventTarget,
+  release: Promise<unknown>
+): PoolClient =>
+  new Proxy(client, {
+    get: (target, name): unknown => {
+      const value: unknown = Reflect.get(target, name, target);
+      if (typeof value !== "function") {
+        return value;
+      }
+      return async (...args: unknown[]): Promise<unknown> => {
+        const out: unknown = await Reflect.apply(value, target, args);
+        if (name === "query" && JSON.stringify(args[0]).includes(table)) {
+          steps.dispatchEvent(new Event("read"));
+          await release;
+        }
+        return out;
+      };
+    },
+  });
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "AI providers on PostgreSQL",
@@ -819,6 +845,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const change of changes) {
         await expect(waits(change)).resolves.toBeTruthy();
       }
+    }, 60_000);
+
+    it("answers after a provider is connected, even when an older read of the providers ends last", async () => {
+      const { pool } = await server();
+      const steps = new EventTarget();
+      const read = once(steps, "read");
+      const release = once(steps, "release");
+      // The first connection taken holds what it read of the providers.
+      let first = true;
+      const holding = new Proxy(pool, {
+        get: (target, name): unknown => {
+          if (name !== "connect") {
+            return Reflect.get(target, name, target);
+          }
+          return async () => {
+            const client = await target.connect();
+            const held = first;
+            first = false;
+            return held
+              ? heldAt(client, "ai_connections", steps, release)
+              : client;
+          };
+        },
+      });
+      const ai = new PostgresAiConnections(holding, {
+        env: {},
+        keys: aiKeys(
+          Buffer.from(alpha.secrets.serverKey, "base64"),
+          alpha.identity.id
+        ),
+        probe: async () => ({ json: async () => ({}), status: 200 }),
+      });
+
+      const older = ai.load();
+      await read;
+      const connecting = ai.connect(FIXTURE.owner, {
+        key: KEY,
+        provider: "anthropic",
+      });
+      await vi.waitFor(async () => {
+        await expect(kept()).resolves.toHaveLength(1);
+      }, 5000);
+      // Long enough for the newer read to end first, if nothing holds it.
+      await delay(300);
+      steps.dispatchEvent(new Event("release"));
+      await Promise.all([older, connecting]);
+
+      expect(ai.state()).toBe("available");
     }, 60_000);
 
     it("keeps nothing for an administrator suspended while the provider was checking, even if already back", async () => {
