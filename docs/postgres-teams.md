@@ -38,6 +38,7 @@ O servidor lê o autor no banco, dentro da transação, em cada pedido.
 - Ninguém se põe numa equipe. Um membro que pudesse fazer isso aumentaria o próprio acesso.
 - O gestor pode sair da própria equipe. Isso só reduz o acesso dele. Para voltar, precisa de um administrador.
 - Tornar alguém gestor também põe a pessoa na equipe. Tirar a marca a mantém como participante.
+- Quem tem a [conta suspensa](postgres-suspension.md) some das listas e não pode ser posto numa equipe. O vínculo fica e volta a valer quando a conta é reativada.
 - Quem é removido ou sai da empresa sai de todas as equipes. Se entrar de novo por convite, começa sem nenhuma.
 - Uma promoção a administrador tira a marca de gestor, como tira os papéis personalizados. O vínculo com a equipe fica, sem efeito enquanto a pessoa for administradora, como a seleção. Se ela voltar a ser membro, volta a ver o que a equipe dá, e só gere a equipe se alguém a escolher de novo.
 
@@ -157,4 +158,3 @@ O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo
 ## Ainda não existe
 
 - Convites que já põem a pessoa em equipes.
-- Suspensão e reativação de contas.

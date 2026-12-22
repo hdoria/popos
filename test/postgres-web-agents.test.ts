@@ -449,7 +449,7 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
                     grantDuringRead = undefined
                     await grant()
                   }
-                  if (armed && typeof text === 'string' && text.includes('FROM people WHERE id = $1 AND removed_at IS NULL') && values?.[0] === FIXTURE.member) mine = true
+                  if (armed && typeof text === 'string' && text.includes('FROM people WHERE id = $1 AND active') && values?.[0] === FIXTURE.member) mine = true
                   if (armed && mine && typeof text === 'string' && text.includes('FROM agents ORDER BY')) {
                     armed = false
                     reached = true

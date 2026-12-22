@@ -36,7 +36,7 @@ import { attachmentData } from './attachment-store'
 import { readableAttachments } from './history'
 import { attachmentGone, attachmentSource, linkedDocuments, lockSourceConversation, type AttachmentSource } from './document-attachments'
 import { asksApproval, changeNote, decides, EVENT_NOTE_MAX, NO_STATUS, settleUnder, statusOnMove, statusOnSave, waitingWhere } from './document-approvals'
-import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, shownTo, subtree, viewersOf, type World } from './document-access'
+import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reachesAgent, seen, showsGrantOf, shownTo, subtree, viewersOf, type World } from './document-access'
 import { conversationAt } from './chat'
 import type { AgentService } from './openai-responses'
 import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
@@ -418,6 +418,7 @@ export class PostgresDocuments {
   // Store privately first. A declined, unavailable or failed suggestion leaves
   // the file where it is. No suggestion can publish it to a shared folder.
   async arrive(actor: string, p: Params<'docInboxAdd'>, now = Date.now()): Promise<Doc> {
+    const askedAt = Date.now()
     const name = cleanFileName(p.name) || notAKind()
     const data = decodeUpload(p.data)
     const service = p.consent === true ? this.service : undefined
@@ -432,11 +433,11 @@ export class PostgresDocuments {
       const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now)
       if (!service) return doc
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, service, abort.signal, now)))
+        same(await startCatalogue(c, db, w, doc, service, abort.signal, now)), undefined, askedAt)
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>
-        same(await keepProposal(c, db, w, doc, proposal)))
+        same(await keepProposal(c, db, w, doc, proposal)), undefined, askedAt)
       if (kept.value) this.told([actor])
       return doc
     } finally {
@@ -501,6 +502,7 @@ export class PostgresDocuments {
   }
 
   private async addFile(actorId: string, folderId: string, upload: Upload, now: number): Promise<Doc> {
+    const askedAt = Date.now()
     const { name, data, source } = upload
     if (data.length > this.limits.bytes) refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
     const { kind, mime } = fileKind(name, data)
@@ -531,13 +533,14 @@ export class PostgresDocuments {
       if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
       await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
       return { value: docFromRow(row!), touched: [folderId] }
-    }, source)).value
+    }, source, askedAt)).value
   }
 
   async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {
     const id = idOf(input.id) ?? docGone()
+    const askedAt = Date.now()
     const upload = await versionUpload(input, this.extract)
-    return this.revise(actorId, id, now, input, { upload })
+    return this.revise(actorId, id, now, input, { upload }, askedAt)
   }
 
   async restoreVersion(actorId: string, input: Params<'docRestoreVersion'>, now = Date.now()): Promise<Doc> {
@@ -548,7 +551,7 @@ export class PostgresDocuments {
   // Restoring creates another revision, so a mistaken restore never destroys a newer upload.
   private async revise(actorId: string, id: string, now: number,
     expected: { expectedVersion?: number; folderId?: string; audience?: string },
-    source: { upload: Awaited<ReturnType<typeof versionUpload>> } | { n: number }): Promise<Doc> {
+    source: { upload: Awaited<ReturnType<typeof versionUpload>> } | { n: number }, askedAt?: number): Promise<Doc> {
     const result = await this.write(actorId, async ({ db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       checkRevision(d, expected.expectedVersion, expected.folderId)
@@ -579,7 +582,7 @@ export class PostgresDocuments {
         action: 'upload' in source ? 'version' : 'reverted', detail: 'upload' in source ? '' : String(source.n)
       })
       return { value: docFromRow(row), touched: [d.folderId] }
-    })
+    }, undefined, askedAt)
     return result.value
   }
 
@@ -891,8 +894,8 @@ export class PostgresDocuments {
   // ---------- inside ----------
 
   // Whoever acts, while they are here.
-  private async actor(c: PoolClient, actorId: string): Promise<Person> {
-    return (await presentPerson(c, actorId)) ?? notAllowed()
+  private async actor(c: PoolClient, actorId: string, askedAt?: number): Promise<Person> {
+    return (await presentPerson(c, actorId, askedAt)) ?? notAllowed()
   }
 
   // One read on one snapshot, with the actor's world.
@@ -908,11 +911,11 @@ export class PostgresDocuments {
   }
 
   // One write in its own transaction, after the ones before it; then, once committed, everyone who saw a touched folder
-  // before it or sees one after it is told.
-  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource): Promise<Changed<T>> {
+  // before it or sees one after it is told. `askedAt`: see presentPerson.
+  private async write<T>(actorId: string, fn: (x: Ctx) => Promise<Out<T>>, mode?: 'publish' | 'move' | AttachmentSource, askedAt?: number): Promise<Changed<T>> {
     const done = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const actor = await this.actor(c, actorId)
+      const actor = await this.actor(c, actorId, askedAt)
       const db = drizzleOn(c)
       // Same order as agent reads. A join can change the folder or wiki audience.
       if (typeof mode === 'object') await lockSourceConversation(db, mode.conversationId)
@@ -1050,7 +1053,8 @@ function withAgents(w: World, asked: Asked, stored: FolderAccess | null): Folder
   const allAgents = allAgentsAsked === undefined ? stored?.allAgents : (allAgentsAsked ?? undefined)
   const kept = Object.entries(stored?.agents ?? {}).filter(([id]) => agentsAsked === undefined || !reachesAgent(w, id))
   const sent = Object.entries(agentsAsked ?? {}).filter(([id]) => reachesAgent(w, id))
-  return { ...access, ...(allAgents ? { allAgents } : {}), agents: Object.fromEntries([...kept, ...sent]) }
+  const unseen = Object.entries(stored?.people ?? {}).filter(([id]) => !showsGrantOf(w, id))
+  return { ...access, people: { ...access.people, ...Object.fromEntries(unseen) }, ...(allAgents ? { allAgents } : {}), agents: Object.fromEntries([...kept, ...sent]) }
 }
 
 const LEVELS: readonly DocLevel[] = ['view', 'edit']

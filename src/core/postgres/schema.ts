@@ -72,9 +72,15 @@ export const people = pgTable(
     access: jsonb('access'),
     createdAt: int8('created_at').notNull(),
     removedAt: int8('removed_at'),
-    purgedAt: int8('purged_at')
+    purgedAt: int8('purged_at'),
+    suspendedAt: int8('suspended_at'),
+    reactivatedAt: int8('reactivated_at'),
+    // Neither removed nor suspended: what every check of who may do something reads (0054).
+    active: boolean('active').notNull().generatedAlwaysAs(sql.raw('((removed_at IS NULL) AND (suspended_at IS NULL))'))
   },
   (t) => [
+    check('people_owner_never_suspended', sql.raw(`((suspended_at IS NULL) OR (role <> 'owner'::text))`)),
+    check('people_suspended_or_removed', sql.raw('((suspended_at IS NULL) OR (removed_at IS NULL))')),
     check('people_picture_check', sql.raw('((length(picture) >= 1) AND (length(picture) <= 40000))')),
     check('people_purge_requires_removal', sql.raw('((purged_at IS NULL) OR (removed_at IS NOT NULL))')),
     check('people_role_check', sql.raw(`(role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))`)),
@@ -215,7 +221,8 @@ export const messages = pgTable(
     index('messages_timeline').on(t.conversationId, t.at.desc(), t.seq.desc()).where(sql.raw('(thread_id IS NULL)')),
     index('messages_recent_replies').on(t.conversationId, t.at.desc(), t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
     index('messages_by_thread').on(t.threadId).where(sql.raw('(thread_id IS NOT NULL)')),
-    index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`))
+    index('messages_routine_asks').on(t.conversationId, t.at).where(sql.raw(`(author_kind = 'routine'::text)`)),
+    index('messages_by_person').on(t.authorId, t.conversationId, t.at).where(sql.raw(`(author_kind = 'person'::text)`))
   ]
 )
 

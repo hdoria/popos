@@ -32,7 +32,7 @@ import { channelEditError, mayEditChannel } from '../people-rules'
 import { adminError, isAdmin } from '../policy-people'
 import { lockAdministration, permissionsIn, shareAdministration } from './administration'
 import { leaving, passing, restoring } from './channel-keeping'
-import { conversationAt, conversationEvents, type ChatDelivery, type PostgresChat } from './chat'
+import { conversationAt, conversationEvents, suspendedAmong, type ChatDelivery, type PostgresChat } from './chat'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { keeperLine } from './channel-keeper'
@@ -182,14 +182,16 @@ export class PostgresChannels {
   }
 
   // Out of a closed channel the caller is in (channel-keeping.ts). Whoever looks after it names who does next (`to`),
-  // said in the channel; its only person sets it aside instead, and keeps reading it. Whoever leaves hears the line
+  // said in the channel; its only person sets it aside instead, and keeps reading it, unless someone suspended is in
+  // it too and the keeper is another. Whoever leaves hears the line
   // naming the next keeper, then that it is gone; the others hear the channel as it is now.
   leaveChannel(who: Pick<Person, 'id'>, p: { id: string; to?: string }, now = Date.now()): Promise<void> {
     return this.chat.changeMembership(p.id, async (c, revoke) => {
       await shareAdministration(c)
       const conv = await conversationAt(c, p.id, 'FOR NO KEY UPDATE')
       const at = await present(c, who.id)
-      const plan = leaving(currentGroup(conv, at), at.person.id, p.to, at.ownerId)
+      const waiting = await suspendedAmong(c, conv?.people?.map((q) => q.id) ?? [])
+      const plan = leaving(currentGroup(conv, at), at.person.id, p.to, at.ownerId, waiting.length > 0)
       if (plan.kind === 'nothing') return []
       const id = conv!.id
       if (plan.kind === 'set-aside') {
@@ -206,7 +208,8 @@ export class PostgresChannels {
       const gone: ChatDelivery = { to: at.person.id, event: { type: 'conversation_removed', id, for: at.person.id } }
       const events = [...said, gone, ...(await madeFor(c, at, id))]
       // Last before the commit: recorded where a copy restored later finds it.
-      await revoke({ conversationId: id, removed: [at.person.id], members: plan.stay, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
+      const members = [...plan.stay, ...waiting]
+      await revoke({ conversationId: id, removed: [at.person.id], members, ...(plan.keeper ? { keeper: plan.keeper } : {}), at: now })
       return events
     })
   }
@@ -313,7 +316,7 @@ const sameList = (a: string[], b: string[]): boolean => a.length === b.length &&
 
 // The caller, while they have access, and everyone who has.
 async function present(c: PoolClient, personId: string): Promise<People> {
-  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE removed_at IS NULL ORDER BY created_at, name')).rows.map(
+  const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE active ORDER BY created_at, name')).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
   )
   const person = everyone.find((q) => q.id === personId)

@@ -229,8 +229,8 @@ export class PostgresWiki {
   }
 
   // Whoever acts, while they are here.
-  private async actor(c: PoolClient, actorId: string): Promise<Person> {
-    return (await presentPerson(c, actorId)) ?? notAllowed()
+  private async actor(c: PoolClient, actorId: string, askedAt?: number): Promise<Person> {
+    return (await presentPerson(c, actorId, askedAt)) ?? notAllowed()
   }
 
   protected read<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
@@ -244,11 +244,11 @@ export class PostgresWiki {
     )
   }
 
-  // One write, in its own transaction, after the ones that came before.
-  protected write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>): Promise<T> {
+  // One write, in its own transaction, after the ones that came before. `askedAt`: see presentPerson.
+  protected write<T>(actorId: string, fn: (db: Tx, person: Person) => Promise<T>, askedAt?: number): Promise<T> {
     return transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const person = await this.actor(c, actorId)
+      const person = await this.actor(c, actorId, askedAt)
       await c.query('SELECT pg_advisory_xact_lock($1)', [WIKI_LOCK])
       return fn(drizzleOn(c), person)
     })

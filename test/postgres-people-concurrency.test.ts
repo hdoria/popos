@@ -297,7 +297,7 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const ownerDetails = (v: PeopleAndRoles) => v.people.find((p) => p.id === owner.id)?.permissions
     expect(!!ownerDetails(before)).toBe(change !== 'gain')
 
-    const during = await readAcrossChange(view, 3, async () => {
+    const during = await readAcrossChange(view, 4, async () => {
       if (change === 'gain') await grant()
       if (change === 'removal') await writer.removePerson(owner.id, reader.id)
       if (change === 'loss') {

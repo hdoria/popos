@@ -11,14 +11,14 @@ export async function keeperLine(c: PoolClient, conversationId: string, text: st
 
 // Under the administration lock or during an offline restore. A handover can only name an active
 // reader. If the keeper is gone and the intended successor joined after the copy, the longest
-// standing reader takes over. Never add a reader, even when the channel would otherwise be empty.
+// standing reader takes over. Someone suspended still looks after theirs, and takes one over only when nobody else is left. Never add a reader, even when the channel would otherwise be empty.
 export async function ensureKeeper(c: PoolClient, id: string, now: number, successor?: string): Promise<{ name: string } | undefined> {
   const { rows } = await c.query<{ name: string }>(
     `WITH readers AS (
-       SELECT cp.person_id, cp.joined_at, p.name FROM conversation_people cp JOIN people p ON p.id = cp.person_id
+       SELECT cp.person_id, cp.joined_at, p.name, p.active FROM conversation_people cp JOIN people p ON p.id = cp.person_id
         WHERE cp.conversation_id = $1 AND p.removed_at IS NULL
      ), candidate AS (
-       SELECT person_id, name FROM readers ORDER BY (person_id = $2) DESC, joined_at, person_id LIMIT 1
+       SELECT person_id, name FROM readers ORDER BY (person_id = $2) DESC, active DESC, joined_at, person_id LIMIT 1
      )
      UPDATE conversations ch SET created_by = candidate.person_id, kept_at = $3
        FROM candidate WHERE ch.id = $1 AND ch.closed AND NOT ch.pair AND ch.kind = 'channel'

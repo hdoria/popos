@@ -381,7 +381,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ${MIGRATION_ROLE} IN SCHEMA meta GRANT SELECT 
 `
 }
 
-// No access log. The error log names the address asked for, and pairing and invite links carry their codes there.
+// No access log. The error log names the address asked for and the page it was asked from, and pairing and invite links
+// carry their codes there.
 export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has its own file in sites/.
 {
 	skip_install_trust
@@ -389,6 +390,7 @@ export const CADDYFILE = `# Written by ops/new-client.ts. Each installation has 
 		output stderr
 		format filter {
 			request>uri regexp \\?.* ?hidden
+			request>headers>Referer delete
 		}
 	}
 }

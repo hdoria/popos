@@ -88,6 +88,12 @@ export function targetRefusal(actor: Holder, target: Holder | undefined, need: P
   return undefined
 }
 
+// Whether `actor` may open a suspended account again. It hands them a link that signs in as that person, which is more
+// than managing members gives: only the owner and admins, each over the people they may act on.
+export function reactivationRefusal(actor: Holder, target: Holder | undefined): RefusalCode | undefined {
+  return targetRefusal(actor, target, 'manage_members') ?? (actor.role === 'member' ? 'not-allowed' : undefined)
+}
+
 // A custom role, as everyone may read it.
 export interface RoleView {
   id: string
@@ -137,6 +143,8 @@ export const AUDIT_KINDS = [
   'agent.deleted',
   'person.joined',
   'person.removed',
+  'person.suspended',
+  'person.reactivated',
   'person.left',
   'person.purged',
   'person.renamed',

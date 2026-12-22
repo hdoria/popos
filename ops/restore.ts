@@ -369,6 +369,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
   if (people && at.people !== undefined) {
     const each = [
       ...(people.removed.length ? [`removed: ${list(people.removed)}`] : []),
+      ...(people.suspended?.length ? [`suspended: ${list(people.suspended)}. They get no link: whoever reactivates them in the app hands them one`] : []),
       ...(people.purged.length ? [`personal data erased: ${list(people.purged)}`] : []),
       ...(people.demoted.length ? [`no longer admins: ${list(people.demoted)}`] : []),
       ...(people.agents.length ? [`archived agents: ${list(people.agents)}`] : []),
@@ -381,11 +382,14 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
         ...(p.folders.length ? [`folders ${list(p.folders.map((f) => `${f.path} (${f.now === 'view' ? 'only views now' : 'closed now'})`))}`] : [])
       ].join('; ')}${p.more.length + (p.still?.length ?? 0) ? `. They still had ${list([...p.more, ...(p.still ?? [])])} another way, so give it back if it is right` : ''}`)
     ]
+    // Never read as nobody being suspended: the list, or the image that repeated it, is from before there were suspensions.
+    if (people.suspended === undefined || people.noSuspended) lines.push(`CHECK before letting anyone in: ${people.suspended === undefined ? 'this image is from before accounts could be suspended, so none was suspended again' : 'the list was made by a checkout from before accounts could be suspended, so it cannot tell who was'}. Anyone suspended after the backup is back: suspend them again, and give them no link`)
+    if (people.stillSuspended?.length) lines.push(`Still suspended, as in the backup, though active later: ${list(people.stillSuspended)}. Reactivate them in the app if it is right`)
     lines.push(each.length ? `Taken away again, because the list of who may do what of ${when(at.people)} no longer has it:` : `The list of who may do what of ${when(at.people)} takes nothing else away.`, ...each.map((l) => `  ${l}`))
   } else {
     lines.push(
       'CHECK before letting anyone in: there is no list of who may do what from after the backup. If any of these was taken away since, it is back:',
-      '  people who were removed, and admins who were made members',
+      '  people who were removed or suspended, and admins who were made members',
       '  permissions cut from a role, from a person or from every member',
       '  agents and channels a member stopped seeing',
       '  people taken out of a team, managers who stopped managing one, what a team stopped giving, and deleted teams',
@@ -399,7 +403,7 @@ export function reportText(people: Lowered | undefined, at: { backup: number; re
 
 function tellNext(slug: string, layout: Layout, say: (line: string) => void): void {
   const pair = `docker exec popos-${slug}-server-1 node out/main/server.js pair`
-  say('No old session or key opens it. A one-time link for the owner, then one for each person, good for a day:')
+  say('No old session or key opens it. A one-time link for the owner, then one for each person who is not suspended, good for a day:')
   say(`  ${pair}`)
   say(`  ${pair} 1440 "Their Name"`)
   say('Agents lost their access to the wiki and folders, and skills and routines are off, until an admin looks at each. Linked WhatsApp numbers must be linked again')

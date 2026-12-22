@@ -30,6 +30,8 @@ export interface World {
   rows: Map<string, FolderRow>
   // Everyone still here, by id, with the role that decides what they may do.
   people: Map<string, Who>
+  // Those of them with access now: a suspended person keeps their grants.
+  active: Set<string>
   // Every agent not set aside: only their grants count.
   agents: Set<string>
 }
@@ -73,7 +75,7 @@ export function folderOf(
 // What `actor` may know about, read in the transaction of `c`.
 export async function loadWorld(c: PoolClient, actor: Person): Promise<World> {
   const db = drizzleOn(c)
-  const everyone = (await c.query<{ id: string; role: Who['role'] }>('SELECT id, role FROM people WHERE removed_at IS NULL')).rows
+  const everyone = (await c.query<{ id: string; role: Who['role']; active: boolean }>('SELECT id, role, active FROM people WHERE removed_at IS NULL')).rows
   const people = new Map(everyone.map((p) => [p.id, { id: p.id, role: p.role }]))
   const rows = await db
     .select()
@@ -95,6 +97,7 @@ export async function loadWorld(c: PoolClient, actor: Person): Promise<World> {
     folders: rows.map((r) => folderOf(r, byFolder.get(r.id) ?? [], present, agentsByFolder.get(r.id) ?? [], active)),
     rows: new Map(rows.map((r) => [r.id, r])),
     people,
+    active: new Set(everyone.filter((p) => p.active).map((p) => p.id)),
     agents
   }
 }
@@ -102,11 +105,16 @@ export async function loadWorld(c: PoolClient, actor: Person): Promise<World> {
 // Whether the actor sees this agent (not set aside, and in what their access shows them).
 export const reachesAgent = (w: World, agentId: string): boolean => w.agents.has(agentId) && seesAgent(w.actor, [], agentId)
 
-// A folder as the actor is shown it: the agents it names, only those they see. The world itself keeps them all.
+// Whether the actor is shown this person's grant. That someone here has no access now is for who shares folders alone.
+export const showsGrantOf = (w: World, personId: string): boolean => isAdmin(w.actor) || w.active.has(personId)
+
+// A folder as the actor is shown it: the agents it names, only those they see, and the people `showsGrantOf` lets them
+// know of. The world itself keeps them all.
 export function shownTo(w: World, f: DocFolder): DocFolder {
   if (!f.access) return f
   const agents = Object.fromEntries(Object.entries(f.access.agents).filter(([id]) => reachesAgent(w, id)))
-  return { ...f, access: { ...f.access, agents } }
+  const people = Object.fromEntries(Object.entries(f.access.people).filter(([id]) => showsGrantOf(w, id)))
+  return { ...f, access: { ...f.access, people, agents } }
 }
 
 export const isAdmin = (p: Pick<Who, 'role'>): boolean => p.role === 'owner' || p.role === 'admin'

@@ -1,5 +1,5 @@
-// Team history in People and roles. Names come only from the people this reader sees now and
-// the last 30 days of departures. No old id stands in for a missing name.
+// Team history in People and roles. Names come only from the people this reader sees now, the
+// suspended accounts and the last 30 days of departures. No old id stands in for a missing name.
 // The server sends only the details an entry may show.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIVITY_PAGE_SIZE } from '../../../shared/administration'
@@ -39,6 +39,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
     case 'person.removed':
       return L('ui.people.removedNamed', { named: who })
+    case 'person.suspended':
+      return L('ui.teamHistory.suspended', { who })
+    case 'person.reactivated':
+      return L('ui.teamHistory.reactivated', { who })
     case 'person.left':
       return L('ui.teamHistory.left')
     case 'person.purged':
@@ -143,7 +147,7 @@ export function ExitButton(action: ExitAction): ReactNode {
   )
 }
 
-export function TeamHistory({ people, owner }: { people: PersonView[]; owner: boolean }): ReactNode {
+export function TeamHistory({ people, suspended, owner }: { people: PersonView[]; suspended: PersonView[]; owner: boolean }): ReactNode {
   const departures = serves('removedPeople')
   const canPurge = owner && serves('purgePerson')
   const [removed, setRemoved] = useState<Result<'removedPeople'> | null>(null)
@@ -175,7 +179,7 @@ export function TeamHistory({ people, owner }: { people: PersonView[]; owner: bo
         </button>
       </p>
     )
-  const names = new Map(people.map((p) => [p.id, p.name]))
+  const names = new Map([...people, ...suspended].map((p) => [p.id, p.name]))
   if (departures) for (const p of removed ?? []) names.set(p.id, p.name)
   const title = L('ui.leve.team.people.whoLeft')
   return (

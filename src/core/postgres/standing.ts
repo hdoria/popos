@@ -17,6 +17,7 @@ export interface Standing {
   role: Role
   removed: boolean
   purged: boolean
+  suspended: boolean
   roles: string[]
   access: PersonAccess | null
 }
@@ -49,6 +50,7 @@ export interface AccessList {
   agents: string[] // the ones not archived
   teams: TeamGrants[]
   noTeams?: true // made by a checkout from before teams, so it can't tell whether there were any
+  noSuspended?: true // and from before accounts could be suspended: it can't tell who was
 }
 
 const TEAMS_SQL = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id,
@@ -58,9 +60,9 @@ const TEAMS_SQL = `(SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id,
     'channels', ARRAY(SELECT conversation_id FROM team_channels g WHERE g.team_id = t.id ORDER BY 1)) ORDER BY t.id), '[]') FROM teams t)`
 
 // One statement, so one point. jsonb writes the same content one way only, so an unchanged list has the same text.
-const accessSql = (teams: string): string => `SELECT jsonb_build_object(
+const accessSql = (teams: string, suspended: string): string => `SELECT jsonb_build_object(
   'format', 1,
-  'people', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'role', p.role, 'removed', p.removed_at IS NOT NULL, 'purged', p.purged_at IS NOT NULL, 'access', p.access,
+  'people', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'role', p.role, 'removed', p.removed_at IS NOT NULL, 'purged', p.purged_at IS NOT NULL, 'suspended', ${suspended}, 'access', p.access,
     'roles', ARRAY(SELECT role_id FROM person_roles r WHERE r.person_id = p.id ORDER BY 1)) ORDER BY p.id), '[]') FROM people p),
   'members', (SELECT to_jsonb(coalesce((SELECT permissions FROM member_permissions), '{}'))),
   'roles', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'permissions', permissions) ORDER BY id), '[]') FROM roles),
@@ -72,10 +74,13 @@ const accessSql = (teams: string): string => `SELECT jsonb_build_object(
 ) AS list`
 
 // The list as the database has it now. The host's checkout makes the copies and can be newer than the server that
-// migrates the database (docs/new-client.md), so a table that came later may not be there yet: then there are no teams.
+// migrates the database (docs/new-client.md), so a table or column that came later may not be there yet: then there are no teams, and
+// no one could be suspended.
 export async function readAccessList(db: { query<R extends object>(sql: string): Promise<{ rows: R[] }> }): Promise<AccessList> {
-  const { teams } = (await db.query<{ teams: boolean }>("SELECT to_regclass('teams') IS NOT NULL AS teams")).rows[0]!
-  return (await db.query<{ list: AccessList }>(accessSql(teams ? TEAMS_SQL : "'[]'::jsonb"))).rows[0]!.list
+  const { teams, suspended } = (await db.query<{ teams: boolean; suspended: boolean }>(
+    "SELECT to_regclass('teams') IS NOT NULL AS teams, EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('people') AND attname = 'suspended_at' AND NOT attisdropped) AS suspended"
+  )).rows[0]!
+  return (await db.query<{ list: AccessList }>(accessSql(teams ? TEAMS_SQL : "'[]'::jsonb", suspended ? 'p.suspended_at IS NOT NULL' : 'false'))).rows[0]!.list
 }
 
 export const parseAccessList = (text: string): AccessList => checkAccessList(JSON.parse(text))
@@ -84,7 +89,12 @@ export const parseAccessList = (text: string): AccessList => checkAccessList(JSO
 export function checkAccessList(value: unknown): AccessList {
   const list = value as Partial<AccessList> | null
   if (list?.format !== 1 || ![list.people, list.members, list.roles, list.folders, list.agents, list.teams ?? []].every(Array.isArray)) throw new Error('The list of who may do what was made by another version. Use the checkout it was made with, or a newer one')
-  return { ...list, ...(list.teams ? {} : { teams: [], noTeams: true }) } as AccessList
+  const told = list.people!.every((p) => typeof p?.suspended === 'boolean')
+  return {
+    ...list,
+    ...(list.teams ? {} : { teams: [], noTeams: true }),
+    ...(told ? {} : { people: list.people!.map((p) => ({ ...p, suspended: p.suspended === true })), noSuspended: true })
+  } as AccessList
 }
 
 const RANK = { view: 1, edit: 2 } as const
@@ -95,7 +105,7 @@ const both = (a: readonly string[], b: readonly string[] | undefined): string[] 
 
 export function permissionsOf(list: AccessList, id: string): string[] {
   const person = list.people.find((p) => p.id === id)
-  if (!person || person.removed) return []
+  if (!person || person.removed || person.suspended) return []
   return permissionsFor(person.role, list.roles.filter((r) => person.roles.includes(r.id)).map((r) => r.permissions), list.members)
 }
 
@@ -142,7 +152,7 @@ function narrower(here: PersonAccess | null, later: PersonAccess | null): Person
 }
 
 // What `here` gives, less whatever `later` doesn't: never more than either, for anyone. Removals and base roles are
-// repeated before this (applyStanding), so `here` already has them.
+// repeated before this (applyStanding), and so are suspensions, so `here` already has them.
 //
 // Roles and member defaults are cut one by one. Someone who held a permission through a role in the copy and holds it
 // through another way later loses it here: less than they had, never more. Folders come out exact, person by person.
@@ -181,8 +191,10 @@ export function lesser(here: AccessList, later: AccessList): AccessList {
     format: 1,
     people: here.people.map((p) => {
       const t = then.get(p.id)!
-      if (promoted.has(p.id)) return p
-      return { ...p, roles: both(p.roles, t.roles), access: narrower(p.access, t.access) }
+      // Suspended in either: a reactivation after the copy is not repeated, as nothing given later is.
+      const suspended = !p.removed && (p.suspended || t.suspended)
+      if (promoted.has(p.id)) return { ...p, suspended }
+      return { ...p, suspended, roles: both(p.roles, t.roles), access: narrower(p.access, t.access) }
     }),
     members: both(here.members, later.members),
     roles: here.roles.map((r) => ({ ...r, permissions: both(r.permissions, roles.get(r.id)) })),

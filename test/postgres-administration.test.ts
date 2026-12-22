@@ -429,6 +429,8 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
 
       expect(await migrate(old, all.slice(0, 5))).toEqual([5])
       expect(await migrate(old, all.slice(0, 5))).toEqual([])
+      // The code reads the schema of now, as every server does once it has migrated.
+      await migrate(old, all)
       const admin = new PostgresAdministration(old)
       expect(await admin.access('p-member')).toEqual({ id: 'p-member', role: 'member', roles: [], permissions: ['post', 'talk_to_agents', 'dm_agents', 'create_channels'] })
       expect((await old.query('SELECT permissions FROM member_permissions')).rows).toEqual([{ permissions: [...MEMBER_DEFAULTS] }])
