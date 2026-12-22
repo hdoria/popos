@@ -109,11 +109,15 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
         }
       })
       if (auth.status !== 'person') return void res.writeHead(auth.status === 'blocked' ? 429 : 401).end()
-      if (hold) await hold
+      if (hold) {
+        held += 1
+        await hold
+      }
       pages.handle(req, res, url, auth.person, deviceIdOf(cookie))
     }
     // Set: requests wait here, already signed in, as one that raced a suspension does.
     let hold: Promise<void> | undefined
+    let held = 0
     const http = createServer((req, res) => void serve(req, res).catch(() => res.writeHead(500).end()))
     await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
@@ -134,6 +138,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
       aborted: () => signal?.aborted === true,
       answering: (next: typeof respond) => void (respond = next),
       holding: (until?: Promise<void>) => void (hold = until),
+      held: () => held,
       enter: async (key: string): Promise<Page> => {
         const page = await openPage(base, { cookie: `tucano=${key}` })
         opened.push(page)
@@ -458,8 +463,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
       const page = await s.enter(old)
       let release!: () => void
       s.holding(new Promise<void>((resolve) => void (release = resolve)))
+      const before = s.held()
       const late = [s.get(old, file), s.get(old, '/events'), s.rpc(old, page.id, 'sendMessage', { conversationId: room, text: 'atrasada' })]
-      await new Promise((r) => setTimeout(r, 200))
+      await waitFor('the three requests to be signed in', () => s.held() === before + late.length)
       const owner_ = await s.keyOf(owner)
       s.holding()
       const boss = await s.enter(owner_)

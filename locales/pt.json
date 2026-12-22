@@ -8456,6 +8456,7 @@
   "ui.aiProviders.checking": "Conferindo…",
   "ui.aiProviders.default": "Modelo padrão",
   "ui.aiProviders.defaultHint": "Usado pelos agentes sem escolha própria e pelos resumos de canais, pela wiki e pelos documentos.",
+  "ui.aiProviders.defaultMissing": "Nenhum modelo padrão foi escolhido. Os agentes sem escolha própria não respondem até você escolher um.",
   "ui.aiProviders.defaultStopped": "O provedor padrão não está respondendo. Confira a chave dele ou escolha outro modelo.",
   "ui.aiProviders.fromServer": "Configurações do servidor ({model})",
   "ui.aiProviders.choose": "Escolha um modelo",

@@ -48745,7 +48745,7 @@
   },
   "test/postgres-suspension.test.ts": {
     "curly": {
-      "count": 34
+      "count": 33
     },
     "func-names": {
       "count": 1
@@ -48769,7 +48769,7 @@
       "count": 26
     },
     "no-promise-executor-return": {
-      "count": 14
+      "count": 13
     },
     "no-shadow": {
       "count": 1
@@ -48784,7 +48784,7 @@
       "count": 1
     },
     "promise/param-names": {
-      "count": 4
+      "count": 3
     },
     "promise/prefer-await-to-callbacks": {
       "count": 1
@@ -48823,7 +48823,7 @@
       "count": 4
     },
     "typescript/strict-void-return": {
-      "count": 8
+      "count": 7
     },
     "typescript/unbound-method": {
       "count": 1

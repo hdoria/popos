@@ -895,6 +895,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(ai.state()).toBe("available");
     }, 60_000);
 
+    it("keeps a key it saved and answers with it, even when reading the providers again fails", async () => {
+      const { pool } = await server();
+      // Who asks, the change, and only then the read that fails.
+      let taken = 0;
+      const failing = new Proxy(pool, {
+        get: (target, name): unknown => {
+          if (name !== "connect") {
+            return Reflect.get(target, name, target);
+          }
+          return async () => {
+            taken += 1;
+            if (taken === 3) {
+              throw new Error("The database went away");
+            }
+            return await target.connect();
+          };
+        },
+      });
+      const ai = new PostgresAiConnections(failing, {
+        env: {},
+        keys: aiKeys(
+          Buffer.from(alpha.secrets.serverKey, "base64"),
+          alpha.identity.id
+        ),
+        probe: async () => ({ json: async () => ({}), status: 200 }),
+      });
+      await ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
+      expect(taken).toBe(3);
+      await expect(kept()).resolves.toHaveLength(1);
+      expect(ai.state()).toBe("available");
+    }, 60_000);
+
     it("keeps nothing for an administrator suspended while the provider was checking, even if already back", async () => {
       const s = await server();
       await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });

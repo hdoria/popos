@@ -191,6 +191,8 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
     !settings.connections.some(
       (c) => c.provider === answers && c.state === "ready"
     );
+  // The server's own key went away with no default chosen.
+  const missing = answers === undefined && settings.connections.length > 0;
   return (
     <div className="ai-providers__default">
       <label className="field">
@@ -213,6 +215,11 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
           {L("ui.aiProviders.defaultHint")}
         </span>
       </label>
+      {missing && (
+        <p className="note note--error" role="alert">
+          {L("ui.aiProviders.defaultMissing")}
+        </p>
+      )}
       {stopped && (
         <p className="note note--error" role="alert">
           {L("ui.aiProviders.defaultStopped")}

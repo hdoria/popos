@@ -6624,6 +6624,7 @@
   "ui.aiProviders.checking": "Doğrulanıyor…",
   "ui.aiProviders.default": "Varsayılan model",
   "ui.aiProviders.defaultHint": "Kendi seçimi olmayan ajanlar, kanal özetleri, wiki ve belgeler bunu kullanır.",
+  "ui.aiProviders.defaultMissing": "Varsayılan model seçilmedi. Kendi seçimi olmayan ajanlar, sen bir model seçene kadar yanıt vermez.",
   "ui.aiProviders.defaultStopped": "Varsayılan sağlayıcı yanıt vermiyor. Anahtarını doğrula ya da başka bir model seç.",
   "ui.aiProviders.fromServer": "Sunucu ayarları ({model})",
   "ui.aiProviders.choose": "Bir model seç",
