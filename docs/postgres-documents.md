@@ -36,7 +36,7 @@ Only the uploader sees suggestions. A move requires the reviewed version and, fo
 
 Upcoming dates appear in the uploader’s inbox while they can edit the file. Dismiss one with `docDateDismiss` or review the text and choose a private agent conversation. `docRemind` needs confirmation and creates one personal routine at 09:00 server time on that date. Its prompt quotes the reviewed label as data. The routine stays independent of the original file, including after removal. Deleting the routine also removes its date from the inbox.
 
-An agent may have 10 enabled routines at once, whoever they belong to. When the chosen agent has them all, `docRemind` answers "That agent already has too many routines. Delete one and try again.". Reminders take turns under the documents lock, so two at once cannot both take the last place. `saveRoutine` has no such limit: a person can still save another routine in the routines screen.
+A reminder takes one of the agent's 10 places for enabled routines. [The limit](postgres-routines.md#how-many-an-agent-may-have) is the same as in the routines screen, with the same refusal.
 
 ## Saving a chat attachment
 
@@ -143,7 +143,7 @@ Some changes leave nothing in the file's own history that others can read. The s
 | `document.folder_access` | A saved folder's access changes for people or agents: its own, or the one it gets from above after a move | The folder's path after the change |
 | `document.to_personal` | `docMove` or `docUnfile` takes a file from a team folder to a personal one | The path of the folder it left |
 | `document.deleted` | `docPurge` deletes a team file | The file's name and its folder's path |
-| `routine.created` | `docRemind` makes a reminder | That the routine is personal |
+| `routine.created` | `docRemind` makes a reminder | That the routine is personal, as for [any routine](postgres-routines.md#the-teams-log) |
 
 Each entry has the person, the time and the id of the folder, file or routine. None has a document's text, a personal folder's name or anything about a file that was only ever in a personal folder. A file taken to a personal folder is private from then on, so its name is left out too.
 

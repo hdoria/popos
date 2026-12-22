@@ -1,12 +1,14 @@
 // Clock routines on PostgreSQL. A person's routine stays theirs even when its destination is a channel.
 // A channel routine runs for the administrator who last saved it. Watching it gives no right to change it.
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, eq, isNotNull, isNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
+import type { RoutineActivity } from '../../shared/administration'
 import { L } from '../../shared/lang'
 import { MAX_AGENT_ROUTINES, type Conversation, type Person, type Routine, type RoutineInput } from '../../shared/types'
 import { isAdmin } from '../policy-people'
+import { recordActivity } from './activity'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
@@ -122,16 +124,27 @@ function scheduleFields(owner: string, input: RoutineInput, now: number) {
   }
 }
 
-// Whether an agent may have one more routine on, whoever the others belong to. Agents here keep no limit of their own
-// (`maxRoutines`), so the default holds. The caller holds a lock that every caller of this takes.
-export async function routineRoom(db: Tx, agentId: string): Promise<boolean> {
+// With the agent's id, the turn of whoever turns one more of its routines on.
+const ROUTINE_ROOM_LOCK = 731_804_345
+
+// Refuses one more routine turned on for an agent that has them all, whoever the others belong to. Agents here keep no
+// limit of their own (`maxRoutines`), so the default holds. The lock lasts until the caller's transaction ends, so two
+// callers never count the same last place. Every caller takes it after its other locks (administration, conversations,
+// the routine or DOCS_LOCK and the date) and waits for no other afterwards, so it cannot close a deadlock.
+export async function requireRoutineRoom(db: Tx, agentId: string): Promise<void> {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(${ROUTINE_ROOM_LOCK}::int, hashtext(${agentId}))`)
   const [on] = await db.select({ n: count() }).from(routines)
     .where(and(eq(routines.agentId, agentId), eq(routines.enabled, true), isNotNull(routines.schedule)))
-  return on!.n < MAX_AGENT_ROUTINES
+  if (on!.n >= MAX_AGENT_ROUTINES) throw new Refusal(L('core.docsBrain.thatAgentAlreadyHasTooMany'))
 }
+
+// Only whose it is. Not every admin reads the channel or sees the agent, and an open channel may close later.
+const record = (db: Tx, personId: string, now: number, kind: RoutineActivity['kind'], { id, scope }: Pick<Row, 'id' | 'scope'>) =>
+  recordActivity(db, personId, now, { kind, target: id, detail: { scope } })
 
 export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, now: number): Promise<Routine> {
   const [row] = await db.insert(routines).values({ ...scheduleFields(owner, input, now), id: randomUUID(), createdAt: now }).returning()
+  await record(db, owner, now, 'routine.created', row!)
   return routineFromRow(row!)
 }
 
@@ -167,10 +180,15 @@ export class PostgresRoutines {
         schedule.times = previous.times
       }
       const db = drizzleOn(c)
+      // Only a routine turned on takes a place: a new one, one that was off, or one that comes from another agent.
+      // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
+      const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
+      if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
       const cleaned = { ...target, name, prompt, schedule, enabled }
       if (!prev) return insertRoutine(db, personId, cleaned, now)
       const fields = scheduleFields(personId, cleaned, now)
       const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
+      await record(db, personId, now, 'routine.updated', updated!)
       const routine = routineFromRow(updated!)
       if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))
       else if (scope === 'channel') {
@@ -181,12 +199,14 @@ export class PostgresRoutines {
     })
   }
 
-  remove(personId: string, id: string): Promise<boolean> {
+  remove(personId: string, id: string, now = Date.now()): Promise<boolean> {
     return this.write(personId, async (c, person, ownerId) => {
       const { row, conversation } = await lockRoutine(c, personId, id)
       // A person can still delete their own routine by id after losing its destination. Return no details.
       if (row.scope === 'channel' && !(await canManageRoutine(c, person, ownerId, conversation, row))) return gone()
-      await drizzleOn(c).delete(routines).where(eq(routines.id, id))
+      const db = drizzleOn(c)
+      await db.delete(routines).where(eq(routines.id, id))
+      await record(db, personId, now, 'routine.removed', row)
       return row.scope === 'channel'
     })
   }

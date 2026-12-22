@@ -26,7 +26,8 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
 // "from" and "to" values. Never pass through arbitrary details, even for a known kind.
 function publicDetail(kind: string, raw: string | null): ActivityEntry['detail'] {
   const texts = PUBLIC_TEXT[kind]
-  if (!raw || !texts && !['person.role', 'person.joined', 'invite.created', 'invite.renewed'].includes(kind)) return
+  const routine = kind.startsWith('routine.')
+  if (!raw || !texts && !routine && !['person.role', 'person.joined', 'invite.created', 'invite.renewed'].includes(kind)) return
   let detail: unknown
   try {
     detail = JSON.parse(raw)
@@ -35,6 +36,7 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
   }
   if (!detail || typeof detail !== 'object') return
   if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && typeof value === 'string'))
+  if (routine) return 'scope' in detail && (detail.scope === 'me' || detail.scope === 'channel') ? { scope: detail.scope } : undefined
   if (kind === 'person.role') {
     if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }
   } else if ('role' in detail && isRole(detail.role)) return { role: detail.role }
