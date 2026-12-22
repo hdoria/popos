@@ -38,7 +38,7 @@ A departure can name the next keeper of a closed channel. After each revocation,
 
 ## One recovery point
 
-The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares MD5 digests of each table's rows in text order to check for accidental changes. For tables with binary columns, it sorts and combines the individual row digests to avoid concatenating file contents. It also checks the dump in 64 KiB chunks. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
+The copy opens a read-only `REPEATABLE READ` transaction with the migration credentials and exports its snapshot with `pg_export_snapshot()`. The identity, the row counts and digests, and `pg_dump --snapshot` all read that one snapshot. Writes committed after the snapshot stay out of the copy. The restore compares a digest of each table to check for accidental changes: the sum of the MD5 of each row, so the order doesn't matter and PostgreSQL holds one row at a time. It also checks the dump in 64 KiB chunks. These checks cannot authenticate a backup. The copy is refused if the database holds another identity or server key than the installation's files.
 
 ## Protecting the copy
 

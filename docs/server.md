@@ -86,7 +86,7 @@ Then, before it listens, the server does the following:
 6. It opens the database with `TUCANO_DATABASE_URL`.
 7. It claims the installation's revocation registry with a separate connection using the migration credentials.
 
-The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. Backups of PostgreSQL are not available yet.
+The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. An installation made by [`new-client`](new-client.md) has [encrypted backups](backup.md). For any other, back up PostgreSQL yourself.
 
 Keep `server.key` with the data directory: the database accepts only the key it was set up with.
 
@@ -145,6 +145,7 @@ The Tucano app for iPhone signs in with a one-time code. On the server, run:
 ```bash
 node out/main/server.js pair          # tucano://connect?url=…&code=…   and   https://…/?code=…
 node out/main/server.js pair 1440     # good for a day instead of 10 minutes (up to a week: 10080)
+node out/main/server.js pair 1440 "Ana Souza"   # for another person, by name or id, such as after a restore
 ```
 
 Open the first line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The second line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
@@ -252,7 +253,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
-| `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's. |
+| `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
 

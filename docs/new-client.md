@@ -2,7 +2,7 @@
 
 `new-client` makes a complete [installation](adr/0001-postgresql-por-instalacao.md) for one company on a Docker host: its own PostgreSQL, its server and its HTTPS address. Several installations can share the host. Run the same command again to finish an interrupted run, change the brand or the domain, or check that everything still answers. It keeps the id, the keys and the data, and it never deletes anything.
 
-This is part of the [pilot](plans/enterprise-pilot.md). There is no automatic backup yet, so use fictional data.
+This is part of the [pilot](plans/enterprise-pilot.md). [Set up backups](backup.md) before anyone uses it. Until a restore was tried on a real server, use fictional data.
 
 ## What you need
 
@@ -73,7 +73,7 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 | Containers `popos-acme-database-1`, `popos-acme-server-1` | PostgreSQL 18.7 and the server, from [`deploy/compose.yaml`](../deploy/compose.yaml). |
 | Container `popos-proxy-caddy-1` | The HTTPS proxy shared by the host, from [`deploy/proxy.yaml`](../deploy/proxy.yaml). |
 
-The installation's folder has mode `0700` and its files `0600`. Keep a copy of `installation.env` and `postgres-password` with the backups, encrypted. If a file is missing and the volumes exist, the command refuses to continue: new secrets would not open the old data. It also refuses when a volume of a finished installation is missing.
+The installation's folder has mode `0700` and its files `0600`. [Backups](backup.md) hold both secret files, encrypted. If a file is missing and the volumes exist, the command refuses to continue: new secrets would not open the old data. It also refuses when a volume of a finished installation is missing.
 
 ### Who reaches the database
 
@@ -108,13 +108,13 @@ POPOS_HTTPS_PORT=127.0.0.1:8443
 
 **OpenAI key.** Put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
 
-**Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a backup, then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.
+**Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
 
 ## What is not here yet
 
-- Automatic backups and a tested recovery on another machine ([plan](plans/enterprise-pilot.md#instalação-e-recuperação)). Until then, copy the three volumes and both secret files yourself.
+- A [restore](backup.md) tried on a real server with real storage and a real amount of data.
 - Published images. Each host builds its own unless you pass `--image`.
 - Calls, corporate sign-in and monitoring.
 - A command that removes an installation. Do that by hand, on purpose.

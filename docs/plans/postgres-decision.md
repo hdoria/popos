@@ -22,7 +22,7 @@ Na etapa 2, implementar também os convites com acesso restrito e os de retorno 
 | --- | --- | --- |
 | Fluxo completo no PostgreSQL | Atendido no chat web local | Verificar no destino do piloto |
 | Sem consulta por conversa na abertura | Atendido na prova inicial do núcleo, com 8 comandos em 100 e 1.000 conversas. A medição web inclui aberturas simultâneas e pool frio. | Conferir com tráfego na VPS |
-| Recuperação de acessos | Atendida na prova (6a). A restauração recusou as credenciais antigas e manteve as remoções anteriores e posteriores à cópia. | Integrar o backup de arquivos e repetir o ensaio com cópia cifrada e registro de revogações fora da VPS (6b). |
+| Recuperação de acessos | Atendida na prova (6a). A restauração recusou as credenciais antigas e manteve as remoções anteriores e posteriores à cópia. | O [backup cifrado](../backup.md) repete essas regras numa instalação completa, em teste local. Falta o ensaio com VPS e armazenamento externo reais (6b). |
 | Paridade de acesso | Parcial. A prova recusa [convites com acesso restrito e de retorno de pessoas removidas](../../test/postgres-invites.test.ts#L217-L219). A comparação da abertura não incluiu pessoas com acesso restrito. | Implementar os dois tipos de convite no módulo 3 e comparar a abertura nos dois bancos. |
 | Isolamento entre instalações e canais | Atendido no servidor web, antes e depois do reinício | Validar a configuração da VPS |
 
@@ -110,7 +110,7 @@ A estimativa inicial de 26 a 47 semanas de uma pessoa incluía o servidor web e 
 | 3. Pessoas e acesso | Papéis personalizados, remoção e convites comuns funcionam. Faltam convites restritos e de retorno, gestão de dispositivos e chaves e comparação dos acessos. | 1 a 2 | 1 |
 | 4. Agentes, execuções e rotinas | O chat usa uma fila de respostas da OpenAI. Faltam ferramentas, aprovações, tarefas, memória, rotinas e habilidades. É a maior incerteza da migração do servidor. | 4 a 8 | 2 |
 | 5. Configurações e conectores | Cada pessoa já escolhe o tema. Configurações gerais, conectores, cofre, contas, loja e miniapps mantêm a faixa anterior. | 2 a 4 | 1 |
-| 6b. Backup operacional | A prova de acesso terminou. Faltam cópia automática cifrada fora da VPS, arquivos e segredos no mesmo ponto, garantia de que as revogações estão atualizadas e restauração em máquina limpa. | 1,5 a 3 | 1 |
+| 6b. Backup operacional | Os comandos de [cópia cifrada e restauração](../backup.md) estão prontos e testados com Docker numa só máquina. Faltam o armazenamento externo, o agendamento em uso e a restauração numa VPS limpa com dados em volume real. | 1,5 a 3 | 1 |
 | 7. Instalação e operação | Automatizar provisionamento, limites por instalação, HTTPS e monitoramento. O limite superior inclui testar instalações que disputam a mesma VPS. | 2 a 4 | 6b |
 | 8. Marca | Manifesto e `BRAND_DIR` funcionam na web. Faltam IDs próprios e testes de troca de nome junto com atualização e restauração. | 0,5 a 1,5 | Implementação independente. Ensaio final com 6b. |
 | 9. Identidade e equipes | Os papéis já dão permissões. Faltam OIDC, equipes, origem das concessões e suspensão. | 4 a 7 | 3 e 6b |
