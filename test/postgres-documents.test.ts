@@ -197,6 +197,11 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
         for (const text of [word, word.normalize('NFD')])
           expect(await found(text, word.normalize('NFD').replace(/\p{M}/gu, '')), text).toBe(false)
       }
+      // One accent is ignored; a second mark makes another letter, composed or not.
+      for (const text of ['\u00e2\u0301', 'a\u0302\u0301', '\u1ea5'])
+        for (const after of ['', 'b']) expect(await found(text + after, 'a' + after), text + after).toBe(false)
+      for (const text of ['ΟΔΟΣ', 'οδος', 'οδοσ'])
+        for (const q of ['ΟΔΟΣ', 'ΟΔΟΣ'.toLowerCase(), 'οδοσ']) expect(await found(text, q), `${q} in ${text}`).toBe(true)
       // Pattern characters are only themselves.
       const symbols = '%_\\.*+?()[]{}^$|/-#&~\'"`@!<>=:;,'
       for (const s of symbols) {
@@ -210,6 +215,9 @@ describe.skipIf(!PROOF)('Documentos on PostgreSQL', () => {
       const written = 'İ'.repeat(300) + ' antes ' + 'c\u0327'.repeat(100) + ' ORÇAMENTO ' + 'depois '.repeat(60)
       const at = written.indexOf('ORÇAMENTO')
       expect((await search(written, 'orcamento')).snippet).toBe(written.slice(at - 60, at + 140))
+      // The same letters with a mark after them are not the match, wherever the real one is.
+      const decoy = 'cafe\u030a ' + 'x'.repeat(300) + ' cafe'
+      for (const text of [decoy, decoy + '\nfim']) expect((await search(text, 'cafe')).snippet).toBe(text.slice(text.lastIndexOf('cafe') - 60).slice(0, 200))
     } finally {
       c.release()
       await pool.end()
