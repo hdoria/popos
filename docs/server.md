@@ -15,7 +15,7 @@ The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not st
 | | |
 |---|---|
 | Linux or macOS, x64 or ARM64 | |
-| A PostgreSQL database for the installation | PostgreSQL 17 or newer, with `UTF8` encoding, reachable from the server. Document search uses the `pg_c_utf8` [collation](https://www.postgresql.org/docs/17/collation.html), which older versions and other encodings don't have. The proof and the tests use PostgreSQL 18.7 ([postgres-proof.md](postgres-proof.md)) |
+| A PostgreSQL database for the installation | PostgreSQL 17 or newer, with `UTF8` encoding, reachable from the server. Document search uses the `pg_c_utf8` [collation](https://www.postgresql.org/docs/17/collation.html), which older versions and other encodings don't have. The server refuses to start on them, before it changes anything. The proof and the tests use PostgreSQL 18.7 ([postgres-proof.md](postgres-proof.md)) |
 | [Node.js](https://nodejs.org) 24+ | From the source only: the Docker image has it |
 | Optional: an OpenAI API key | For agent replies (`TUCANO_OPENAI_API_KEY`). Without one, people talk and agents don't answer |
 

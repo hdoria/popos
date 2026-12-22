@@ -1,5 +1,6 @@
 // Team history in People and roles. Names come only from the people this reader sees now and
-// the last 30 days of departures. Neither old ids nor raw audit details stand in for a missing name.
+// the last 30 days of departures. No old id stands in for a missing name.
+// The server sends only the details an entry may show.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ACTIVITY_PAGE_SIZE } from '../../../shared/administration'
 import { L, locale } from '../../../shared/lang'
@@ -30,6 +31,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
   const who = (e.target && names.get(e.target)) || L('ui.people.someone')
   const base = e.kind === 'person.role' ? e.detail?.to : e.detail?.role
   const role = base === 'admin' || base === 'member' ? roleLabel(base).toLowerCase() : undefined
+  const text = (key: string): string | undefined => (typeof e.detail?.[key] === 'string' ? (e.detail[key] as string) : undefined)
+  const [name, folder] = [text('name'), text('folder')]
   switch (e.kind) {
     case 'person.joined':
       return role ? L('ui.people.joinedAsRole', { role }) : L('ui.leve.team.sharedData.joinedTucano')
@@ -71,6 +74,14 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return `${L('ui.people.deleted')} ${L('ui.people.agent')}`
     case 'agent.restored':
       return `${L('ui.people.restored')} ${L('ui.people.agent')}`
+    case 'document.folder_access':
+      return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')
+    case 'document.to_personal':
+      return folder ? L('ui.people.tookADocumentFromFolder', { folder }) : L('ui.people.tookADocumentToTheirPersonal')
+    case 'document.deleted':
+      return name ? L('ui.people.deletedTheDocumentNamedFor', { named: name, hasFolder: !!folder, folder }) : L('ui.people.deletedADocumentForGood')
+    case 'routine.created':
+      return L('ui.people.createdAPersonalRoutine')
     default:
       return L('ui.teamHistory.updated')
   }
@@ -231,6 +242,8 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           <option value="role">{L('ui.peopleRoles.customRoles')}</option>
           <option value="members">{L('ui.peopleRoles.memberDefaults')}</option>
           <option value="agent">{L('ui.people.agents')}</option>
+          <option value="document">{L('ui.people.documents')}</option>
+          <option value="routine">{L('ui.people.routines')}</option>
         </select>
       </div>
       {entries.length === 0 ? (

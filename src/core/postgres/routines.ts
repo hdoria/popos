@@ -1,11 +1,11 @@
 // Clock routines on PostgreSQL. A person's routine stays theirs even when its destination is a channel.
 // A channel routine runs for the administrator who last saved it. Watching it gives no right to change it.
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, isNull, or } from 'drizzle-orm'
+import { and, asc, count, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { L } from '../../shared/lang'
-import type { Conversation, Person, Routine, RoutineInput } from '../../shared/types'
+import { MAX_AGENT_ROUTINES, type Conversation, type Person, type Routine, type RoutineInput } from '../../shared/types'
 import { isAdmin } from '../policy-people'
 import { shareAdministration } from './administration'
 import { canInvoke } from './agent-access'
@@ -120,6 +120,14 @@ function scheduleFields(owner: string, input: RoutineInput, now: number) {
     days: JSON.stringify(schedule.days), time: schedule.time, enabled,
     nextAt: enabled ? scheduleNext(schedule, now) ?? null : null
   }
+}
+
+// Whether an agent may have one more routine on, whoever the others belong to. Agents here keep no limit of their own
+// (`maxRoutines`), so the default holds. The caller holds a lock that every caller of this takes.
+export async function routineRoom(db: Tx, agentId: string): Promise<boolean> {
+  const [on] = await db.select({ n: count() }).from(routines)
+    .where(and(eq(routines.agentId, agentId), eq(routines.enabled, true), isNotNull(routines.schedule)))
+  return on!.n < MAX_AGENT_ROUTINES
 }
 
 export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, now: number): Promise<Routine> {

@@ -2,7 +2,7 @@
 import { and, between, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { Pool } from 'pg'
-import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS } from '../../shared/administration'
+import { ACTIVITY_KINDS, ACTIVITY_PAGE_SIZE } from '../../shared/administration'
 import type { Params, Result } from '../../shared/rpc'
 import type { ActivityEntry } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
@@ -15,10 +15,18 @@ const REMOVED_WINDOW = 30 * 86_400_000
 const actor = alias(people, 'actor')
 const isRole = (value: unknown): boolean => value === 'member' || value === 'admin'
 
+// The names an entry about Documentos shows. Every reader here sees every team folder, and activity.ts records no others.
+const PUBLIC_TEXT: Record<string, readonly string[]> = {
+  'document.folder_access': ['name'],
+  'document.to_personal': ['folder'],
+  'document.deleted': ['name', 'folder']
+}
+
 // An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public
 // "from" and "to" values. Never pass through arbitrary details, even for a known kind.
 function publicDetail(kind: string, raw: string | null): ActivityEntry['detail'] {
-  if (!raw || !['person.role', 'person.joined', 'invite.created', 'invite.renewed'].includes(kind)) return
+  const texts = PUBLIC_TEXT[kind]
+  if (!raw || !texts && !['person.role', 'person.joined', 'invite.created', 'invite.renewed'].includes(kind)) return
   let detail: unknown
   try {
     detail = JSON.parse(raw)
@@ -26,6 +34,7 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
     return
   }
   if (!detail || typeof detail !== 'object') return
+  if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && typeof value === 'string'))
   if (kind === 'person.role') {
     if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }
   } else if ('role' in detail && isRole(detail.role)) return { role: detail.role }
@@ -46,7 +55,7 @@ export class PostgresTeamHistory {
 
   activity(reader: string, { personId, kind, before, beforeId }: Params<'activity'> = {}): Promise<Result<'activity'>> {
     return this.read(reader, async (db) => {
-      const kinds = AUDIT_KINDS.filter((k) => !kind || k === kind || k.startsWith(`${kind}.`))
+      const kinds = ACTIVITY_KINDS.filter((k) => !kind || k === kind || k.startsWith(`${kind}.`))
       if (!kinds.length) return []
       const older = before == null ? undefined : beforeId
         ? sql`(${activity.at}, ${activity.id}) < (${before}, ${beforeId})`
