@@ -32,7 +32,8 @@ export interface RemoteTool {
 }
 export interface RemoteTools {
   tools: RemoteTool[];
-  // How many it offers that could not be kept: past a limit or malformed.
+  // How many it offers that could not be kept: past a limit or malformed. At
+  // least this many: what is past the last page read counts as one.
   leftOut: number;
 }
 
@@ -54,7 +55,7 @@ export interface SessionOptions {
 export const TOOL_LIMITS = {
   description: 1000,
   name: 128,
-  pages: 20,
+  pages: 50,
   schemaBytes: 16_000,
   tools: 500,
 } as const;
@@ -287,7 +288,11 @@ class Session implements RemoteSession {
         break;
       }
     }
-    return { leftOut: seen - found.size, tools: [...found.values()] };
+    const unread = cursor === undefined ? 0 : 1;
+    return {
+      leftOut: seen - found.size + unread,
+      tools: [...found.values()],
+    };
   }
 
   async call(
