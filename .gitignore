@@ -12,5 +12,5 @@ build/whatsapp
 /native/whatsapp/whatsapp
 /native/whatsapp/tucano-whatsapp
 
-result
-result-*
+/result
+/result-*

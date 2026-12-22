@@ -93,10 +93,47 @@ jobs:
     env: *env
     steps: *steps
 
+  # The coding standard (CONTRIBUTING.md). A merge from upstream brings code written before it, so a pull request
+  # labelled `upstream` may enlarge the baselines. The label is read when the job runs: run the job again after adding it.
+  standard:
+    name: Coding standard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run lint
+      - if: github.event_name == 'pull_request'
+        run: node scripts/standard/commit-message.ts --range "$BASE..$HEAD"
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+        # HEAD is the merge GitHub made for the pull request, so its first parent is the main it was made on.
+        run: |
+          upstream=$(gh api "$PULL" --jq 'any(.labels[]; .name == "upstream")')
+          if [ "$upstream" = true ]; then
+            node scripts/standard/baseline.ts HEAD^1 --allow-growth
+          else
+            node scripts/standard/baseline.ts HEAD^1
+          fi
+
   # Keep the required check stable when the number of shards changes.
   required:
     name: Core CI
-    needs: [test, test-macos]
+    needs: [test, test-macos, standard]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -104,7 +141,9 @@ jobs:
         env:
           CORE_RESULT: ${{ needs.test.result }}
           MACOS_RESULT: ${{ needs.test-macos.result }}
+          STANDARD_RESULT: ${{ needs.standard.result }}
         run: |
+          test "$STANDARD_RESULT" = success
           test "$CORE_RESULT" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$MACOS_RESULT" = skipped
