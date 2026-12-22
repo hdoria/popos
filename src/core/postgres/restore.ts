@@ -44,7 +44,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
     const done = new Set(held.map((row) => row.id))
     const reapplied: string[] = []
-    for (const r of recorded) {
+    for (const [i, r] of recorded.entries()) {
       if (done.has(r.id)) continue
       if ('agentId' in r) {
         // Even an agent created after this snapshot counts as reconciled. Never recreate it.
@@ -73,7 +73,10 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
           )
           await c.query('UPDATE conversations SET closed = true WHERE id = $1', [r.conversationId])
         }
-        await ensureKeeper(c, r.conversationId, r.at, r.keeper)
+        // Entries of one channel commit in the order they were recorded. So one the copy lacks, before one it holds,
+        // never committed: what it takes away stays taken, and who it names never looked after the channel.
+        const superseded = recorded.slice(i + 1).some((later) => done.has(later.id) && later.conversationId === r.conversationId)
+        await ensureKeeper(c, r.conversationId, r.at, superseded ? undefined : r.keeper)
       }
       await c.query('INSERT INTO channel_revocations (id, conversation_id, at) VALUES ($1, $2, $3)', [r.id, r.conversationId, r.at])
       reapplied.push(r.id)

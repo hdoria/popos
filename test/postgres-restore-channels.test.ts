@@ -17,7 +17,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
   let original: pg.Pool
   let copy: pg.Pool
   let restored: PostgresChat
-  const ids = { handed: '', late: '', closed: '', left: '' }
+  const ids = { handed: '', late: '', closed: '', left: '', retried: '' }
   const pool = (database?: string): pg.Pool => {
     const p = new pg.Pool({ ...connection(alpha, 'admin'), ...(database ? { database } : {}) })
     p.on('error', () => undefined)
@@ -43,6 +43,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
     ids.late = await s.channels.createChannel({ id: 'ana' }, { name: 'late', people: ['bia'] })
     ids.closed = await s.channels.createChannel({ id: 'ana' }, { name: 'closed' })
     ids.left = await s.channels.createChannel({ id: 'ana' }, { name: 'left' })
+    ids.retried = await s.channels.createChannel({ id: 'ana' }, { name: 'retried', people: ['bia', 'caio'] })
+    // Handed to Bia, recorded, and lost before it committed; then handed to Caio.
+    revocationsOf(alpha).record({ id: 'never-committed', conversationId: ids.retried, removed: [], members: ['ana', 'bia', 'caio'], keeper: 'bia', at: 1 })
+    await s.channels.passChannel({ id: 'ana' }, { id: ids.retried, to: 'caio' })
     await s.chat.idle()
 
     await original.end()
@@ -60,7 +64,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
     await s.chat.setChannelPeople({ id: 'ana' }, { id: ids.closed, people: everyone })
     await s.chat.setChannelPeople({ id: 'ana' }, { id: ids.left, people: ['bia'] })
     await s.chat.idle()
-    expect((await reconcile(copy, revocationsOf(alpha), Date.now())).reapplied).toHaveLength(4)
+    expect((await reconcile(copy, revocationsOf(alpha), Date.now())).reapplied).toHaveLength(5)
     restored = serve(copy).chat
   }, 300_000)
 
@@ -74,6 +78,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channels changed after a
     expect(await room(copy, ids.handed)).toEqual({ closed: true, keeper: 'caio', people: ['ana', 'bia', 'caio'] })
     await expect(restored.setChannelPeople({ id: 'ana' }, { id: ids.handed, people: ['ana'] })).rejects.toThrow()
     expect((await room(copy, ids.handed)).people).toEqual(['ana', 'bia', 'caio'])
+  })
+
+  it('ignores a handover that never committed, when the copy holds a later one', async () => {
+    expect(await room(copy, ids.retried)).toEqual({ closed: true, keeper: 'caio', people: ['ana', 'bia', 'caio'] })
   })
 
   it('lets nobody in to look after it, so it stays with its earlier keeper when the next one came after the copy', async () => {

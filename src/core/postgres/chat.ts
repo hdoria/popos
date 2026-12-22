@@ -672,12 +672,13 @@ export class PostgresChat {
 
 // Record the change in its transaction by id in the corresponding table, then in the
 // registry, forced to disk. Refused, and so rolled back, when the registry isn't the one this installation's
-// database names, or can't be written. If the commit fails after this, the registry holds a revocation the
-// database doesn't: a restore takes it away, which leaves less access, never more.
+// database names, or can't be written. If the commit fails after this, the registry holds an entry the database
+// doesn't. A restore repeats it: who it takes out loses access, and a handover makes the person named the keeper,
+// unless the copy holds a later change of that channel.
 async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation): Promise<void> {
   const own = (await c.query<{ id: string; key_fingerprint: string; registry: string | null }>('SELECT i.id, i.key_fingerprint, r.registry FROM meta.installation i LEFT JOIN meta.revocation_registry r ON true')).rows[0]
   if (own?.id !== log.identity.id || own.key_fingerprint !== log.identity.keyFingerprint || own.registry !== log.registry) {
-    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel or delete an agent`)
+    throw new Error(`The revocation registry ${log.path} is not this installation's; refusing to take anyone out of a channel, close one, hand one on or delete an agent`)
   }
   if ('agentId' in revocation) {
     await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [revocation.id, revocation.agentId, revocation.at])

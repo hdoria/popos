@@ -102,7 +102,7 @@ After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-ba
 
 ### Limits
 
-- Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. Review access before granting it again.
+- Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. A handover whose commit failed is repeated too, unless the copy holds a later change of that channel. Review access before granting it again.
 - The registry omits changes to installation membership, base and custom roles, what every member may do, what each member sees, and folder access. The commands on this page don't repeat them. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that. [`npm run restore`](backup.md#who-gets-in-afterwards) repeats them, for an installation, when it has a list of who may do what from after the backup.
 - Documents, messages and wiki pages deleted after the copy are back, and a document moved to a narrower folder is in the one it was in.
 - The checksum detects accidental damage and missing lines. It cannot establish that a complete file is current. An older file containing every id in the snapshot can omit later removals. Keep the registry separate from backups and restrict writes to the installation's server.
