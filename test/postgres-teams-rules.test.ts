@@ -30,6 +30,12 @@ describe('who may change a team', () => {
       expect(may(target(who('x', 'member', ['manage_members'])), action)).toBe('owner-only')
       expect(may(target(who('x'), true), action)).toBe('not-allowed')
     }
+    // Someone who administers agents would administer the team's: not a manager's to decide, unless they do too.
+    const bots = target(who('x', 'member', ['manage_agents']))
+    expect(may(bots, 'add')).toBe('not-allowed')
+    expect(may(bots, 'remove')).toBeUndefined()
+    expect(teamPersonRefusal(who('lead', 'member', ['manage_agents']), 'people', bots, 'add')).toBeUndefined()
+    expect(teamPersonRefusal(who('a', 'admin'), 'edit', bots, 'add')).toBeUndefined()
     expect(may(target(lead, true), 'remove')).toBeUndefined()
     expect(may(target(lead), 'add')).toBe('self')
     for (const right of ['read', undefined] as const) expect(teamPersonRefusal(lead, right, target(lead, true), 'remove')).toBe('not-allowed')

@@ -32,13 +32,14 @@ O servidor lê o autor no banco, dentro da transação, em cada pedido.
 
 - O gestor é um membro com uma marca no vínculo com a equipe. A marca não dá nenhuma permissão geral.
 - O gestor só move membros ativos comuns. Não mexe no dono, em administradores, em quem tem permissão sensível nem em outro gestor.
+- O gestor que não tem `manage_agents` não põe na equipe quem tem. Essa pessoa passaria a administrar os agentes da equipe, inclusive as instruções que o gestor não vê. Tirar continua permitido.
 - Ao pôr alguém na equipe, o gestor distribui o que um administrador já concedeu a ela. Ele não escolhe os recursos.
 - Só o dono move administradores e pessoas com permissão sensível, como na seleção direta. O dono não entra em equipes.
 - Ninguém se põe numa equipe. Um membro que pudesse fazer isso aumentaria o próprio acesso.
 - O gestor pode sair da própria equipe. Isso só reduz o acesso dele. Para voltar, precisa de um administrador.
 - Tornar alguém gestor também põe a pessoa na equipe. Tirar a marca a mantém como participante.
 - Quem é removido ou sai da empresa sai de todas as equipes. Se entrar de novo por convite, começa sem nenhuma.
-- Uma promoção a administrador suspende o vínculo e a marca de gestor, como suspende a seleção. Eles voltam a valer se a pessoa voltar a ser membro.
+- Uma promoção a administrador tira a marca de gestor, como tira os papéis personalizados. O vínculo com a equipe fica, sem efeito enquanto a pessoa for administradora, como a seleção. Se ela voltar a ser membro, volta a ver o que a equipe dá, e só gere a equipe se alguém a escolher de novo.
 
 ## Origem de cada acesso
 
@@ -58,7 +59,7 @@ A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_membe
 | `setTeamGrants` | Muda agentes e canais concedidos |
 | `effectiveAccess` | Mostra a origem de cada acesso |
 
-Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes.
+Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes, e cada lista de um pedido, até 1.000 ids.
 
 Não há um tipo novo de evento. As páginas já releem pessoas e acesso quando chega `people`. A tela de equipes, na próxima entrega, deve reler `teams` nesse mesmo evento.
 
@@ -66,7 +67,7 @@ O registro de atividade ganha `team.created`, `team.renamed`, `team.deleted`, `t
 
 ## Persistência
 
-A migração `0053_teams.sql` só acrescenta: as tabelas `teams`, `team_people`, `team_agents` e `team_channels`, e a função `effective_access`. A [decisão sobre a fonte única](adr/0008-acesso-efetivo-das-equipes.md) explica por que `people.access` guarda apenas a seleção direta. As mudanças usam a trava exclusiva de administração, a mesma da seleção.
+A migração `0053_teams.sql` só acrescenta: as tabelas `teams`, `team_people`, `team_agents` e `team_channels`, e as funções `effective_access` e `access_in`. A [decisão sobre a fonte única](adr/0008-acesso-efetivo-das-equipes.md) explica por que `people.access` guarda apenas a seleção direta. As mudanças usam a trava exclusiva de administração, a mesma da seleção.
 
 ### Restauração de uma cópia
 
@@ -98,14 +99,24 @@ O número de consultas não mudou: 13 para o administrador e 14 para os outros. 
 | 100 | 48 | 9,91 e 9,94 ms | 9,58 e 10,05 ms |
 | 1.000 | 498 | 33,60 e 35,81 ms | 33,73 e 35,90 ms |
 
-**Leitura do acesso de todas as pessoas.** A abertura e o envio de cada mensagem fazem essa leitura. Medianas de 40 leituras, em duas rodadas.
+**Leitura do acesso de todas as pessoas.** A abertura e as mudanças de canal fazem essa leitura. Medianas de 40 leituras, em duas rodadas.
 
 | Pessoas com seleção | Equipes por pessoa | Cada equipe concede | Só a coluna | Com as equipes |
 |---:|---:|---|---|---|
 | 30 | 2 | 4 agentes e 10 canais | 0,3 ms | 2,0 e 1,9 ms |
 | 200 | 3 | 10 agentes e 50 canais | 0,4 ms | 32,0 e 31,8 ms |
 
-No segundo caso, o tempo vai para montar 36 mil ids. Se uma instalação chegar perto desse tamanho, o próximo passo é ler no envio só o acesso ao canal da mensagem. As duas últimas tabelas vieram de um teste temporário, que não está no repositório.
+No segundo caso, o tempo vai para montar 36 mil ids.
+
+**Envio de uma mensagem.** O envio só pergunta, sobre cada pessoa além do autor, se ela vê aquela conversa. `access_in` responde isso sem montar o resto. Medianas de 60 envios com 200 pessoas em `picked`, 3 equipes por pessoa, 10 agentes e cerca de 50 canais por equipe.
+
+| Envio | Com `effective_access` para todos | Com `access_in` |
+|---|---|---|
+| Sem equipes | 5,95 ms | 4,98 ms |
+| Num canal que só o dono lê | 21,81 ms | 6,09 ms |
+| Num canal que os 200 leem | 25,17 ms | 9,44 ms |
+
+As três últimas tabelas vieram de testes temporários, que não estão no repositório.
 
 ## Testes
 

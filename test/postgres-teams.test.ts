@@ -319,6 +319,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     const role = (await s.admin.createRole(owner, { name: `Gestao ${++n}`, permissions: ['manage_members'] })).role
     const boss = await newcomer(s)
     await s.admin.setPersonRoles(owner, boss, [role.id])
+    const builder = await newcomer(s)
+    await s.admin.setPersonRoles(owner, builder, [(await s.admin.createRole(owner, { name: `Agentes ${++n}`, permissions: ['manage_agents'] })).role.id])
 
     expect(await s.teams.canManageTeam(lead, id)).toBe(true)
     expect(await s.teams.canManageTeam(lead, elsewhere)).toBe(false)
@@ -338,6 +340,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     expect(await people([owner])).toBe('owner-target')
     expect(await people([admin])).toBe('owner-only')
     expect(await people([boss])).toBe('owner-only')
+    // They would read and change the agent's instructions, which the manager may not even see.
+    expect(await people([builder])).toBe('not-allowed')
     expect(await people([], [other])).toBe('not-allowed')
     expect(await people(['missing'])).toBe('not-found')
     expect(await people([lead], [], elsewhere)).toBe('not-allowed')
@@ -371,11 +375,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
     // They may leave, which ends their managing: only an admin puts them back.
     expect((await s.teams.setPeople(lead, id, { add: [], remove: [lead] })).reopen).toEqual([lead])
     expect(await people([lead])).toBe('not-allowed')
-    // Promoted, they keep the mark without needing it; a member again, it counts again.
+    // Promoted, they manage every team; a member again, none until someone says so, but still in it.
     await s.admin.setBaseRole(owner, other, 'admin')
     expect((await s.teams.teams(owner)).find((t) => t.id === id)?.people).toContainEqual({ id: other, manager: false })
     await s.admin.setBaseRole(owner, other, 'member')
-    expect(await s.teams.canManageTeam(other, id)).toBe(true)
+    expect(await s.teams.canManageTeam(other, id)).toBe(false)
+    expect((await opening(s, other)).agents).toEqual([bot])
     // An admin no longer in charge loses teams with everything else, at their next request.
     await s.admin.setBaseRole(owner, admin, 'member')
     expect(await refused(s.teams.deleteTeam(admin, id))).toBe('not-allowed')
@@ -493,8 +498,32 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('teams of people on Postg
         expect(shown.agents.map((a) => a.id).sort()).toEqual(seen.agents)
         expect(shown.channels.map((c) => c.id).sort()).toEqual(seen.conversations)
       }
+      // What a send reads of everyone about one conversation, whatever that conversation is now.
+      if (round === 6) await sql.query('UPDATE conversations SET closed = true WHERE id = $1', [rooms[0]])
+      if (round === 9) await sql.query("UPDATE people SET access = '{\"mode\":\"picked\",\"channels\":\"m\"}' WHERE id = $1", [people[0]])
+      const { rows } = await sql.query<{ alike: boolean; bare: boolean }>(
+        `SELECT coalesce(effective_access(p.id, p.access)->'channels' ? c.id AND jsonb_typeof(effective_access(p.id, p.access)->'channels') = 'array', false) = (access_in(p.id, p.access, c.id)->'channels' ? c.id) AS alike,
+           access_in(p.id, p.access, c.id)->'agents' = '[]' AND access_in(p.id, p.access, c.id)->'channels' <@ jsonb_build_array(c.id) AS bare
+         FROM people p CROSS JOIN conversations c WHERE p.id = ANY($1)`, [people])
+      expect(rows.length).toBeGreaterThan(8)
+      expect(rows.every((r) => r.alike && r.bare)).toBe(true)
+      if (round === 6) await sql.query('UPDATE conversations SET closed = false WHERE id = $1', [rooms[0]])
+      if (round === 9) await sql.query('UPDATE people SET access = $2 WHERE id = $1', [people[0], JSON.stringify(picked())])
     }
+    // Everyone else keeps the stored value, as from effective_access.
+    expect((await sql.query("SELECT access_in(id, NULL, 'x') IS NULL AND access_in(id, '{\"mode\":\"all\"}', 'x') = '{\"mode\":\"all\"}' AS kept FROM people LIMIT 1")).rows[0].kept).toBe(true)
   }, 120_000)
+
+  it('takes many people and grants at once, and says when there are too many', async () => {
+    const s = await server()
+    const id = await team(s, 'Muitos', {})
+    const bots = Array.from({ length: 150 }, (_, i) => `bulk-agent-${i}`)
+    await sql.query('INSERT INTO agents (id, name, handle, created_at, updated_at) SELECT x, x, x, 1, 1 FROM unnest($1::text[]) AS x', [bots])
+    await s.teams.setGrants(owner, id, { agents: { add: bots, remove: [] }, channels: none })
+    expect((await sql.query('SELECT 1 FROM team_agents WHERE team_id = $1', [id])).rowCount).toBe(150)
+    expect(await refused(s.teams.setPeople(owner, id, { add: Array.from({ length: 1_001 }, (_, i) => `p${i}`), remove: [] }))).toBe('limit')
+    await sql.query('DELETE FROM agents WHERE id = ANY($1)', [bots])
+  }, 60_000)
 
   it('leaves an installation upgraded from before teams, and another one, as they were', async () => {
     const scratch = await scratchDatabase(alpha, sql)

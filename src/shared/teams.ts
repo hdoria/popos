@@ -6,12 +6,14 @@ import { type Holder, privileged, type RefusalCode, targetRefusal } from './admi
 
 export const MAX_TEAMS = 100
 export const MAX_TEAM_NAME = 60
+// People, agents or channels put in or taken out at once.
+export const MAX_TEAM_CHANGE = 1_000
 
 // 'edit': everything about the team, for the owner and admins. 'people': adding and removing its people, for whoever
 // manages it. 'read': whoever manages members sees teams, which explain what people see, and changes none.
 export type TeamRight = 'edit' | 'people' | 'read'
 
-// The mark counts only on a member: one promoted to admin keeps it without needing it, as they keep their selection.
+// An admin edits every team, so the mark is only ever on a member: a promotion takes it off.
 export function teamRight(actor: Holder, manages: boolean): TeamRight | undefined {
   if (actor.role !== 'member') return 'edit'
   if (manages) return 'people'
@@ -29,6 +31,9 @@ export function teamPersonRefusal(actor: Holder, right: TeamRight | undefined, t
   if (target.id === actor.id) return 'self'
   if (target.role === 'owner') return 'owner-target'
   if (privileged(target)) return 'owner-only'
+  // Whoever manages agents administers each one they see, its instructions included. A manager who may not do that
+  // doesn't decide that someone else does.
+  if (action === 'add' && target.permissions.includes('manage_agents') && !actor.permissions.includes('manage_agents')) return 'not-allowed'
   // Taking a manager out also ends their managing, which is an admin's to decide.
   return target.managing ? 'not-allowed' : undefined
 }

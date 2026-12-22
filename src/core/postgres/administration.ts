@@ -151,8 +151,11 @@ export interface Change<T extends string> {
   add: T[]
   remove: T[]
 }
-export function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x is T): Change<T> {
-  const list = (l: unknown): T[] => (Array.isArray(l) && l.length <= MAX_ROLES * 2 && l.every(each) ? [...new Set(l)] : refuse('invalid'))
+export function changeOf<T extends string>(v: Change<T>, each: (x: unknown) => x is T, most = MAX_ROLES * 2): Change<T> {
+  const list = (l: unknown): T[] => {
+    if (Array.isArray(l) && l.length > most) refuse('limit')
+    return Array.isArray(l) && l.every(each) ? [...new Set(l)] : refuse('invalid')
+  }
   const add = list(v?.add)
   const remove = list(v?.remove)
   if (add.some((x) => remove.includes(x))) refuse('invalid')
@@ -561,6 +564,8 @@ export class PostgresAdministration {
       if (target!.role === role) return NONE
       const { rows } = await c.query<{ mode: string | null }>("UPDATE people SET role = $2 WHERE id = $1 RETURNING access->>'mode' AS mode", [personId, role])
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
+      // Managing a team goes with the custom roles: made a member again, they manage one only if someone says so again.
+      await c.query('UPDATE team_people SET manager = false WHERE person_id = $1 AND manager', [personId])
       const after = await holders(c)
       const invitesRevoked = await sweepInvites(c, actor.id, after, now)
       await audit(c, { actor: actor.id, kind: 'person.role', target: personId, detail: { from: target!.role, to: role }, at: now })

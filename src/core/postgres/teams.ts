@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { PersonNotice } from '../../shared/administration'
-import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_NAME, MAX_TEAMS, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
+import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_CHANGE, MAX_TEAM_NAME, MAX_TEAMS, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
 import { cleanName } from '../people-rules'
 import { actorOf, audit, type Change, changeOf, check, holder, lockAdministration, refuse } from './administration'
 import { transaction } from './transaction'
@@ -75,7 +75,7 @@ const peopleOf = async (c: PoolClient, teamId: string): Promise<string[]> =>
 async function views(c: PoolClient, right: (teamId: string) => TeamRight | undefined, teamId?: string): Promise<TeamView[]> {
   const { rows } = await c.query<Omit<TeamView, 'right' | 'createdAt' | 'updatedAt'> & { created_at: string; updated_at: string }>(
     `SELECT t.id, t.name, t.created_at, t.updated_at,
-       coalesce((SELECT json_agg(json_build_object('id', p.id, 'manager', tp.manager AND p.role = 'member') ORDER BY p.created_at, p.name)
+       coalesce((SELECT json_agg(json_build_object('id', p.id, 'manager', tp.manager) ORDER BY p.created_at, p.name)
          FROM team_people tp JOIN people p ON p.id = tp.person_id AND p.removed_at IS NULL WHERE tp.team_id = t.id), '[]') AS people,
        ARRAY(SELECT a.id FROM team_agents g JOIN agents a ON a.id = g.agent_id AND a.archived_at IS NULL
          WHERE g.team_id = t.id ORDER BY a.created_at, a.id) AS agents,
@@ -199,7 +199,7 @@ export class PostgresTeams {
   // Who manages the team. Someone made its manager comes into it, if they weren't in; one who no longer manages stays.
   setManagers(actorId: string, teamId: string, change: Change<string>, now = Date.now()): Promise<TeamEffects> {
     return this.change(async (c) => {
-      const asked = changeOf(change, isRef)
+      const asked = changeOf(change, isRef, MAX_TEAM_CHANGE)
       const { actor } = await this.editing(c, actorId, teamId)
       const managers = (await c.query<{ person_id: string }>('SELECT person_id FROM team_people WHERE team_id = $1 AND manager', [teamId])).rows.map((r) => r.person_id)
       const added = asked.add.filter((id) => !managers.includes(id))
@@ -228,8 +228,8 @@ export class PostgresTeams {
   // DM and an id that doesn't exist are refused alike, so asking tells nothing about them.
   setGrants(actorId: string, teamId: string, change: { agents: Change<string>; channels: Change<string> }, now = Date.now()): Promise<TeamEffects> {
     return this.change(async (c) => {
-      const agents = changeOf(change.agents, isRef)
-      const channels = changeOf(change.channels, isRef)
+      const agents = changeOf(change.agents, isRef, MAX_TEAM_CHANGE)
+      const channels = changeOf(change.channels, isRef, MAX_TEAM_CHANGE)
       const { actor } = await this.editing(c, actorId, teamId)
       const open = await c.query('SELECT 1 FROM agents WHERE id = ANY($1) AND archived_at IS NULL', [agents.add])
       const rooms = await c.query(`SELECT 1 FROM conversations c WHERE c.id = ANY($1) AND ${OPEN_CHANNEL}`, [channels.add])
@@ -265,7 +265,7 @@ export class PostgresTeams {
   // People put in the team and taken out, all or none. Someone already in, or already out, changes nothing.
   setPeople(actorId: string, teamId: string, change: Change<string>, now = Date.now()): Promise<TeamEffects> {
     return this.change(async (c) => {
-      const asked = changeOf(change, isRef)
+      const asked = changeOf(change, isRef, MAX_TEAM_CHANGE)
       if (!isRef(teamId)) refuse('not-allowed')
       const actor = await actorOf(c, actorId)
       const right = await rightIn(c, actor, teamId)
