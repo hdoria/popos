@@ -23,6 +23,7 @@ import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
 import { MemberAccessButton, MemberAccessFields, useMemberAccess } from './MemberAccess'
 import { Modal } from './Modal'
+import { MyEmailRow } from './MyEmail'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
@@ -158,6 +159,7 @@ function ProfileCard(): ReactNode {
     <Card title={L('ui.people.you2')}>
       {picture && <MyPictureRow name={me.name} />}
       {name && <MyNameForm me={me} />}
+      {serves('myEmail', 'askMyEmail', 'confirmMyEmail') && <MyEmailRow key={me.id} personId={me.id} />}
     </Card>
   )
 }
@@ -397,6 +399,7 @@ function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: 
                   <span>
                     <strong>{i.name?.trim() || (i.role === 'admin' ? L('ui.people.adminInvite') : L('ui.people.memberInvite'))}</strong>
                     {i.about && <span className="muted"> · {i.about}</span>}
+                    {i.email !== undefined && <span className="muted"> · {i.email}</span>}
                   </span>
                   <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : ''].filter(Boolean).join(' · ')}</span>
                 </div>
@@ -462,6 +465,7 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
   const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
+  const [email, setEmail] = useState('')
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const scope = useMemberAccess()
   const scoped = mayScope && role === 'member'
@@ -474,7 +478,7 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
     setError('')
     const grants = scoped ? scope.access : undefined
     const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
-    void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}) }).then(
+    void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }) }).then(
       (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label) })),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
@@ -493,6 +497,13 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
           <input value={about} maxLength={200} placeholder={L('ui.invite.eGHandlesFinance')} onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && make()} />
         </label>
       </div>
+      {serves('myEmail') && (
+        <label className="field">
+          <span className="field__label">{L('ui.invite.emailOptional')}</span>
+          <input type="email" value={email} maxLength={254} autoCapitalize="none" spellCheck={false} onChange={(e) => { setEmail(e.target.value); setError('') }} />
+          <span className="hint">{L('ui.invite.emailHint')}</span>
+        </label>
+      )}
       <div className="field">
         <span className="field__label" id="people-roles-invite-role">
           {L('ui.invite.role')}
