@@ -5,10 +5,14 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -561,6 +565,45 @@ describe.runIf(unix)("an account whose workspace", () => {
       expect(fake.calls).toHaveLength(0);
     }
   );
+});
+
+describe.runIf(unix)("the folder of an account", () => {
+  it("has nothing but the sign-in when Codex starts", async () => {
+    await signIn(ONE, "one");
+    const folder = inForce(folderOf(ONE));
+    const secret = path.join(dir, "secret");
+    writeFileSync(secret, "the server's");
+    // As one made to write would leave it.
+    writeFileSync(path.join(folder, "installation_id"), "1");
+    for (const name of [".env", "AGENTS.md", "config.toml", "hooks.json"]) {
+      writeFileSync(path.join(folder, name), "x");
+    }
+    mkdirSync(path.join(folder, "skills", "mine"), { recursive: true });
+    symlinkSync(secret, path.join(folder, "rules"));
+    let there: string[] = [];
+    respond = () => {
+      there = readdirSync(folder);
+      return { text: "Hi!" };
+    };
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(there.toSorted()).toStrictEqual(["auth.json", "installation_id"]);
+    expect(readFileSync(secret, "utf-8")).toBe("the server's");
+  });
+
+  it("has no sign-in that is a way to another file", async () => {
+    await signIn(ONE, "one");
+    const file = path.join(inForce(folderOf(ONE)), "auth.json");
+    const other = path.join(dir, "other.json");
+    writeFileSync(other, "another account's");
+    rmSync(file);
+    symlinkSync(other, file);
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      reason: "signed-out",
+    });
+    expect(existsSync(file)).toBeFalsy();
+  });
 });
 
 const after = (flag: string, args: readonly string[]): string[] =>

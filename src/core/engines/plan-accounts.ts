@@ -18,7 +18,7 @@ import type {
 } from "../../shared/ai-accounts";
 import { start } from "./confined";
 import type { Confine, Started } from "./confined";
-import { PlanFolders } from "./plan-folders";
+import { onlyThese, PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
@@ -579,6 +579,10 @@ export class PlanAccounts {
     // It may have been removed while this waited for room or for the program.
     refuse();
     await mkdir(o.folder, { mode: 0o700, recursive: true });
+    const { keeps } = this.o.programs[of.provider];
+    if (keeps !== undefined) {
+      await onlyThese(o.folder, keeps);
+    }
     const command = await this.o.confine(
       { bin, folders: [o.folder, o.home] },
       args

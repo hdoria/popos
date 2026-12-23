@@ -44,6 +44,9 @@ export interface PlanProgram {
   alone?: boolean;
   // The file it keeps a sign-in in, by its name alone.
   credential: string;
+  // All that stays in its folder from one use to the next. Unset: whatever it
+  // writes there.
+  keeps?: readonly string[];
   answer: (round: PlanRound, run: Run) => Promise<PlanAnswer>;
   // Shows the page, and waits: for the code it gives, or for the person to be
   // done there. Undefined when nobody signed in, or nothing tells.

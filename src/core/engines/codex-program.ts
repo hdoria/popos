@@ -206,6 +206,8 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
   },
   bin,
   credential: "auth.json",
+  // The other is a number it gives itself, and sends with each request.
+  keeps: ["auth.json", "installation_id"],
   signIn,
   signOut: async (run) => {
     const child = await launch(run, SIGN_OUT);

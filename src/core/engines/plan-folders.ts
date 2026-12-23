@@ -15,6 +15,22 @@ const drop = async (folder: string): Promise<void> => {
   await rm(folder, { force: true, recursive: true });
 };
 
+// Leaves there only the files it names: whatever else a program wrote, or was
+// made to write, may set how it runs the next time.
+export async function onlyThese(
+  folder: string,
+  names: readonly string[]
+): Promise<void> {
+  const left = await readdir(folder, { withFileTypes: true });
+  await Promise.all(
+    left
+      .filter((f) => !(f.isFile() && names.includes(f.name)))
+      .map(async (f) => {
+        await drop(path.join(folder, f.name));
+      })
+  );
+}
+
 export interface Placed {
   folder: string;
   // What was in force before, if anything.
