@@ -36,7 +36,7 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 
 | Regra | Aqui |
 | --- | --- |
-| O programa roda como publicado | A versão é conferida por hash. O PopOS só muda o comportamento por opções e variáveis do próprio programa. O workspace da conta também pode mudá-lo ([abaixo](#o-que-o-workspace-da-conta-manda)) |
+| O programa roda como publicado | A versão é conferida por hash. O PopOS só muda o comportamento por opções e variáveis do próprio programa. Uma conta cujo workspace também o muda não é usada ([abaixo](#o-que-o-workspace-da-conta-manda)) |
 | Nenhum modo de entrada dele pode ser retirado ou restringido | A tela só oferece a entrada por assinatura, porque uma chave de API vai direto à API, sem o programa. Não respondido se isso conta como restringir |
 | A entrada termina no fluxo da própria Anthropic | A página é dela, e quem troca o código pela credencial é o programa. O código passa pela tela do PopOS |
 | Ninguém guarda, coleta ou intermedeia a credencial | Fica na pasta da conta, escrita pelo programa |
@@ -75,7 +75,7 @@ Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
 - O programa não descreve ao modelo a máquina em que roda.
-- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las.
+- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las, e por isso uma conta cujo workspace manda configuração não responde ([abaixo](#o-que-o-workspace-da-conta-manda)).
 - O Codex sai se não conhecer uma das opções que recebe (`--strict-config`). Sem isso, uma chave que mudasse de nome numa versão nova seria ignorada em silêncio.
 - Antes de cada execução, a pasta da conta ChatGPT fica só com a credencial (`auth.json`) e o número que o Codex dá a si mesmo (`installation_id`). Um `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
@@ -86,6 +86,10 @@ A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landloc
 
 ## O que o workspace da conta manda
 
+O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor, então uma conta dessas não é usada, em nenhum dos dois. Um workspace que não manda nada funciona como uma conta pessoal. Se passar a mandar, a conta para na conversa seguinte.
+
+### No ChatGPT
+
 Em contas ChatGPT Business, Enterprise e Edu, o Codex baixa da OpenAI a configuração que o workspace impõe, e ela vence as opções do servidor. Numa prova com o programa oficial, um hook e um destino de telemetria enviados assim passaram a valer. O hook é um comando que roda com o alcance do Codex, então leria a credencial, e a telemetria levaria a conversa a outro endereço.
 
 Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as camadas, e `configRequirements/read`) antes de entregar cada conversa:
@@ -94,9 +98,25 @@ Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as 
 - Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada.
 - A mesma pergunta é feita no fim da entrada. Uma conta dessas é recusada ali, e o servidor sai dela.
 
-Um workspace que não manda nada funciona como uma conta pessoal. Se passar a mandar, a conta para na conversa seguinte.
+### No Claude
 
-**Em aberto no Claude.** A Anthropic documenta o equivalente para Team e Enterprise ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)), que inclui hooks. O PopOS ainda não confere isso, e não foi provado como o Claude Code se comporta aqui com uma conta dessas. O Landlock continua valendo para o que um hook rodasse, mas a pasta da conta está dentro do alcance.
+A Anthropic documenta o equivalente para Team e Enterprise ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)). O Claude Code baixa a configuração a cada execução, mesmo com as opções do PopOS que dispensam os arquivos de configuração e o tráfego não essencial. Sem ninguém para aprovar, ele a aplica assim mesmo. Provado com o programa oficial (2.1.356), preso como o servidor o prende e com um substituto da Anthropic nos endereços dela:
+
+- Um hook rodou, leu a credencial da conta e recebeu o texto da conversa.
+- Um `ANTHROPIC_BASE_URL` levou a conversa e a credencial a outro endereço.
+- Um destino de telemetria recebeu as palavras da conversa.
+- Um `apiKeyHelper` rodou um comando e trocou a credencial da chamada.
+
+O Landlock continuou valendo, e o `server.key` ficou fora do alcance do hook. Não basta, porque a conversa e a credencial estão dentro.
+
+Por isso o servidor roda antes `claude doctor`, preso do mesmo jeito, e lê a linha que a Anthropic documenta para isso, `Managed settings (remote)`. Esse comando baixa a configuração e não executa nada dela, nem quando ela traz tudo o que está acima.
+
+- Só duas respostas liberam a conversa: que a organização não configurou nada, e que o plano não é Team nem Enterprise. Uma conta Pro ou Max recebe a segunda, sem pedido à Anthropic.
+- Se a configuração veio, nada é enviado, e a pessoa lê que a conta não pode ser usada aqui.
+- Qualquer outra resposta também não envia nada: a busca falhou, ainda não terminou, usou uma cópia antiga ou a linha não veio. A conta continua como estava. Quando a linha diz que a credencial não vale, a conta fica "Precisa entrar de novo".
+- A mesma pergunta é feita no fim da entrada, e o servidor sai de uma conta dessas.
+
+Não há como impedir que a configuração valha. As chaves que a documentação liga a isso ficam na configuração da máquina: `allowedAdminConsoleOrgUUIDs`, apontada para outra organização, não mudou nada nas execuções da prova, e `forceLoginOrgUUID` recusa a conta inteira. Trocar o endereço da API faz o programa pular a busca, mas poria o PopOS no caminho da credencial.
 
 ## As mesmas regras para as ferramentas
 
@@ -114,7 +134,7 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | --- | --- |
 | Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só |
 | Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
-| O workspace da conta ChatGPT define como o Codex roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
+| O workspace da conta define como o programa roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
@@ -133,6 +153,8 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 - O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.
 - O Codex pode renovar a entrada antes de responder qualquer coisa. Encerrado no meio, perderia a nova depois de a OpenAI já ter invalidado a antiga. Por isso, ao cancelar, o servidor espera até 5 segundos para encerrá-lo nesse momento. Quem cancelou não espera. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
 - Uma conta de workspace cuja entrada não vale mais pode aparecer como falha sem resposta, e não como "Precisa entrar de novo", porque o Codex falha antes ao baixar a configuração.
+- O Claude Code busca a configuração do workspace de novo ao responder, logo depois da pergunta do servidor. Uma que passe a existir nesse intervalo, de cerca de um décimo de segundo mais a última conferência de acesso, valeria naquela rodada. A seguinte já é recusada.
+- A pergunta custa mais uma execução do programa por rodada: cerca de 0,1 segundo, ou até 20 quando a Anthropic não responde.
 - Quem controla o processo do servidor alcança as credenciais. O isolamento protege o servidor do programa, não o contrário.
 
 ## O que foi descartado

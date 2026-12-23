@@ -103,7 +103,7 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
-- **A ChatGPT workspace that sets how Codex runs**, as Business, Enterprise and Edu ones can, overrides what the server asks of the program. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. The same check at the end of a sign-in refuses the account there. An account whose workspace sets nothing works as a personal one.
+- **A workspace that sets how the program runs** overrides what the server asks of it. ChatGPT Business, Enterprise and Edu workspaces can do that, and so can Claude Team and Enterprise ones. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. When the program can't tell, nothing is sent either and the reply ends as `unavailable`. The same check at the end of a sign-in refuses the account there. An account whose workspace sets nothing works as a personal one.
 - **A sign-in under way** belongs to the person who started it. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
@@ -269,11 +269,11 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM` and `CODEX_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/codex-official-docker.test.ts` needs the published Codex and `openssl`: it runs with no network, and a stand-in answers for `chatgpt.com` and `auth.openai.com`. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM` and `CODEX_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/claude-official-docker.test.ts` and `test/codex-official-docker.test.ts` need the published program and `openssl`: they run with no network, and a stand-in answers at the provider's own names. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts
-CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/codex-official-docker.test.ts
+CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 
