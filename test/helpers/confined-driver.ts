@@ -185,7 +185,15 @@ const mine = [KEY, `${DIR}/two/.credentials.json`, "/revocations/log"].every(
     }
   }
 );
+// A key where a held program does reach, as if nothing held it.
+const OPEN = "/dev/shm/server.key";
+writeFileSync(OPEN, secret);
+const refuses =
+  (await landlock(OPEN)({ bin, folders: [] }, [])) === null &&
+  (await landlock(KEY)({ bin, folders: [] }, [])) !== null;
 await accounts.close();
 api.close();
 api.closeAllConnections();
-process.stdout.write(`${JSON.stringify({ answer, mine, ms, sent, signIn })}\n`);
+process.stdout.write(
+  `${JSON.stringify({ answer, mine, ms, refuses, sent, signIn })}\n`
+);

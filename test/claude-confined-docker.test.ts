@@ -70,6 +70,8 @@ interface Out {
   // Whether the server still opens what is its own.
   mine: boolean;
   ms: number;
+  // Whether nothing runs once a held program is seen to read the key.
+  refuses: boolean;
   sent: string[];
   signIn?: unknown;
 }
@@ -180,6 +182,10 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     afterAll(() => {
       rmSync(dir, { force: true, recursive: true });
     });
+
+    it("runs nothing where the key is seen to be within its reach", () => {
+      expect(inside("/proof/probe.mjs", "confined").refuses).toBeTruthy();
+    }, 120_000);
 
     it("reaches its own folders and nothing of the server's", () => {
       const found = probed("confined");
