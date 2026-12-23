@@ -339,10 +339,12 @@ export class CodexOutput {
 }
 
 // Whether the folder it was given is signed in to a subscription, by what it
-// answers without asking OpenAI.
+// answers without asking OpenAI. Undefined when it did not say.
 export const AUTH_STATUS = { includeToken: false, refreshToken: false };
-export const hasPlan = (status: unknown): boolean =>
-  isRecord(status) && status.authMethod === "chatgpt";
+export const hasPlan = (status: unknown): boolean | undefined =>
+  isRecord(status) && status.authMethod !== undefined
+    ? status.authMethod === "chatgpt"
+    : undefined;
 
 // The plan, of what `account/read` says. Whose it is stays out.
 export function codexPlan(result: unknown): SignedIn {

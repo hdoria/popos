@@ -56,6 +56,7 @@ import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
 import { fakeCodex, Person } from "./helpers/fake-codex";
 import type { FakeCodex, FakeSignIn } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
+import { Gate } from "./helpers/gate";
 import {
   cleanProof,
   connection,
@@ -91,6 +92,11 @@ async function refusal(p: Promise<unknown>): Promise<string> {
   return "ok";
 }
 
+const states = async (pool: Pool): Promise<unknown> => {
+  const { rows } = await pool.query("SELECT status FROM ai_accounts");
+  return rows;
+};
+
 // Everything the database holds, as a dump would have it.
 const everything = async (pool: Pool): Promise<string> => {
   const { rows } = await pool.query<{ name: string }>(
@@ -113,6 +119,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let codex: FakeCodex;
     // What the person does at Codex's page.
     let person: FakeSignIn;
+    // What Codex waits for before it says how its account is.
+    let opens: () => Promise<void> | void;
     // What a round waits for before its program, as for a place of its own.
     let held: Promise<void> | undefined;
     let respond: (
@@ -310,6 +318,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       claude = await fakeClaude(dir, async (call, n) => await respond(call, n));
       person = () => "codex";
+      opens = () => {};
       codex = await fakeCodex(dir, {
         answer: async ({ account }, n) =>
           await respond(
@@ -323,6 +332,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             n
           ),
         signIn: async (n) => await person(n),
+        status: async () => {
+          await opens();
+          return "said" as const;
+        },
       });
     });
 
@@ -1031,6 +1044,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(asked).resolves.toMatchObject({ status: "cancelled" });
       await vi.waitFor(() => {
         expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
+      });
+    }, 60_000);
+
+    // Neither says anything of the account, which answers for everyone.
+    it("keeps a ChatGPT account ready when a reply is stopped, or the server is, before Codex opens", async () => {
+      const s = await server();
+      const account = await s.connectCodex("Codex Popcode");
+      const model = "gpt-6.2-sol";
+      const codexAgent = async () =>
+        await s.agent({ account, model, provider: "openai" });
+      // A reply that waits for Codex to say how its account is.
+      const waiting = async () => {
+        const reached = new Gate();
+        const gate = new Gate();
+        opens = async () => {
+          reached.open();
+          await gate.passed();
+        };
+        const { id } = await codexAgent();
+        const asked = s.ask(id);
+        await reached.passed();
+        return {
+          asked,
+          id,
+          opened: () => {
+            opens = () => {};
+            gate.open();
+          },
+        };
+      };
+      const stopped = await waiting();
+      const dm = await s.agents.openDm(member, stopped.id);
+      const [running] = await s.replies.replies(member, dm.id);
+      await s.replies.cancel(member, running?.id ?? "");
+      await expect(stopped.asked).resolves.toMatchObject({
+        status: "cancelled",
+      });
+      stopped.opened();
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      const other = await codexAgent();
+      await expect(s.ask(other.id)).resolves.toMatchObject({
+        said: "from codex",
+        status: "done",
+      });
+
+      const left = await waiting();
+      const over = Promise.allSettled([left.asked]);
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      left.opened();
+      await over;
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      const after = await server();
+      await expect(after.ask(other.id)).resolves.toMatchObject({
+        said: "from codex",
+        status: "done",
       });
     }, 60_000);
 

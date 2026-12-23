@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codexPage } from "../src/core/engines/codex-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import type { SignInEnded } from "../src/core/engines/plan-accounts";
+import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanRound } from "../src/core/engines/plan-round";
 import { published } from "../src/core/engines/releases";
 import { AGENT_FILES } from "../src/shared/agent-files";
@@ -33,6 +34,7 @@ import type {
   FakeCodexAnswer,
   FakeCodexCall,
   FakeSignIn,
+  FakeStatus,
 } from "./helpers/fake-codex";
 
 // Each test starts programs, which a busy machine is slow to do.
@@ -63,6 +65,7 @@ let respond: (
   n: number
 ) => FakeCodexAnswer | Promise<FakeCodexAnswer>;
 let person: FakeSignIn;
+let status: () => FakeStatus | Promise<FakeStatus>;
 let host: PlanAccounts;
 
 const stateOf = async (id: string, state: string): Promise<void> => {
@@ -84,9 +87,11 @@ beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-codex-test-"));
   respond = () => ({ text: "Hi!" });
   person = () => "ana";
+  status = () => "said";
   fake = await fakeCodex(dir, {
     answer: async (call, n) => await respond(call, n),
     signIn: async (n) => await person(n),
+    status: async () => await status(),
   });
   host = new PlanAccounts({
     confine: unconfined,
@@ -466,6 +471,19 @@ describe.runIf(unix)("a call to Codex", () => {
     });
     expect(fake.calls).toHaveLength(0);
   });
+
+  // Taken for a sign-out, the account would stop for everyone.
+  it.each<FakeStatus>(["quits", "fails"])(
+    "says nothing of the account when it %s before it says how it is",
+    async (how) => {
+      await signIn(ONE, "one");
+      status = () => how;
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual(
+        UNASKED
+      );
+      expect(fake.calls).toHaveLength(0);
+    }
+  );
 });
 
 const pageOf = (verificationUrl: unknown, userCode: unknown = USER_CODE) =>

@@ -101,10 +101,12 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
     await writeFile(path.join(run.home, CATALOG), catalog(round.model));
     const child = await launch(run, roundArgs(run.home));
     const codex = await new Conversation(child).open();
-    if (!hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS))) {
+    const signedIn = hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS));
+    if (signedIn === false) {
       return { ok: false, reason: "signed-out" };
     }
-    if (!(await round.still())) {
+    // Ended before it said: that tells nothing of the account.
+    if (signedIn === undefined || !(await round.still())) {
       return UNASKED;
     }
     const started = await codex.ask("thread/start", threadOf(round, run.home));
@@ -145,7 +147,7 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
           : undefined
       ));
     return signed === true &&
-      hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS))
+      hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS)) === true
       ? codexPlan(await codex.ask("account/read", {}))
       : undefined;
   },
