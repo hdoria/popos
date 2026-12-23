@@ -137,7 +137,7 @@ curl -fsSL https://github.com/eduwxyz/tucano/releases/latest/download/install.sh
 
 Ele baixa a última versão e abre. No Mac, coloca o Tucano em **Aplicativos**; no Linux, instala o .deb pelo apt (pede a sua senha) ou, sem apt, o AppImage em `~/.local/bin`, com um atalho no menu de aplicativos. Rodado no Windows (no Git Bash, por exemplo), ele indica o comando do PowerShell acima.
 
-**Num servidor** (uma VPS, pras rotinas continuarem rodando com o seu computador dormindo): o Tucano também roda sem janela, e você usa pelo navegador. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
+**Num servidor** (uma VPS, por exemplo): este fork roda sem janela, e as pessoas usam pelo navegador ou pelo [cliente desktop](docs/desktop-client.md). Ele precisa de um banco PostgreSQL só dele. Defina `TUCANO_DATABASE_URL` e `TUCANO_INSTALLATION_ID`, depois monte e ligue a imagem deste repositório com o Docker Compose. O comando `owner` do servidor cria o dono uma vez, e o `pair` faz um link de uso único que conecta um dispositivo. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
 
 A partir da 0.1.2, o Tucano se atualiza sozinho: baixa a versão nova em segundo plano e mostra **Reiniciar** na barra lateral quando ela está pronta (ou ela entra na próxima vez que você fechar o app). As versões anteriores se atualizam pelo mesmo download ou comando. No Linux, o AppImage e o .deb também se atualizam sozinhos; o .deb pede a sua senha pra instalar a atualização. No Windows também, sem aviso nenhum.
 

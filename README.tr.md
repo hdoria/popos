@@ -136,7 +136,7 @@ curl -fsSL https://github.com/eduwxyz/tucano/releases/latest/download/install.sh
 
 En son sürümü indirir ve açar. Mac'te Tucano'yu **Uygulamalar**'a koyar; Linux'ta apt ile .deb'i kurar (parolanızı sorar) veya apt olmadan uygulamalar menüsünde bir girişle AppImage'ı `~/.local/bin` içine yerleştirir. Windows'ta (örneğin Git Bash'te) çalıştırıldığında sizi yukarıdaki PowerShell komutuna yönlendirir.
 
-**Bir sunucuda** (bilgisayarınız uyurken rutinlerin çalışmaya devam etmesi için bir VPS): Tucano pencere olmadan da çalışabilir ve bir tarayıcıdan kullanılabilir. Tucano Pro sunucularının çalıştırdığı bir Docker imajı (`ghcr.io/eduwxyz/tucano`) vardır. Bkz. [docs/server.md](docs/server.md).
+**Bir sunucuda** (örneğin bir VPS): bu fork pencere olmadan çalışır; insanlar onu bir tarayıcıdan veya [masaüstü istemcisinden](docs/desktop-client.md) kullanır. Kendine ait bir PostgreSQL veritabanı gerekir. `TUCANO_DATABASE_URL` ve `TUCANO_INSTALLATION_ID` değerlerini ayarlayın, ardından bu depodaki imajı Docker Compose ile derleyip başlatın. Sunucunun `owner` komutu sahibi bir kez oluşturur, `pair` ise bir cihazda oturum açan tek kullanımlık bir bağlantı üretir. Bkz. [docs/server.md](docs/server.md).
 
 0.1.2 sürümünden itibaren Tucano kendini günceller: arka planda yeni bir sürüm indirir ve hazır olduğunda kenar çubuğunda **Yeniden Başlat** gösterir (veya bir sonraki çıkışınızda uygulanır). Daha eski sürümler aynı indirme veya komutla güncellenir. Linux'ta AppImage ve .deb de kendini günceller; .deb güncellemeyi uygulamak için parolanızı sorar. Windows'ta da uyarı vermeden güncellenir.
 
