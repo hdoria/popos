@@ -6708,7 +6708,7 @@
   "ui.aiAccounts.startsYours": "Yalnızca sana yanıt verecek. Onu kullanan bir ajanla konuşan diğer kişiler, listede bunu değiştirene kadar reddedilir.",
   "ui.aiAccounts.everyoneTitle": "{name} herkese yanıt versin mi?",
   "ui.aiAccounts.everyoneBody": "Bu hesabı kullanan bir ajanla konuşan herkes senin planını harcar. {rule} {company} hesabını engelleyebilir. Bir ekip için güvenli seçim API anahtarıdır.",
-  "ui.aiAccounts.everyoneRule": "Anthropic’in kuralları herkesin kendi hesabını kullanmasını ister ve bir aboneliğin birden çok kişiye hizmet etmesini öngörmez.",
+  "ui.aiAccounts.everyoneRule": "Claude Code her yanıtta hesabının e-posta adresini modele gönderir ve bu adres ajanın yazdıklarında görünebilir. Anthropic’in kuralları herkesin kendi hesabını kullanmasını ister ve bir aboneliğin birden çok kişiye hizmet etmesini öngörmez.",
   "ui.aiAccounts.everyoneRuleOpenai": "OpenAI’ın koşulları hesabını başkalarının kullanımına açmana izin vermez.",
   "ui.aiAccounts.everyoneConfirm": "Herkese yanıt ver",
   "ui.aiAccounts.groupMine": "{name} (abonelik, yalnızca sen)",

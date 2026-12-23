@@ -8577,7 +8577,7 @@
   "ui.aiAccounts.startsYours": "Ela vai responder só a você. Quem mais falar com um agente que a usa recebe uma recusa, até você mudar isso na lista.",
   "ui.aiAccounts.everyoneTitle": "Deixar {name} responder a todos?",
   "ui.aiAccounts.everyoneBody": "Todos que falarem com um agente que usa esta conta vão gastar o seu plano. {rule} A {company} pode bloquear a sua conta. Para uma equipe, a escolha segura é uma chave de API.",
-  "ui.aiAccounts.everyoneRule": "As regras da Anthropic pedem que cada pessoa use a própria conta e não preveem uma assinatura atendendo várias pessoas.",
+  "ui.aiAccounts.everyoneRule": "O Claude Code envia o e-mail da sua conta ao modelo em cada resposta, e ele pode aparecer no que o agente escreve. As regras da Anthropic pedem que cada pessoa use a própria conta e não preveem uma assinatura atendendo várias pessoas.",
   "ui.aiAccounts.everyoneRuleOpenai": "Os termos da OpenAI não deixam pôr a sua conta à disposição de outras pessoas.",
   "ui.aiAccounts.everyoneConfirm": "Responder a todos",
   "ui.aiAccounts.groupMine": "{name} (assinatura, só para você)",
