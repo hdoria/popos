@@ -7950,6 +7950,8 @@
   "ui.toolApprovals.serviceUnknown": "Sonuç bilinmiyor: gönderildi ama hizmet onaylamadı. Yeniden istemeden önce oradan kontrol et. İkinci kez gönderilmeyecek.",
   "ui.toolApprovals.badgeRunning": "Çalışıyor",
   "ui.toolApprovals.badgeUnknown": "Sonuç bilinmiyor",
+  "ui.toolApprovals.badgeNotSent": "Gönderilmedi",
+  "ui.toolApprovals.serviceReconnected": "Hiçbir şey gönderilmedi: öneriden sonra biri bu hizmete yeniden giriş yaptı, belki başka bir hesapla. Ajandan yeniden iste.",
   "ui.traces.address": "Adres",
   "ui.traces.backendAnsweredHttpStatus": "Arka uç HTTP {status} yanıtı verdi.",
   "ui.traces.backendRefusedItHttpStatus": "Arka uç reddetti (HTTP {status}): başlıklardaki anahtarı kontrol et.",

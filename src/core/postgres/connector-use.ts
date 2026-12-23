@@ -3,8 +3,10 @@
 // and only after whoever asked approved it (tool-approvals.ts).
 //
 // Who may is read again from the database each time, under the lock a change
-// of access waits for, and a call leaves inside that same transaction: once a
-// permission is taken away, nothing more goes out under it. What a service
+// of access waits for, once the connection to the service is open. The call is
+// handed to that connection before the lock is let go: after a permission is
+// taken away, no call is. One handed over just before may still be on its way,
+// and nothing brings it back. The answer is waited for outside. What a service
 // says is somebody else's text: bounded, marked as such for the model, and
 // never read as a permission or a decision.
 import { and, asc, eq } from "drizzle-orm";
@@ -62,7 +64,7 @@ export type Served =
 
 export type ActionOutcome = Extract<
   ProposalStatus,
-  "changed" | "done" | "failed" | "revoked" | "unknown"
+  "changed" | "done" | "failed" | "reconnected" | "revoked" | "unknown"
 >;
 
 type CallAnswer = Awaited<ReturnType<RemoteSession["call"]>>;
@@ -102,6 +104,15 @@ const described = (tool: ToolRow, whole: boolean): Record<string, unknown> => ({
   ...(whole ? { arguments: tool.inputSchema } : {}),
 });
 
+// Its arguments are left out when they would not fit.
+const inFull = (tool: ToolRow, say: (list: unknown[]) => string): string => {
+  const { arguments: args, ...rest } = described(tool, true);
+  const whole = say([{ ...rest, arguments: args }]);
+  return whole.length <= SERVICE_LIMITS.said
+    ? whole
+    : say([{ ...rest, argumentsOmitted: "too long to show here" }]);
+};
+
 // The tools asked for: whole while they fit, then named, then counted.
 function listed(tools: readonly ToolRow[], query: string): string {
   const exact = tools.find((t) => t.name === query);
@@ -121,8 +132,11 @@ function listed(tools: readonly ToolRow[], query: string): string {
         ? { notShown: found.length - list.length }
         : {}),
     });
+  if (exact !== undefined) {
+    return inFull(exact, say);
+  }
   const whole = say(found.map((t) => described(t, true)));
-  if (exact !== undefined || whole.length <= SERVICE_LIMITS.said) {
+  if (whole.length <= SERVICE_LIMITS.said) {
     return whole;
   }
   const short: unknown[] = [];
@@ -168,8 +182,7 @@ function answered(answer: CallAnswer, clean: (text: string) => string): string {
 
 type Settled = { answer: CallAnswer } | { problem: RemoteProblem };
 
-// A call started inside a transaction and read after it: it never rejects, so
-// a transaction that fails meanwhile leaves nothing unheard.
+// A call's end, told by what was not sent as well: it never rejects.
 const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
   try {
     return { answer: await call };
@@ -179,9 +192,8 @@ const settled = async (call: Promise<CallAnswer>): Promise<Settled> => {
 };
 
 // The service answered that it did not take the call. Anything else, once the
-// call left, may have happened.
+// call left, may have happened: an error of its own included.
 const REFUSED: ReadonlySet<RemoteProblem> = new Set([
-  "failed",
   "forbidden",
   "rejected",
   "unauthorized",
@@ -286,6 +298,7 @@ function propose(
       fingerprint: fingerprintOf(tool),
       grantedAt: service.grantedAt,
       service: service.name,
+      signedInAt: service.row.signedInAt,
       tool: tool.name,
     },
   };
@@ -317,7 +330,7 @@ export async function mayAct(
   c: PoolClient,
   a: Asked,
   action: ServiceAction
-): Promise<"changed" | "revoked" | "yes"> {
+): Promise<"changed" | "reconnected" | "revoked" | "yes"> {
   const services = await availableServices(c, a);
   const service = services.find(
     (s) =>
@@ -327,6 +340,9 @@ export async function mayAct(
   );
   if (service === undefined) {
     return "revoked";
+  }
+  if (service.row.signedInAt !== action.signedInAt) {
+    return "reconnected";
   }
   const [tool] = await offers(c, action.connectorId, action.tool);
   return tool !== undefined && fingerprintOf(tool) === action.fingerprint
@@ -340,6 +356,8 @@ export interface Progress {
   // The team's own knowledge it read.
   results: readonly { call: { name: string } }[];
   uses: readonly ServiceUse[];
+  // This round carries what the agent knows of the person in private.
+  personal: boolean;
 }
 
 export const readFrom = (uses: readonly ServiceUse[]): string | undefined =>
@@ -350,11 +368,13 @@ const LAST = new Set(["read_thread", "search_memories", "search_threads"]);
 
 // The tools for these services in an answer's next round, and what the agent
 // is told of them. An answer has one source: it reads one service, and only
-// if it read nothing of the team's. A request can follow either, since a
-// person reads all of it before it goes.
+// if it read nothing of the team's. A round that carries the person's own notes
+// reads none, since nobody would see them go; looking tools up asks only this
+// server, and takes the notes out of the next round. A request can follow any
+// of these, since a person reads all of it before it goes.
 export function offerServices(
   services: readonly Service[],
-  { exchanges, results, uses }: Progress
+  { exchanges, personal, results, uses }: Progress
 ): { tools: ServiceTool[]; instructions: string } {
   if (services.length === 0 || results.some((r) => LAST.has(r.call.name))) {
     return { instructions: "", tools: [] };
@@ -362,6 +382,7 @@ export function offerServices(
   const only = readFrom(uses);
   const more = exchanges.length < SERVICE_LIMITS.rounds;
   const reads =
+    !personal &&
     results.length === 0 &&
     (only === undefined || services.some((s) => s.row.id === only));
   const writes = services.some((s) => s.level === "write");
@@ -424,6 +445,14 @@ export class ConnectorUse {
     if (call.name === "service_tools") {
       return { output: listed(tools, call.query), use };
     }
+    if (call.inexact === true) {
+      return {
+        output: failure("number_too_large", {
+          fix: "Send whole numbers this large as text, in quotes.",
+        }),
+        use,
+      };
+    }
     if (call.arguments === undefined) {
       return { output: failure("invalid_arguments"), use };
     }
@@ -452,6 +481,7 @@ export class ConnectorUse {
       grantedAt: service.grantedAt,
       sent: false,
     };
+    let may = true;
     try {
       return await this.connectors.withService(
         service.row,
@@ -468,32 +498,36 @@ export class ConnectorUse {
               use,
             };
           }
-          const started = await transaction(this.pool, async (c) => {
-            const a = await o.permit(c);
-            if (a === undefined || !(await stillGranted(c, a, [use]))) {
-              return null;
-            }
-            // Renewing a sign-in starts this again: one use all the same.
-            if (!use.sent) {
-              await audit(c, {
-                actor: a.person.id,
-                at: Date.now(),
-                detail: {
-                  agent: a.agent.name,
-                  name: service.name,
-                  tool: tool.name,
-                },
-                kind: "connector.used",
-                target: service.row.id,
+          const end = await settled(
+            session.call(tool.name, args, async (go) => {
+              may = await transaction(this.pool, async (c) => {
+                const a = await o.permit(c);
+                if (a === undefined || !(await stillGranted(c, a, [use]))) {
+                  return false;
+                }
+                // Renewing a sign-in starts this again: one use all the same.
+                if (!use.sent) {
+                  await audit(c, {
+                    actor: a.person.id,
+                    at: Date.now(),
+                    detail: {
+                      agent: a.agent.name,
+                      name: service.name,
+                      tool: tool.name,
+                    },
+                    kind: "connector.used",
+                    target: service.row.id,
+                  });
+                }
+                go();
+                use.sent = true;
+                return true;
               });
-            }
-            use.sent = true;
-            return { end: settled(session.call(tool.name, args)) };
-          });
-          if (started === null) {
+            })
+          );
+          if (!may) {
             return null;
           }
-          const end = await started.end;
           if ("answer" in end) {
             return { output: answered(end.answer, clean), use };
           }
@@ -549,21 +583,23 @@ export class ConnectorUse {
             end = "changed";
             return;
           }
-          const started = await transaction(this.pool, async (c) => {
-            const a = await o.permit(c);
-            const may =
-              a === undefined ? "revoked" : await mayAct(c, a, action);
-            if (may !== "yes") {
-              end = may;
-              return null;
-            }
-            end = "unknown";
-            return {
-              end: settled(session.call(action.tool, action.arguments)),
-            };
-          });
-          if (started !== null) {
-            end = outcomeOf(await started.end);
+          const answer = await settled(
+            session.call(action.tool, action.arguments, async (go) => {
+              await transaction(this.pool, async (c) => {
+                const a = await o.permit(c);
+                const may =
+                  a === undefined ? "revoked" : await mayAct(c, a, action);
+                if (may === "yes") {
+                  go();
+                  end = "unknown";
+                } else {
+                  end = may;
+                }
+              });
+            })
+          );
+          if (end === "unknown") {
+            end = outcomeOf(answer);
           }
         },
         o.signal

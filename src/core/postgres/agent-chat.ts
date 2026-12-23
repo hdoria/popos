@@ -22,6 +22,9 @@ import { ToolApprovals } from './tool-approvals'
 export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; actionFailed?: (error: unknown) => void }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
   const { service, limits, tools: toolLimits, questions, changed, receiptFailed, connectors, actionFailed, ...chatOptions } = options
   const services = connectors ? { services: new ConnectorUse(pool, connectors) } : {}
+  if (connectors && changed) {
+    connectors.requestEnded = changed
+  }
   const replies = new AgentReplies(pool, { receiptFailed, ...services, ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)

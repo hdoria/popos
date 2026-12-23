@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { JSONRPCRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -29,6 +30,7 @@ import type { Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PersonalMemories } from "../src/core/postgres/memories";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
@@ -36,6 +38,7 @@ import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
+import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import { SERVICE_LIMITS } from "../src/shared/agent-service-tools";
 import type { AgentLimits } from "../src/shared/agents";
@@ -97,6 +100,19 @@ const down = (_: unknown, res: ServerResponse) => {
   res.writeHead(502);
   res.end();
 };
+
+// The service's own error for a call, in JSON-RPC's words.
+const wrong =
+  (fake: FakeRemote, code: number) =>
+  (_: unknown, res: ServerResponse): void => {
+    const { body = "" } =
+      fake.asked.findLast((a) => a.rpc === "tools/call") ?? {};
+    const { id } = JSONRPCRequestSchema.parse(JSON.parse(body));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({ error: { code, message: "no" }, id, jsonrpc: "2.0" })
+    );
+  };
 
 let calls = 0;
 const calling =
@@ -181,6 +197,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       o: {
+        changed?: (personId: string, conversationId: string) => void;
+        fetch?: (real: RemoteFetch) => RemoteFetch;
         installation?: ProofInstallation;
         limits?: Partial<AgentLimits>;
         provider?: AiProvider;
@@ -194,7 +212,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const key = Buffer.from(installation.secrets.serverKey, "base64");
       const connectors = new PostgresConnectors(pool, {
         callback: CALLBACK,
-        fetch: remoteFetch({ internal }),
+        fetch: (o.fetch ?? ((real) => real))(remoteFetch({ internal })),
         internal,
         name: "PopOS",
         sealer: sealer(key, installation.identity.id, "connectors v1"),
@@ -219,6 +237,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         limits: { timeoutMs: 5000, ...o.limits },
         revocations: revocationsOf(installation),
         service: ai,
+        ...(o.changed === undefined ? {} : { changed: o.changed }),
         ...(o.tools === undefined ? {} : { tools: o.tools }),
       });
       running.push(wired.replies, wired.tools);
@@ -709,6 +728,163 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
+    it("sends nothing once access went while the call was on its way out", async () => {
+      const fake = await service();
+      const held = new EventTarget();
+      let waiting = false;
+      const s = await server({
+        // A slow lookup of the service's name.
+        fetch: (real) => async (url, init) => {
+          const { body } = init ?? {};
+          if (typeof body === "string" && body.includes('"tools/call"')) {
+            waiting = true;
+            await once(held, "found");
+          }
+          return await real(url, init);
+        },
+      });
+      const d = await desk(s, { fake });
+      const p = await d.proposal();
+      const approved = d.approve(p.id);
+      await until(() => waiting);
+      await d.grant("none", d.id);
+      held.dispatchEvent(new Event("found"));
+      await expect(approved).resolves.toBe("revoked");
+
+      // The same for a reading.
+      await d.grant("read", d.id);
+      waiting = false;
+      s.steps.push(read());
+      await d.send();
+      await until(() => waiting);
+      await d.grant("none", d.id);
+      held.dispatchEvent(new Event("found"));
+      await d.settle();
+      await expect(d.reply()).resolves.toMatchObject({ reason: "revoked" });
+      expect(fake.calls).toStrictEqual([]);
+      await expect(history("connector.used")).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("ends what waits when someone signs in to the service again, and says why", async () => {
+      const fake = await service({ auth: { token: TOKEN } });
+      const heard: string[] = [];
+      const s = await server({
+        changed: (who) => {
+          heard.push(who);
+        },
+      });
+      const d = await desk(s, { fake });
+      const p = await d.proposal();
+      const other = "fixture-token-of-another-account-XyZ2";
+      fake.auth = { token: other };
+      heard.length = 0;
+      await s.connectors.reconnect(owner, { id: d.id, token: other });
+      expect(heard).toStrictEqual([d.actor]);
+      await expect(d.reply()).resolves.toMatchObject({
+        proposal: { id: p.id, status: "reconnected" },
+      });
+      await expect(refusal(d.approve(p.id))).resolves.toBe(
+        L("core.toolApprovals.decided")
+      );
+
+      // Approved, and the sign-in changed before the call went.
+      const late = await d.proposal();
+      fake.beforeList = async () => {
+        delete fake.beforeList;
+        await s.connectors.reconnect(owner, { id: d.id, token: other });
+      };
+      await expect(d.approve(late.id)).resolves.toBe("reconnected");
+      expect(fake.calls).toStrictEqual([]);
+
+      // What is asked from now on goes with the new sign-in.
+      const next = await d.proposal();
+      await expect(d.approve(next.id)).resolves.toBe("done");
+      await expect(everything(sql)).resolves.not.toContain(other);
+    }, 60_000);
+
+    it("reads nothing in a round that carries what the agent knows of the person", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const NOTE = "Earns 9300 a month";
+      await new PersonalMemories(s.pool, () => {}).save(
+        d.actor,
+        { op: "add", scope: "me", text: NOTE },
+        Date.now()
+      );
+      await expect(d.ask([read({ q: NOTE })])).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(s.sent[0]).toContain(NOTE);
+      expect(s.sent[0]).not.toContain('"service_read"');
+      expect(s.sent[0]).toContain('"service_propose"');
+      expect(fake.calls).toStrictEqual([]);
+
+      // Looking the tools up asks the service nothing, and leaves the note out.
+      s.sent.length = 0;
+      fake.asked.length = 0;
+      await d.ask([
+        list("find"),
+        () => {
+          expect(fake.asked).toStrictEqual([]);
+          return {
+            calls: [
+              {
+                args: {
+                  arguments: JSON.stringify(PEAR),
+                  service: "Tracker",
+                  tool: READ.name,
+                },
+                id: "call_after",
+                name: "service_read",
+              },
+            ],
+          };
+        },
+        say("Read"),
+      ]);
+      expect(s.sent[1]).toContain('"service_read"');
+      expect(s.sent[1]).not.toContain(NOTE);
+      expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
+    }, 60_000);
+
+    it("asks for a number too large to keep as text, and sends it as written", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const big = "12345678901234567890";
+      const p = await d.proposal([
+        calling("service_propose", {
+          arguments: `{"title":"Pear","id":${big}}`,
+          service: "Tracker",
+          tool: WRITE.name,
+        }),
+        propose({ id: big, title: "Pear" }),
+      ]);
+      expect(s.sent[1]).toContain("number_too_large");
+      expect(p.tool === "service_propose" ? p.arguments : "").toContain(big);
+      await expect(d.approve(p.id)).resolves.toBe("done");
+      expect(fake.calls[0]?.args).toStrictEqual({ id: big, title: "Pear" });
+    }, 60_000);
+
+    it("says a tool's arguments are left out when they are too long", async () => {
+      const long = {
+        ...WRITE,
+        inputSchema: {
+          properties: { title: { description: "z".repeat(9000) } },
+          type: "object",
+        },
+      };
+      const fake = await service({ tools: [READ, long] });
+      const s = await server();
+      const d = await desk(s, { fake });
+      await d.ask([list(WRITE.name), list(READ.name), say("Too long")]);
+      expect(s.sent[1]).toContain("argumentsOmitted");
+      expect(s.sent[1]).toContain(WRITE.description);
+      expect(s.sent[1]).not.toContain("zzzz");
+      expect(s.sent[2]).toContain('\\"q\\"');
+    }, 60_000);
+
     it("does not run a tool that is gone, reads now, or takes other arguments", async () => {
       const fake = await service();
       const s = await server();
@@ -767,6 +943,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "unknown",
         "failed",
       ]);
+
+      // An error in the protocol is one only when it says the call was wrong.
+      const errors = [
+        [-32_600, "failed"],
+        [-32_601, "failed"],
+        [-32_602, "failed"],
+        [-32_603, "unknown"],
+        [-32_001, "unknown"],
+        [-32_000, "unknown"],
+      ] as const;
+      for (const [code, outcome] of errors) {
+        fake.answers[WRITE.name] = wrong(fake, code);
+        const one = await d.proposal();
+        await expect(d.approve(one.id)).resolves.toBe(outcome);
+      }
     }, 60_000);
 
     it("is unknown after a stop, a crash or a restored copy, and runs no more", async () => {
@@ -1013,6 +1204,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(s.sent[1]).toContain("still here");
       await expect(history("connector.used")).resolves.toHaveLength(1);
+
+      // Renewed again before the person decides: the same account all the same.
+      const p = await d.proposal();
+      fake.oauth.live.clear();
+      await s.connectors.check(owner, d.id);
+      await expect(d.approve(p.id)).resolves.toBe("done");
 
       // Nothing renews it any more: the model hears so.
       fake.oauth.live.clear();

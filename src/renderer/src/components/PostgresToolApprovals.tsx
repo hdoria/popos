@@ -21,7 +21,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   failed: { key: 'ui.conversation.failed3', tone: 'error' },
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
-  unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' }
+  unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' },
+  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
 }
 
 // What the card says once it is decided, by what it would do.
@@ -40,7 +41,8 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   failed: 'ui.toolApprovals.serviceFailed',
   running: 'ui.toolApprovals.serviceRunning',
   changed: 'ui.toolApprovals.serviceChanged',
-  unknown: 'ui.toolApprovals.serviceUnknown'
+  unknown: 'ui.toolApprovals.serviceUnknown',
+  reconnected: 'ui.toolApprovals.serviceReconnected'
 }
 
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
@@ -94,7 +96,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         {agent && <span className="approval__who">{agent.name}</span>}
       </div>
       <Proposed proposal={proposal} />
-      {!ended ? (
+      {!ended && (
         <div className="approval__actions">
           <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => decide('approved')}>
             {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
@@ -104,19 +106,19 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
           </button>
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
         </div>
-      ) : (
-        <div className="approval__decided">
-          {L((proposal.tool === 'service_propose' ? SERVICE_KEYS : CHANNEL_KEYS)[ended] ?? status.key)}
-          {proposal.tool === 'create_channel' && proposal.channelId && (
-            <>
-              {' '}
-              <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
-                {L('ui.toolApprovals.open', { name: proposal.channelName })}
-              </button>
-            </>
-          )}
-        </div>
       )}
+      {/* Here from the start: a screen reader says what changes in it. */}
+      <div className="approval__decided" role="status">
+        {ended && L((proposal.tool === 'service_propose' ? SERVICE_KEYS : CHANNEL_KEYS)[ended] ?? status.key)}
+        {ended && proposal.tool === 'create_channel' && proposal.channelId && (
+          <>
+            {' '}
+            <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
+              {L('ui.toolApprovals.open', { name: proposal.channelName })}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }

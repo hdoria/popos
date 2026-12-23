@@ -138,7 +138,7 @@ export class ToolApprovals {
       }
       if (now >= row.expiresAt) return { row: await end('expired'), events: [] }
       const proposal = proposalIn(row)
-      const told = async (outcome: 'refused' | 'revoked' | 'changed'): Promise<void> => {
+      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected'): Promise<void> => {
         if (proposal.tool === 'service_propose') {
           await tellAction(c, { action: proposal.args, actor: actorId, agentId: row.agentId, at: now, outcome })
         }

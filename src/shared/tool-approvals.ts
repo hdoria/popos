@@ -94,8 +94,9 @@ export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolNam
 // the service refused it or could not be reached); revoked: whoever asked, or the agent, no longer had what it takes
 // when they approved; expired: past its time. Of a service's call only, running: approved and with the service;
 // changed: the service no longer offers the tool as it was asked for, so it did not run; unknown: sent, and no answer
-// says whether it happened. It is never sent again.
-export const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'running', 'changed', 'unknown'] as const
+// says whether it happened. It is never sent again. reconnected: someone signed in to the service again since it was
+// asked, maybe with another account, so it did not run, decided or not.
+export const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'running', 'changed', 'unknown', 'reconnected'] as const
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number]
 
 // A proposal as whoever asked follows it, on their reply (AgentReplyView.proposal): in the words of an approval
@@ -114,6 +115,8 @@ export type ToolProposalView = {
   | { tool: 'service_propose'; service: string; call: string; arguments: string; channelName?: undefined; channelId?: undefined }
 )
 
+// The rest were approved.
+const STATES: Partial<Record<ProposalStatus, ApprovalState>> = { pending: 'pending', refused: 'refused', expired: 'expired', reconnected: 'expired' }
 const RESULTS: Partial<Record<ProposalStatus, ApprovalResult>> = { done: 'done', failed: 'error', unknown: 'error', revoked: 'not_run', changed: 'not_run' }
 
 type ProposalRow = Proposal & { id: string; status: ProposalStatus; channelId: string | null; createdAt: number; expiresAt: number; decidedAt: number | null }
@@ -133,7 +136,7 @@ export function proposalView(r: ProposalRow, now: number): ToolProposalView {
       ? { tool: r.tool, channelName: r.args.name, ...(status === 'done' && r.channelId ? { channelId: r.channelId } : {}) }
       : { tool: r.tool, service: r.args.service, call: r.args.tool, arguments: shownArguments(r.args.arguments) }),
     status,
-    state: status === 'pending' || status === 'refused' || status === 'expired' ? status : 'approved',
+    state: STATES[status] ?? 'approved',
     ...(result ? { result } : {}),
     createdAt: r.createdAt,
     expiresAt: r.expiresAt,

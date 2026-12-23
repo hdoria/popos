@@ -8817,6 +8817,8 @@
   "ui.toolApprovals.serviceUnknown": "The result is unknown: it was sent, but the service didn't confirm it. Check there before asking again. It won't be sent twice.",
   "ui.toolApprovals.badgeRunning": "Running",
   "ui.toolApprovals.badgeUnknown": "Result unknown",
+  "ui.toolApprovals.badgeNotSent": "Not sent",
+  "ui.toolApprovals.serviceReconnected": "Nothing was sent: someone signed in to this service again after it was proposed, maybe with another account. Ask the agent again.",
   "ui.report.absPointsBelowTheWeekBefore": "{abs} {abs, plural, =1 {point} other {points}} {diff, select, true {above} other {below}} the week before.",
   "ui.report.and1": " and $1",
   "ui.report.andMoreMore": "and {more} more",

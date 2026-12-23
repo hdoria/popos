@@ -8817,6 +8817,8 @@
   "ui.toolApprovals.serviceUnknown": "O resultado é desconhecido: foi enviado, mas o serviço não confirmou. Confira lá antes de pedir de novo. Não será enviado outra vez.",
   "ui.toolApprovals.badgeRunning": "Executando",
   "ui.toolApprovals.badgeUnknown": "Resultado desconhecido",
+  "ui.toolApprovals.badgeNotSent": "Não enviado",
+  "ui.toolApprovals.serviceReconnected": "Nada foi enviado: alguém entrou de novo neste serviço depois da proposta, talvez com outra conta. Peça de novo ao agente.",
   "ui.report.absPointsBelowTheWeekBefore": "{abs} {abs, plural, =1 {ponto} other {pontos}} {diff, select, true {acima} other {abaixo}} da semana anterior.",
   "ui.report.and1": " e $1",
   "ui.report.andMoreMore": "e mais {more}",

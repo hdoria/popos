@@ -106,6 +106,9 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(serviceCard()?.textContent).toContain('create_issue')
     expect(serviceCard()?.textContent).toContain('Tracker')
     expect(serviceCard()?.querySelectorAll('button')).toHaveLength(2)
+    // Read out by a screen reader only if it was there, empty, before the words came.
+    const region = serviceCard()?.querySelector('[role="status"]')
+    expect(region?.textContent).toBe('')
 
     const ends = [
       ['running', 'serviceRunning'],
@@ -115,13 +118,15 @@ describe('a proposal over the field on PostgreSQL', () => {
       ['revoked', 'serviceRevoked'],
       ['changed', 'serviceChanged'],
       ['failed', 'serviceFailed'],
-      ['unknown', 'serviceUnknown']
+      ['unknown', 'serviceUnknown'],
+      ['reconnected', 'serviceReconnected']
     ] as const
     for (const [status, key] of ends) {
       act(() => {
         agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply({ ...call, state: 'approved', status })] })
       })
       expect(serviceCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`))
+      expect(serviceCard()?.querySelector('[role="status"]')).toBe(region)
       expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
       expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
     }

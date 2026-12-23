@@ -9,7 +9,7 @@
 // module only to the service itself.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { AuditKind } from "../../shared/administration";
@@ -31,6 +31,7 @@ import { CATALOG, catalogInput } from "../../shared/connector-catalog";
 import type { CatalogEntry } from "../../shared/connector-catalog";
 import { L } from "../../shared/lang";
 import { isAdmin } from "../policy-people";
+import { cleaner } from "../remote-mcp/clean";
 import { fingerprintOf } from "../remote-mcp/fingerprint";
 import {
   beginSignIn,
@@ -58,7 +59,13 @@ import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 import { SaidRefusal } from "./said-refusal";
-import { agents, connectorAccess, connectors, connectorTools } from "./schema";
+import {
+  agents,
+  connectorAccess,
+  connectors,
+  connectorTools,
+  toolApprovals,
+} from "./schema";
 import type { Sealer } from "./sealing";
 import { transaction } from "./transaction";
 
@@ -169,21 +176,8 @@ const tokenOf = (secret: Secret): { token?: string } => {
   };
 };
 
-const cleaner = (secret: Secret): ((text: string) => string) => {
-  const { origin } = new URL(secret.url);
-  const { token = "" } = tokenOf(secret);
-  // An address longer than its origin may carry a secret of its own.
-  const hidden = [secret.url, token].filter(
-    (s) => s !== "" && s !== origin && s !== `${origin}/`
-  );
-  return (text) => {
-    let safe = text;
-    for (const secretText of hidden) {
-      safe = safe.replaceAll(secretText, "[removed]");
-    }
-    return safe;
-  };
-};
+const cleanerOf = (secret: Secret): ((text: string) => string) =>
+  cleaner({ ...tokenOf(secret), url: secret.url });
 
 const shapes = (tools: RemoteTools["tools"]): string =>
   tools.map(fingerprintOf).toSorted().join(" ");
@@ -301,6 +295,8 @@ export class PostgresConnectors {
   private readonly landed = new Map<string, { at: number; personId: string }>();
   // One renewal of a sign-in at a time: a refresh token works once.
   private readonly renewing = new Map<string, Promise<Held>>();
+  // Told whose request ended, and where, with nobody deciding it (agentChat).
+  requestEnded?: (personId: string, conversationId: string) => void;
 
   constructor(pool: Pool, o: ConnectorsOptions) {
     this.pool = pool;
@@ -366,7 +362,7 @@ export class PostgresConnectors {
         return await this.ask(
           secret,
           row.catalog,
-          async (session) => await work(session, row, cleaner(secret)),
+          async (session) => await work(session, row, cleanerOf(secret)),
           signal
         );
       } catch (error) {
@@ -388,7 +384,7 @@ export class PostgresConnectors {
       return await this.ask(
         secret,
         row.catalog,
-        async (session) => await work(session, row, cleaner(secret)),
+        async (session) => await work(session, row, cleanerOf(secret)),
         signal
       );
     } catch (error) {
@@ -783,6 +779,7 @@ export class PostgresConnectors {
           name,
           origin: new URL(secret.url).origin,
           sealed: this.seal(id, secret),
+          signedInAt: now,
         });
         await putTools(db, id, found);
         await note(c, {
@@ -865,6 +862,7 @@ export class PostgresConnectors {
     id: string,
     secret: Secret
   ): Promise<void> {
+    let ended: { conversationId: string; personId: string }[] = [];
     const { catalog } = await this.read(actorId, id);
     const found = await this.inspect(secret, catalog);
     await this.change(
@@ -877,6 +875,7 @@ export class PostgresConnectors {
             checkedAt: now,
             leftOut: found.leftOut,
             sealed: this.seal(id, secret),
+            signedInAt: now,
             status: "ready",
           })
           .where(eq(connectors.id, id));
@@ -888,9 +887,27 @@ export class PostgresConnectors {
           kind: "connector.reconnected",
           target: id,
         });
+        // It may be another account now: what waits was asked of the one before.
+        ended = await db
+          .update(toolApprovals)
+          .set({ decidedAt: now, status: "reconnected" })
+          .where(
+            and(
+              eq(toolApprovals.status, "pending"),
+              gt(toolApprovals.expiresAt, now),
+              sql`${toolApprovals.args}->>'connectorId' = ${id}`
+            )
+          )
+          .returning({
+            conversationId: toolApprovals.conversationId,
+            personId: toolApprovals.requestedBy,
+          });
       },
       askedAt
     );
+    for (const { conversationId, personId } of ended) {
+      this.requestEnded?.(personId, conversationId);
+    }
   }
 
   // Asks the service for its tools again. After a restore, this is what lets

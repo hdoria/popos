@@ -207,6 +207,8 @@ export interface ServiceAction {
   // The connector's name when it was asked.
   service: string;
   tool: string;
+  // When someone last signed in to it: another sign-in may be another account.
+  signedInAt: number;
   // The tool as offered then. Offered any other way, it does not run.
   fingerprint: string;
   arguments: ServiceArguments;

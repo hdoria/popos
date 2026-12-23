@@ -27,8 +27,9 @@
 //
 // Connected services (connector-use.ts, docs/adr/0011): an agent that was given one reads it between rounds, outside
 // any transaction, and asks for anything else as a proposal. An answer has one source: once a service was sent
-// something, it reads that service and nothing else, and what it knows in private leaves the rounds after a service
-// first spoke. So nothing one source says can carry another's text out.
+// something, it reads that service and nothing else. What it knows in private goes only in rounds before a service first
+// spoke, and such a round can't read one: its words would go out with nobody looking. What the model carries on from it
+// (its own reasoning, the words it looked tools up with) stays in the rounds that follow.
 //
 // Questions (src/core/postgres/agent-questions.ts): in the DM of whoever asked, a call also carries ask_question. An
 // answer with one valid call writes the agent's message with the question, and the question with it, in the answer's
@@ -621,7 +622,8 @@ export class AgentReplies implements ChatAgents {
       const offered = alone || !untouched ? [] : await offeredTools(c, a.person.id)
       const dm = a.conversation.kind === 'dm'
       const asks = dm && !alone && untouched
-      const services = offerServices(alone || this.options.services === undefined ? [] : await availableServices(c, a), state)
+      const personal = state.uses.length ? undefined : background
+      const services = offerServices(alone || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, personal: personal !== undefined })
       const reads = state.results.length < MAX_READS && readFrom(state.uses) === undefined ? knowledge.offered : []
       const tools = [...offered.map(t => TOOL_SPECS[t]), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t])]
       const instructions = services.instructions + (reads.length || state.results.length
@@ -631,7 +633,7 @@ export class AgentReplies implements ChatAgents {
       state.startedAt ??= Date.now()
       const remaining = this.remaining(state)
       if (remaining <= 0) return 'timeout' as const
-      const input = background && !state.uses.length ? [background, ...request.input] : request.input
+      const input = personal ? [personal, ...request.input] : request.input
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}) }, call, remaining)
       return { response, offered, asks, dm, reads, services: services.tools }
     })
