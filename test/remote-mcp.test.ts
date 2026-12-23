@@ -300,6 +300,7 @@ describe("a session with a connector", () => {
     ["get_or_create_user", false],
     ["list_then_delete", false],
     ["python", false],
+    ["reboot_server", false],
     ["refund_payment", false],
     ["reset_password", false],
     ["COMPOSIO_REMOTE_WORKBENCH", false],
@@ -690,19 +691,39 @@ describe("signing in to a connector", () => {
   });
 
   it.each([
-    ["a 200 with the error inside", 200, "bad_refresh_token", "unauthorized"],
-    ["a code of its own", 400, "token_was_revoked", "unauthorized"],
-    ["busy", 400, "temporarily_unavailable", "unreachable"],
+    ["a 200 with the error inside", 200, '{"error":"bad_refresh_token"}', true],
+    ["a code of its own", 400, '{"error":"token_was_revoked"}', true],
+    ["the standard's code", 400, '{"error":"invalid_grant"}', true],
+    ["busy", 400, '{"error":"temporarily_unavailable"}', false],
+    ["the standard's failure", 400, '{"error":"server_error"}', false],
+    [
+      "its failure in a 200",
+      200,
+      '{"ok":false,"error":"internal_error"}',
+      false,
+    ],
+    ["its limit in a 200", 200, '{"ok":false,"error":"ratelimited"}', false],
+    ["no error named", 400, '{"error":null}', false],
+    ["a proxy's page", 401, "<h1>Unauthorized</h1>", false],
+    ["nothing said", 400, "", false],
+    ["a refusal while down", 503, '{"error":"invalid_grant"}', false],
   ])(
     "a renewal refused with %s is told apart",
-    async (_name, status, error, problem) => {
+    async (_name, status, body, over) => {
       const fake = await start({ auth: "oauth" });
       const { page: at, pending } = await beginAt(fake);
       const back = codeOf(await approve(at));
       const grant = await finishSignIn(pending, back, reaching(fake));
-      fake.oauth.tokenAnswer = { body: { error }, status };
+      fake.before = (req, res) => {
+        if (req.url !== "/token") {
+          return false;
+        }
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(body);
+        return true;
+      };
       await expect(renewGrant(grant, reaching(fake))).rejects.toMatchObject({
-        problem,
+        problem: over ? "unauthorized" : "unreachable",
       });
     }
   );

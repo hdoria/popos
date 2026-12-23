@@ -94,62 +94,72 @@ const bounded =
   async (url, init) =>
     await o.fetch(url, { ...init, signal: o.signal });
 
-// Some refuse with a 200 and the error inside, which reads as no answer at all.
-async function plainly(answer: Response): Promise<Response> {
-  if (!answer.ok) {
-    return answer;
-  }
-  const text = await answer.text();
+// Words for a failure that passes, the standard's and the services' own.
+const PASSING = new Set([
+  "fatal_error",
+  "internal_error",
+  "rate_limit_exceeded",
+  "rate_limited",
+  "ratelimited",
+  "server_error",
+  "service_unavailable",
+  "slow_down",
+  "temporarily_unavailable",
+  "too_many_requests",
+]);
+
+// The error a token endpoint names, when it names one and gives no token.
+function refusalIn(text: string): string | undefined {
   let said: unknown;
   try {
     said = JSON.parse(text);
   } catch {
-    // Whoever reads it says what is wrong with it.
+    return undefined;
   }
-  const refused =
-    typeof said === "object" &&
-    said !== null &&
-    "error" in said &&
-    !("access_token" in said);
-  return new Response(text, {
-    headers: answer.headers,
-    status: refused ? 400 : answer.status,
-  });
+  if (
+    typeof said !== "object" ||
+    said === null ||
+    "access_token" in said ||
+    !("error" in said) ||
+    typeof said.error !== "string" ||
+    said.error === ""
+  ) {
+    return undefined;
+  }
+  return said.error;
 }
 
-function tokenProblem(error: unknown, status: number): RemoteProblem {
-  if (!(error instanceof OAuthError)) {
-    return remoteProblem(error);
-  }
-  const refused =
-    [400, 401].includes(status) && error.errorCode === "server_error";
-  if (refused) {
-    // What the SDK calls every code it does not know.
-    return "unauthorized";
-  }
-  const passing = [
-    "server_error",
-    "temporarily_unavailable",
-    "too_many_requests",
-  ];
-  return passing.includes(error.errorCode) ? "unreachable" : "unauthorized";
-}
+// A sign-in is over only when the service says so in words of its own, which
+// some do with a 200. A page from a proxy, or no words at all, may pass.
+const refusedProblem = (
+  status: number,
+  code: string | undefined
+): RemoteProblem =>
+  status === 429 || status >= 500 || code === undefined || PASSING.has(code)
+    ? "unreachable"
+    : "unauthorized";
 
-// Asks the token endpoint. A sign-in it refuses is over, in whatever words;
-// anything else may pass.
+// Asks the token endpoint. The SDK gives one name to every error it does not
+// know, so what was refused is read here.
 async function askTokens(
   o: OAuthOptions,
   ask: (fetchFn: RemoteFetch) => Promise<OAuthTokens>
 ): Promise<OAuthTokens> {
-  let status = 0;
   try {
     return await ask(async (url, init) => {
-      const answer = await plainly(await bounded(o)(url, init));
-      ({ status } = answer);
-      return answer;
+      const answer = await bounded(o)(url, init);
+      const text = await answer.text();
+      const code = refusalIn(text);
+      if (!answer.ok || code !== undefined) {
+        throw new RemoteError(refusedProblem(answer.status, code));
+      }
+      return new Response(text, {
+        headers: answer.headers,
+        status: answer.status,
+      });
     });
   } catch (error) {
-    throw new RemoteError(tokenProblem(error, status));
+    throw new RemoteError(remoteProblem(error));
   }
 }
 
