@@ -31,6 +31,12 @@ export interface NotSignedIn {
 
 export const UNSURE: NotSignedIn = { failed: "unsure" };
 
+// A sign-in may be recorded or not: nothing can tell until the server starts
+// again.
+export class UnsettledError extends Error {
+  override name = "UnsettledError";
+}
+
 export const planNamed = (plan: unknown): SignedIn =>
   typeof plan === "string" && /^[a-z][a-z0-9 _-]{0,30}$/iu.test(plan)
     ? { plan }

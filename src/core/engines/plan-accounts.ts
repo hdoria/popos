@@ -21,9 +21,10 @@ import { start } from "./confined";
 import type { Confine, Started } from "./confined";
 import { onlyThese, PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
+import { UnsettledError } from "./plan-program";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
-import type { PlanAnswer, PlanRound } from "./plan-round";
+import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 
 const PAGE_MS = 30_000;
 const SIGN_IN_MS = 10 * 60_000;
@@ -102,7 +103,7 @@ interface Attempt {
 export interface SignInEnds {
   // Records a sign-in that was made. `place` puts it in force, with the time
   // it is recorded at: the last thing before the record stands. A rejection
-  // leaves the account as it was.
+  // leaves the account as it was, unless it is an `UnsettledError`.
   keep: (
     signed: SignedIn,
     place: (at: number) => Promise<void>
@@ -110,6 +111,9 @@ export interface SignInEnds {
   // It ended on its own: at its page, or with nobody signed in.
   ended?: () => void;
 }
+
+// What an answer says of the sign-in it came through, and not of the call.
+const ITS_OWN: ReadonlySet<PlanFailure> = new Set(["limit", "signed-out"]);
 
 // One line, as the page gives it.
 const CODE = /^[\u0021-\u007E]{4,}$/u;
@@ -232,10 +236,11 @@ export class PlanAccounts {
       return UNASKED;
     };
     const answering = async (): Promise<PlanAnswer> => {
+      const folder = this.folders.current(of.id);
       try {
-        return await this.run(
+        const answer = await this.run(
           of,
-          { folder: this.folders.current(of.id), leave, signal },
+          { folder, leave, signal },
           async (run) =>
             await program.answer(
               {
@@ -246,6 +251,13 @@ export class PlanAccounts {
               run
             )
         );
+        // Another took its place meanwhile, or it was being recorded and was
+        // undone: that says nothing of the account.
+        return !answer.ok &&
+          ITS_OWN.has(answer.reason) &&
+          folder !== this.folders.current(of.id)
+          ? UNASKED
+          : answer;
       } catch (error) {
         if (this.gone.has(of.id)) {
           // Removed meanwhile: whoever asked looks at what became of it.
@@ -430,8 +442,11 @@ export class PlanAccounts {
         placed = await this.folders.place(of.id, attempt.folder, at);
       });
     } catch (error) {
-      placed?.undo();
-      await this.discard(of, placed?.folder ?? attempt.folder);
+      // Both stay until the next start, which knows the one recorded.
+      if (!(error instanceof UnsettledError)) {
+        placed?.undo();
+        await this.discard(of, placed?.folder ?? attempt.folder);
+      }
       return { lost: error };
     }
     if (placed?.old !== undefined) {

@@ -30,9 +30,10 @@ import {
   SIGN_OUT,
 } from "../src/core/engines/codex-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
+import { UnsettledError } from "../src/core/engines/plan-program";
 import type { SignedIn } from "../src/core/engines/plan-program";
 import { UNASKED } from "../src/core/engines/plan-round";
-import type { PlanRound } from "../src/core/engines/plan-round";
+import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
 import { published } from "../src/core/engines/releases";
 import { AGENT_FILES } from "../src/shared/agent-files";
 import { AI_CATALOG, aiChoice, modelsOf } from "../src/shared/ai-providers";
@@ -976,6 +977,55 @@ describe.runIf(unix)("signing in to Codex", () => {
       });
     }
   );
+
+  it("says nothing of the account by a call through one that was then undone", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    respond = async () => {
+      reached.open();
+      await gate.passed();
+      return { error: "unauthorized" };
+    };
+    let call: Promise<PlanAnswer> | undefined;
+    person = () => "someone else";
+    host.signIn(of(ONE), {
+      keep: async (_signed, place) => {
+        await place(Date.now());
+        call = host.answer(of(ONE), ROUND, never);
+        await reached.passed();
+        throw new Error("it could not be recorded");
+      },
+    });
+    await stateOf(ONE, "failed");
+    gate.open();
+    await expect(call).resolves.toStrictEqual(UNASKED);
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one",
+    });
+  });
+
+  // Whichever the database has is there when the server starts again.
+  it("keeps both when nothing tells whether the new one was recorded", async () => {
+    await signIn(ONE, "one");
+    const old = path.basename(inForce(folderOf(ONE)));
+    person = () => "another";
+    host.signIn(of(ONE), {
+      keep: async (_signed, place) => {
+        await place(Date.now());
+        throw new UnsettledError("the database is gone");
+      },
+    });
+    await stateOf(ONE, "failed");
+    const placed = path.basename(inForce(folderOf(ONE)));
+    expect(fake.signedOut).toStrictEqual([]);
+    expect(readdirSync(folderOf(ONE)).toSorted()).toStrictEqual([old, placed]);
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from another",
+    });
+  });
 
   it("lets a call under way end with the sign-in it began with", async () => {
     await signIn(ONE, "one");

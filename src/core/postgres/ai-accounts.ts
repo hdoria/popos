@@ -25,6 +25,7 @@ import { L } from "../../shared/lang";
 import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
 import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
+import { UnsettledError } from "../engines/plan-program";
 import type { SignedIn } from "../engines/plan-program";
 import type { PlanAnswer, PlanFailure } from "../engines/plan-round";
 import { lockAdministration, refuse } from "./administration";
@@ -263,11 +264,20 @@ export class PostgresAiAccounts {
         this.o.changed?.();
       },
       keep: async (signed, place) => {
+        let placed: number | undefined;
         try {
-          await this.keep(actorId, account.id, { askedAt, place, signed });
+          await this.keep(actorId, account.id, {
+            askedAt,
+            place: async (at) => {
+              await place(at);
+              placed = at;
+            },
+            signed,
+          });
         } catch (error) {
-          await this.undone(actorId, account.id);
-          throw error;
+          if (!(await this.stands(actorId, account.id, placed))) {
+            throw error;
+          }
         }
         try {
           await this.o.reload();
@@ -357,13 +367,39 @@ export class PostgresAiAccounts {
     );
   }
 
-  // The sign-in was made and could not be recorded, as when whoever made it
-  // stopped running the installation meanwhile. The account is as it was, and
-  // the history says why.
-  private async undone(actorId: string, id: string): Promise<void> {
-    await transaction(this.pool, async (c) => {
+  // Whether a sign-in stands though recording it failed: the database may have
+  // recorded it and its answer been lost. `placed`: when it was put in force, if
+  // it was. One that doesn't stand, as when whoever made it stopped running the
+  // installation meanwhile, leaves the account as it was, and the history says
+  // why.
+  private async stands(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
+    try {
+      return await this.recordedAt(actorId, id, placed);
+    } catch (error) {
+      throw placed === undefined
+        ? error
+        : new UnsettledError("nothing tells whether it was recorded", {
+            cause: error,
+          });
+    }
+  }
+
+  private async recordedAt(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
+    return await transaction(this.pool, async (c) => {
+      // Whatever was still being recorded ends first.
       await lockAdministration(c);
       const row = await accountOf(drizzleOn(c), id);
+      if (placed !== undefined && row?.signedInAt === placed) {
+        return true;
+      }
       if (row !== undefined) {
         await note(c, actorId, "ai.account_sign_in_undone", {
           at: Date.now(),
@@ -372,6 +408,7 @@ export class PostgresAiAccounts {
           target: id,
         });
       }
+      return false;
     });
   }
 
