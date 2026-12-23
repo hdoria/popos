@@ -1153,7 +1153,7 @@ const chrome =
 const host: BrowserHost = chrome ? (lane, op, args) => chrome.run(lane, op, args) : electronHost
 
 const transcriber = new Transcriber()
-// Dictation's places: the whisper-cli inside the app, and the folder for the models it downloads. That
+// Dictation's places: the whisper-cli given by TUCANO_WHISPER, and the folder for the models it downloads. That
 // folder is the desktop's, for every workspace, so a new workspace doesn't download hundreds of MB again; a model a
 // workspace downloaded into its own folder before is still found there.
 const voicePlaces = { ...(process.env['TUCANO_WHISPER'] ? { bundled: process.env['TUCANO_WHISPER'] } : {}), models: join(installDir, 'voice'), own: join(dataDir, 'voice') }

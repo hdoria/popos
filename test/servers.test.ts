@@ -7,25 +7,31 @@ setProductName('Tucano')
 
 const token = 'Zx9-abc_DEF0123456789xyzQ'
 
-describe('pairing with a Tucano on a server', () => {
+describe('pairing with a server', () => {
   it('reads the link `server.js link` prints, down to the origin', () => {
-    expect(parsePairing(`tucano://connect?url=https://ana.example.com&token=${token}`)).toEqual({ origin: 'https://ana.example.com', token })
-    expect(parsePairing(`tucano://connect?url=${encodeURIComponent('https://ana.example.com/some/path?x=1')}&token=${token}`)?.origin).toBe('https://ana.example.com')
+    expect(parsePairing(`popos://connect?url=https://ana.example.com&token=${token}`)).toEqual({ origin: 'https://ana.example.com', token })
+    expect(parsePairing(`popos://connect?url=${encodeURIComponent('https://ana.example.com/some/path?x=1')}&token=${token}`)?.origin).toBe('https://ana.example.com')
     // A server under test, on this machine.
-    expect(parsePairing(`tucano://connect?url=http://127.0.0.1:7400&token=${token}`)?.origin).toBe('http://127.0.0.1:7400')
+    expect(parsePairing(`popos://connect?url=http://127.0.0.1:7400&token=${token}`)?.origin).toBe('http://127.0.0.1:7400')
+  })
+
+  it('still reads the links from before the app had a scheme of its own, and no other scheme', () => {
+    expect(parsePairing(`tucano://connect?url=https://ana.example.com&token=${token}`)).toStrictEqual({ origin: 'https://ana.example.com', token })
+    expect(parsePairing(`tucano://connect?url=http://ana.example.com&token=${token}`)).toBeNull()
+    expect(parsePairing(`popos-x://connect?url=https://ana.example.com&token=${token}`)).toBeNull()
   })
 
   it('refuses what a page could send to take the app somewhere else', () => {
     for (const bad of [
-      `tucano://connect?url=http://ana.example.com&token=${token}`, // plain http on the internet
-      `tucano://connect?url=file:///etc/passwd&token=${token}`,
-      `tucano://connect?url=javascript:alert(1)&token=${token}`,
-      `tucano://connect?url=https://user:pw@ana.example.com&token=${token}`,
-      `tucano://artifact/x?url=https://ana.example.com&token=${token}`, // the app's own pages, not a pairing
+      `popos://connect?url=http://ana.example.com&token=${token}`, // plain http on the internet
+      `popos://connect?url=file:///etc/passwd&token=${token}`,
+      `popos://connect?url=javascript:alert(1)&token=${token}`,
+      `popos://connect?url=https://user:pw@ana.example.com&token=${token}`,
+      `popos://artifact/x?url=https://ana.example.com&token=${token}`, // the app's own pages, not a pairing
       `https://connect?url=https://ana.example.com&token=${token}`,
-      'tucano://connect?url=https://ana.example.com&token=short',
-      'tucano://connect?url=https://ana.example.com&token=has spaces and <tags>',
-      'tucano://connect?url=https://ana.example.com',
+      'popos://connect?url=https://ana.example.com&token=short',
+      'popos://connect?url=https://ana.example.com&token=has spaces and <tags>',
+      'popos://connect?url=https://ana.example.com',
       'not a link'
     ])
       expect(parsePairing(bad), bad).toBeNull()
@@ -33,11 +39,11 @@ describe('pairing with a Tucano on a server', () => {
 
   it('reads a one-time code, in the app\'s link or the browser\'s, and nothing else in its place', () => {
     const code = 'abcDEF123_-abcDEF123_-ab'
-    expect(parsePairing(`tucano://connect?url=https://ana.example.com&code=${code}`)).toEqual({ origin: 'https://ana.example.com', code })
+    expect(parsePairing(`popos://connect?url=https://ana.example.com&code=${code}`)).toEqual({ origin: 'https://ana.example.com', code })
     expect(parsePairing(`https://ana.example.com/?code=${code}`)).toEqual({ origin: 'https://ana.example.com', code })
     for (const bad of [
-      'tucano://connect?url=https://ana.example.com&code=short',
-      `tucano://connect?url=http://ana.example.com&code=${code}`, // plain http on the internet
+      'popos://connect?url=https://ana.example.com&code=short',
+      `popos://connect?url=http://ana.example.com&code=${code}`, // plain http on the internet
       `http://ana.example.com/?code=${code}`,
       `https://ana.example.com/elsewhere?code=${code}`,
       `https://u:p@ana.example.com/?code=${code}`,

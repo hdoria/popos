@@ -30,19 +30,14 @@ const KEPT: Record<string, string[]> = {
     'ui.usageSetting.willYouHelpUsImproveTucano', 'ui.intro.everythingChannelsApprovals'
   ],
   // Names other systems show: the GitHub App, the iPhone app, the system's permission and firewall
-  // entries, the skill's command, the link scheme, the wiki's file suffix
+  // entries, the skill's command, the wiki's file suffix
   'technical names': [
     'ui.gitHubSignIn.signedInTheRepositoriesAre', 'ui.gitHubSignIn.waitingForYouToAllowTucano',
-    'ui.people.onTheIphoneOpenTheCamera', 'ui.people.openInTheTucanoApp', 'ui.people.openingInTheTucanoAppIfIt', 'ui.people.tapOpenInTucanoAndConfirm', 'ui.people.useTucanoOnAnIphoneWithYour',
+    'ui.people.onTheIphoneOpenTheCamera', 'ui.people.tapOpenInTucanoAndConfirm', 'ui.people.useTucanoOnAnIphoneWithYour',
     'ui.apps.accessibilityPermissionIs', 'ui.conversation.microphoneIsBlockedAllow', 'ui.conversation.microphoneIsBlockedAllow2',
     'ui.pages.notificationSentIfItDidNot', 'ui.pages.notificationSentIfItDidNot2', 'ui.pages.experimentalTheSkillThat',
-    'ui.pages.iDownloadedSkillMdInGrok', 'ui.pages.openbotServerSettingsTransfer', 'shared.servers.thatsNotATucanoConnection', 'ui.wiki.addLocalPagesWithoutOverwriting',
+    'ui.pages.iDownloadedSkillMdInGrok', 'ui.pages.openbotServerSettingsTransfer', 'ui.wiki.addLocalPagesWithoutOverwriting',
     'ui.wiki.tucanosKeyCanOnlyReadThis'
-  ],
-  // The desktop app's own updates, named as the releases are
-  'desktop updates': [
-    'ui.update.downloadingTucanoNextPercent', 'ui.update.noInternetConnectionTucano', 'ui.update.tucanoLooksForNewVersions', 'ui.update.tucanoNextIsReady',
-    'ui.update.tucanoNextIsReadyRestart', 'ui.update.whatsNewInTucanoVersion', 'ui.leve.newVersion.tucanoNextIsReady'
   ]
 }
 const kept = new Set(Object.values(KEPT).flat())
@@ -53,7 +48,7 @@ describe("the screens' messages", () => {
 
   it('name the product only through {product}, but for the upstream and technical names kept on purpose', () => {
     // Include core errors shown directly to people. Some other core messages are instructions for agents.
-    const visible = /^(ui|shared|server|core\.(people|policyPeople|agentImport|computer|connectors|restore|nodeLink|nodeServer|team|zip))\./
+    const visible = /^(ui|shared|server|main|core\.(people|policyPeople|agentImport|computer|connectors|restore|nodeLink|nodeServer|team|zip))\./
     const stray = Object.keys(en!).filter((id) => visible.test(id) && !kept.has(id) && [en![id], pt![id]].some((t) => /\bTucano(?!s\b)(?! Pro\b)(?! Agents\b)/.test(t ?? '') && !/(Tucano’s version|versão do Tucano)/.test(t ?? '')))
     expect(stray).toEqual([])
     for (const id of kept) expect(en![id], id).toMatch(/Tucano/)

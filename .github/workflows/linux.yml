@@ -18,6 +18,7 @@ on:
       - package.json
       - package-lock.json
       - build/**
+      - config/**
       - .github/workflows/linux.yml
 
 permissions:
@@ -55,7 +56,6 @@ jobs:
           sudo gem install --no-document fpm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/whisper.mjs linux ${{ matrix.arch }} # dictation's whisper-cli, packed in the app
       - name: Build the .deb and the AppImage
         run: npx electron-builder --linux deb AppImage --${{ matrix.arch }} --publish never --config.directories.output=dist-linux
         env:
@@ -66,13 +66,13 @@ jobs:
         run: test "v$(node -p "require('./package.json').version")" = "$TAG"
       - name: Attach to the release
         if: env.TAG != ''
-        run: gh release upload "$TAG" dist-linux/tucano-linux-*.deb dist-linux/tucano-linux-*.AppImage dist-linux/latest-linux*.yml --clobber
+        run: gh release upload "$TAG" dist-linux/popos-linux-*.deb dist-linux/popos-linux-*.AppImage dist-linux/latest-linux*.yml --clobber
       - name: Keep the files of a test build
         if: env.TAG == ''
         uses: actions/upload-artifact@v7
         with:
-          name: tucano-linux-${{ matrix.arch }}
+          name: popos-linux-${{ matrix.arch }}
           path: |
-            dist-linux/tucano-linux-*
+            dist-linux/popos-linux-*
             dist-linux/latest-linux*.yml
           retention-days: 3

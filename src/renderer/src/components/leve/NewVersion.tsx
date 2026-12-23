@@ -1,7 +1,8 @@
-// A newer Tucano in Leve: a card at the foot of the sidebar once it's downloaded, and a row in Ajustes
+// A newer desktop app in Leve: a card at the foot of the sidebar once it's downloaded, and a row in Ajustes
 // with the version. The same state and actions as Completo's (../Update.tsx).
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
+import { PRODUCT } from '../../../../shared/product'
 import { RELEASES, notes, status, useUpdate, useWorking, workingNote } from '../Update'
 import { Icon } from '../ui'
 import { productName } from '../../brand'
@@ -19,7 +20,7 @@ export function NewVersionCard(): ReactNode {
           <Icon name="spark" size={15} />
         </span>
         <span className="lv-update__text">
-          <b>{L('ui.leve.newVersion.tucanoNextIsReady', { next: update.next })}</b>
+          <b>{L('ui.leve.newVersion.tucanoNextIsReady', { app: PRODUCT.displayName, next: update.next })}</b>
           <small>
             {working > 0 ? (
               workingNote(working)

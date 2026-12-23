@@ -49,6 +49,7 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
+import { TUCANO_SCHEME } from '../shared/identity'
 import { type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
@@ -416,7 +417,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
 // asked for it, when it is for someone else.
 function pairing(personId: string, minutes?: number, by?: string): PairingLink {
   const { code, expiresAt } = pairCodes.make(personId, minutes, by)
-  return { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt }
+  return { code, link: pairingLink({ origin: publicUrl, code }), phone: pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME), browser: `${publicUrl}/?code=${code}`, expiresAt }
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices

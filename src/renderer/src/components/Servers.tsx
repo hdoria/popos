@@ -1,6 +1,7 @@
 // Settings › Servers: Tucanos that run on a server (yours, or your company's), shown in this
 // window over the app. Desktop only; the pairing link comes from the server (`server.js pair`).
 import { useEffect, useState, type ReactNode } from 'react'
+import { IDENTITY } from '../../../shared/identity'
 import { L } from '../../../shared/lang'
 import { pairProblem } from '../../../shared/servers'
 import { confirmDialog } from './Dialogs'
@@ -102,7 +103,7 @@ export function ServersCard(): ReactNode {
             if (link.trim() && !busy) void connect()
           }}
         >
-          <input className="grow" type="password" autoComplete="off" spellCheck={false} placeholder="tucano://connect?url=…" value={link} onChange={(e) => (setLink(e.target.value), setError(''))} />
+          <input className="grow" type="password" autoComplete="off" spellCheck={false} placeholder={`${IDENTITY.scheme}://connect?url=…`} value={link} onChange={(e) => (setLink(e.target.value), setError(''))} />
           <button className="btn btn--sm btn--primary" type="submit" disabled={!link.trim() || busy}>
             {L('ui.servers.connect')}
           </button>

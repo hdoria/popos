@@ -62,11 +62,11 @@ describe('the connection page', () => {
     await page.settle()
     const input = page.document.getElementById('link') as unknown as { value: string }
     const form = page.document.getElementById('pair') as unknown as { onsubmit: (e: { preventDefault: () => void }) => Promise<void> }
-    input.value = 'tucano://connect?url=https://a.example&code=spent-spent-spent-spent'
+    input.value = 'popos://connect?url=https://a.example&code=spent-spent-spent-spent'
     await form.onsubmit({ preventDefault: () => {} })
     expect(page.document.getElementById('status')!.textContent).toBe('That link was already usedAsk for a new one.')
     expect(input.value).not.toBe('')
-    input.value = 'tucano://connect?url=https://a.example&code=good-good-good-good'
+    input.value = 'popos://connect?url=https://a.example&code=good-good-good-good'
     await form.onsubmit({ preventDefault: () => {} })
     expect(input.value).toBe('')
     expect(page.calls.map((c) => c[0])).toEqual(['pair', 'pair'])

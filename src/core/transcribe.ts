@@ -1,7 +1,6 @@
-// Dictation: audio from the window, turned into text on this machine with whisper-cli. The
-// program comes inside the app (scripts/whisper.mjs); the model, hundreds of MB, is downloaded
-// when the person turns dictation on. One already installed (Homebrew, a path in Settings) is
-// used as is. The audio leaves no file behind.
+// Dictation: audio from the window, turned into text on this machine with whisper-cli, the
+// one installed there (Homebrew, a path in Settings, TUCANO_WHISPER). The desktop app is a client and
+// packs none. The model, hundreds of MB, is downloaded when the person turns dictation on. The audio leaves no file behind.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
