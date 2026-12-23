@@ -1029,7 +1029,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [over, fine] = [new Gate(), new Gate()];
       respond = async (_call, n) => {
         await (n === 1 ? over : fine).passed();
-        return n === 1 ? { error: "authentication_failed" } : { text: "Hi!" };
+        return n === 1
+          ? { error: "authentication_failed", over: true }
+          : { text: "Hi!" };
       };
       const first = s.ask(one.id);
       await vi.waitFor(
