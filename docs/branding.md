@@ -11,9 +11,9 @@ Two layers, read in this order:
 
 The brand only touches what people read. These stay the same whatever the product or the company is called, so a rename installs over the same app and opens the same workspace, signed in, with its paired devices:
 
-- the app id (`dev.tucano.app`), `productName` (`Tucano`), the executable and the artifact names in `package.json`
-- the data folders (`TUCANO_DATA`, `~/.tucano-server`), the keychain service and the server's `server.key` and `server-token`
-- the session cookie (`tucano`), the link scheme (`tucano://`) and the update channel
+- the desktop app's id, folder, executable and link scheme (`popos://`), in `config/identity.json` ([what each one does](desktop-client.md#its-own-identity))
+- the server's data folder (`TUCANO_DATA`, `~/.tucano-server`), its `server.key` and `server-token`
+- the session cookie (`tucano`) and the update channel
 - the license and the credit to Tucano, which the About card always shows
 
 ## Renaming the product
@@ -35,9 +35,11 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 
 Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
 
-A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries, the `tucano://` link and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
+A few messages keep the word Tucano on purpose, and `test/brand-messages.test.ts` lists each one with its reason: the upstream's account, cloud and Store, its feedback and usage data (written by the people who make Tucano), and names other systems show, such as the iPhone app, the GitHub App, the system's permission entries and the wiki's "(Tucano’s version)" files. A new message that names the product uses `{product}`; that test fails on one that doesn't. A server reads the `config/product.json` that sits beside its build, which is why the Docker image ships that folder.
 
 The packaged apps take their shown names from the same file through `config/electron-builder.product.cjs`, which `package.json`'s `build.extends` loads: the macOS display name and permission prompts, and the Linux menu entry. The Windows shortcut keeps its name, since renaming it would leave the old shortcut behind on update.
+
+The icons come from one picture, `config/icon.png` (512 px, pixel art on a dark square): `build/icon.png`, `build/icon.icns` and `build/icons/` put it on a rounded tile with Apple's margins, `build/tray.png` is the drawing alone with nothing around it, and the web's `apple-touch-icon.png` and `favicon.png` are the ones a page shows. Below 64 px the drawing fills the tile.
 
 ## A company's brand
 
