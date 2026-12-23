@@ -1,24 +1,13 @@
-// A stand-in for OpenAI itself, at its own names: chatgpt.com, auth.openai.com
-// and any other a program asks for resolve to this machine, which answers with
-// a certificate the test made. So the published Codex goes the way it goes
-// with a real account. Runs inside a container with no network, whose resolver
-// is 127.0.0.1. Nothing here opens anything.
-import { createSocket } from "node:dgram";
-import { once } from "node:events";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { createServer } from "node:https";
+// A stand-in for OpenAI itself, for the published Codex: chatgpt.com and
+// auth.openai.com (provider-itself.ts).
+import { mkdirSync, writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { zstdDecompressSync } from "node:zlib";
 
 import { isRecord } from "../../src/core/ai/service";
-
-export interface Asked {
-  host: string;
-  url: string;
-  body: string;
-}
+import { ProviderItself } from "./provider-itself";
+import type { Asked } from "./provider-itself";
 
 // Settings a workspace sends, in TOML: its own, and what it requires.
 export interface Workspace {
@@ -64,17 +53,6 @@ function isOver(authorization: string | undefined): boolean {
 const layers = (contents: string | undefined): object[] =>
   contents === undefined ? [] : [{ contents, id: "fixture", name: "Casa" }];
 
-async function bodyOf(req: IncomingMessage): Promise<string> {
-  const pieces: Buffer[] = [];
-  for await (const piece of req as AsyncIterable<Buffer>) {
-    pieces.push(piece);
-  }
-  const raw = Buffer.concat(pieces);
-  return (
-    req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(raw) : raw
-  ).toString("utf-8");
-}
-
 function answers(res: ServerResponse, text: string): void {
   res.writeHead(200, { "content-type": "text/event-stream" });
   const say = (type: string, more: object): void => {
@@ -99,9 +77,7 @@ function answers(res: ServerResponse, text: string): void {
   res.end();
 }
 
-export class FakeOpenAi {
-  readonly asked: Asked[] = [];
-  readonly names = new Set<string>();
+export class FakeOpenAi extends ProviderItself {
   workspace: Workspace = {};
   // The plan of whoever allows the access at the page. Nobody, when unset.
   allows: string | undefined;
@@ -113,30 +89,6 @@ export class FakeOpenAi {
   // The one token it renews, and how many times it did.
   private renews = "R0";
   renewed = 0;
-
-  // `certificate`: a folder with leaf.pem and leaf.key.
-  async listen(certificate: string): Promise<void> {
-    const names = createSocket("udp4");
-    names.on("message", (question, from) => {
-      names.send(this.resolved(question), from.port, from.address);
-    });
-    names.bind(53, "127.0.0.1");
-    await once(names, "listening");
-    const server = createServer(
-      {
-        cert: readFileSync(path.join(certificate, "leaf.pem")),
-        key: readFileSync(path.join(certificate, "leaf.key")),
-      },
-      (req, res) => {
-        void this.serve(req, res);
-      }
-    );
-    server.on("upgrade", (_req, socket) => {
-      socket.end("HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\n\r\n");
-    });
-    server.listen(443, "127.0.0.1");
-    await once(server, "listening");
-  }
 
   // Leaves `folder` as a person's sign-in would.
   seed(folder: string, plan: string, o: { expired?: true } = {}): void {
@@ -167,39 +119,13 @@ export class FakeOpenAi {
       .map((a) => a.body);
   }
 
-  private resolved(question: Buffer): Buffer {
-    const labels: string[] = [];
-    let at = 12;
-    for (let size = question[at] ?? 0; size > 0; size = question[at] ?? 0) {
-      labels.push(question.subarray(at + 1, at + 1 + size).toString());
-      at += size + 1;
-    }
-    this.names.add(labels.join("."));
-    // IPv4 alone.
-    const known = question.readUInt16BE(at + 1) === 1;
-    const head = Buffer.from(question.subarray(0, 12));
-    head.writeUInt16BE(0x81_80, 2);
-    head.writeUInt16BE(1, 4);
-    head.writeUInt16BE(known ? 1 : 0, 6);
-    head.writeUInt32BE(0, 8);
-    const here = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 127, 0, 0, 1];
-    return Buffer.concat([
-      head,
-      question.subarray(12, at + 5),
-      Buffer.from(known ? here : []),
-    ]);
-  }
-
-  private async serve(
-    req: IncomingMessage,
+  protected async serve(
+    { authorization, body, method, url }: Asked,
     res: ServerResponse
   ): Promise<void> {
-    const body = await bodyOf(req);
-    const url = req.url ?? "";
-    this.asked.push({ body, host: req.headers.host ?? "", url });
     if (
-      req.method === "POST" &&
-      !isOver(req.headers.authorization) &&
+      method === "POST" &&
+      !isOver(authorization) &&
       /\/responses(?:\?|$)/u.test(url)
     ) {
       answers(res, "Hi!");
