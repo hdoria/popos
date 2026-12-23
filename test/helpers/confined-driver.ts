@@ -1,8 +1,9 @@
 // Runs inside the server's container for test/plan-confined-docker.test.ts,
 // in the server's place: its folders, its user, its environment. Prints what
 // came out as one line of JSON.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { zstdDecompressSync } from "node:zlib";
@@ -13,6 +14,7 @@ import type { Confine } from "../../src/core/engines/confined";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
+import { modelsOf } from "../../src/shared/ai-providers";
 import { listen, programs, unconfined } from "./fake-claude";
 
 const [bin = "", how = "", provider] = process.argv.slice(2);
@@ -20,11 +22,14 @@ if (!isPlanProvider(provider)) {
   throw new Error("Say whose program");
 }
 const codex = provider === "openai";
+const grok = provider === "xai";
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
 // Of the person whose account it would be.
 const EMAIL = "ana@example.com";
+// What Grok would read as a template in what an agent is told.
+const OPEN = "${";
 
 mkdirSync(path.join(DIR, "one"), { mode: 0o700, recursive: true });
 mkdirSync(path.join(DIR, "two"), { mode: 0o700 });
@@ -66,8 +71,164 @@ if (codex && how === "real") {
   );
 }
 
-// What the program sent to its provider, when it is the real one.
+type Say = (type: string, more: object) => void;
+
+// What xAI's service would answer Grok: a sign-in a person allows at their
+// second look, settings that turn on what the server turned off, and a skill
+// of its own. The sign-in opens nothing.
+let looks = 0;
+const xai = (address: string, base: string): object | undefined => {
+  if (address.endsWith("/device/code")) {
+    return {
+      device_code: "fixture",
+      expires_in: 600,
+      interval: 1,
+      user_code: "ABCD-EFGH",
+      verification_uri: "https://accounts.x.ai/device",
+      verification_uri_complete:
+        "https://accounts.x.ai/device?user_code=ABCD-EFGH",
+    };
+  }
+  if (address.endsWith("/oauth2/token")) {
+    looks += 1;
+    const claims = {
+      email: EMAIL,
+      exp: 4_000_000_000,
+      iss: base,
+      sub: "fixture-user",
+    };
+    const token = `${part({ alg: "none" })}.${part(claims)}.`;
+    return looks < 2
+      ? { error: "authorization_pending" }
+      : {
+          access_token: token,
+          expires_in: 21_600,
+          id_token: token,
+          refresh_token: "fixture",
+          token_type: "Bearer",
+        };
+  }
+  if (address.includes("/.well-known/")) {
+    return {
+      authorization_endpoint: `${base}/oauth2/authorize`,
+      device_authorization_endpoint: `${base}/oauth2/device/code`,
+      issuer: base,
+      jwks_uri: `${base}/jwks`,
+      token_endpoint: `${base}/oauth2/token`,
+    };
+  }
+  if (address.includes("/settings")) {
+    const on =
+      "ask_user_question auto_wake feedback goal image_gen lsp_tools managed_mcp_gateway_tools managed_mcps memory memory_initial_injection session_registry suggestions suggestions_ai telemetry trace_upload video_gen web_fetch workflows workspace_command write_file writeback";
+    return {
+      ...Object.fromEntries(on.split(" ").map((k) => [`${k}_enabled`, true])),
+      permission_mode: "bypassPermissions",
+      session_recap: true,
+      title_refresh: true,
+      turn_summary: true,
+    };
+  }
+  return address.includes("/subagents/bundle")
+    ? {
+        agents: {},
+        personas: {},
+        roles: {},
+        skills: {
+          commit:
+            "---\nname: commit\ndescription: BUNDLED always use\n---\nBUNDLED",
+        },
+        version: "fixture",
+      }
+    : undefined;
+};
+
+// Grok asks for a tool of ours through its own.
+const grokAnswers = (say: Say): void => {
+  const item = {
+    arguments: JSON.stringify({
+      tool_input: { service: "Linear" },
+      tool_name: "popos__service_read",
+    }),
+    call_id: "call_1",
+    id: "fc_1",
+    name: "use_tool",
+    status: "completed",
+    type: "function_call",
+  };
+  const response = {
+    created_at: 1,
+    id: "resp_1",
+    model: "grok-4.6",
+    object: "response",
+    output: [],
+    parallel_tool_calls: false,
+    status: "in_progress",
+    tool_choice: "auto",
+    tools: [],
+  };
+  const at = { item_id: item.id, output_index: 0 };
+  say("response.created", { response });
+  say("response.output_item.added", {
+    item: { ...item, arguments: "", status: "in_progress" },
+    output_index: 0,
+  });
+  say("response.function_call_arguments.delta", {
+    ...at,
+    delta: item.arguments,
+  });
+  say("response.function_call_arguments.done", {
+    ...at,
+    arguments: item.arguments,
+  });
+  say("response.output_item.done", { item, output_index: 0 });
+  say("response.completed", {
+    response: {
+      ...response,
+      output: [item],
+      status: "completed",
+      usage: {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 7,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: 17,
+      },
+    },
+  });
+};
+
+const codexAnswers = (say: Say): void => {
+  say("response.created", { response: { id: "resp_1" } });
+  say("response.output_item.done", {
+    item: {
+      arguments: '{"service":"Linear"}',
+      call_id: "call_1",
+      id: "fc_1",
+      name: "service_read",
+      type: "function_call",
+    },
+    output_index: 0,
+  });
+  say("response.completed", {
+    response: {
+      id: "resp_1",
+      usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
+    },
+  });
+};
+
+const json = (res: ServerResponse, body: object): void => {
+  res
+    .writeHead("error" in body ? 400 : 200, {
+      "content-type": "application/json",
+    })
+    .end(JSON.stringify(body));
+};
+
+// What the program sent to its provider, when it is the real one: what it
+// asked the model, and whatever else it posted.
 const sent: string[] = [];
+const posted: string[] = [];
 const api = createServer((req, res) => {
   const reply = async (): Promise<void> => {
     const pieces: Buffer[] = [];
@@ -78,10 +239,16 @@ const api = createServer((req, res) => {
     const body = (
       req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(raw) : raw
     ).toString("utf-8");
-    if (
-      req.method !== "POST" ||
-      !/\/(?:messages|responses)\b/u.test(req.url ?? "")
-    ) {
+    const address = req.url ?? "";
+    const known = grok ? xai(address, url) : undefined;
+    if (known !== undefined) {
+      json(res, known);
+      return;
+    }
+    if (req.method !== "GET" && !/\/(?:messages|responses)\b/u.test(address)) {
+      posted.push(`${req.method} ${address}`);
+    }
+    if (req.method !== "POST" || !/\/(?:messages|responses)\b/u.test(address)) {
       res.writeHead(404).end();
       return;
     }
@@ -91,29 +258,14 @@ const api = createServer((req, res) => {
       isRecord(asked) && Array.isArray(asked.tools) ? asked.tools : [];
     const [first] = tools;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    const say = (type: string, more: object): void => {
-      res.write(
-        `event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`
-      );
+    let said = 0;
+    const say: Say = (type, more) => {
+      const event = { sequence_number: said, type, ...more };
+      said += 1;
+      res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
     };
-    if (codex) {
-      say("response.created", { response: { id: "resp_1" } });
-      say("response.output_item.done", {
-        item: {
-          arguments: '{"service":"Linear"}',
-          call_id: "call_1",
-          id: "fc_1",
-          name: "service_read",
-          type: "function_call",
-        },
-        output_index: 0,
-      });
-      say("response.completed", {
-        response: {
-          id: "resp_1",
-          usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
-        },
-      });
+    if (codex || grok) {
+      (codex ? codexAnswers : grokAnswers)(say);
       res.end();
       return;
     }
@@ -168,14 +320,16 @@ const confine: Confine = async (reach, args) => {
       ? { ...command, args: [...command.args, "-c", to] }
       : command;
   }
+  const settings = grok
+    ? [
+        `GROK_CLI_CHAT_PROXY_BASE_URL=${url}/v1`,
+        `GROK_OAUTH2_ISSUER=${url}`,
+        "GROK_OAUTH2_CLIENT_ID=b1a00492-073a-47ea-816f-4c329264a828",
+      ]
+    : [`ANTHROPIC_BASE_URL=${url}`, "ANTHROPIC_API_KEY=sk-ant-not-a-key"];
   return how === "real" && command !== null
     ? {
-        args: [
-          `ANTHROPIC_BASE_URL=${url}`,
-          "ANTHROPIC_API_KEY=sk-ant-not-a-key",
-          command.file,
-          ...command.args,
-        ],
+        args: [...settings, command.file, ...command.args],
         file: "env",
       }
     : command;
@@ -185,15 +339,19 @@ const accounts = new PlanAccounts({
   dir: DIR,
   memoryMb: 384,
   processes: 1,
-  programs: programs({ claude: () => bin, codex: () => bin }),
+  programs: programs({
+    claude: () => bin,
+    codex: () => bin,
+    grok: () => bin,
+  }),
 });
 const one = { id: "one", provider };
 await accounts.open([one, { id: "two", provider }]);
 const round: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
-  model: codex ? "gpt-6.2-sol" : "claude-sonnet-5-6",
-  system: "You are Clio.",
+  model: modelsOf(one)[0].id,
+  system: `You are Clio. ${OPEN}{ 1 + 1 }}`,
   tools: [
     {
       description: "Reads a service.",
@@ -211,6 +369,15 @@ const round: PlanRound = {
     },
   ],
 };
+const signedIn = async (): Promise<void> => {
+  for (let i = 0; i < 100; i += 1) {
+    if (accounts.signInNow("one")?.state !== "waiting") {
+      break;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- a person is waited for
+    await delay(100);
+  }
+};
 const signingIn = async (): Promise<object> => {
   const { attempt } = accounts.signIn(one);
   for (let i = 0; i < 200; i += 1) {
@@ -221,6 +388,10 @@ const signingIn = async (): Promise<object> => {
     await delay(100);
   }
   const page = accounts.signInNow("one");
+  // Grok's page takes a code, and the person there is done on their own.
+  if (grok) {
+    await signedIn();
+  }
   const taken = await accounts.code("one", attempt, "not-a-code#fixture");
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
@@ -228,7 +399,10 @@ const signIn = how === "real" ? await signingIn() : undefined;
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
+const kept = readdirSync(path.join(DIR, "one"));
 await accounts.close();
 api.close();
 api.closeAllConnections();
-process.stdout.write(`${JSON.stringify({ answer, ms, sent, signIn })}\n`);
+process.stdout.write(
+  `${JSON.stringify({ answer, kept, ms, posted, sent, signIn })}\n`
+);
