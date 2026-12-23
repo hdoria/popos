@@ -48,6 +48,12 @@ export const roundArgs = (round: PlanRound, home: string): string[] => [
   path.join(home, PROMPT),
 ];
 
+// A machine's own settings for every Grok on it, which win over a call's.
+export const MACHINE = [
+  "/etc/grok/managed_config.toml",
+  "/etc/grok/requirements.toml",
+];
+
 export const SIGN_IN = ["login", "--device-auth"];
 export const SIGN_OUT = ["logout"];
 
@@ -249,10 +255,12 @@ export class GrokOutput {
       }
       case "result": {
         const [error] = names(event.errors);
+        // Ended from outside, it says so in a word that is not the service's.
+        const its =
+          event.subtype !== "error_max_turns" &&
+          event.stop_reason !== "cancelled";
         return this.failed(
-          typeof error === "string" && event.subtype !== "error_max_turns"
-            ? failureOf(error)
-            : "unavailable"
+          typeof error === "string" && its ? failureOf(error) : "unavailable"
         );
       }
       default: {

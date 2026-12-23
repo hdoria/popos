@@ -109,6 +109,8 @@ interface Out {
   refuses: boolean;
   sent: string[];
   signIn?: unknown;
+  // The settings it was given and doesn't know.
+  unknown?: unknown;
 }
 
 interface Found {
@@ -338,7 +340,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     it.skipIf(grok === undefined)(
       "holds the published Grok Build too, whatever its service turns on",
       () => {
-        const { answer, kept, ms, posted, sent, signIn } = inside(
+        const { answer, kept, ms, posted, sent, signIn, unknown } = inside(
           grok ?? "",
           "real",
           "xai"
@@ -358,7 +360,8 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
           end: "completed",
           ok: true,
         });
-        // One question to the model, and nothing of it to anyone else.
+        // One question to the model, and nothing of it to anyone else. Nor
+        // did it ask what the account's team would have it do.
         expect(sent).toHaveLength(1);
         expect(posted).toStrictEqual([]);
         const { tools } = parsed(sent[0] ?? "", hasTools);
@@ -369,24 +372,32 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         // What the agent is told, as it was written.
         expect(sent[0]).toContain(`You are Clio. ${OPEN}{ 1 + 1 }}`);
         expect(sent[0]).toContain("/state/server.key");
-        for (const other of ["SENTINEL", "BUNDLED"]) {
+        for (const other of ["SENTINEL", "BUNDLED", "PLANTED"]) {
           expect(sent[0]).not.toContain(other);
         }
         // It knows whose account it is, and doesn't tell the model.
         expect(sent[0]).toContain(
           String.raw`The person you are answering now is named \"Rui\".`
         );
-        for (const other of ["dona@example.com", "Fixture", "bbbbbbbb-"]) {
+        for (const other of [
+          "dona@example.com",
+          "Fixture",
+          "bbbbbbbb-",
+          "cccccccc-",
+        ]) {
           expect(sent[0]).not.toContain(other);
         }
         expect(sent[0]).not.toMatch(
           /timezone|working directory|OS Version|popos-ai-/iu
         );
-        // Its sign-in alone stays.
+        expect(unknown).toStrictEqual([]);
+        // It left its sign-in alone there, and ran nothing of the rest.
+        const planted =
+          ".env AGENTS.md GROK.md config.toml hooks requirements.toml skills";
         expect(kept).toContain("auth.json");
-        expect(kept.filter((f) => !f.startsWith("auth.json"))).toStrictEqual(
-          []
-        );
+        expect(
+          kept.filter((f) => !f.startsWith("auth.json")).toSorted()
+        ).toStrictEqual(planted.split(" "));
       },
       120_000
     );

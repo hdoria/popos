@@ -1,13 +1,20 @@
 // Grok answering for the server through a subscription (docs/adr/0012), with a
 // stand-in for the program: test/helpers/fake-grok.ts. What every program
 // shares is in claude-accounts.test.ts.
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { grokProgram } from "../src/core/engines/grok-program";
 import { grokPage } from "../src/core/engines/grok-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import type { SignInEnded } from "../src/core/engines/plan-accounts";
@@ -342,13 +349,45 @@ describe.runIf(unix)("a call to Grok", () => {
       { timeout: 10_000 }
     );
     stop.abort();
-    await expect(answer).resolves.toMatchObject({ ok: false });
+    // Which says nothing of the account: neither its limit nor its sign-in.
+    await expect(answer).resolves.toStrictEqual({
+      ok: false,
+      reason: "unavailable",
+    });
     expect(existsSync(fake.calls[0]?.env.HOME ?? "/")).toBeFalsy();
     await vi.waitFor(() => {
       expect(() => process.kill(Number(readFileSync(pid, "utf-8")), 0)).toThrow(
         "ESRCH"
       );
     });
+  });
+
+  it("is not asked where the machine has settings of its own for it", async () => {
+    await signIn(ONE, "one");
+    const settings = path.join(dir, "requirements.toml");
+    const held = new PlanAccounts({
+      confine: unconfined,
+      dir: path.join(dir, "accounts"),
+      memoryMb: 384,
+      processes: 1,
+      programs: {
+        ...programs(),
+        xai: grokProgram(
+          async () => await Promise.resolve(fake.bin),
+          [settings]
+        ),
+      },
+    });
+    await expect(held.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: true,
+    });
+    writeFileSync(settings, "");
+    await expect(held.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+      ok: false,
+      reason: "missing",
+    });
+    expect(fake.calls).toHaveLength(1);
+    await held.close();
   });
 
   it.each([

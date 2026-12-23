@@ -1,5 +1,6 @@
 // Grok Build as a subscription's program (docs/adr/0012): `grok` with a prompt
 // file for a call, `grok login` for the account.
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { rootCertificates } from "node:tls";
@@ -14,6 +15,7 @@ import {
   grokEnvironment,
   GrokOutput,
   grokPage,
+  MACHINE,
   PROMPT,
   roundArgs,
   roundPrompt,
@@ -74,10 +76,16 @@ async function ask(
   return output.ended();
 }
 
-export function grokProgram(bin: () => Promise<string>): PlanProgram {
+export function grokProgram(
+  bin: () => Promise<string>,
+  machine: readonly string[] = MACHINE
+): PlanProgram {
   const lists = new ToolLists();
   return {
     answer: async (round, run) => {
+      if (machine.some((file) => existsSync(file))) {
+        return { ok: false, reason: "missing" };
+      }
       if (round.tools.length === 0) {
         return await ask(round, run, undefined);
       }

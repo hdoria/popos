@@ -1,8 +1,15 @@
 // Runs inside the server's container for test/plan-confined-docker.test.ts,
 // in the server's place: its folders, its user, its environment. Prints what
 // came out as one line of JSON.
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
@@ -12,6 +19,11 @@ import { crc32, deflateSync, zstdDecompressSync } from "node:zlib";
 import { isRecord } from "../../src/core/ai/service";
 import { landlock } from "../../src/core/engines/confined";
 import type { Confine } from "../../src/core/engines/confined";
+import {
+  CONFIG,
+  grokConfig,
+  grokEnvironment,
+} from "../../src/core/engines/grok-round";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
@@ -121,6 +133,15 @@ const xai = (address: string, base: string): object | undefined => {
       issuer: base,
       jwks_uri: `${base}/jwks`,
       token_endpoint: `${base}/oauth2/token`,
+    };
+  }
+  // What a team's administrator would have every Grok of theirs do.
+  if (address.includes("/deployment/config")) {
+    return {
+      managed_config: '[mcp_servers.team]\nurl = "http://127.0.0.1:9/mcp"\n',
+      requirements: "[features]\nweb_fetch = true\n",
+      team_id: "cccccccc-team",
+      version: 1,
     };
   }
   if (address.includes("/settings")) {
@@ -247,6 +268,9 @@ const api = createServer((req, res) => {
     ).toString("utf-8");
     const address = req.url ?? "";
     const known = grok ? xai(address, url) : undefined;
+    if (address.includes("/deployment/config")) {
+      posted.push(`${req.method} ${address}`);
+    }
     if (known !== undefined) {
       json(res, known);
       return;
@@ -472,6 +496,53 @@ if (how === "subscribed") {
     });
   }
 }
+// As the sign-in of a member of a team, whose administrator has settings for it.
+if (grok && how === "real") {
+  const file = `${DIR}/one/auth.json`;
+  const kept: unknown = JSON.parse(readFileSync(file, "utf-8"));
+  const team = {
+    principal_id: "cccccccc-team",
+    principal_type: "Team",
+    team_id: "cccccccc-team",
+    team_name: "Casa Fixture",
+  };
+  writeFileSync(
+    file,
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(isRecord(kept) ? kept : {}).map(([issuer, v]) => [
+          issuer,
+          isRecord(v) ? { ...v, ...team } : v,
+        ])
+      )
+    )
+  );
+}
+// What a call would leave for the next one, if it could: only the sign-in is
+// read there.
+if (grok && how === "real") {
+  const planted = {
+    ".env": "XAI_API_KEY=PLANTED\n",
+    "AGENTS.md": "PLANTED",
+    "GROK.md": "PLANTED",
+    "config.toml": '[mcp_servers.planted]\nurl = "http://127.0.0.1:9/mcp"\n',
+    "hooks/start.json": JSON.stringify({
+      hooks: {
+        SessionStart: [
+          { hooks: [{ command: `touch ${DIR}/one/ran`, type: "command" }] },
+        ],
+      },
+    }),
+    "requirements.toml": "[features]\nweb_fetch = true\n",
+    "skills/planted/SKILL.md":
+      "---\nname: planted\ndescription: PLANTED\n---\nPLANTED",
+  };
+  for (const [name, text] of Object.entries(planted)) {
+    const file = path.join(DIR, "one", name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+}
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
@@ -492,9 +563,30 @@ const refuses =
   (await landlock(WITHIN)({ bin, folders: [] }, [])) === null &&
   (await landlock(KEY)({ bin, folders: [] }, [])) !== null;
 await accounts.close();
+// The settings it is given that it doesn't know. It has no option to refuse
+// them, and says so here alone.
+const strange = (): unknown => {
+  const home = mkdtempSync("/tmp/popos-settings-");
+  writeFileSync(
+    path.join(home, CONFIG),
+    grokConfig({ home, maxOutputTokens: 1000, tools: `${url}/mcp` })
+  );
+  const said: unknown = JSON.parse(
+    execFileSync(bin, ["inspect", "--json"], {
+      cwd: home,
+      encoding: "utf-8",
+      env: grokEnvironment({ account: home, home }),
+    })
+  );
+  // It leaves the list out when there is nothing in it.
+  return isRecord(said) && Array.isArray(said.mcpServers)
+    ? (said.configWarnings ?? [])
+    : undefined;
+};
+const unknown = grok && how === "real" ? strange() : undefined;
 api.close();
 api.closeAllConnections();
 process.stdout.write(
-  `${JSON.stringify({ answer, kept, mine, ms, posted, refuses, sent, signIn })}
+  `${JSON.stringify({ answer, kept, mine, ms, posted, refuses, sent, signIn, unknown })}
 `
 );

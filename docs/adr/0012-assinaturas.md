@@ -106,6 +106,9 @@ Em volta disso:
 - As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
 - O serviço da xAI pode mandar ao Grok configurações, skills e agentes próprios. Tudo isso é desligado nas opções da chamada, e a abertura do programa é conferida: só `search_tool` e `use_tool`, só o servidor de ferramentas do PopOS, nenhuma skill.
+- O administrador de um time da xAI pode ter configurações para todo Grok dele (servidores MCP, exigências, hooks), que venceriam as nossas. O programa não as busca: a mesma prova entra como membro de um time e falha se elas forem pedidas. As da máquina, em `/etc/grok`, o programa lê sempre. A imagem não as tem, e onde elas existem o servidor não executa o Grok.
+- O Grok não tem uma opção que recuse uma configuração desconhecida. A prova pergunta ao programa publicado se ele conhece todas as que recebe, e a versão só muda com o código.
+- Do que estiver na pasta da conta, o Grok lê só a credencial. A prova planta ali instruções, skill, hook, MCP e `.env`, e nada disso vale.
 - Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
 - A saída de cada programa é lida até 4 MB, como a resposta de uma API, mais o tamanho do que ele recebeu, porque o Codex repete a mensagem com as imagens. A leitura termina com o programa mesmo que outro processo segure a saída aberta.
 
@@ -128,7 +131,8 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | Situação | O que acontece |
 | --- | --- |
 | Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só. O Grok não informa a hora, nem o nome do plano ou o quanto dele foi usado |
-| Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
+| Entrada que não vale mais, dita pelo programa | A conta fica "Precisa entrar de novo" |
+| Programa encerrado antes de responder | A conta fica como estava |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
 | Conta que não atende quem pediu | O agente recusa, sem dizer de quem ela é |

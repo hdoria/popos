@@ -94,6 +94,10 @@ init({
 if (answer.hang) {
   const child = spawn("sleep", ["300"], { stdio: "ignore" });
   writeFileSync(file.replace("auth.json", "child.pid"), String(child.pid));
+  // The real one says it was cancelled, and goes.
+  process.once("SIGTERM", () => {
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, stop_reason: "cancelled", errors: ["cancelled"] }) + "\n", () => process.exit(143));
+  });
   setInterval(() => undefined, 1000);
   await new Promise(() => {});
 }
