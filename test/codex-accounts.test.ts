@@ -85,6 +85,7 @@ let respond: (
 let person: FakeSignIn;
 let status: () => FakeStatus | Promise<FakeStatus>;
 let settings: FakeSettings;
+let asked: () => FakeStatus;
 let host: PlanAccounts;
 
 const folderOf = (id: string): string => path.join(dir, "accounts", id);
@@ -110,9 +111,11 @@ beforeEach(async () => {
   person = () => "ana";
   status = () => "said";
   settings = {};
+  asked = () => "said";
   fake = await fakeCodex(dir, {
     answer: async (call, n) => await respond(call, n),
     signIn: async (n) => await person(n),
+    page: () => asked(),
     settings: () => settings,
     status: async () => await status(),
   });
@@ -748,6 +751,17 @@ describe.runIf(unix)("signing in to Codex", () => {
     expect(ended).toHaveBeenCalledOnce();
     expect(kept).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
     expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual(["auth.json"]);
+  });
+
+  it("says when OpenAI gives no code, which is nothing of this server", async () => {
+    asked = () => "fails";
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "failed");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "declined" });
+    asked = () => "quits";
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "failed");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "missing" });
   });
 
   it("tells when it ends with nobody signed in", async () => {

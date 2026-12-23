@@ -183,6 +183,9 @@ const answers = {
   initialize: ({ capabilities }) => { silent = capabilities.optOutNotificationMethods ?? []; return { userAgent: "stand-in" }; },
   "account/read": () => ({ requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null }),
   "account/login/start": async (params) => {
+    const how = await ask("page", {});
+    if (how === "quits") process.exit(1);
+    if (how === "fails") throw new Error("raw words of the program");
     if (params.type !== "chatgptDeviceCode") throw new Error("not the sign-in with a code");
     const wait = async () => {
       const name = await ask("login", {});
@@ -232,6 +235,8 @@ export async function fakeCodex(
     signIn: FakeSignIn;
     // Asked each time it is to say whether its folder is signed in.
     status?: () => FakeStatus | Promise<FakeStatus>;
+    // Asked each time it is to show the page.
+    page?: () => FakeStatus;
     // Asked each time it is to say what it runs with.
     settings?: () => FakeSettings;
   }
@@ -260,6 +265,9 @@ export async function fakeCodex(
       }
       case "/status": {
         return (await o.status?.()) ?? "said";
+      }
+      case "/page": {
+        return o.page?.() ?? "said";
       }
       case "/settings": {
         return o.settings?.() ?? {};

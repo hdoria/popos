@@ -57,11 +57,16 @@ class Conversation {
 
   // What it answers. Undefined for an error, or when it left first.
   async ask(method: string, params?: Message): Promise<unknown> {
+    const answer = await this.reply(method, params);
+    return answer?.result;
+  }
+
+  // The same, with its error if it gave one.
+  async reply(method: string, params?: Message): Promise<Message | undefined> {
     const id = this.say(method, params);
-    const answer = await this.until((message) =>
+    return await this.until((message) =>
       message.id === id && message.method === undefined ? message : undefined
     );
-    return answer?.result;
   }
 
   // Hands over what it says, in order, until `read` makes something of it.
@@ -120,18 +125,20 @@ async function standing(
   return { signedIn, ...(setElsewhere === undefined ? {} : { setElsewhere }) };
 }
 
-// The person signs in at the page, and it hears of it by itself.
+// The person signs in at the page, and it hears of it by itself. "declined"
+// when OpenAI gave no page to sign in at.
 async function signedInAtPage(
   run: Run,
   show: (page: SignInPage) => void
-): Promise<boolean> {
+): Promise<boolean | "declined"> {
   const child = await launch(run, codexArgs(run.home));
   const codex = await new Conversation(child).open();
-  const page = codexPage(
-    await codex.ask("account/login/start", { type: "chatgptDeviceCode" })
-  );
+  const asked = await codex.reply("account/login/start", {
+    type: "chatgptDeviceCode",
+  });
+  const page = codexPage(asked?.result);
   if (page === undefined) {
-    return false;
+    return asked !== undefined && "declined";
   }
   show(page);
   const signedIn = await codex.until(({ method, params }) =>
@@ -147,7 +154,11 @@ async function signIn(
   run: Run,
   { page }: { page: (page: SignInPage) => void }
 ): Promise<SignedIn | NotSignedIn | undefined> {
-  if (!(await signedInAtPage(run, page))) {
+  const signed = await signedInAtPage(run, page);
+  if (signed === "declined") {
+    return { failed: signed };
+  }
+  if (!signed) {
     return undefined;
   }
   // What a workspace sends comes as it starts signed in, as each call will.

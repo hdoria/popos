@@ -316,7 +316,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         expect(sent[0]).not.toContain("SENTINEL");
         // Its sign-in needs its provider's page first, out of reach here.
         expect(signIn).toMatchObject({
-          left: { reason: "missing", state: "failed" },
+          left: { reason: "declined", state: "failed" },
         });
       },
       120_000

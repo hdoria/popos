@@ -58,6 +58,9 @@ const rulesOf = (provider: PlanProvider): string =>
 const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
   ({
     expired: L("ui.aiAccounts.expired"),
+    declined: L("ui.aiAccounts.declined", {
+      company: AI_CATALOG[provider].name,
+    }),
     managed: L("ui.aiAccounts.managed"),
     missing: L("ui.aiAccounts.missing", { program: PLANS[provider].program }),
     refused: L("ui.aiAccounts.refused"),
