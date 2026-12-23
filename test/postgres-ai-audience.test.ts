@@ -866,29 +866,65 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
 
       const attempt = { attempt: "attempt", id };
+      // Each is asked only after the one before was refused.
       for (const no of [
-        accounts.setAudience(ana, { audience: "everyone", id }),
-        accounts.signIn(ana, id),
-        accounts.signInNow(ana, attempt),
-        accounts.finish(ana, { ...attempt, code: "x" }),
-        accounts.connect(ana, { name: "Claude Novo", provider: "anthropic" }),
+        async () => {
+          await accounts.setAudience(ana, { audience: "everyone", id });
+        },
+        async () => await accounts.signIn(ana, id),
+        async () => await accounts.signInNow(ana, attempt),
+        async () => {
+          await accounts.finish(ana, { ...attempt, code: "x" });
+        },
+        async () =>
+          await accounts.connect(ana, {
+            name: "Claude Novo",
+            provider: "anthropic",
+          }),
         // Nobody else's, nor one there never was.
-        accounts.setAudience(ana, { audience: "owner", id: other }),
-        accounts.remove(ana, other),
-        accounts.remove(ana, "no-such-account"),
-        accounts.remove(member, id),
-        s.ai.settings(ana),
+        async () => {
+          await accounts.setAudience(ana, { audience: "owner", id: other });
+        },
+        async () => {
+          await accounts.remove(ana, other);
+        },
+        async () => {
+          await accounts.remove(ana, "no-such-account");
+        },
+        async () => {
+          await accounts.remove(member, id);
+        },
+        async () => await s.ai.settings(ana),
       ]) {
-        await expect(refusal(no)).resolves.toBe("not-allowed");
+        await expect(refusal(no())).resolves.toBe("not-allowed");
       }
       expect(programs.removed).toStrictEqual([]);
 
       await expect(refusal(accounts.remove(ana, id))).resolves.toBe("ok");
       expect(programs.removed).toStrictEqual([id]);
       await expect(accounts.mine(ana)).resolves.toStrictEqual([]);
+    }, 60_000);
 
+    it("is out of its person's reach too while they are suspended", async () => {
+      const s = await server();
+      const id = await s.connect();
+      const { accounts } = s.ai;
       await s.people(owner, "suspendPerson", { id: ana });
-      await expect(refusal(accounts.mine(ana))).resolves.toBe("not-allowed");
+      for (const no of [
+        async () => await accounts.mine(ana),
+        async () => {
+          await accounts.setAudience(ana, { audience: "owner", id });
+        },
+        async () => {
+          await accounts.cancel(ana, { attempt: "attempt", id });
+        },
+        async () => {
+          await accounts.remove(ana, id);
+        },
+      ]) {
+        await expect(refusal(no())).resolves.toBe("not-allowed");
+      }
+      expect(programs.removed).toStrictEqual([]);
     }, 60_000);
 
     it("sends nothing while the database can't say whom it answers, and says so as a passing failure", async () => {
