@@ -1,6 +1,7 @@
 // The width of the sidebar's list, which the person drags (the edge between the sidebar and the page).
 // Kept in this browser or app, since it's about this screen: a wide monitor and a laptop want
-// different ones. The rail of icons on its left has a width of its own (rail.css --rail-w).
+// different ones. The rail of icons on its left has a width of its own (rail.css --rail-w), wider on
+// a touch screen; this is the one with a mouse.
 export const RAIL_WIDTH = 52
 export const SIDEBAR_DEFAULT = 248
 export const SIDEBAR_MIN = 200
@@ -8,8 +9,8 @@ export const SIDEBAR_MAX = 480
 const KEY = 'tucano.sidebar-width'
 
 // Never so wide that, with the rail, the page has less than half the window.
-export function clampSidebarWidth(width: number, windowWidth: number): number {
-  const max = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.floor(windowWidth / 2) - RAIL_WIDTH))
+export function clampSidebarWidth(width: number, windowWidth: number, rail = RAIL_WIDTH): number {
+  const max = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.floor(windowWidth / 2) - rail))
   return Math.round(Math.min(max, Math.max(SIDEBAR_MIN, width)))
 }
 
