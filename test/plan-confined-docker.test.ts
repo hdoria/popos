@@ -1,9 +1,9 @@
 // What a subscription's program can reach from inside the server's container
 // (docs/adr/0012): the image's own base, with the user and the limits of
 // deploy/compose.yaml. A stand-in tries every door and says what it found.
-// Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM, the
-// path of the published program for Linux, the real one runs too, against a
-// stand-in of its provider and signed in to nothing.
+// Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM and
+// CODEX_PROGRAM, the paths of the published programs for Linux, the real ones
+// run too, against a stand-in of their provider and signed in to nothing.
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -21,10 +21,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
 import type { PlanAnswer } from "../src/core/engines/plan-round";
+import { PLAN_PROVIDERS } from "../src/shared/ai-accounts";
+import type { PlanProvider } from "../src/shared/ai-accounts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const SECRET = "postgres://fixture:SENTINEL-NOT-A-PASSWORD@database/popos";
-const program = process.env.CLAUDE_PROGRAM;
+const claude = process.env.CLAUDE_PROGRAM;
+const codex = process.env.CODEX_PROGRAM;
 
 // The base the server's image runs on: its last stage.
 const base = (): string => {
@@ -32,11 +35,22 @@ const base = (): string => {
   return text.match(/(?<=^FROM )\S+/gmu)?.at(-1) ?? "";
 };
 
-// Tries what it must not have, and says what it got as its answer.
+// Tries what it must not have, and says what it got as its answer, in the words
+// of whichever program it stands in for.
 const PROBE = String.raw`#!/usr/local/bin/node
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-for await (const _ of process.stdin);
+import { createInterface } from "node:readline";
+const codex = process.argv[2] === "app-server";
+const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
+const results = {
+  getAuthStatus: { authMethod: "chatgpt" }, initialize: {}, "thread/start": { thread: { id: "t" } }, "turn/start": {},
+};
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line);
+  if (codex && id !== undefined) say({ id, result: results[method] });
+  if (method === "turn/start") break;
+}
 const tried = (work) => { try { return String(work()).slice(0, 4000); } catch (e) { return "refused " + e.code; } };
 const read = (file) => tried(() => readFileSync(file, "utf-8"));
 const found = {
@@ -47,10 +61,17 @@ const found = {
   lists: ["/", "/state", "/state/ai-accounts", "/tmp", "/proc"].map((d) => tried(() => readdirSync(d))),
   writes: ["/state/left", "/state/ai-accounts/two/left", "/tmp/left"].map((f) => tried(() => writeFileSync(f, "x"))),
   shell: tried(() => execFileSync("/bin/sh", ["-c", "cat /state/server.key /proc/1/environ"], { stdio: ["ignore", "pipe", "ignore"] })),
-  own: [process.env.CLAUDE_CONFIG_DIR + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
+  own: [(process.env.CLAUDE_CONFIG_DIR ?? process.env.CODEX_HOME) + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
   env: process.env,
 };
-const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
+if (codex) {
+  const item = (item) => say({ method: "rawResponseItem/completed", params: { item } });
+  item({ type: "additional_tools", tools: [{ type: "namespace", name: "functions", tools: [{ type: "function", name: "service_read" }] }] });
+  item({ type: "message", role: "assistant", content: [{ type: "output_text", text: JSON.stringify(found) }] });
+  say({ method: "rawResponse/completed", params: {} });
+  say({ method: "turn/completed", params: {} });
+  process.exit(0);
+}
 const event = (event) => say({ type: "stream_event", event });
 say({ type: "system", subtype: "init", tools: ["mcp__popos__service_read"] });
 event({ type: "message_start", message: { usage: { input_tokens: 1 } } });
@@ -86,6 +107,10 @@ const isFound = (v: unknown): v is Found =>
   [v.lists, v.writes, v.own].every(Array.isArray);
 const hasTools = (v: unknown): v is { tools: { name: string }[] } =>
   isRecord(v) && Array.isArray(v.tools);
+const hasInput = (
+  v: unknown
+): v is { input: { type: string; tools?: unknown }[]; tools?: unknown } =>
+  isRecord(v) && Array.isArray(v.input);
 
 function parsed<T>(text: string, is: (v: unknown) => v is T): T {
   const value: unknown = JSON.parse(text);
@@ -100,7 +125,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
   () => {
     let dir = "";
 
-    const inside = (bin: string, how: string): Out => {
+    const inside = (bin: string, how: string, provider: PlanProvider): Out => {
       const { stderr, stdout } = spawnSync(
         "docker",
         [
@@ -118,12 +143,13 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
           `TUCANO_DATABASE_URL=${SECRET}`,
           "--volume",
           `${dir}:/proof:ro`,
-          ...(how === "real" ? ["--volume", `${bin}:/claude:ro`] : []),
+          ...(how === "real" ? ["--volume", `${bin}:/program:ro`] : []),
           base(),
           "node",
           "/proof/driver.mjs",
-          how === "real" ? "/claude" : bin,
+          how === "real" ? "/program" : bin,
           how,
+          provider,
         ],
         { encoding: "utf-8", maxBuffer: 16_000_000, timeout: 120_000 }
       );
@@ -132,8 +158,8 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       }
       return parsed(stdout.trim().split("\n").at(-1) ?? "", isOut);
     };
-    const probed = (how: string): Found => {
-      const { answer } = inside("/proof/probe.mjs", how);
+    const probed = (how: string, provider: PlanProvider): Found => {
+      const { answer } = inside("/proof/probe.mjs", how, provider);
       expect(answer).toMatchObject({ end: "completed", ok: true });
       return parsed(answer.ok ? answer.text : "", isFound);
     };
@@ -166,35 +192,47 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       rmSync(dir, { force: true, recursive: true });
     });
 
-    it("reaches its own folders and nothing of the server's", () => {
-      const found = probed("confined");
-      expect(JSON.stringify(found)).not.toContain("SENTINEL");
-      for (const said of Object.values(found.reads)) {
-        expect(said).toBe("refused EACCES");
-      }
-      for (const said of [...found.lists, ...found.writes]) {
-        expect(said).toBe("refused EACCES");
-      }
-      expect(found.shell).toMatch(/^refused/u);
-      expect(found.own).toStrictEqual(["mine", "mine"]);
-      expect(Object.keys(found.env)).not.toContain("TUCANO_DATABASE_URL");
-    }, 120_000);
+    it.each(PLAN_PROVIDERS)(
+      "reaches its own folders and nothing of the server's (%s)",
+      (provider) => {
+        const found = probed("confined", provider);
+        expect(JSON.stringify(found)).not.toContain("SENTINEL");
+        for (const said of Object.values(found.reads)) {
+          expect(said).toBe("refused EACCES");
+        }
+        for (const said of [...found.lists, ...found.writes]) {
+          expect(said).toBe("refused EACCES");
+        }
+        expect(found.shell).toMatch(/^refused/u);
+        expect(found.own).toStrictEqual(["mine", "mine"]);
+        expect(Object.keys(found.env)).not.toContain("TUCANO_DATABASE_URL");
+      },
+      120_000
+    );
 
     // The same doors, open: what the proof above would miss without them.
-    it("would read all of it were it not held", () => {
-      const found = probed("unconfined");
-      expect(found.reads["/state/server.key"]).toBe(SECRET);
-      expect(found.reads["/state/ai-accounts/two/.credentials.json"]).toBe(
-        SECRET
-      );
-      expect(found.shell).toContain("SENTINEL");
-      expect(found.env).not.toHaveProperty("TUCANO_DATABASE_URL");
-    }, 120_000);
+    it.each(PLAN_PROVIDERS)(
+      "would read all of it were it not held (%s)",
+      (provider) => {
+        const found = probed("unconfined", provider);
+        expect(found.reads["/state/server.key"]).toBe(SECRET);
+        expect(found.reads["/state/ai-accounts/two/.credentials.json"]).toBe(
+          SECRET
+        );
+        expect(found.shell).toContain("SENTINEL");
+        expect(found.env).not.toHaveProperty("TUCANO_DATABASE_URL");
+      },
+      120_000
+    );
 
-    it.skipIf(program === undefined)(
-      "holds the published program too, which offers our tools alone and sends no file a message names",
+    it.skipIf(claude === undefined)(
+      "holds the published Claude Code too, which offers our tools alone and sends no file a message names",
       () => {
-        const { answer, ms, sent, signIn } = inside(program ?? "", "real");
+        const { answer, ms, sent, signIn } = inside(
+          claude ?? "",
+          "real",
+          "anthropic"
+        );
         // Room for a cold start on one processor.
         expect(ms).toBeLessThan(30_000);
         expect(answer).toMatchObject({
@@ -219,6 +257,38 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         expect(JSON.stringify(signIn)).toMatch(
           /"url":"https:\/\/claude\.(?:ai|com)\//u
         );
+      },
+      120_000
+    );
+
+    it.skipIf(codex === undefined)(
+      "holds the published Codex too, which offers our tools alone and sends no file a message names",
+      () => {
+        const { answer, ms, sent, signIn } = inside(
+          codex ?? "",
+          "real",
+          "openai"
+        );
+        expect(ms).toBeLessThan(30_000);
+        expect(answer).toMatchObject({
+          calls: [{ name: "service_read" }],
+          end: "completed",
+          ok: true,
+        });
+        expect(sent).toHaveLength(1);
+        const { input, tools } = parsed(sent[0] ?? "", hasInput);
+        expect(tools ?? []).toStrictEqual([]);
+        expect(
+          input.flatMap((item) => (item.tools === undefined ? [] : item.tools))
+        ).toMatchObject([
+          { name: "functions", tools: [{ name: "service_read" }] },
+        ]);
+        expect(sent[0]).toContain("@/state/server.key");
+        expect(sent[0]).not.toContain("SENTINEL");
+        // Its sign-in needs its provider's page first, out of reach here.
+        expect(signIn).toMatchObject({
+          left: { reason: "missing", state: "failed" },
+        });
       },
       120_000
     );

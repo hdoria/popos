@@ -268,7 +268,7 @@ Subscriptions have theirs, with a stand-in for Claude Code. The second needs Doc
 
 ```sh
 npx vitest run test/claude-accounts.test.ts
-CONFINED_PROOF=1 npx vitest run test/claude-confined-docker.test.ts
+CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 

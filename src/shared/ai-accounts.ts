@@ -8,11 +8,13 @@ import type { Quota } from "./types";
 // subscription by.
 export const PLAN_PROVIDERS = [
   "anthropic",
+  "openai",
 ] as const satisfies readonly AiProvider[];
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
 
 export const PLANS: Record<PlanProvider, { name: string; program: string }> = {
   anthropic: { name: "Claude", program: "Claude Code" },
+  openai: { name: "ChatGPT", program: "Codex" },
 };
 
 export const isPlanProvider = (v: unknown): v is PlanProvider =>
@@ -50,9 +52,13 @@ export type AiAccountOption = Pick<
 >;
 
 // preparing: the program is on its way, starting, or checking a code. waiting:
-// for the code its page gives. missing: it can't run on this server.
-export type AiSignIn = { attempt: string } & (
+// for the code its page gives or, with a `userCode`, for the person to type
+// that one there. done: signed in at the page. missing: it can't run on this
+// server.
+export type SignInState =
   | { state: "preparing" }
-  | { state: "waiting"; url: string }
-  | { state: "failed"; reason: "missing" | "refused" | "expired" }
-);
+  | { state: "waiting"; url: string; userCode?: string }
+  | { state: "done" }
+  | { state: "failed"; reason: "missing" | "refused" | "expired" };
+
+export type AiSignIn = { attempt: string } & SignInState;

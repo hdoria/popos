@@ -10,6 +10,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import { PLAN_PROVIDERS } from "../../shared/ai-accounts";
 import { AI_PROVIDERS } from "../../shared/ai-providers";
 import type { Quota } from "../../shared/types";
 
@@ -59,7 +60,7 @@ export const aiAccounts = pgTable(
     limitedUntil: time("limited_until"),
     name: text("name").notNull(),
     plan: text("plan"),
-    provider: text("provider", { enum: ["anthropic"] }).notNull(),
+    provider: text("provider", { enum: PLAN_PROVIDERS }).notNull(),
     // Unset until its first sign-in is finished.
     signedInAt: time("signed_in_at"),
     status: text("status", { enum: ["ready", "limited", "signed-out"] })
@@ -71,7 +72,8 @@ export const aiAccounts = pgTable(
     uniqueIndex("ai_accounts_name").on(sql`lower(${t.name})`),
     check(
       "ai_accounts_provider_check",
-      sql.raw("(provider = 'anthropic'::text)")
+      // 0059
+      sql.raw("(provider = ANY (ARRAY['anthropic'::text, 'openai'::text]))")
     ),
     check(
       "ai_accounts_name_check",

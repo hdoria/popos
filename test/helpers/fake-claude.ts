@@ -9,8 +9,11 @@ import type { Server } from "node:http";
 import path from "node:path";
 
 import { isRecord } from "../../src/core/ai/service";
-import { ClaudeAccounts } from "../../src/core/engines/claude-accounts";
+import { claudeProgram } from "../../src/core/engines/claude-program";
+import { codexProgram } from "../../src/core/engines/codex-program";
 import type { Confine } from "../../src/core/engines/confined";
+import { PlanAccounts } from "../../src/core/engines/plan-accounts";
+import type { PlanAccountsOptions } from "../../src/core/engines/plan-accounts";
 
 export interface FakeCall {
   args: string[];
@@ -178,16 +181,29 @@ export async function fakeClaude(
 }
 
 // No confinement: what the real one holds is proved where the kernel can hold
-// it (test/claude-confined-docker.test.ts).
+// it (test/plan-confined-docker.test.ts).
 export const unconfined: Confine = async ({ bin }, args) =>
   await Promise.resolve({ args: [...args], file: bin });
 
+const at = (of?: () => string) => async (): Promise<string> =>
+  await (of === undefined
+    ? Promise.reject(new Error("no program"))
+    : Promise.resolve(of()));
+
+// The programs a test has a stand-in of, by its path.
+export const programs = (
+  bins: { claude?: () => string; codex?: () => string } = {}
+): PlanAccountsOptions["programs"] => ({
+  anthropic: claudeProgram(at(bins.claude)),
+  openai: codexProgram(at(bins.codex)),
+});
+
 // Where a test has no subscription: none can run.
-export const noPrograms = (): ClaudeAccounts =>
-  new ClaudeAccounts({
+export const noPrograms = (): PlanAccounts =>
+  new PlanAccounts({
     confine: async () => await Promise.resolve(null),
     dir: "/nonexistent",
     memoryMb: 1,
     processes: 1,
-    program: async () => await Promise.reject(new Error("no program")),
+    programs: programs(),
   });

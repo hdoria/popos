@@ -1,8 +1,8 @@
 // The subscriptions of an installation (docs/adr/0012): the accounts its owner
 // and administrators sign in to, how each stands, and the service that answers
 // through one. The sign-in happens between the person, the provider's page and
-// the provider's own program (src/core/engines/claude-accounts.ts). The code
-// passes through here to that program and is never kept or logged.
+// the provider's own program (src/core/engines/plan-accounts.ts). A code passes
+// through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
 
 import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
@@ -19,12 +19,13 @@ import type {
   AiAccountState,
   AiSignIn,
 } from "../../shared/ai-accounts";
-import { AI_CATALOG } from "../../shared/ai-providers";
+import { modelsOf } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
 import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
-import type { ClaudeAccounts } from "../engines/claude-accounts";
+import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
+import type { SignedIn } from "../engines/plan-program";
 import type { PlanAnswer, PlanFailure } from "../engines/plan-round";
 import { lockAdministration, refuse } from "./administration";
 import {
@@ -41,7 +42,7 @@ import { agents, aiAccounts } from "./schema";
 import { transaction } from "./transaction";
 
 export type PlanPrograms = Pick<
-  ClaudeAccounts,
+  PlanAccounts,
   "answer" | "cancel" | "code" | "remove" | "signIn" | "signInNow"
 >;
 
@@ -122,7 +123,7 @@ export class PostgresAiAccounts {
     }
     const service = planService(choice, {
       answer: async (round, signal) =>
-        await this.programs.answer(row.id, round, signal),
+        await this.programs.answer(row, round, signal),
       answered: async (answer) => {
         await this.answered(row, answer);
       },
@@ -184,7 +185,7 @@ export class PostgresAiAccounts {
         id: row.id,
         name: row.name,
         provider: row.provider,
-        signingIn: signIn !== undefined && signIn.state !== "failed",
+        signingIn: signIn?.state === "preparing" || signIn?.state === "waiting",
         state,
         ...(state === "limited" && row.limitedUntil !== null
           ? { until: row.limitedUntil }
@@ -227,14 +228,25 @@ export class PostgresAiAccounts {
         throw new Refusal(L("core.ai.accountNameTaken", { name }));
       }
     });
-    return { id, signIn: this.programs.signIn(id, this.o.changed) };
+    return { id, signIn: this.start(actorId, { id, provider }) };
   }
 
   // Another sign-in to an account there is. What it has goes on answering until
   // the new one is finished.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
-    await this.look(actorId, id);
-    return this.programs.signIn(id, this.o.changed);
+    return this.start(actorId, await this.look(actorId, id));
+  }
+
+  // A sign-in finished at the page itself is kept here, as asked for by whoever
+  // started it.
+  private start(actorId: string, account: PlanAccount): AiSignIn {
+    const askedAt = Date.now();
+    return this.programs.signIn(account, async (signed) => {
+      if (signed !== undefined) {
+        await this.signed(actorId, account.id, { askedAt, signed });
+      }
+      this.o.changed?.();
+    });
   }
 
   async signInNow(actorId: string, id: string): Promise<AiSignIn | null> {
@@ -242,8 +254,7 @@ export class PostgresAiAccounts {
     return this.programs.signInNow(id) ?? null;
   }
 
-  // The code the provider's page gave. The first account of an installation
-  // where nothing answers by default becomes its default.
+  // The code the provider's page gave.
   async finish(
     actorId: string,
     p: { id: string; attempt: string; code: string }
@@ -258,11 +269,21 @@ export class PostgresAiAccounts {
     if (signed === undefined) {
       throw new Refusal(L("core.ai.accountCode"));
     }
+    await this.signed(actorId, p.id, { askedAt, signed });
+  }
+
+  // The first account of an installation where nothing answers by default
+  // becomes its default.
+  private async signed(
+    actorId: string,
+    id: string,
+    { askedAt, signed }: { askedAt: number; signed: SignedIn }
+  ): Promise<void> {
     const now = Date.now();
     await this.change(
       actorId,
       async (c, db) => {
-        const { name, provider, signedInAt } = await known(db, p.id);
+        const { name, provider, signedInAt } = await known(db, id);
         await db
           .update(aiAccounts)
           .set({
@@ -272,16 +293,16 @@ export class PostgresAiAccounts {
             status: "ready",
             usage: null,
           })
-          .where(eq(aiAccounts.id, p.id));
+          .where(eq(aiAccounts.id, id));
         await note(
           c,
           actorId,
           signedInAt === null ? "ai.account_connected" : "ai.account_signed_in",
-          { at: now, name, provider, target: p.id }
+          { at: now, name, provider, target: id }
         );
         if (!this.o.ownDefault && (await defaultIn(db)) === null) {
-          const model = AI_CATALOG[provider].models[0].id;
-          await putDefault(db, { account: p.id, model, provider }, now);
+          const model = modelsOf({ account: id, provider })[0].id;
+          await putDefault(db, { account: id, model, provider }, now);
           await note(c, actorId, "ai.default", { at: now, model, provider });
         }
       },
@@ -291,7 +312,7 @@ export class PostgresAiAccounts {
 
   // Ends a sign-in under way. An account that never had one goes with it.
   async cancel(actorId: string, id: string): Promise<void> {
-    await this.look(actorId, id);
+    const account = await this.look(actorId, id);
     this.programs.cancel(id);
     let gone = false;
     await this.change(actorId, async (_c, db) => {
@@ -302,12 +323,13 @@ export class PostgresAiAccounts {
       gone = deleted.length > 0;
     });
     if (gone) {
-      await this.programs.remove(id);
+      await this.programs.remove(account);
     }
   }
 
   // Signs out and forgets the account. What used it keeps naming it, and stops.
   async remove(actorId: string, id: string, now = Date.now()): Promise<void> {
+    const account = await this.look(actorId, id);
     await this.change(actorId, async (c, db) => {
       const [gone] = await db
         .delete(aiAccounts)
@@ -324,13 +346,14 @@ export class PostgresAiAccounts {
         });
       }
     });
-    await this.programs.remove(id);
+    await this.programs.remove(account);
   }
 
-  private async look(actorId: string, id: string): Promise<void> {
-    await transaction(this.pool, async (c) => {
+  private async look(actorId: string, id: string): Promise<PlanAccount> {
+    return await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
-      await known(drizzleOn(c), id);
+      const { provider } = await known(drizzleOn(c), id);
+      return { id, provider };
     });
   }
 
@@ -349,13 +372,14 @@ export class PostgresAiAccounts {
 }
 
 // The accounts there are, for the program's folders at the server's start.
-export async function accountIds(pool: Pool): Promise<string[]> {
-  return await transaction(pool, async (c) => {
-    const rows = await drizzleOn(c)
-      .select({ id: aiAccounts.id })
-      .from(aiAccounts);
-    return rows.map((r) => r.id);
-  });
+export async function planAccounts(pool: Pool): Promise<PlanAccount[]> {
+  return await transaction(
+    pool,
+    async (c) =>
+      await drizzleOn(c)
+        .select({ id: aiAccounts.id, provider: aiAccounts.provider })
+        .from(aiAccounts)
+  );
 }
 
 export async function anyAccount(db: Tx): Promise<boolean> {
