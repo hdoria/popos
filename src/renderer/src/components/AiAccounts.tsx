@@ -206,7 +206,6 @@ export function AiAccountsCard({
           onClose={() => {
             setOpen(null);
           }}
-          provider={open === "new" ? "anthropic" : open.of.provider}
         />
       )}
     </Card>
