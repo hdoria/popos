@@ -9002,9 +9002,6 @@
     "typescript/strict-boolean-expressions": {
       "count": 8
     },
-    "unicorn/no-array-sort": {
-      "count": 1
-    },
     "unicorn/no-await-expression-member": {
       "count": 19
     },
