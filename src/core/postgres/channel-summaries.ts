@@ -165,7 +165,7 @@ export class ChannelSummaries {
           throw new Refusal(L('core.dmSummary.noNewMessages'))
         }
         const input: ReplyTurn[] = draft.lines.map(m => ({ role: m.kind === 'person' ? 'user' : 'assistant', text: m.text }))
-        const service = await serviceOrRefuse(this.services, drizzleOn(c))
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), actorId)
         this.busy.add(id)
         started = true
         // Start under the access locks, observe rejections even on commit failure, wait outside.

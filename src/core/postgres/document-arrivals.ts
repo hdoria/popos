@@ -33,7 +33,7 @@ export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, 
   const [current] = await db.select({ text: documents.body }).from(documents).where(sameFile(doc, w))
   if (!current?.text) return
   // Without an answer the file stays where it is, like one that got no suggestion.
-  const service = await services.resolve(db, null)
+  const service = await services.resolve(db, null, [w.actor.id])
   if (typeof service === 'string') {
     return
   }

@@ -35,13 +35,15 @@ export interface PlanRound {
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own
-// limit. missing: the program can't run here.
+// limit. missing: the program can't run here. private: the account doesn't
+// answer whoever asked, or no longer does.
 export type PlanFailure =
   | "signed-out"
   | "limit"
   | "rejected"
   | "unavailable"
-  | "missing";
+  | "missing"
+  | "private";
 
 export type PlanAnswer = { tokens?: number; usage?: Quota } & (
   | {

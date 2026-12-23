@@ -1,11 +1,19 @@
 // The subscriptions of an installation (docs/adr/0012), beside its providers'
-// keys (AiProviders.tsx): each account by the name it was given, how it
-// stands, what is left of its plan, signing in again and removing it.
-import { useState } from "react";
+// keys (AiProviders.tsx): each account by the name it was given, whose it is,
+// whom it answers, how it stands, what is left of its plan, signing in again
+// and removing it. Only its own person signs in to it or lets it answer
+// everyone.
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 
 import { PLANS } from "../../../shared/ai-accounts";
-import type { AiAccount, AiSignIn } from "../../../shared/ai-accounts";
+import type {
+  AiAccount,
+  AiAudience,
+  AiSignIn,
+  PlanProvider,
+} from "../../../shared/ai-accounts";
+import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast } from "../store";
@@ -70,8 +78,13 @@ function usageOf(a: AiAccount, now = Date.now()): string[] {
 }
 
 function hintOf(a: AiAccount): string | undefined {
+  if (a.answers === "nobody") {
+    return L("ui.aiAccounts.nobody", { person: a.owner });
+  }
   if (a.state === "signed-out") {
-    return L("ui.aiAccounts.signedOutHint");
+    return a.mine
+      ? L("ui.aiAccounts.signedOutHint")
+      : L("ui.aiAccounts.signedOutOther", { person: a.owner });
   }
   if (a.state === "ready") {
     return undefined;
@@ -79,6 +92,52 @@ function hintOf(a: AiAccount): string | undefined {
   return a.until === undefined
     ? L("ui.aiAccounts.limitedHint")
     : L("ui.aiAccounts.limitedUntil", { when: when(a.until) });
+}
+
+const everyoneRule = (provider: PlanProvider): string =>
+  ({
+    anthropic: L("ui.aiAccounts.everyoneRule"),
+    openai: L("ui.aiAccounts.everyoneRuleOpenai"),
+  })[provider];
+
+// Whom it answers. An administrator can bring someone else's back to them
+// alone, never the other way.
+function Audience({
+  account: a,
+  disabled,
+  onPick,
+}: {
+  account: AiAccount;
+  disabled: boolean;
+  onPick: (audience: AiAudience) => void;
+}): ReactNode {
+  const id = useId();
+  if (a.answers === "nobody") {
+    return null;
+  }
+  const alone = a.mine
+    ? L("ui.aiAccounts.onlyMe")
+    : L("ui.aiAccounts.onlyPerson", { person: a.owner });
+  return (
+    <span className="ai-accounts__audience small">
+      <label className="muted" htmlFor={id}>
+        {L("ui.aiAccounts.answers")}
+        <span className="sr-only"> {a.name}</span>
+      </label>
+      <select
+        className="truncate"
+        disabled={disabled || (!a.mine && a.answers === "owner")}
+        id={id}
+        onChange={(e) => {
+          onPick(e.target.value === "everyone" ? "everyone" : "owner");
+        }}
+        value={a.answers}
+      >
+        <option value="owner">{alone}</option>
+        <option value="everyone">{L("ui.aiAccounts.everyone")}</option>
+      </select>
+    </span>
+  );
 }
 
 function Account({
@@ -111,9 +170,30 @@ function Account({
       });
     }
   };
+  const pick = async (audience: AiAudience): Promise<void> => {
+    const sure =
+      audience === "owner" ||
+      (await confirmDialog({
+        body: L("ui.aiAccounts.everyoneBody", {
+          company: AI_CATALOG[a.provider].name,
+          rule: everyoneRule(a.provider),
+        }),
+        confirm: L("ui.aiAccounts.everyoneConfirm"),
+        danger: true,
+        title: L("ui.aiAccounts.everyoneTitle", { name: a.name }),
+      }));
+    if (sure) {
+      await run(async () => {
+        await call("setAiAccountAudience", { audience, id: a.id });
+      });
+    }
+  };
   const state = stateOf(a);
   const hint = hintOf(a);
   const details = [
+    a.mine
+      ? L("ui.aiAccounts.yours")
+      : L("ui.aiAccounts.of", { person: a.owner }),
     `${PLANS[a.provider].name}${a.plan === undefined ? "" : ` ${a.plan}`}`,
     ...(a.agents > 0 ? [L("ui.aiProviders.usedBy", { n: a.agents })] : []),
   ].join(" · ");
@@ -129,22 +209,31 @@ function Account({
           </span>
         ))}
         {hint !== undefined && <span className="small">{hint}</span>}
+        <Audience
+          account={a}
+          disabled={busy}
+          onPick={(audience) => {
+            pick(audience).catch(failed);
+          }}
+        />
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>
-        <button
-          className="btn btn--sm"
-          disabled={busy}
-          onClick={() => {
-            run(async () => {
-              onSignIn(await call("signInAiAccount", { id: a.id }));
-            }).catch(failed);
-          }}
-          type="button"
-        >
-          {L("ui.aiAccounts.signIn")}
-          {named}
-        </button>
+        {a.mine && (
+          <button
+            className="btn btn--sm"
+            disabled={busy}
+            onClick={() => {
+              run(async () => {
+                onSignIn(await call("signInAiAccount", { id: a.id }));
+              }).catch(failed);
+            }}
+            type="button"
+          >
+            {L("ui.aiAccounts.signIn")}
+            {named}
+          </button>
+        )}
         <button
           className="btn btn--ghost btn--sm"
           disabled={busy}

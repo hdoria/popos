@@ -71,6 +71,10 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     await accounts.finish(actorId, p);
     pages.aiChanged();
   });
+  on("setAiAccountAudience", async (actorId, p) => {
+    await accounts.setAudience(actorId, p);
+    pages.aiChanged();
+  });
   on("cancelAiAccount", async (actorId, p) => {
     await accounts.cancel(actorId, p.id);
     pages.aiChanged();

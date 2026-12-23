@@ -17,6 +17,7 @@ import type {
 const FAILURES: Record<PlanFailure, ServiceFailure> = {
   limit: "plan-limit",
   missing: "program-missing",
+  private: "account-private",
   rejected: "rejected",
   "signed-out": "signed-out",
   unavailable: "unavailable",

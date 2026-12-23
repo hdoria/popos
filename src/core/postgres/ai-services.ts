@@ -12,13 +12,21 @@ import { Refusal } from "./refusal";
 // not-configured: nothing answers by default. provider-unavailable: what was
 // chosen is not connected, waits for a check, or has a key this server can't
 // read. signed-out: the subscription chosen has to be signed in to again.
+// account-private: that subscription doesn't answer whoever asked.
 // Never another provider in its place.
 export type Unanswered =
   | "not-configured"
   | "provider-unavailable"
-  | "signed-out";
+  | "signed-out"
+  | "account-private";
+
+// Everyone a request comes from: whoever asked for the answer and, for a
+// routine, also whoever wrote what it asks. A subscription that answers one
+// person answers only when they are all that person.
+export type AskedBy = readonly [string, ...(string | null)[]];
 
 const REFUSALS: Record<Unanswered, string> = {
+  "account-private": "core.ai.accountPrivate",
   "not-configured": "core.postgresTasks.offline",
   "provider-unavailable": "core.ai.providerUnavailable",
   "signed-out": "core.ai.accountSignedOut",
@@ -29,7 +37,8 @@ export interface AiServices {
   state: () => AgentServiceState;
   resolve: (
     db: Tx,
-    choice: AiChoice | null
+    choice: AiChoice | null,
+    askedBy: AskedBy
   ) => Promise<AgentService | Unanswered>;
   // Whether an agent may be given this choice: its provider is connected.
   offers: (db: Tx, choice: AiChoice) => Promise<boolean>;
@@ -57,9 +66,10 @@ export function aiServices(source: AiSource): AiServices {
 export async function serviceOrRefuse(
   services: AiServices,
   db: Tx,
+  askedBy: string,
   choice: AiChoice | null = null
 ): Promise<AgentService> {
-  const service = await services.resolve(db, choice);
+  const service = await services.resolve(db, choice, [askedBy]);
   if (typeof service !== "string") {
     return service;
   }

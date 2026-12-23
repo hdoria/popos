@@ -172,6 +172,7 @@ export const AUDIT_KINDS = [
   'ai.account_connected',
   'ai.account_signed_in',
   'ai.account_removed',
+  'ai.account_audience',
   'connector.connected',
   'connector.reconnected',
   'connector.checked',

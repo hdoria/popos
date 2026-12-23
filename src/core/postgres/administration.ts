@@ -45,6 +45,8 @@ import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import type { PersonAccess, Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
 import { isAdmin, ownerError } from '../policy-people'
+import type { PlanAccount } from '../engines/plan-accounts'
+import { removeAccountsOf } from './ai-account-owners'
 import { drizzleOn } from './drizzle'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { pendingInvites } from './pending-invites'
@@ -76,6 +78,8 @@ export interface Effects {
   invitesRevoked: string[]
   // What a suspension stopped, for the server to end what is still under way.
   stopped?: Stopped
+  // The subscriptions that went with their person, for the server to sign out of.
+  accounts?: PlanAccount[]
 }
 
 const NONE: Effects = { notices: [], invitesRevoked: [] }
@@ -790,8 +794,11 @@ export class PostgresAdministration {
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
     const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
+    // Their own sign-ins with an AI provider: nobody is left here who may use them.
+    const accounts = await removeAccountsOf(drizzleOn(c), personId, { at: now, by: actorId })
     return {
       notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
+      ...(accounts.length ? { accounts } : {}),
       ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),
       ...(Object.keys(keeperMessages).length ? { keeperMessages } : {})
     }

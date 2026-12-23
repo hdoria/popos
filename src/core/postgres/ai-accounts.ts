@@ -1,6 +1,8 @@
 // The subscriptions of an installation (docs/adr/0012): the accounts its owner
-// and administrators sign in to, how each stands, and the service that answers
-// through one. The sign-in happens between the person, the provider's page and
+// and administrators sign in to, how each stands, whom it answers, and the
+// service that answers through one. An account is the person's who signed in to
+// it: only they sign in to it again or let it answer anyone else, and it answers
+// nobody once they are gone. The sign-in happens between the person, the provider's page and
 // the provider's own program (src/core/engines/plan-accounts.ts). A code passes
 // through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
@@ -10,6 +12,7 @@ import type { Pool, PoolClient } from "pg";
 
 import {
   ACCOUNT_NAME,
+  isAiAudience,
   isPlanProvider,
   SIGN_IN_CODE,
 } from "../../shared/ai-accounts";
@@ -17,6 +20,7 @@ import type {
   AiAccount,
   AiAccountOption,
   AiAccountState,
+  AiAudience,
   AiSignIn,
 } from "../../shared/ai-accounts";
 import { modelsOf } from "../../shared/ai-providers";
@@ -26,7 +30,8 @@ import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
 import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
 import type { SignedIn } from "../engines/plan-program";
-import type { PlanAnswer, PlanFailure } from "../engines/plan-round";
+import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
+import { isAdmin } from "../policy-people";
 import { lockAdministration, refuse } from "./administration";
 import {
   administrator,
@@ -34,11 +39,11 @@ import {
   note,
   putDefault,
 } from "./ai-administration";
-import type { Unanswered } from "./ai-services";
+import type { AskedBy, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
-import { agents, aiAccounts } from "./schema";
+import { agents, aiAccounts, people } from "./schema";
 import { transaction } from "./transaction";
 
 export type PlanPrograms = Pick<
@@ -48,6 +53,15 @@ export type PlanPrograms = Pick<
 
 type Row = typeof aiAccounts.$inferSelect;
 type Change = (c: PoolClient, db: Tx) => Promise<void>;
+
+// A call under way, and whom it is for.
+interface Call {
+  account: string;
+  askedBy: AskedBy;
+  stop: AbortController;
+}
+
+const PRIVATE: PlanAnswer = { ok: false, reason: "private" };
 
 // What a failure says of the account. The others say nothing of it.
 const TELLS: Partial<Record<PlanFailure, AiAccountState>> = {
@@ -76,6 +90,48 @@ async function accountOf(db: Tx, id: string): Promise<Row | undefined> {
 const known = async (db: Tx, id: string): Promise<Row> =>
   (await accountOf(db, id)) ?? refuse("changed");
 
+type Owner = Pick<
+  typeof people.$inferSelect,
+  "active" | "id" | "name" | "role"
+>;
+
+// Whom it answers now. Everyone only while its owner could still take that
+// back: an administrator who no longer is one can't.
+function answersOf(row: Row, owner: Owner | undefined): AiAccount["answers"] {
+  if (owner?.active !== true) {
+    return "nobody";
+  }
+  return row.audience === "everyone" && isAdmin(owner) ? "everyone" : "owner";
+}
+
+async function ownerOf(db: Tx, row: Row): Promise<Owner | undefined> {
+  const [owner] = await db
+    .select({
+      active: people.active,
+      id: people.id,
+      name: people.name,
+      role: people.role,
+    })
+    .from(people)
+    .where(eq(people.id, row.owner));
+  return owner;
+}
+
+async function answers(db: Tx, row: Row, askedBy: AskedBy): Promise<boolean> {
+  const whom = answersOf(row, await ownerOf(db, row));
+  return (
+    whom === "everyone" ||
+    (whom === "owner" && askedBy.every((id) => id === row.owner))
+  );
+}
+
+function ownOrRefuse(row: Row, actorId: string): Row {
+  if (row.owner !== actorId) {
+    throw new Refusal(L("core.ai.accountNotYours"));
+  }
+  return row;
+}
+
 // Whether an agent may be given this account: someone signed in to it once.
 export async function offersAccount(
   db: Tx,
@@ -101,6 +157,7 @@ export class PostgresAiAccounts {
   private readonly pool: Pool;
   private readonly programs: PlanPrograms;
   private readonly o: AiAccountsOptions;
+  private readonly calls = new Set<Call>();
 
   constructor(pool: Pool, o: AiAccountsOptions) {
     this.pool = pool;
@@ -112,23 +169,98 @@ export class PostgresAiAccounts {
 
   async resolve(
     db: Tx,
-    choice: AiChoice & { account: string }
+    choice: AiChoice & { account: string },
+    askedBy: AskedBy
   ): Promise<AgentService | Unanswered> {
     const row = await accountOf(db, choice.account);
     if (row === undefined || row.provider !== choice.provider) {
       return "provider-unavailable";
+    }
+    // Before how it stands, which is not for them to know.
+    if (!(await answers(db, row, askedBy))) {
+      return "account-private";
     }
     if (row.status === "signed-out") {
       return "signed-out";
     }
     const service = planService(choice, {
       answer: async (round, signal) =>
-        await this.programs.answer(row, round, signal),
+        await this.answer(row, { askedBy, round, signal }),
       answered: async (answer) => {
         await this.answered(row, answer);
       },
     });
     return service ?? "provider-unavailable";
+  }
+
+  // One call, for as long as the account answers whoever it is for.
+  private async answer(
+    row: Row,
+    o: { askedBy: AskedBy; round: PlanRound; signal: AbortSignal }
+  ): Promise<PlanAnswer> {
+    const stop = new AbortController();
+    const call: Call = { account: row.id, askedBy: o.askedBy, stop };
+    this.calls.add(call);
+    try {
+      // From here on a change ends it (follow). One made since it was asked is
+      // read now.
+      await this.recheck([call]);
+      const answer = stop.signal.aborted
+        ? PRIVATE
+        : await this.programs.answer(
+            row,
+            o.round,
+            AbortSignal.any([o.signal, stop.signal])
+          );
+      return stop.signal.aborted ? PRIVATE : answer;
+    } finally {
+      this.calls.delete(call);
+    }
+  }
+
+  // Ends the calls whose account no longer answers whoever they are for, and
+  // all of them when that can't be read. Never rejects.
+  private async recheck(calls: readonly Call[]): Promise<void> {
+    const over = async (db: Tx): Promise<Call[]> => {
+      const found: Call[] = [];
+      for (const call of calls) {
+        // oxlint-disable-next-line no-await-in-loop -- one connection, one question at a time
+        const row = await accountOf(db, call.account);
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        if (row === undefined || !(await answers(db, row, call.askedBy))) {
+          found.push(call);
+        }
+      }
+      return found;
+    };
+    let ends = calls;
+    try {
+      ends = await transaction(
+        this.pool,
+        async (c) => await over(drizzleOn(c))
+      );
+    } catch {
+      // Nobody can say who may go on.
+    }
+    for (const call of ends) {
+      call.stop.abort();
+    }
+  }
+
+  // After someone's access here changed: what runs for whoever an account no
+  // longer answers ends, and the accounts that went with their person are
+  // signed out and forgotten. Never rejects.
+  async follow(gone: readonly PlanAccount[] = []): Promise<void> {
+    await this.recheck([...this.calls]);
+    await Promise.allSettled(
+      gone.map(async (account) => {
+        await this.programs.remove(account);
+      })
+    );
+    if (gone.length > 0) {
+      await this.o.reload();
+    }
+    this.o.changed?.();
   }
 
   // What an answer says of its account. Never touches a sign-in newer than the
@@ -167,23 +299,35 @@ export class PostgresAiAccounts {
 
   // ---------- reading ----------
 
-  async list(db: Tx): Promise<AiAccount[]> {
+  async list(db: Tx, reader: string): Promise<AiAccount[]> {
     const rows = await db
-      .select()
+      .select({
+        account: aiAccounts,
+        owner: {
+          active: people.active,
+          id: people.id,
+          name: people.name,
+          role: people.role,
+        },
+      })
       .from(aiAccounts)
+      .innerJoin(people, eq(people.id, aiAccounts.owner))
       .orderBy(asc(aiAccounts.createdAt), asc(aiAccounts.id));
     const using = await db
       .select({ account: agents.aiAccount, agents: count() })
       .from(agents)
       .where(and(isNull(agents.archivedAt), isNotNull(agents.aiAccount)))
       .groupBy(agents.aiAccount);
-    return rows.map((row) => {
+    return rows.map(({ account: row, owner }) => {
       const state = stateOf(row);
       const signIn = this.programs.signInNow(row.id);
       return {
         agents: using.find((u) => u.account === row.id)?.agents ?? 0,
+        answers: answersOf(row, owner),
         id: row.id,
+        mine: owner.id === reader,
         name: row.name,
+        owner: owner.name,
         provider: row.provider,
         signingIn: signIn?.state === "preparing" || signIn?.state === "waiting",
         state,
@@ -197,12 +341,19 @@ export class PostgresAiAccounts {
     });
   }
 
-  async options(db: Tx): Promise<AiAccountOption[]> {
-    const rows = await this.list(db);
+  async options(db: Tx, reader: string): Promise<AiAccountOption[]> {
+    const rows = await this.list(db, reader);
     // One nobody ever signed in to is not there to pick.
     return rows
       .filter((a) => a.signedInAt !== undefined)
-      .map(({ id, name, provider, state }) => ({ id, name, provider, state }));
+      .map(({ answers: whom, id, mine, name, provider, state }) => ({
+        answers: whom,
+        id,
+        mine,
+        name,
+        provider,
+        state,
+      }));
   }
 
   // ---------- changing ----------
@@ -221,7 +372,7 @@ export class PostgresAiAccounts {
     await this.change(actorId, async (_c, db) => {
       const made = await db
         .insert(aiAccounts)
-        .values({ createdAt: now, id, name, provider })
+        .values({ createdAt: now, id, name, owner: actorId, provider })
         .onConflictDoNothing()
         .returning({ id: aiAccounts.id });
       if (made.length === 0) {
@@ -234,7 +385,7 @@ export class PostgresAiAccounts {
   // Another sign-in to an account there is. What it has goes on answering until
   // the new one is finished.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
-    return this.start(actorId, await this.look(actorId, id));
+    return this.start(actorId, await this.own(actorId, id));
   }
 
   // A sign-in finished at the page itself is kept here, as asked for by whoever
@@ -249,8 +400,10 @@ export class PostgresAiAccounts {
     });
   }
 
+  // Its page and code are for its person alone: anyone else would sign their
+  // own account in to it.
   async signInNow(actorId: string, id: string): Promise<AiSignIn | null> {
-    await this.look(actorId, id);
+    await this.own(actorId, id);
     return this.programs.signInNow(id) ?? null;
   }
 
@@ -260,7 +413,7 @@ export class PostgresAiAccounts {
     p: { id: string; attempt: string; code: string }
   ): Promise<void> {
     const askedAt = Date.now();
-    await this.look(actorId, p.id);
+    await this.own(actorId, p.id);
     const code = p.code.trim();
     if (code.length > SIGN_IN_CODE.max) {
       throw new Refusal(L("core.ai.accountCode"));
@@ -283,7 +436,8 @@ export class PostgresAiAccounts {
     await this.change(
       actorId,
       async (c, db) => {
-        const { name, provider, signedInAt } = await known(db, id);
+        const row = ownOrRefuse(await known(db, id), actorId);
+        const { name, provider, signedInAt } = row;
         await db
           .update(aiAccounts)
           .set({
@@ -308,6 +462,40 @@ export class PostgresAiAccounts {
       },
       askedAt
     );
+  }
+
+  // Whom an account answers. Everyone is its person's to say; that it answers
+  // them alone, any administrator's.
+  async setAudience(
+    actorId: string,
+    p: { id: string; audience: unknown },
+    now = Date.now()
+  ): Promise<void> {
+    const audience: AiAudience = isAiAudience(p.audience)
+      ? p.audience
+      : refuse("invalid");
+    await this.change(actorId, async (c, db) => {
+      const row = await known(db, p.id);
+      if (audience === "everyone") {
+        ownOrRefuse(row, actorId);
+      }
+      if (row.audience === audience) {
+        return;
+      }
+      await db
+        .update(aiAccounts)
+        .set({ audience })
+        .where(eq(aiAccounts.id, p.id));
+      const { name, provider } = row;
+      await note(c, actorId, "ai.account_audience", {
+        at: now,
+        audience,
+        name,
+        provider,
+        target: p.id,
+      });
+    });
+    await this.recheck([...this.calls]);
   }
 
   // Ends a sign-in under way. An account that never had one goes with it.
@@ -349,12 +537,15 @@ export class PostgresAiAccounts {
     await this.programs.remove(account);
   }
 
-  private async look(actorId: string, id: string): Promise<PlanAccount> {
+  private async look(actorId: string, id: string): Promise<Row> {
     return await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
-      const { provider } = await known(drizzleOn(c), id);
-      return { id, provider };
+      return await known(drizzleOn(c), id);
     });
+  }
+
+  private async own(actorId: string, id: string): Promise<Row> {
+    return ownOrRefuse(await this.look(actorId, id), actorId);
   }
 
   private async change(

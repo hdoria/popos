@@ -140,6 +140,7 @@ function NameStep({
         ))}
       </div>
       <p className="ai-accounts__rules small">{rulesOf(provider)}</p>
+      <p className="small">{L("ui.aiAccounts.startsYours")}</p>
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.name")}</span>
         <input
