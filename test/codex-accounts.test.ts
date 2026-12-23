@@ -525,6 +525,39 @@ describe.runIf(unix)("signing in to Codex", () => {
     ).toBeFalsy();
   });
 
+  // The sign-in is in the folder by then: whoever keeps the accounts has to
+  // know of it, to record it or undo it.
+  it("tells of one given up once it was already made", async () => {
+    await host.close();
+    const real = programs({ codex: () => fake.bin });
+    host = new PlanAccounts({
+      confine: unconfined,
+      dir: path.join(dir, "accounts"),
+      memoryMb: 384,
+      processes: 2,
+      programs: {
+        ...real,
+        openai: {
+          ...real.openai,
+          signIn: async (run, o) => {
+            const signed = await real.openai.signIn(run, o);
+            host.cancel(ONE);
+            return signed;
+          },
+        },
+      },
+    });
+    const ended = vi.fn<SignInEnded>();
+    host.signIn(of(ONE), ended);
+    await vi.waitFor(
+      () => {
+        expect(ended).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
+      },
+      { timeout: 10_000 }
+    );
+    expect(host.signInNow(ONE)).toBeUndefined();
+  });
+
   it("only shows a page of OpenAI's own, and a code that is one", () => {
     expect(pageOf(DEVICE_PAGE)).toStrictEqual({
       url: DEVICE_PAGE,
