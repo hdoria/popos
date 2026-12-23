@@ -32,6 +32,11 @@ export interface PlanRound {
   lookups: readonly PlanLookup[];
   tools: readonly PlanTool[];
   maxOutputTokens: number;
+  // Whom the answer is for, by name.
+  asker?: string;
+  // Asked once the program is ready and waits for its input, which is only
+  // given on a yes: the round may have waited long for its turn.
+  still: () => Promise<boolean>;
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own

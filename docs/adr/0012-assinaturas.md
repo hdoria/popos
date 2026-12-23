@@ -59,6 +59,8 @@ O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostra
 
 Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada.
 
+Uma chamada pode esperar a vez, e na primeira vez espera o programa ser baixado. Nesse tempo a pessoa pode perder o acesso ao que ia junto, ou alguém pode apagar ou mudar o texto. Por isso o servidor refaz as conferências logo antes de entregar a conversa ao programa. Se algo mudou, nada sai. Isso vale para as respostas dos agentes, os resumos, as perguntas a documentos, a catalogação e as páginas da wiki.
+
 O custo é um processo por rodada. Manter um processo vivo durante a resposta seria mais rápido, mas ele teria de executar ferramentas através do servidor no meio de uma transação de acesso, e guardaria estado.
 
 ## Quando não responde

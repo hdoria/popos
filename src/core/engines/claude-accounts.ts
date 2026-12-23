@@ -199,7 +199,7 @@ export class ClaudeAccounts {
     let held: NodeJS.Timeout | undefined;
     o.signal.addEventListener("abort", stop, { once: true });
     try {
-      if (o.signal.aborted) {
+      if (!(await round.still()) || o.signal.aborted) {
         return CANCELLED;
       }
       child.end(roundInput(round));

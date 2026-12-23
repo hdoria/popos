@@ -48,6 +48,7 @@ const ROUND: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",
+  still: async () => await Promise.resolve(true),
   system: "You are Lia.",
   tools: [],
   turns: [{ role: "user", text: "hello" }],
@@ -427,6 +428,7 @@ describe.runIf(unix)("an agent on a subscription", () => {
     input: [{ role: "user", text: "what is open in Linear?" }],
     instructions: "You are Lia.",
     maxOutputTokens: 1000,
+    still: async () => await Promise.resolve(true),
     tools: [SERVICE_TOOLS.service_read, SERVICE_TOOLS.service_propose],
   };
   const read = { service: "linear", tool: "list_issues" };

@@ -136,7 +136,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
     })
     await expect(store.generate(owner, id, null)).rejects.toBeInstanceOf(Refusal)
     const saved = await store.generate(owner, id, initial.updatedAt)
-    expect(calls).toEqual([{ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens,
+    expect(calls.map(({ still: _still, ...sent }) => sent)).toEqual([{ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens,
       input: [{ role: 'user', text: 'Question' }, { role: 'assistant', text: 'Answer' }] }])
     expect(saved).toEqual({ text: 'Agreed', updatedAt: expect.any(Number), until: at + 1, coveredIds: ['success'], canEdit: true })
     const edited = await store.edit(owner, id, '  Revision ', saved.updatedAt)

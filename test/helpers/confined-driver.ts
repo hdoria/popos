@@ -108,6 +108,7 @@ const round: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",
+  still: async () => await Promise.resolve(true),
   system: "You are Clio.",
   tools: [
     {

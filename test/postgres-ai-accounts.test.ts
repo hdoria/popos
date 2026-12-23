@@ -95,6 +95,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let sql: Pool;
     let dir = "";
     let claude: FakeClaude;
+    // What a round waits for before its program, as for a place of its own.
+    let held: Promise<void> | undefined;
     let respond: (
       call: FakeCall,
       n: number
@@ -113,7 +115,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         dir: path.join(dir, "ai-accounts"),
         memoryMb: 384,
         processes: 2,
-        program: async () => await Promise.resolve(claude.bin),
+        program: async () => {
+          await held;
+          return claude.bin;
+        },
       });
       await programs.open(await accountIds(pool));
       const news: string[] = [];
@@ -235,6 +240,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     beforeEach(async () => {
       logged = [];
+      held = undefined;
       for (const level of ["log", "info", "warn", "error"] as const) {
         vi.spyOn(console, level).mockImplementation(keepLog);
       }
@@ -547,6 +553,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await vi.waitFor(() => {
         expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
       });
+    }, 60_000);
+
+    it("sends nothing its person lost, or changed, while it waited", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const waiting = async (change?: string) => {
+        const agent = await s.agent(through(id));
+        let go: (() => void) | undefined;
+        held = new Promise((resolve) => {
+          go = resolve;
+        });
+        const asked = s.ask(agent.id);
+        const dm = await s.agents.openDm(member, agent.id);
+        await vi.waitFor(async () => {
+          const [now] = await s.replies.replies(member, dm.id);
+          expect(now?.status).toBe("running");
+        });
+        if (change !== undefined) {
+          await sql.query(change, [dm.id, agent.id]);
+        }
+        go?.();
+        return await asked;
+      };
+      await expect(waiting()).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+        status: "done",
+      });
+      expect(claude.calls).toHaveLength(1);
+      for (const change of [
+        "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1 AND $2 <> ''",
+        "UPDATE agents SET archived_at = 1 WHERE $1 <> '' AND id = $2",
+      ]) {
+        await expect(waiting(change)).resolves.toMatchObject({
+          reason: "revoked",
+          status: "refused",
+        });
+      }
+      expect(claude.calls).toHaveLength(1);
     }, 60_000);
 
     it("asks for a new sign-in in a restored copy, and keeps the accounts across a restart", async () => {

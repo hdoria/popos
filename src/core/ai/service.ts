@@ -45,6 +45,12 @@ export interface ReplyRequest {
   // The tools this call may propose, if any.
   tools?: FunctionTool[];
   reads?: ReadExchange[];
+  // Whom the answer is for, by the name they have here.
+  asker?: string;
+  // Whether all of this may still go, by the checks it was made under. A
+  // service that can't send it at once asks this last (plan-service.ts), and
+  // sends nothing without it.
+  still?: () => Promise<boolean>;
 }
 
 export type ServiceFailure = Exclude<
