@@ -2,11 +2,13 @@
 // with a stand-in for the program: test/helpers/fake-claude.ts.
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -24,9 +26,18 @@ import {
 } from "../src/core/engines/claude-accounts";
 import type { ClaudeAccountsOptions } from "../src/core/engines/claude-accounts";
 import { claudeProgram } from "../src/core/engines/claude-release";
-import { ClaudeOutput, signInPage } from "../src/core/engines/claude-round";
+import {
+  ClaudeOutput,
+  signedIn,
+  signInPage,
+} from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
-import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
+import type {
+  PlanAnswer,
+  PlanRound,
+  PlanTool,
+} from "../src/core/engines/plan-round";
+import { ToolLists } from "../src/core/engines/tool-list";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import {
   fakeClaude,
@@ -54,6 +65,11 @@ const ROUND: PlanRound = {
   turns: [{ role: "user", text: "hello" }],
 };
 const never = new AbortController().signal;
+const tool = (name: string): PlanTool => ({
+  description: "",
+  name,
+  parameters: {},
+});
 // The server on PostgreSQL runs on Linux. The stand-in is a script that says
 // what runs it, which Windows doesn't read.
 const unix = process.platform !== "win32";
@@ -486,6 +502,39 @@ describe.runIf(unix)("an agent on a subscription", () => {
   });
 });
 
+const listed = async (url: string): Promise<string> => {
+  const res = await fetch(url, {
+    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list" }),
+    method: "POST",
+  });
+  return `${res.status} ${await res.text()}`;
+};
+
+describe("the tools of a call", () => {
+  it("are told only at that call's own address, while it lasts", async () => {
+    const lists = new ToolLists();
+    const [mine, other] = await Promise.all([
+      lists.open([tool("mine")]),
+      lists.open([tool("theirs")]),
+    ]);
+    try {
+      await expect(listed(mine.url)).resolves.toMatch(/^200 .*"mine"/u);
+      await expect(listed(other.url)).resolves.toMatch(/^200 .*"theirs"/u);
+      expect(new URL(mine.url).pathname).toMatch(/^\/[0-9a-f]{48}$/u);
+      const guesses = ["/", "/0", "/mine"].map(
+        (g) => new URL(g, mine.url).href
+      );
+      await expect(
+        Promise.all(guesses.map(async (g) => await listed(g)))
+      ).resolves.toStrictEqual(["404 ", "404 ", "404 "]);
+      mine.close();
+      await expect(listed(mine.url)).resolves.toBe("404 ");
+    } finally {
+      await lists.close();
+    }
+  });
+});
+
 describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
     await signIn(ONE, `${GOOD}one`);
@@ -520,6 +569,35 @@ describe.runIf(unix)("signing in", () => {
     });
     // Its page is closed: not even the right code is taken now.
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
+  });
+
+  it("takes one code for each page, even two at once", async () => {
+    const { attempt } = host.signIn(ONE);
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(
+      Promise.all([
+        host.code(ONE, attempt, `${GOOD}one`),
+        host.code(ONE, attempt, `${GOOD}two`),
+      ])
+    ).resolves.toStrictEqual([{ plan: "max" }, undefined]);
+    await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
+  });
+
+  it("is only a subscription's, whatever else the program is signed in with", () => {
+    const status = { authMethod: "claude.ai", loggedIn: true };
+    expect(signedIn(JSON.stringify(status))).toStrictEqual({});
+    for (const other of [
+      { ...status, authMethod: "console" },
+      { ...status, authMethod: "api_key" },
+      { ...status, loggedIn: false },
+    ]) {
+      expect(signedIn(JSON.stringify(other))).toBeUndefined();
+    }
   });
 
   it("tells when a sign-in ends on its own, and why", async () => {
@@ -663,6 +741,12 @@ describe("the program", () => {
       // What is there already is checked, not fetched again.
       await claudeProgram(cli, { ...release, sha256 })();
       expect(asked).toBe(3);
+      // And fetched again when it is no longer the one it was.
+      chmodSync(a, 0o600);
+      writeFileSync(a, "another one");
+      await claudeProgram(cli, { ...release, sha256 })();
+      expect(readFileSync(a, "utf-8")).toBe("the program");
+      expect(asked).toBe(4);
       server.close();
     }
   );
