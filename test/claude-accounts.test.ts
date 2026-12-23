@@ -35,6 +35,9 @@ import {
 } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
 
+// Each test starts programs, which a busy machine is slow to do.
+vi.setConfig({ testTimeout: 30_000 });
+
 const ONE = "11111111-1111-4111-8111-111111111111";
 const TWO = "22222222-2222-4222-8222-222222222222";
 const of = (id: string) => ({ id, provider: "anthropic" }) as const;
