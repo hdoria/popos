@@ -44,8 +44,8 @@ export interface FakeCodexAnswer {
 }
 
 // How it says whether its folder is signed in: as it is, not at all because it
-// left, or with an error.
-export type FakeStatus = "said" | "quits" | "fails";
+// left, with an error, or once it renewed its sign-in.
+export type FakeStatus = "said" | "quits" | "fails" | "renews";
 
 // What it says of the settings it runs with: the layers that are not the
 // server's own, and what its workspace requires. Null for an error in place of
@@ -163,6 +163,7 @@ const answers = {
   getAuthStatus: async () => {
     const how = await ask("status", {});
     if (how === "quits") process.exit(1);
+    if (how === "renews") writeFileSync(file, read(file) + " renewed");
     if (how === "fails") throw new Error("raw words of the program");
     const { signedIn = existsSync(file) } = (await ask("settings", {})) ?? {};
     return { authMethod: signedIn ? "chatgpt" : null, authToken: null };

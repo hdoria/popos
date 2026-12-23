@@ -14,6 +14,9 @@ export interface Run {
     args: readonly string[],
     env: Record<string, string>
   ) => Promise<Started>;
+  // While it does this it may be renewing its sign-in, and ended half way would
+  // lose it: whoever ends it waits for this first, for a moment.
+  whole: <T>(child: Started, work: Promise<T>) => Promise<T>;
 }
 
 // The plan, as the program names it. Whose it is stays out.

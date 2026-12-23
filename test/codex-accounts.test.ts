@@ -567,6 +567,73 @@ describe.runIf(unix)("an account whose workspace", () => {
   );
 });
 
+describe.runIf(unix)("the sign-in of a call that is stopped", () => {
+  // Ended there, it would have used up the old one and lost the new one.
+  it("is renewed to the end, and nobody waits for it", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    status = async () => {
+      reached.open();
+      await gate.passed();
+      return "renews" as const;
+    };
+    const stop = new AbortController();
+    const stopped = host.answer(of(ONE), ROUND, stop.signal);
+    await reached.passed();
+    stop.abort();
+    // It has not answered yet.
+    await expect(stopped).resolves.toStrictEqual(UNASKED);
+    status = () => "said";
+    respond = ({ account }) => ({ text: `from ${account}` });
+    const next = host.answer(of(ONE), ROUND, never);
+    gate.open();
+    await expect(next).resolves.toMatchObject({ text: "from one renewed" });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("is renewed to the end when the server stops too", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    status = async () => {
+      reached.open();
+      await gate.passed();
+      return "renews" as const;
+    };
+    const answer = host.answer(of(ONE), ROUND, never);
+    await reached.passed();
+    const closed = host.close();
+    gate.open();
+    await closed;
+    await expect(answer).resolves.toStrictEqual(UNASKED);
+    expect(
+      readFileSync(path.join(inForce(folderOf(ONE)), "auth.json"), "utf-8")
+    ).toBe("one renewed");
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("is given up when it takes too long, and its account answers again", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const closed = new Gate();
+    status = async () => {
+      reached.open();
+      await closed.passed();
+      return "renews" as const;
+    };
+    const stop = new AbortController();
+    const stopped = host.answer(of(ONE), ROUND, stop.signal);
+    await reached.passed();
+    stop.abort();
+    await stopped;
+    status = () => "said";
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "Hi!",
+    });
+  });
+});
+
 describe.runIf(unix)("the folder of an account", () => {
   it("has nothing but the sign-in when Codex starts", async () => {
     await signIn(ONE, "one");

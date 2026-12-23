@@ -169,7 +169,7 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
     await writeFile(path.join(run.home, CATALOG), catalog(round.model));
     const child = await launch(run, roundArgs(run.home));
     const codex = new Conversation(child);
-    const { setElsewhere, signedIn } = await standing(codex);
+    const { setElsewhere, signedIn } = await run.whole(child, standing(codex));
     // Ended before it said: that tells nothing of the account.
     if (signedIn === undefined) {
       return UNASKED;

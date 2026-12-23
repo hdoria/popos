@@ -8,6 +8,7 @@ import { once } from "node:events";
 import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { SIGN_IN_CODE } from "../../shared/ai-accounts";
 import type {
@@ -27,6 +28,8 @@ import type { PlanAnswer, PlanRound } from "./plan-round";
 const PAGE_MS = 30_000;
 const SIGN_IN_MS = 10 * 60_000;
 const SIGN_OUT_MS = 20_000;
+// How long a program ended while it may be renewing its sign-in has to do it.
+const RENEW_MS = 5000;
 
 export interface PlanAccount {
   id: string;
@@ -78,6 +81,8 @@ interface Use {
   // Of an account removed, its own end alone still runs.
   leaving?: true;
   signal: AbortSignal;
+  // Told when `signal` ends it and it can't be ended yet: nobody has to wait.
+  leave?: () => void;
 }
 
 interface Attempt {
@@ -149,8 +154,11 @@ export class PlanAccounts {
   // The last sign-in of each account, and all that did not end yet.
   private readonly attempts = new Map<string, Attempt>();
   private readonly unsettled = new Map<Attempt, string>();
-  // What runs for each account.
-  private readonly running = new Map<Started, string>();
+  // What runs, for which account, and what is not to be ended half way.
+  private readonly running = new Map<
+    Started,
+    { account: string; whole?: Promise<unknown> }
+  >();
   // The accounts that answer one call at a time, while they do.
   private readonly alone = new Set<string>();
   // Removed. An account's id is never used again.
@@ -209,25 +217,44 @@ export class PlanAccounts {
     if (!(await this.turn(of.id, alone, signal))) {
       return UNASKED;
     }
-    try {
-      return await this.run(
-        of,
-        { folder: this.folders.current(of.id), signal },
-        async (run) =>
-          await program.answer(
-            { ...round, still: async () => await before(signal, round.still) },
-            run
-          )
-      );
-    } catch (error) {
-      return error === MISSING ? { ok: false, reason: "missing" } : UNASKED;
-    } finally {
-      this.calls -= 1;
-      if (alone) {
-        this.alone.delete(of.id);
+    const left = new AbortController();
+    const leave = (): void => {
+      left.abort();
+    };
+    const leaving = async (): Promise<PlanAnswer> => {
+      await once(left.signal, "abort");
+      return UNASKED;
+    };
+    const answering = async (): Promise<PlanAnswer> => {
+      try {
+        return await this.run(
+          of,
+          { folder: this.folders.current(of.id), leave, signal },
+          async (run) =>
+            await program.answer(
+              {
+                ...round,
+                still: async () =>
+                  (await before(signal, round.still)) && !this.over(of),
+              },
+              run
+            )
+        );
+      } catch (error) {
+        return error === MISSING ? { ok: false, reason: "missing" } : UNASKED;
+      } finally {
+        this.calls -= 1;
+        if (alone) {
+          this.alone.delete(of.id);
+        }
+        this.wake();
       }
-      this.wake();
-    }
+    };
+    return await Promise.race([answering(), leaving()]);
+  }
+
+  private over(of: PlanAccount): boolean {
+    return this.closed || this.gone.has(of.id);
   }
 
   // Waits for room, for as long as whoever asks does.
@@ -486,7 +513,7 @@ export class PlanAccounts {
     const folder = this.folders.current(of.id);
     this.gone.add(of.id);
     this.cancel(of.id);
-    const its = [...this.running].filter(([, a]) => a === of.id);
+    const its = [...this.running].filter(([, r]) => r.account === of.id);
     await this.end(its.map(([child]) => child));
     const making = [...this.unsettled].filter(([, a]) => a === of.id);
     await Promise.all(making.map(async ([attempt]) => await attempt.outcome));
@@ -499,7 +526,13 @@ export class PlanAccounts {
   private async end(children: readonly Started[]): Promise<void> {
     await Promise.all(
       children.map(async (child) => {
-        this.running.delete(child);
+        const whole = this.running.get(child)?.whole;
+        if (whole !== undefined) {
+          await Promise.race([
+            whole,
+            delay(RENEW_MS, undefined, { ref: false }),
+          ]);
+        }
         await child.stop();
       })
     );
@@ -527,6 +560,9 @@ export class PlanAccounts {
     const home = await mkdtemp(path.join(tmpdir(), "popos-ai-"));
     const children: Started[] = [];
     const stop = (): void => {
+      if (children.some((c) => this.running.get(c)?.whole !== undefined)) {
+        o.leave?.();
+      }
       void this.end(children);
     };
     signal.addEventListener("abort", stop, { once: true });
@@ -545,6 +581,18 @@ export class PlanAccounts {
               this.closed ||
               (this.gone.has(of.id) && o.leaving !== true),
           }),
+        whole: async (child, saving) => {
+          const running = this.running.get(child);
+          if (running === undefined) {
+            return await saving;
+          }
+          running.whole = Promise.allSettled([saving]);
+          try {
+            return await saving;
+          } finally {
+            delete running.whole;
+          }
+        },
       });
     } finally {
       signal.removeEventListener("abort", stop);
@@ -597,7 +645,7 @@ export class PlanAccounts {
       memoryMb: this.o.memoryMb,
     });
     o.children.push(child);
-    this.running.set(child, of.id);
+    this.running.set(child, { account: of.id });
     const forget = async (): Promise<void> => {
       await child.exited;
       this.running.delete(child);
