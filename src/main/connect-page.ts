@@ -1,10 +1,12 @@
-// The desktop app as a client of Tucano servers (docs/desktop-client.md): its window shows this
+// The desktop app as a client of servers (docs/desktop-client.md): its window shows this
 // page, and a paired server's page (src/main/servers.ts) goes over it, under the page's bar. The page
 // reaches main only through src/preload/connect.ts: the server list without tokens, pairing (main asks
 // the person first, with the server's address), opening, going back and forgetting.
+import { IDENTITY } from '../shared/identity'
 import { L } from '../shared/lang'
+import { PRODUCT } from '../shared/product'
 
-export const CONNECT_URL = 'tucano://desktop/connect'
+export const CONNECT_URL = `${IDENTITY.scheme}://desktop/connect`
 export const CONNECT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 const esc = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -24,7 +26,7 @@ export function connectPage(o: { mac: boolean; localKept: boolean }): string {
     localKept: L('main.connect.localKept')
   }
   return `<!doctype html>
-<html><head><meta charset="utf-8"><title>Tucano</title>
+<html><head><meta charset="utf-8"><title>${esc(PRODUCT.displayName)}</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f0ea;--fg:#1d1a16;--card:#fff;--line:#d9d2c6;--muted:#6b645a}
 @media(prefers-color-scheme:dark){:root{--bg:#121110;--fg:#f1ece4;--card:#1d1b19;--line:#37332e;--muted:#a59d92}}

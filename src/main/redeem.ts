@@ -2,6 +2,8 @@
 // this computer's own, as the phone does (src/server/pair-http.ts pairPost): the server spends the
 // code and names the device from what we say. The key then signs in like the server's token does.
 // No Electron here, so a test can trade one with a real server.
+import { PRODUCT } from '../shared/product'
+
 export type Redeemed = { key: string } | { error: 'used' | 'unreachable' }
 
 const KEY = /^[A-Za-z0-9_-]{16,256}$/
@@ -28,6 +30,6 @@ export async function redeemCode(origin: string, code: string, device: { name: s
 // What this computer calls itself on the server's list of devices (Settings › People): its name,
 // without the .local a Mac adds, and its system.
 export function thisDevice(hostname: string, platform: NodeJS.Platform): { name: string; platform: string } {
-  const name = hostname.replace(/\.local$/i, '').trim() || 'Tucano'
+  const name = hostname.replace(/\.local$/i, '').trim() || PRODUCT.displayName
   return { name, platform: platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : platform }
 }

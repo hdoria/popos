@@ -1,4 +1,4 @@
-// Tucanos on servers (docs/server.md), shown in the app's own window: picking one puts its page
+// Servers (docs/server.md), shown in the app's own window: picking one puts its page
 // over the app, under a bar the app draws (BAR px) to go back. The page is in a view of its own,
 // which brings its own bridge to its core over HTTP: it never gets this app's preload, so a server,
 // even one taken over, can't reach this computer through it. Its own small preload
@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { L } from '../shared/lang'
+import { PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage, type ServerNote } from '../shared/servers'
@@ -204,7 +205,7 @@ export class Servers {
     this.deps.changed()
   }
 
-  // Back to this computer's Tucano, in the same window.
+  // Back to the connection page, in the same window.
   showLocal(): void {
     if (this.active) this.setOpen(this.active, false)
     this.active = null
@@ -220,13 +221,13 @@ export class Servers {
     if (!win || win.isDestroyed()) return
     for (const [id, v] of this.views) if (id !== this.active) win.contentView.removeChildView(v)
     const view = this.active ? this.views.get(this.active) : undefined
-    if (!view) return void win.setTitle('Tucano')
+    if (!view) return void win.setTitle(PRODUCT.displayName)
     const { width, height } = win.getContentBounds()
     const top = this.owned.has(this.active!) ? 0 : BAR
     view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
     win.contentView.addChildView(view)
     const s = this.list().find((x) => x.id === this.active)
-    if (s) win.setTitle(`Tucano · ${serverName(s.origin)}`)
+    if (s) win.setTitle(`${PRODUCT.displayName} · ${serverName(s.origin)}`)
   }
 
   // One view per server, even when it's asked for again while the first is being made.
@@ -262,7 +263,7 @@ export class Servers {
     // An agent's page, opened from the panel: in a window of this server's own session, where its
     // sign-in is (the system's browser hasn't signed in to the server).
     wc.setWindowOpenHandler(({ url }) => {
-      if (onServer(url, s.origin) && new URL(url).pathname.startsWith('/preview/')) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 760, title: `Tucano · ${name}`, webPreferences } }
+      if (onServer(url, s.origin) && new URL(url).pathname.startsWith('/preview/')) return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 760, title: `${PRODUCT.displayName} · ${name}`, webPreferences } }
       if (isOutsideLink(url) && !onServer(url, s.origin)) void shell.openExternal(url)
       return { action: 'deny' }
     })
