@@ -30,9 +30,11 @@ import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
 import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
 import type { SignedIn } from "../engines/plan-program";
+import { UNASKED } from "../engines/plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
 import { isAdmin } from "../policy-people";
 import { lockAdministration, refuse } from "./administration";
+import { presentPerson } from "./agents";
 import {
   administrator,
   defaultIn,
@@ -62,6 +64,8 @@ type Change = (c: PoolClient, db: Tx) => Promise<void>;
 interface Call {
   account: string;
   askedBy: AskedBy;
+  // What it ends with once stopped.
+  over: PlanAnswer;
   stop: AbortController;
 }
 
@@ -99,8 +103,8 @@ type Owner = Pick<
   "active" | "id" | "name" | "role"
 >;
 
-// Whom it answers now. Everyone only while its owner could still take that
-// back: an administrator who no longer is one can't.
+// Whom it answers now. Everyone only while its owner runs the installation,
+// even had their demotion left it so (narrowAccountsOf).
 function answersOf(row: Row, owner: Owner | undefined): AiAccount["answers"] {
   if (owner?.active !== true) {
     return "nobody";
@@ -129,7 +133,38 @@ async function answers(db: Tx, row: Row, askedBy: AskedBy): Promise<boolean> {
   );
 }
 
-function ownOrRefuse(row: Row, actorId: string): Row {
+// To see it, restrict it and remove it: whoever runs the installation, and its
+// own person whatever their role.
+async function reach(
+  c: PoolClient,
+  db: Tx,
+  actorId: string,
+  id: string
+): Promise<Row> {
+  const row = await accountOf(db, id);
+  const here = await presentPerson(c, actorId);
+  if (here === undefined || row?.owner !== actorId) {
+    await administrator(c, actorId);
+  }
+  return row ?? refuse("changed");
+}
+
+const reaching =
+  (actorId: string, id: string): Change =>
+  async (c, db) => {
+    await reach(c, db, actorId, id);
+  };
+
+// To sign in to it and let it answer everyone: its person alone, while they run
+// the installation.
+async function own(
+  c: PoolClient,
+  db: Tx,
+  actorId: string,
+  id: string
+): Promise<Row> {
+  await administrator(c, actorId);
+  const row = await known(db, id);
   if (row.owner !== actorId) {
     throw new Refusal(L("core.ai.accountNotYours"));
   }
@@ -203,7 +238,12 @@ export class PostgresAiAccounts {
     o: { askedBy: AskedBy; round: PlanRound; signal: AbortSignal }
   ): Promise<PlanAnswer> {
     const stop = new AbortController();
-    const call: Call = { account: row.id, askedBy: o.askedBy, stop };
+    const call: Call = {
+      account: row.id,
+      askedBy: o.askedBy,
+      over: PRIVATE,
+      stop,
+    };
     // Read again after the call waited for its turn, however it was changed.
     const still = async (): Promise<boolean> => {
       if (!(await o.round.still())) {
@@ -218,20 +258,21 @@ export class PostgresAiAccounts {
       // read now.
       await this.recheck([call]);
       const answer = stop.signal.aborted
-        ? PRIVATE
+        ? call.over
         : await this.programs.answer(
             row,
             { ...o.round, still },
             AbortSignal.any([o.signal, stop.signal])
           );
-      return stop.signal.aborted ? PRIVATE : answer;
+      return stop.signal.aborted ? call.over : answer;
     } finally {
       this.calls.delete(call);
     }
   }
 
   // Ends the calls whose account no longer answers whoever they are for, and
-  // all of them when that can't be read. Never rejects.
+  // all of them when that can't be read: those may be asked again. Never
+  // rejects.
   private async recheck(calls: readonly Call[]): Promise<void> {
     const over = async (db: Tx): Promise<Call[]> => {
       const found: Call[] = [];
@@ -252,7 +293,10 @@ export class PostgresAiAccounts {
         async (c) => await over(drizzleOn(c))
       );
     } catch {
-      // Nobody can say who may go on.
+      // Nobody can say who may go on, nor that anyone may not.
+      for (const call of calls) {
+        call.over = UNASKED;
+      }
     }
     for (const call of ends) {
       call.stop.abort();
@@ -353,6 +397,18 @@ export class PostgresAiAccounts {
     });
   }
 
+  // Someone's own, whatever their role: they can always see, restrict and
+  // remove what they signed in to.
+  async mine(actorId: string): Promise<AiAccount[]> {
+    return await transaction(this.pool, async (c) => {
+      if ((await presentPerson(c, actorId)) === undefined) {
+        refuse("not-allowed");
+      }
+      const accounts = await this.list(drizzleOn(c), actorId);
+      return accounts.filter((a) => a.mine);
+    });
+  }
+
   async options(db: Tx, reader: string): Promise<AiAccountOption[]> {
     const rows = await this.list(db, reader);
     // One nobody ever signed in to is not there to pick.
@@ -381,7 +437,10 @@ export class PostgresAiAccounts {
       : refuse("invalid");
     const name = nameOf(p.name);
     const id = randomUUID();
-    await this.change(actorId, async (_c, db) => {
+    const may = async (c: PoolClient): Promise<void> => {
+      await administrator(c, actorId);
+    };
+    await this.change(may, async (_c, db) => {
       const made = await db
         .insert(aiAccounts)
         .values({ createdAt: now, id, name, owner: actorId, provider })
@@ -464,7 +523,9 @@ export class PostgresAiAccounts {
   ): Promise<void> {
     const now = Date.now();
     await this.change(
-      actorId,
+      async (c) => {
+        await administrator(c, actorId, askedAt);
+      },
       async (c, db) => {
         const { name, provider, signedInAt } = await known(db, id);
         await db
@@ -488,13 +549,13 @@ export class PostgresAiAccounts {
           await putDefault(db, { account: id, model, provider }, now);
           await note(c, actorId, "ai.default", { at: now, model, provider });
         }
-      },
-      askedAt
+      }
     );
   }
 
-  // Whom an account answers. Everyone is its person's to say; that it answers
-  // them alone, any administrator's.
+  // Whom an account answers. Everyone is its person's to say, while they run
+  // the installation; that it answers them alone, theirs and any
+  // administrator's.
   async setAudience(
     actorId: string,
     p: { id: string; audience: unknown },
@@ -503,11 +564,13 @@ export class PostgresAiAccounts {
     const audience: AiAudience = isAiAudience(p.audience)
       ? p.audience
       : refuse("invalid");
-    await this.change(actorId, async (c, db) => {
+    const may: Change = async (c, db) => {
+      await (audience === "everyone"
+        ? own(c, db, actorId, p.id)
+        : reach(c, db, actorId, p.id));
+    };
+    await this.change(may, async (c, db) => {
       const row = await known(db, p.id);
-      if (audience === "everyone") {
-        ownOrRefuse(row, actorId);
-      }
       if (row.audience === audience) {
         return;
       }
@@ -565,7 +628,7 @@ export class PostgresAiAccounts {
     }
     this.programs.cancel(id);
     let gone = false;
-    await this.change(actorId, async (_c, db) => {
+    await this.change(reaching(actorId, id), async (_c, db) => {
       const deleted = await db
         .delete(aiAccounts)
         .where(and(eq(aiAccounts.id, id), isNull(aiAccounts.signedInAt)))
@@ -580,7 +643,7 @@ export class PostgresAiAccounts {
   // Signs out and forgets the account. What used it keeps naming it, and stops.
   async remove(actorId: string, id: string, now = Date.now()): Promise<void> {
     const account = await this.look(actorId, id);
-    await this.change(actorId, async (c, db) => {
+    await this.change(reaching(actorId, id), async (c, db) => {
       const [gone] = await db
         .delete(aiAccounts)
         .where(eq(aiAccounts.id, id))
@@ -600,25 +663,26 @@ export class PostgresAiAccounts {
   }
 
   private async look(actorId: string, id: string): Promise<Row> {
-    return await transaction(this.pool, async (c) => {
-      await administrator(c, actorId);
-      return await known(drizzleOn(c), id);
-    });
+    return await transaction(
+      this.pool,
+      async (c) => await reach(c, drizzleOn(c), actorId, id)
+    );
   }
 
   private async own(actorId: string, id: string): Promise<Row> {
-    return ownOrRefuse(await this.look(actorId, id), actorId);
+    return await transaction(
+      this.pool,
+      async (c) => await own(c, drizzleOn(c), actorId, id)
+    );
   }
 
-  private async change(
-    actorId: string,
-    apply: Change,
-    askedAt?: number
-  ): Promise<void> {
+  // `may` refuses whoever may not, under the same lock.
+  private async change(may: Change, apply: Change): Promise<void> {
     await transaction(this.pool, async (c) => {
+      const db = drizzleOn(c);
       await lockAdministration(c);
-      await administrator(c, actorId, askedAt);
-      await apply(c, drizzleOn(c));
+      await may(c, db);
+      await apply(c, db);
     });
     await this.o.reload();
   }

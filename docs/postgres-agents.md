@@ -112,10 +112,12 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 
 | | The account's person | Another administrator, or the owner |
 | --- | --- | --- |
-| Let it answer everyone | yes | no |
+| Let it answer everyone | while they run the installation | no |
+| Sign in to it again, see the page or the code | while they run the installation | no |
 | Make it answer only its person | yes | yes |
-| Sign in to it again, see the page or the code, cancel it | yes | no |
 | Remove the account | yes | yes |
+
+Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
 
 The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. Other people's messages may be in the context.
 
@@ -132,11 +134,11 @@ Anyone else gets a refusal. In a conversation the reply ends as `account-private
 
 An account answers only while its person is here:
 
-- **Suspended**, it answers nobody. It goes on as before when they are [reactivated](postgres-suspension.md).
-- **No longer an administrator**, it answers only them, because they could no longer take back the choice to answer everyone.
+- **Suspended**, it answers nobody. The sign-in stays. When they are [reactivated](postgres-suspension.md), it answers only them.
+- **No longer an administrator**, it answers only them. Made an administrator again, they choose again whether it answers everyone.
 - **Removed, or gone by their own choice**, the account goes too: it is signed out of and its folder is deleted.
 
-Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers.
+Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
 
 The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 

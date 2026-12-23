@@ -348,6 +348,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setAiDefault: { choice: 'o|null' },
   connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },
   signInAiAccount: { id: 's' },
+  myAiAccounts: {},
   aiAccountSignIn: { id: 's', attempt: 's' },
   finishAiAccount: { id: 's', attempt: 's', code: 's' },
   setAiAccountAudience: { id: 's', audience: AI_AUDIENCE },
