@@ -9,7 +9,7 @@ import type { Person } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
 import type { Tx } from './drizzle'
 import type { AiServices, AiSource } from './ai-services'
-import { aiServices, serviceOrRefuse } from './ai-services'
+import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import type { ReplyRequest } from './openai-responses'
 import { PostgresWiki } from './wiki'
 import { proposeWikiChange } from './wiki-changes'
@@ -102,6 +102,7 @@ export class PostgresWikiCuration extends PostgresWiki {
         return { initial, response: service.reply({ ...request(initial), still }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs)) }
       })
       const result = await response
+      refuseUnanswered(result)
       if (!result.ok || result.cut || result.calls?.length || !result.text.trim() || /^---\r?\n/.test(result.text.trimStart()) || result.text.length > AGENT_LIMITS.answer)
         return refuse(L('core.postgresWiki.failed'))
       await this.write(actorId, async (db, person) => {

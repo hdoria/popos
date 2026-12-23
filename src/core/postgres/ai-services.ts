@@ -5,7 +5,7 @@
 import type { AgentServiceState } from "../../shared/agents";
 import type { AiChoice } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
-import type { AgentService } from "../ai/service";
+import type { AgentService, ReplyOutcome } from "../ai/service";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 
@@ -74,4 +74,14 @@ export async function serviceOrRefuse(
     return service;
   }
   throw new Refusal(L(REFUSALS[service]));
+}
+
+// The same refusal when the subscription changed while the request waited.
+export function refuseUnanswered(outcome: ReplyOutcome | undefined): void {
+  if (
+    outcome?.ok === false &&
+    (outcome.reason === "account-private" || outcome.reason === "signed-out")
+  ) {
+    throw new Refusal(L(REFUSALS[outcome.reason]));
+  }
 }
