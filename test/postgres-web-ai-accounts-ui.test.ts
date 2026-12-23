@@ -111,15 +111,14 @@ const using = (name: string, args: object): FakeAnswer => ({
 });
 
 // Node runs no module named as the published programs are: a shell hands it
-// over.
+// over, and starts no process for it, since a held one can't.
 const asPublished = (bin: string): void => {
   writeFileSync(
     bin,
     `#!/bin/sh
-exec /usr/local/bin/node --input-type=module -e "$(cat <<'PROGRAM'
-${readFileSync(bin, "utf-8").replace(/^#!.*\n/u, "")}
-PROGRAM
-)" program "$@"
+exec /usr/local/bin/node --input-type=module -e '${readFileSync(bin, "utf-8")
+      .replace(/^#!.*\n/u, "")
+      .replaceAll("'", String.raw`'\''`)}' program "$@"
 `
   );
 };
