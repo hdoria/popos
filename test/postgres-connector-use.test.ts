@@ -713,16 +713,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
+      // A name that says it writes would outweigh what the service declares.
+      const plain = { ...WRITE, name: "issue" };
       const changes = [
         [READ],
-        [READ, { ...WRITE, annotations: { readOnlyHint: true } }],
-        [READ, { ...WRITE, description: "Deletes every issue" }],
-        [READ, { ...WRITE, inputSchema: { type: "object" } }],
+        [READ, { ...plain, annotations: { readOnlyHint: true } }],
+        [READ, { ...plain, description: "Deletes every issue" }],
+        [READ, { ...plain, inputSchema: { type: "object" } }],
       ];
       for (const tools of changes) {
-        fake.tools = [READ, WRITE];
+        fake.tools = [READ, plain];
         await s.connectors.check(owner, d.id);
-        const p = await d.proposal();
+        const p = await d.proposal([propose(TREE, "Tracker", plain.name)]);
         fake.tools = tools;
         await expect(d.approve(p.id)).resolves.toBe("changed");
       }
