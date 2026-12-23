@@ -1,12 +1,13 @@
 // The Drizzle schema (src/core/postgres/schema.ts) against a PostgreSQL database the SQL migrations built, read from
 // its catalog: the same tables in public and meta, and for each its columns (type, nullability, default, identity),
 // primary key, unique constraints, foreign keys (columns, target, ON DELETE and ON UPDATE), checks and indexes
-// (uniqueness, method, columns or expressions, order, predicate). Then Drizzle reads every table with the
-// application's credentials, in the stores' own transaction.
+// (uniqueness, method, columns or expressions, order, predicate). An identity column's sequence starts, steps and
+// cycles as described. The application's role may do on each table and sequence what a server needs, and no more. Then
+// Drizzle reads every table with that role's credentials, in the stores' own transaction, and the row a migration seeds.
 //
 // Not compared: constraint names other than checks' (Drizzle names primary and foreign keys its own way and never
-// sends them, since it creates nothing here), check and predicate expressions beyond their text as PostgreSQL prints
-// it, identity sequence options, operator classes and collations, grants, and the rows a migration seeds. These tests
+// sends them, since it creates nothing here, and no code reads them), check and predicate expressions beyond their text
+// as PostgreSQL prints it, the bounds and cache of an identity sequence, operator classes and collations. These tests
 // start real PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,6 +21,8 @@ import { drizzleOn } from '../src/core/postgres/drizzle'
 import { loadMigrations } from '../src/core/postgres/migrations'
 import * as schema from '../src/core/postgres/schema'
 import { transaction } from '../src/core/postgres/transaction'
+import type { Permission } from '../src/shared/administration'
+import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, type ProofInstallation, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -36,6 +39,27 @@ const qualified = (t: PgTable): string => {
   return `${ns ?? 'public'}.${name}`
 }
 const ACTION: Record<string, string> = { a: 'no action', r: 'restrict', c: 'cascade', n: 'set null', d: 'set default' }
+// What a server does with the application's credentials: it changes rows in public and only reads meta. Every other
+// privilege PostgreSQL has on a table or a sequence must be missing.
+const TABLE_ACCESS: Record<string, string[]> = { public: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], meta: ['SELECT'] }
+const TABLE_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN']
+const SEQUENCE_ACCESS = ['USAGE', 'SELECT']
+const SEQUENCE_PRIVILEGES = [...SEQUENCE_ACCESS, 'UPDATE']
+// Every identity column, with the options schema.ts gives its sequence over PostgreSQL's defaults.
+interface Identity {
+  name: string
+  start: string
+  increment: string
+  cycle: boolean
+}
+const IDENTITIES: Identity[] = TABLES.flatMap((t) =>
+  getTableConfig(t)
+    .columns.filter((c) => c.generatedIdentity)
+    .map((c) => {
+      const { startWith = 1, increment = 1, cycle = false } = c.generatedIdentity?.sequenceOptions ?? {}
+      return { name: `${qualified(t)}.${c.name}`, start: String(startWith), increment: String(increment), cycle }
+    })
+)
 const byName = <T extends { name: string }>(rows: T[]): T[] => [...rows].sort((a, b) => a.name.localeCompare(b.name))
 
 describe.skipIf(!PROOF)('the Drizzle schema of PostgreSQL', () => {
@@ -158,6 +182,35 @@ describe.skipIf(!PROOF)('the Drizzle schema of PostgreSQL', () => {
       predicate: i.where ? text(i.where) : null
     }))
     expect(byName(drizzle)).toEqual(byName(db))
+  })
+
+  it.each(TABLES.map((t) => [qualified(t), t] as const))('%s: what the application may do', async (name, table) => {
+    const { rows: held } = await app.query<{ privilege: string }>(
+      `SELECT p AS privilege FROM unnest($2::text[]) WITH ORDINALITY AS asked(p, i) WHERE has_table_privilege($1::text, p) ORDER BY i`,
+      [name, TABLE_PRIVILEGES]
+    )
+    expect(held.map((h) => h.privilege)).toStrictEqual(TABLE_ACCESS[getTableConfig(table).schema ?? 'public'])
+  })
+
+  it('gives each identity column a sequence as described, which the application may read and advance but not set', async () => {
+    // Read as the application, whose privileges these are. A sequence of no identity column goes by its own name.
+    const { rows: sequences } = await app.query<Identity & { privileges: string[] }>(
+      `SELECT coalesce(n.nspname || '.' || t.relname || '.' || a.attname, s.seqrelid::regclass::text) AS name,
+              s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqcycle AS cycle,
+              ARRAY(SELECT p FROM unnest($1::text[]) WITH ORDINALITY AS asked(p, i) WHERE has_sequence_privilege(s.seqrelid, p) ORDER BY i) AS privileges
+       FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = s.seqrelid AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'i'
+       LEFT JOIN pg_class t ON t.oid = d.refobjid LEFT JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+       WHERE n.nspname IN ('public', 'meta')`,
+      [SEQUENCE_PRIVILEGES]
+    )
+    expect(byName(sequences)).toStrictEqual(byName(IDENTITIES).map((described) => ({ ...described, privileges: SEQUENCE_ACCESS })))
+  })
+
+  it('reads the member permissions a migration seeds, one row with the typed list', async () => {
+    const seeded = await transaction(app, (c) => drizzleOn(c).select().from(schema.memberPermissions))
+    const lists: Permission[][] = seeded.map((row) => row.permissions)
+    expect(lists).toStrictEqual([MEMBER_DEFAULTS])
   })
 
   it('reads every table with Drizzle, with the application credentials, in a transaction of the stores', async () => {
