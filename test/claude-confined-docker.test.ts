@@ -90,6 +90,13 @@ const isFound = (v: unknown): v is Found =>
   isRecord(v.reads) &&
   isRecord(v.env) &&
   [v.lists, v.writes, v.own].every(Array.isArray);
+interface Sent {
+  messages: unknown;
+  metadata: unknown;
+  system: unknown;
+}
+const isSent = (v: unknown): v is Sent =>
+  isRecord(v) && Array.isArray(v.messages) && isRecord(v.metadata);
 const hasTools = (v: unknown): v is { tools: { name: string }[] } =>
   isRecord(v) && Array.isArray(v.tools);
 
@@ -124,11 +131,11 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
           `TUCANO_DATABASE_URL=${SECRET}`,
           "--volume",
           `${dir}:/proof:ro`,
-          ...(how === "real" ? ["--volume", `${bin}:/claude:ro`] : []),
+          ...(bin === program ? ["--volume", `${bin}:/claude:ro`] : []),
           base(),
           "node",
           "/proof/driver.mjs",
-          how === "real" ? "/claude" : bin,
+          bin === program ? "/claude" : bin,
           how,
         ],
         { encoding: "utf-8", maxBuffer: 16_000_000, timeout: 120_000 }
@@ -227,6 +234,41 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         expect(JSON.stringify(signIn)).toMatch(
           /"url":"https:\/\/claude\.(?:ai|com)\//u
         );
+      },
+      120_000
+    );
+
+    // What the published program adds of the account by itself. When this
+    // fails, Anthropic changed it: read `sent`, then docs/adr/0012 and WHOSE
+    // in claude-round.ts, which say what the model is told today.
+    it.skipIf(program === undefined)(
+      "tells the model the account's e-mail and that it is not who asks, and nothing else of the account or the host",
+      () => {
+        const { answer, sent } = inside(program ?? "", "subscribed");
+        expect(answer).toMatchObject({ end: "completed", ok: true });
+        expect(sent).toHaveLength(1);
+        const { messages, metadata, system } = parsed(sent[0] ?? "", isSent);
+        const told = JSON.stringify({ messages, system });
+        expect(told.match(/[^\s"\\]+@example\.com/gu)).toStrictEqual([
+          "dona@example.com",
+        ]);
+        expect(told).toContain(
+          String.raw`# userEmail\nThe user's email address is dona@example.com.`
+        );
+        expect(told).toContain(
+          "They belong to whoever connected this subscription"
+        );
+        expect(told).toContain(
+          String.raw`The person you are answering now is named \"Rui\".`
+        );
+        for (const other of ["Fixture", "aaaaaaaa-", "bbbbbbbb-", "not-a-"]) {
+          expect(told).not.toContain(other);
+        }
+        expect(told).not.toMatch(
+          /# Environment|working directory|OS Version|popos-ai-/iu
+        );
+        // To Anthropic, not to the model: which of its accounts asks.
+        expect(JSON.stringify(metadata)).toContain("aaaaaaaa-");
       },
       120_000
     );

@@ -407,7 +407,10 @@ PROGRAM
       await page.keyboard.press("Enter");
     };
     await connect("Claude Ana");
-    await dialog.getByText("cada pessoa usa a própria conta").waitFor();
+    const rules = dialog.getByText(
+      /não permitem que uma assinatura atenda várias pessoas.*O e-mail da conta chega ao modelo/u
+    );
+    await rules.waitFor();
     await both(page, "account-name");
     await page.keyboard.press("Enter");
     const link = dialog.getByRole("link", {
@@ -595,6 +598,9 @@ PROGRAM
       .getByRole("button", { name: "Entrar" })
       .click();
     await link.waitFor();
+    // Signing in again says the rules too.
+    await rules.waitFor();
+    await both(page, "account-again");
     await paste(SECOND);
     await dialog.waitFor({ state: "detached" });
     await account(page, "Claude Equipe").getByText("Pronta").waitFor();

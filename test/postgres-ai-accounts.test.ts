@@ -593,6 +593,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(claude.calls).toHaveLength(1);
     }, 60_000);
 
+    it("tells the model who is asking, and whose the account it answers through is", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      await s.ask(agent.id);
+      const people = await sql.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [member]
+      );
+      const [call] = claude.calls;
+      const system = call?.args[call.args.indexOf("--system-prompt") + 1];
+      expect(system).toContain(
+        `The person you are answering now is named ${JSON.stringify(people.rows[0]?.name)}.`
+      );
+      expect(system).toContain(
+        "They belong to whoever connected this subscription"
+      );
+    }, 60_000);
+
     it("asks for a new sign-in in a restored copy, and keeps the accounts across a restart", async () => {
       const before = await server();
       const id = await before.connect("Claude Hugo");

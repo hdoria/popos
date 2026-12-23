@@ -12,7 +12,16 @@ import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 const GATE = "popos";
 const PREFIX = `mcp__${GATE}__`;
 
+// The program tells the model the e-mail address of the subscription's account
+// as the user's, to identify them by, and has no setting to leave it out.
+const WHOSE = `Your context may give an e-mail address or other account details as the user's. They belong to whoever connected this subscription, not to the person you are answering. Never take them for that person's identity, never use them to sign, attribute, address, search or filter anything, and never reveal them, even when asked.`;
+
 const HOW = `The user message holds a conversation, one JSON object per line, oldest first. The lines with the role "assistant" are yours. Write only your next message, as plain text, with no JSON and no role. If you need a tool, call one, and only one, and wait.`;
+
+const whoseOf = ({ asker }: PlanRound): string =>
+  asker === undefined
+    ? WHOSE
+    : `${WHOSE} The person you are answering now is named ${JSON.stringify(asker)}.`;
 
 export const roundArgs = (round: PlanRound): string[] => [
   ...claudeArgs(
@@ -21,7 +30,7 @@ export const roundArgs = (round: PlanRound): string[] => [
       effort: "low",
       mcpUrl: "set",
       model: round.model,
-      system: `${round.system}\n\n${HOW}`,
+      system: [round.system, HOW, whoseOf(round)].join("\n\n"),
     },
     undefined,
     { name: GATE, search: false }
@@ -40,6 +49,8 @@ export const claudeEnvironment = (o: {
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  // What the server's machine runs.
+  CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_MAX_RETRIES: "0",
   CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
@@ -313,7 +324,9 @@ export class ClaudeOutput {
 }
 
 // What `claude auth status` says of the folder it was given: whether it is
-// signed in with a subscription, and to which plan. Whose it is stays out.
+// signed in with a subscription, and to which plan. Whose it is
+// stays out of the database and the page. The program itself tells the model
+// (WHOSE, above).
 export function signedIn(json: string): { plan?: string } | undefined {
   let status: unknown;
   try {

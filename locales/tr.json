@@ -6662,7 +6662,7 @@
   "ui.aiAccounts.removeBody": "Sunucu {name} hesabından çıkar ve klasörünü siler. Onu kullanan ajanlar başka bir model alana kadar yanıt vermez. Hiçbir ajan kendiliğinden başka bir hesaba geçmez.",
   "ui.aiAccounts.connectTitle": "{plan} aboneliği bağla",
   "ui.aiAccounts.againTitle": "{name} hesabında oturum aç",
-  "ui.aiAccounts.rules": "Kendi aboneliğinle oturum aç. Anthropic’in kuralları herkesin kendi hesabını kullanmasını ister ve bir aboneliğin birden çok kişiye yanıt vermesini kapsamaz. Bir ekip için güvenli seçim API anahtarıdır.",
+  "ui.aiAccounts.rules": "Kendi aboneliğinle oturum aç. Anthropic’in kuralları bir aboneliğin birden çok kişiye yanıt vermesine izin vermez ve Anthropic hesabı haber vermeden engelleyebilir. Bir ekip için API anahtarı kullan. Hesabın e-posta adresi her yanıtta modele ulaşır ve ajanla konuşanlar bu adresi öğrenebilir.",
   "ui.aiAccounts.name": "Bu hesabın adı",
   "ui.aiAccounts.nameExample": "Claude Ana",
   "ui.aiAccounts.nameHint": "Ajanları yönetenler seçim yaparken bu adı görür.",

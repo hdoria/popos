@@ -8529,7 +8529,7 @@
   "ui.aiAccounts.removeBody": "O servidor sai da conta {name} e apaga a pasta dela. Os agentes que a usam param de responder até receberem outro modelo. Nenhum agente muda de conta sozinho.",
   "ui.aiAccounts.connectTitle": "Conectar uma assinatura {plan}",
   "ui.aiAccounts.againTitle": "Entrar em {name}",
-  "ui.aiAccounts.rules": "Entre com a sua própria assinatura. As regras da Anthropic dizem que cada pessoa usa a própria conta e não preveem uma assinatura atendendo várias pessoas. Para uma equipe, a escolha segura é uma chave de API.",
+  "ui.aiAccounts.rules": "Entre com a sua própria assinatura. As regras da Anthropic não permitem que uma assinatura atenda várias pessoas, e ela pode bloquear a conta sem aviso. Para uma equipe, use uma chave de API. O e-mail da conta chega ao modelo a cada resposta, e quem conversa com o agente pode acabar sabendo qual é.",
   "ui.aiAccounts.name": "Nome desta conta",
   "ui.aiAccounts.nameExample": "Claude Ana",
   "ui.aiAccounts.nameHint": "Quem gerencia agentes vê este nome ao escolher.",

@@ -62,6 +62,11 @@ function Foot({
   );
 }
 
+// Said before every sign-in, the first and the next ones.
+const Rules = (): ReactNode => (
+  <p className="ai-accounts__rules small">{L("ui.aiAccounts.rules")}</p>
+);
+
 function NameStep({
   onClose,
   onStarted,
@@ -96,7 +101,7 @@ function NameStep({
         start(e).catch(failed);
       }}
     >
-      <p className="ai-accounts__rules small">{L("ui.aiAccounts.rules")}</p>
+      <Rules />
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.name")}</span>
         <input
@@ -279,6 +284,7 @@ export function AiAccountDialog({
           : L("ui.aiAccounts.againTitle", { name: account.of.name })
       }
     >
+      {account !== undefined && <Rules />}
       {current === null && (
         <NameStep
           onClose={onClose}

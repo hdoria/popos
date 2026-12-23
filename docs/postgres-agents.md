@@ -96,6 +96,7 @@ The owner and administrators connect Claude subscriptions in **People and roles*
 There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models.
 
 - **The credential** is written and read by Claude Code alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
+- **The account's e-mail address** reaches the model, because Claude Code itself puts it in every request. It isn't in the database or on the page. The server adds that the address belongs to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
 - **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider.
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if Claude Code said so. Agents don't change accounts by themselves.

@@ -16,6 +16,10 @@ A pessoa abre a página da Anthropic, autoriza e cola na tela o código que a p�
 
 A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
+**O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
+
+O e-mail some com um token feito por `claude setup-token`. Não foi usado porque o PopOS teria de receber e guardar a credencial.
+
 ## O que dizem as regras da Anthropic
 
 Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
@@ -27,9 +31,9 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 | A entrada termina no fluxo da própria Anthropic | A página é dela, e quem troca o código pela credencial é o programa. O código passa pela tela do PopOS |
 | Ninguém guarda, coleta ou intermedeia a credencial | Fica na pasta da conta, escrita pelo programa |
 | Não se pode pagar, revender ou intermediar o uso de outra pessoa | Cada cliente entra com a própria conta. O PopOS não fornece assinatura |
-| Os limites dos planos supõem uso comum e individual | Não respondido para um agente que atende uma equipe |
+| Os limites dos planos supõem uso comum e individual | Um agente que atende uma equipe fica fora disso |
 
-**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não está previsto e, numa leitura estrita, não é permitido. A Anthropic pode bloquear a conta sem aviso. A tela diz isso antes da entrada e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
+**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não é permitido por elas. A Anthropic pode bloquear a conta sem aviso. A tela diz isso antes de cada entrada, também ao entrar de novo, e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
 
 ## O isolamento
 
@@ -46,6 +50,7 @@ O servidor testa isso antes da primeira chamada: um processo preso tem que conse
 Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
+- O programa não descreve ao modelo a máquina em que roda.
 - As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
 - Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
@@ -89,6 +94,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 - **Um contêiner ou programa separado para cada agente.** Isolaria melhor e daria ao operador outra peça para instalar e manter. Decisão do dono.
 - **Chamar a API com o token da assinatura.** As regras proíbem.
+- **Entrar com `claude setup-token`.** O PopOS receberia e guardaria a credencial.
 - **Levar o programa na imagem.** Pelo motivo acima.
 - **Rodar sem proteção quando o host não a tem.** O segredo da instalação inteira ficaria ao alcance de um programa que lê texto de fora.
 

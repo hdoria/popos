@@ -17,6 +17,8 @@ const [bin = "", how = ""] = process.argv.slice(2);
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
+// The published program: with a key, or signed in to a made-up subscription.
+const real = how === "real" || how === "subscribed";
 
 mkdirSync(path.join(DIR, "one"), { mode: 0o700, recursive: true });
 mkdirSync(path.join(DIR, "two"), { mode: 0o700 });
@@ -81,14 +83,14 @@ const api = createServer((req, res) => {
 
 const url = await listen(api);
 const base = how === "unconfined" ? unconfined : landlock(KEY);
-// The real one asks a stand-in of its provider, with a key that opens nothing.
+// The real one asks a stand-in of its provider, with what opens nothing.
 const confine: Confine = async (reach, args) => {
   const command = await base(reach, args);
-  return how === "real" && command !== null
+  return real && command !== null
     ? {
         args: [
           `ANTHROPIC_BASE_URL=${url}`,
-          "ANTHROPIC_API_KEY=sk-ant-not-a-key",
+          ...(how === "real" ? ["ANTHROPIC_API_KEY=sk-ant-not-a-key"] : []),
           command.file,
           ...command.args,
         ],
@@ -105,6 +107,7 @@ const accounts = new ClaudeAccounts({
 });
 await accounts.open(["one", "two"]);
 const round: PlanRound = {
+  asker: "Rui",
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",
@@ -141,6 +144,35 @@ const signingIn = async (): Promise<object> => {
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
 const signIn = how === "real" ? await signingIn() : undefined;
+if (how === "subscribed") {
+  // As its own sign-in leaves the folder (2.1.356), for a person nobody is.
+  const files = {
+    ".claude.json": {
+      hasCompletedOnboarding: true,
+      oauthAccount: {
+        accountUuid: "aaaaaaaa-0000-4000-8000-000000000001",
+        displayName: "Dona Fixture",
+        emailAddress: "dona@example.com",
+        organizationName: "Casa Fixture",
+        organizationUuid: "bbbbbbbb-0000-4000-8000-000000000002",
+      },
+    },
+    ".credentials.json": {
+      claudeAiOauth: {
+        accessToken: "not-a-token",
+        expiresAt: Date.now() + 8 * 3_600_000,
+        refreshToken: "not-a-token-either",
+        scopes: ["user:inference", "user:profile"],
+        subscriptionType: "max",
+      },
+    },
+  };
+  for (const [name, value] of Object.entries(files)) {
+    writeFileSync(path.join(DIR, "one", name), JSON.stringify(value), {
+      mode: 0o600,
+    });
+  }
+}
 const started = Date.now();
 const answer = await accounts.answer("one", round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;

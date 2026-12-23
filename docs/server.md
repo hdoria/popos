@@ -338,6 +338,8 @@ An agent can answer through a [Claude subscription](postgres-agents.md#subscript
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
 
+Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a subscription could learn the address.
+
 ## A company's brand
 
 `BRAND_DIR` points at a folder with `brand.json`, `art/` and `legal/` ([branding.md](branding.md) has the fields and a full example). The server reads it once at start and refuses to start if anything in it is wrong.
