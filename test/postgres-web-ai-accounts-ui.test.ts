@@ -38,7 +38,7 @@ import {
   Person,
   USER_CODE,
 } from "./helpers/fake-codex";
-import type { FakeCodex } from "./helpers/fake-codex";
+import type { FakeCodex, FakeSettings } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
@@ -198,6 +198,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   let codex: FakeCodex;
   // Whoever is at ChatGPT's page, for one sign-in.
   let ana = new Person();
+  // What the workspace of whoever signs in there sets.
+  let workspace: FakeSettings = {};
   let port = 0;
   // What the next calls of an account end in, when not an answer.
   const failing = new Map<string, FakeAnswer>();
@@ -344,6 +346,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       .toSorted();
 
   // Signs a page in as the owner, or as the person named.
+  const its = (...args: string[]): string =>
+    docker("exec", container, ...args).trim();
+
   const enter = async (page: Page, name?: string): Promise<void> => {
     const said = docker(
       "exec",
@@ -402,6 +407,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     claude = await fakeClaude(files, brain);
     codex = await fakeCodex(files, {
       answer: () => ({ text: "Respondo pelo ChatGPT.", used: [30, 12] }),
+      settings: () => workspace,
       signIn: async () => await ana.signIn(),
     });
     asPublished(claude.bin);
@@ -430,7 +436,11 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   it("connects accounts, answers through each, and says when one stops", async () => {
     await start();
     const page = await open(1280);
+    // A command beside the server leaves its files as they are: the program it
+    // is running from, above all.
+    its("sh", "-c", "echo > /state/program && chmod 500 /state/program");
     await enter(page);
+    expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
     for (const name of ["Lia", "Theo", "Caio"]) {
@@ -503,10 +513,20 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await dialog
       .getByText("A entrada terminou antes de ser concluída.")
       .waitFor();
-    ana = new Person();
-    await dialog.getByRole("button", { name: "Começar de novo" }).click();
-    await dialog.getByText(USER_CODE).waitFor();
-    ana.acts(CHATGPT);
+    const again = async (): Promise<void> => {
+      ana = new Person();
+      await dialog.getByRole("button", { name: "Começar de novo" }).click();
+      await dialog.getByText(USER_CODE).waitFor();
+      ana.acts(CHATGPT);
+    };
+    workspace = { requirements: { hooks: {} } };
+    await again();
+    await dialog
+      .getByText("O workspace dessa conta impõe configurações")
+      .waitFor();
+    await both(page, "account-managed");
+    workspace = {};
+    await again();
     await dialog.waitFor({ state: "detached" });
     await account(page, "ChatGPT Equipe").getByText("Pronta").waitFor();
 

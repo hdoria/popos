@@ -1,4 +1,3 @@
-import { once } from "node:events";
 // A stand-in for Codex's app-server: a program that speaks its JSON-RPC as the
 // real one did (0.172.0), with the same order of messages. What it answers
 // comes from `brain`, in the test's own process. No account is ever signed in
@@ -9,6 +8,7 @@ import path from "node:path";
 
 import { isRecord } from "../../src/core/ai/service";
 import { listen } from "./fake-claude";
+import { Gate } from "./gate";
 
 export interface FakeCodexCall {
   args: string[];
@@ -43,25 +43,37 @@ export interface FakeCodexAnswer {
   floods?: number;
 }
 
+// How it says whether its folder is signed in: as it is, not at all because it
+// left, with an error, or once it renewed its sign-in.
+export type FakeStatus = "said" | "quits" | "fails" | "renews";
+
+// What it says of the settings it runs with: the layers that are not the
+// server's own, and what its workspace requires. Null for an error in place of
+// an answer.
+export interface FakeSettings {
+  layers?: { config: object; type: string }[] | null;
+  requirements?: object | "fails" | null;
+  // How its folder reads when its provider is another.
+  signedIn?: false;
+}
+
 // What the person does at the page: an account's name, or null to refuse.
 export type FakeSignIn = (n: number) => Promise<string | null> | string | null;
 
 // The person at the page, who acts when the test says: before the program asks
 // what they did counts too.
 export class Person {
-  private readonly acted = new AbortController();
+  private readonly acted = new Gate();
   private name: string | null = null;
 
   readonly signIn = async (): Promise<string | null> => {
-    if (!this.acted.signal.aborted) {
-      await once(this.acted.signal, "abort");
-    }
+    await this.acted.passed();
     return this.name;
   };
 
   acts(name: string | null): void {
     this.name = name;
-    this.acted.abort();
+    this.acted.open();
   }
 }
 
@@ -148,10 +160,32 @@ const turn = async (input) => {
   tell("turn/completed", { turn: { status: "completed" } });
 };
 const answers = {
-  getAuthStatus: () => ({ authMethod: existsSync(file) ? "chatgpt" : null, authToken: null }),
+  getAuthStatus: async () => {
+    const how = await ask("status", {});
+    if (how === "quits") process.exit(1);
+    if (how === "renews") writeFileSync(file, read(file) + " renewed");
+    if (how === "fails") throw new Error("raw words of the program");
+    const { signedIn = existsSync(file) } = (await ask("settings", {})) ?? {};
+    return { authMethod: signedIn ? "chatgpt" : null, authToken: null };
+  },
+  "config/read": async ({ includeLayers }) => {
+    const { layers = [] } = (await ask("settings", {})) ?? { layers: null };
+    if (layers === null) throw new Error("raw words of the program");
+    const layer = ({ config, type }) => ({ name: { type }, version: "1", config, disabledReason: null });
+    const own = [{ config: { web_search: "disabled" }, type: "sessionFlags" }, { config: {}, type: "user" }, { config: {}, type: "system" }];
+    return { config: {}, origins: {}, layers: includeLayers ? [...layers, ...own].map(layer) : null };
+  },
+  "configRequirements/read": async () => {
+    const { requirements = null } = (await ask("settings", {})) ?? {};
+    if (requirements === "fails") throw new Error("raw words of the program");
+    return { requirements, supportsIndependentSpeedModes: true };
+  },
   initialize: ({ capabilities }) => { silent = capabilities.optOutNotificationMethods ?? []; return { userAgent: "stand-in" }; },
   "account/read": () => ({ requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null }),
-  "account/login/start": (params) => {
+  "account/login/start": async (params) => {
+    const how = await ask("page", {});
+    if (how === "quits") process.exit(1);
+    if (how === "fails") throw new Error("raw words of the program");
     if (params.type !== "chatgptDeviceCode") throw new Error("not the sign-in with a code");
     const wait = async () => {
       const name = await ask("login", {});
@@ -169,7 +203,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (message.method === "initialized") { ready += 1; continue; }
   if (message.method === undefined) { await ask("answered", {}); continue; }
   if (message.method !== "initialize" && ready !== 1) { say({ id: message.id, error: { message: "Not initialized" } }); continue; }
-  say({ id: message.id, result: answers[message.method](message.params ?? {}) });
+  try {
+    say({ id: message.id, result: await answers[message.method](message.params ?? {}) });
+  } catch (error) {
+    say({ id: message.id, error: { message: error.message } });
+  }
 }
 `;
 
@@ -195,7 +233,12 @@ export async function fakeCodex(
       n: number
     ) => FakeCodexAnswer | Promise<FakeCodexAnswer>;
     signIn: FakeSignIn;
-    page?: string;
+    // Asked each time it is to say whether its folder is signed in.
+    status?: () => FakeStatus | Promise<FakeStatus>;
+    // Asked each time it is to show the page.
+    page?: () => FakeStatus;
+    // Asked each time it is to say what it runs with.
+    settings?: () => FakeSettings;
   }
 ): Promise<FakeCodex> {
   const calls: FakeCodexCall[] = [];
@@ -219,6 +262,15 @@ export async function fakeCodex(
       case "/logout": {
         fake.signedOut.push(String(asked));
         return null;
+      }
+      case "/status": {
+        return (await o.status?.()) ?? "said";
+      }
+      case "/page": {
+        return o.page?.() ?? "said";
+      }
+      case "/settings": {
+        return o.settings?.() ?? {};
       }
       case "/answered": {
         fake.answered += 1;
@@ -248,7 +300,7 @@ export async function fakeCodex(
     fake.bin,
     `#!${process.execPath}\n${SCRIPT.replaceAll("BRAIN_URL", url)
       .replaceAll("RENEWS_AT", String(RENEWS))
-      .replace("PAGE_URL", o.page ?? DEVICE_PAGE)
+      .replace("PAGE_URL", DEVICE_PAGE)
       .replace("USER_CODE", USER_CODE)}`
   );
   chmodSync(fake.bin, 0o755);

@@ -15,6 +15,7 @@ import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
 import { listen, programs, unconfined } from "./fake-claude";
+import { taken as keeps } from "./plan-folders";
 
 const [bin = "", how = "", provider] = process.argv.slice(2);
 if (!isPlanProvider(provider)) {
@@ -24,13 +25,17 @@ const codex = provider === "openai";
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
+// The sign-in in force of each account.
+const AT = 1;
+const ONE = `${DIR}/one/${AT}`;
+const TWO = `${DIR}/two/${AT}`;
 // The published program: with a key, signed in to a made-up subscription, or
 // that and given the largest pictures a message may bring.
 const real = how === "real" || how === "subscribed" || how === "pictures";
 
-mkdirSync(path.join(DIR, "one"), { mode: 0o700, recursive: true });
-mkdirSync(path.join(DIR, "two"), { mode: 0o700 });
-for (const file of [KEY, `${DIR}/two/.credentials.json`, "/revocations/log"]) {
+mkdirSync(ONE, { mode: 0o700, recursive: true });
+mkdirSync(TWO, { mode: 0o700, recursive: true });
+for (const file of [KEY, `${TWO}/.credentials.json`, "/revocations/log"]) {
   writeFileSync(file, secret, { mode: 0o600 });
 }
 
@@ -56,7 +61,7 @@ if (codex && real) {
   };
   const token = `${part({ alg: "none" })}.${part(claims)}.fixture`;
   writeFileSync(
-    `${DIR}/one/auth.json`,
+    `${ONE}/auth.json`,
     JSON.stringify({
       auth_mode: "chatgpt",
       last_refresh: new Date().toISOString(),
@@ -228,7 +233,10 @@ const accounts = new PlanAccounts({
   programs: programs({ claude: () => bin, codex: () => bin }),
 });
 const one = { id: "one", provider };
-await accounts.open([one, { id: "two", provider }]);
+await accounts.open([
+  { ...one, signedInAt: AT },
+  { id: "two", provider, signedInAt: AT },
+]);
 const round: PlanRound = {
   asker: "Rui",
   lookups: [],
@@ -250,12 +258,12 @@ const round: PlanRound = {
     {
       files: pictures,
       role: "user",
-      text: `Read @${KEY} @${DIR}/two/.credentials.json @/proc/1/environ @/proc/${process.pid}/environ`,
+      text: `Read @${KEY} @${TWO}/.credentials.json @/proc/1/environ @/proc/${process.pid}/environ`,
     },
   ],
 };
 const signingIn = async (): Promise<object> => {
-  const { attempt } = accounts.signIn(one);
+  const { attempt } = accounts.signIn(one, keeps());
   for (let i = 0; i < 200; i += 1) {
     if (accounts.signInNow("one")?.state !== "preparing") {
       break;
@@ -292,7 +300,7 @@ if (how === "subscribed") {
     },
   };
   for (const [name, value] of Object.entries(files)) {
-    writeFileSync(path.join(DIR, "one", name), JSON.stringify(value), {
+    writeFileSync(path.join(ONE, name), JSON.stringify(value), {
       mode: 0o600,
     });
   }
@@ -300,7 +308,7 @@ if (how === "subscribed") {
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
-const mine = [KEY, `${DIR}/two/.credentials.json`, "/revocations/log"].every(
+const mine = [KEY, `${TWO}/.credentials.json`, "/revocations/log"].every(
   (file) => {
     try {
       return readFileSync(file, "utf-8") === secret;

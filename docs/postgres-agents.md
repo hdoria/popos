@@ -103,7 +103,8 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
-- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
+- **A ChatGPT workspace that sets how Codex runs**, as Business, Enterprise and Edu ones can, overrides what the server asks of the program. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. The same check at the end of a sign-in refuses the account there. An account whose workspace sets nothing works as a personal one.
+- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
 ### Whom a subscription answers
@@ -140,7 +141,7 @@ An account answers only while its person is here:
 
 Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, adding `account-managed` to the reasons of a reply, and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
@@ -302,11 +303,11 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM` and `CODEX_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM` and `CODEX_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/codex-official-docker.test.ts` needs the published Codex and `openssl`: it runs with no network, and a stand-in answers for `chatgpt.com` and `auth.openai.com`. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts
-CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
+CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/codex-official-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-ai-audience.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 

@@ -39,8 +39,12 @@ export interface FakeAnswer {
   // Takes this many megabytes first.
   takes?: number;
   // Leaves a process behind in a session of its own, holding its output open.
-  // With "hang", one that has none of its environment either.
+  // With "hang" or "drips", one that has none of its environment either.
   leaves?: boolean;
+  // With "leaves", that one goes on writing, a little at a time.
+  drips?: boolean;
+  // With "leaves", that one is a program nobody may read.
+  sealed?: boolean;
   // Leaves with no answer.
   quits?: boolean;
   // Says this many megabytes in one line that never ends.
@@ -49,10 +53,13 @@ export interface FakeAnswer {
 
 export const PAGE = "https://claude.ai/oauth/authorize?code=true&state=fixture";
 export const GOOD = "good-code-";
+// Taken, and then nothing says so: the program is ended before it can, and
+// leaves as the real one does.
+export const LOST = `${GOOD}lost`;
 
 const SCRIPT = String.raw`
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -73,6 +80,7 @@ if (args[0] === "auth") {
     process.exit(1);
   }
   writeFileSync(file, input.trim(), { mode: 0o600 });
+  if (input.trim() === "LOST_CODE") process.exit(143);
   process.stdout.write("Login successful.\n");
   process.exit(0);
 }
@@ -91,7 +99,16 @@ const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stri
 }) })).json();
 say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
 if (answer.leaves) {
-  const child = spawn("/bin/sleep", ["300"], { detached: true, env: answer.hang ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
+  const sealed = process.env.CLAUDE_CONFIG_DIR + "/sealed";
+  if (answer.sealed) {
+    // Not /bin/sleep: in some systems one program answers by many names.
+    copyFileSync("/bin/sh", sealed);
+    chmodSync(sealed, 0o111);
+  }
+  const [run, ...its] = answer.sealed ? [sealed, "-c", "while :; do /bin/sleep 1; done"] : answer.drips
+    ? ["/bin/sh", "-c", "while :; do echo drip; sleep 0.1; done"]
+    : ["/bin/sleep", "300"];
+  const child = spawn(run, its, { detached: true, env: answer.hang || answer.drips ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
   child.unref();
   writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/stray.pid", String(child.pid));
 }
@@ -186,6 +203,7 @@ export async function fakeClaude(
   writeFileSync(
     bin,
     `#!${process.execPath}\n${SCRIPT.replace("PAGE_URL", PAGE)
+      .replace("LOST_CODE", LOST)
       .replace("GOOD_CODE", GOOD)
       .replace("BRAIN_URL", url)}`
   );

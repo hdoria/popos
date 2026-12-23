@@ -16,6 +16,7 @@ import type {
   AiAccount,
   AiSignIn,
   PlanProvider,
+  SignInFailure,
 } from "../../../shared/ai-accounts";
 import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
@@ -54,14 +55,16 @@ const rulesOf = (provider: PlanProvider): string =>
     openai: L("ui.aiAccounts.rulesOpenai"),
   })[provider];
 
-const reasonOf = (
-  reason: "missing" | "refused" | "expired",
-  provider: PlanProvider
-): string =>
+const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
   ({
     expired: L("ui.aiAccounts.expired"),
+    declined: L("ui.aiAccounts.declined", {
+      company: AI_CATALOG[provider].name,
+    }),
+    managed: L("ui.aiAccounts.managed"),
     missing: L("ui.aiAccounts.missing", { program: PLANS[provider].program }),
     refused: L("ui.aiAccounts.refused"),
+    unsure: L("ui.aiAccounts.unsure"),
   })[reason];
 
 function Foot({
