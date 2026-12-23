@@ -9113,5 +9113,17 @@
   "ui.workspaces.settingsShortcut": "Ayarlar ({shortcut})",
   "ui.workspaces.showTheMissions": "Keşifleri göster",
   "ui.workspaces.unread": "Okunmamış",
-  "ui.workspaces.vault": "Kasa"
+  "ui.workspaces.vault": "Kasa",
+  "core.engines.pi.piNoLongerHasThisConversation": "Pi'de bu konuşma artık yok; bir sonraki yanıtta baştan başlar.",
+  "core.wikiExtract.zipFiles": ".zip içindeki {n} dosya:",
+  "core.wikiExtract.zipIsEmpty": ".zip boş.",
+  "core.wikiExtract.zipSkipBinary": "okunmadı: metin değil, {product} bu türü okumuyor",
+  "core.wikiExtract.zipSkipCount": "okunmadı: yalnızca ilk {max} dosya okunur",
+  "core.wikiExtract.zipSkipEmpty": "boş",
+  "core.wikiExtract.zipSkipImage": "okunmadı: bir görsel",
+  "core.wikiExtract.zipSkipLocked": "okunmadı: parola korumalı",
+  "core.wikiExtract.zipSkipPath": "okunmadı: yolu .zip'in dışını gösteriyor",
+  "core.wikiExtract.zipSkipTotal": "okunmadı: bir .zip'ten okunabilecek sınıra ulaşıldı",
+  "core.wikiExtract.zipSkipZip": "açılmadı: .zip içinde bir .zip",
+  "ui.pages.felt": "Keçe"
 }
