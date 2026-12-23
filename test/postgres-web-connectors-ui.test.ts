@@ -281,7 +281,10 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       }
     });
     await openPeople(owner);
-    await card(owner).getByRole("button", { name: "Tentar de novo" }).waitFor();
+    const askAgain = card(owner).getByRole("button", {
+      name: "Tentar de novo",
+    });
+    await askAgain.scrollIntoViewIfNeeded();
     await shot(owner, "again-1280");
     await card(owner).getByText("Nenhum serviço está conectado").waitFor();
     expect(drops).toBe(0);
