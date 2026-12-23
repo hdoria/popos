@@ -77,8 +77,10 @@ export function AiModelSelect(p: {
           {AI_CATALOG[a.provider].models.map((m) => {
             const choice = { account: a.id, model: m.id, provider: a.provider };
             return (
+              // Closed, the list shows this alone: two accounts have the same
+              // models.
               <option key={m.id} value={valueOf(choice)}>
-                {m.name}
+                {m.name}, {a.name}
               </option>
             );
           })}

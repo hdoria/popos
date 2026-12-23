@@ -146,8 +146,13 @@ jobs:
   # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
   # kernel with Docker's own seccomp and AppArmor profiles. The program is the published one, signed in to nothing.
   confined:
-    name: A subscription's program held to its folders
-    runs-on: ubuntu-latest
+    name: A subscription's program held to its folders (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Beside the newest kernel, the 6.8 of the servers it runs on today.
+        os: [ubuntu-latest, ubuntu-22.04]
     timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

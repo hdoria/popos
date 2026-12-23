@@ -226,6 +226,8 @@
 }
 .ai-accounts__dialog a.btn {
   margin-bottom: 16px;
+  color: inherit;
+  text-decoration: none;
 }
 
 /* Connected services (components/Connections.tsx, ConnectService.tsx and ConnectionDialog.tsx). */

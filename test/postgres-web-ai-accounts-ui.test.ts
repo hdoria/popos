@@ -126,9 +126,16 @@ const fits = async (page: Page): Promise<boolean> =>
           e.getBoundingClientRect().right > window.innerWidth + 1
       )
   );
-const both = async (page: Page, name: string): Promise<void> => {
+const both = async (
+  page: Page,
+  name: string,
+  show?: Locator
+): Promise<void> => {
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 860, width });
+    await show?.evaluate((e) => {
+      e.scrollIntoView({ block: "end" });
+    });
     await expect(fits(page)).resolves.toBeTruthy();
     await shot(page, `${name}-${width}`);
   }
@@ -448,6 +455,12 @@ PROGRAM
         .selectOption(`anthropic claude-sonnet-5-6 ${idOf(name)}`);
       await editor.getByLabel("Modelo de IA").scrollIntoViewIfNeeded();
       await shot(page, `account-agent-${agent.toLowerCase()}-1280`);
+      await expect(
+        editor
+          .getByLabel("Modelo de IA")
+          .locator("option:checked")
+          .textContent()
+      ).resolves.toBe(`Claude Sonnet 5.6, ${name}`);
       await editor.getByRole("button", { name: "Salvar" }).click();
       await editor.waitFor({ state: "detached" });
     };
@@ -560,8 +573,8 @@ PROGRAM
     await account(page, "Claude Equipe")
       .getByText("Precisa entrar de novo")
       .waitFor();
-    await card.scrollIntoViewIfNeeded();
-    await both(page, "accounts");
+    const last = account(page, "Claude Equipe");
+    await both(page, "accounts", last);
     for (const [language, name, title, people] of [
       ["en", "English", "Subscriptions", "Pessoas e papéis"],
       ["tr", "Türkçe", "Abonelikler", "People and roles"],
@@ -572,8 +585,8 @@ PROGRAM
         .getByRole("radiogroup", { name: "Idioma · Language" })
         .getByRole("radio", { exact: true, name })
         .click();
-      await cardOf(page, title).scrollIntoViewIfNeeded();
-      await both(page, `accounts-${language}`);
+      await cardOf(page, title).waitFor();
+      await both(page, `accounts-${language}`, last);
     }
 
     // Signed in to again, it answers.
