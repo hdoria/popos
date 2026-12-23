@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { AiSignIn, PlanProvider } from './ai-accounts'
 import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
@@ -457,6 +458,18 @@ export interface Api {
   removeAiProvider: (p: { provider: AiProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
+  // sign-in on the provider's own page.
+  connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }
+  // Signs in again to an account there is.
+  signInAiAccount: (p: { id: string }) => AiSignIn
+  // How the sign-in under way stands; null when there is none.
+  aiAccountSignIn: (p: { id: string }) => AiSignIn | null
+  // The code the provider's page gave: it goes to the provider's own program and is not kept.
+  finishAiAccount: (p: { id: string; attempt: string; code: string }) => void
+  cancelAiAccount: (p: { id: string }) => void
+  // Signed out and forgotten: agents that use it stop until they get another.
+  removeAiAccount: (p: { id: string }) => void
   // The outside services agents may use (src/shared/connections.ts), PostgreSQL's. The owner's and administrators' alone.
   // What signs in to one goes in and is never given back. Pages read them again on 'connections'.
   connections: () => ConnectionsView

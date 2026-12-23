@@ -1,0 +1,367 @@
+// The subscriptions of an installation (docs/adr/0012): the accounts its owner
+// and administrators sign in to, how each stands, and the service that answers
+// through one. The sign-in happens between the person, the provider's page and
+// the provider's own program (src/core/engines/claude-accounts.ts). The code
+// passes through here to that program and is never kept or logged.
+import { randomUUID } from "node:crypto";
+
+import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import type { Pool, PoolClient } from "pg";
+
+import {
+  ACCOUNT_NAME,
+  isPlanProvider,
+  SIGN_IN_CODE,
+} from "../../shared/ai-accounts";
+import type {
+  AiAccount,
+  AiAccountOption,
+  AiAccountState,
+  AiSignIn,
+} from "../../shared/ai-accounts";
+import { AI_CATALOG } from "../../shared/ai-providers";
+import type { AiChoice } from "../../shared/ai-providers";
+import { L } from "../../shared/lang";
+import { planService } from "../ai/plan-service";
+import type { AgentService } from "../ai/service";
+import type { ClaudeAccounts } from "../engines/claude-accounts";
+import type { PlanAnswer, PlanFailure } from "../engines/plan-round";
+import { lockAdministration, refuse } from "./administration";
+import {
+  administrator,
+  defaultIn,
+  note,
+  putDefault,
+} from "./ai-administration";
+import type { Unanswered } from "./ai-services";
+import { drizzleOn } from "./drizzle";
+import type { Tx } from "./drizzle";
+import { Refusal } from "./refusal";
+import { agents, aiAccounts } from "./schema";
+import { transaction } from "./transaction";
+
+export type PlanPrograms = Pick<
+  ClaudeAccounts,
+  "answer" | "cancel" | "code" | "remove" | "signIn" | "signInNow"
+>;
+
+type Row = typeof aiAccounts.$inferSelect;
+type Change = (c: PoolClient, db: Tx) => Promise<void>;
+
+// What a failure says of the account. The others say nothing of it.
+const TELLS: Partial<Record<PlanFailure, AiAccountState>> = {
+  limit: "limited",
+  "signed-out": "signed-out",
+};
+
+function stateOf(row: Row, now = Date.now()): AiAccountState {
+  const renewed = row.limitedUntil !== null && row.limitedUntil <= now;
+  return row.status === "limited" && renewed ? "ready" : row.status;
+}
+
+function nameOf(v: unknown): string {
+  const name = typeof v === "string" ? v.trim().replaceAll(/\s+/gu, " ") : "";
+  if (name === "" || name.length > ACCOUNT_NAME.max || /\p{Cc}/u.test(name)) {
+    throw new Refusal(L("core.ai.accountName", { max: ACCOUNT_NAME.max }));
+  }
+  return name;
+}
+
+async function accountOf(db: Tx, id: string): Promise<Row | undefined> {
+  const [row] = await db.select().from(aiAccounts).where(eq(aiAccounts.id, id));
+  return row;
+}
+
+const known = async (db: Tx, id: string): Promise<Row> =>
+  (await accountOf(db, id)) ?? refuse("changed");
+
+// Whether an agent may be given this account: someone signed in to it once.
+export async function offersAccount(
+  db: Tx,
+  choice: AiChoice
+): Promise<boolean> {
+  const row = await accountOf(db, choice.account ?? "");
+  return row?.provider === choice.provider && row.signedInAt !== null;
+}
+
+interface AiAccountsOptions {
+  programs: PlanPrograms;
+  // An account changed on its own: its plan's limit, or signed out.
+  changed?: (() => void) | undefined;
+  // Whether the server's own settings answer by default: then no account takes
+  // their place on its own.
+  ownDefault: boolean;
+  // After a change here, whether anything answers is read again.
+  reload: () => Promise<void>;
+}
+
+export class PostgresAiAccounts {
+  private readonly pool: Pool;
+  private readonly programs: PlanPrograms;
+  private readonly o: AiAccountsOptions;
+
+  constructor(pool: Pool, o: AiAccountsOptions) {
+    this.pool = pool;
+    this.programs = o.programs;
+    this.o = o;
+  }
+
+  // ---------- answering ----------
+
+  async resolve(
+    db: Tx,
+    choice: AiChoice & { account: string }
+  ): Promise<AgentService | Unanswered> {
+    const row = await accountOf(db, choice.account);
+    if (row === undefined || row.provider !== choice.provider) {
+      return "provider-unavailable";
+    }
+    if (row.status === "signed-out") {
+      return "signed-out";
+    }
+    const service = planService(choice, {
+      answer: async (round, signal) =>
+        await this.programs.answer(row.id, round, signal),
+      answered: async (answer) => {
+        await this.answered(row, answer);
+      },
+    });
+    return service ?? "provider-unavailable";
+  }
+
+  // What an answer says of its account. Never touches a sign-in newer than the
+  // one that answered.
+  private async answered(row: Row, answer: PlanAnswer): Promise<void> {
+    const status = answer.ok ? "ready" : TELLS[answer.reason];
+    if (status === undefined) {
+      return;
+    }
+    const values = {
+      limitedUntil: (answer.ok ? undefined : answer.until) ?? null,
+      status,
+      ...(answer.usage === undefined ? {} : { usage: answer.usage }),
+    };
+    try {
+      await transaction(this.pool, async (c) => {
+        await drizzleOn(c)
+          .update(aiAccounts)
+          .set(values)
+          .where(
+            and(
+              eq(aiAccounts.id, row.id),
+              eq(aiAccounts.signedInAt, row.signedInAt ?? 0),
+              ne(aiAccounts.status, "signed-out")
+            )
+          );
+      });
+    } catch {
+      // The answer stands. The next one says it again.
+      return;
+    }
+    if (status !== row.status) {
+      this.o.changed?.();
+    }
+  }
+
+  // ---------- reading ----------
+
+  async list(db: Tx): Promise<AiAccount[]> {
+    const rows = await db
+      .select()
+      .from(aiAccounts)
+      .orderBy(asc(aiAccounts.createdAt), asc(aiAccounts.id));
+    const using = await db
+      .select({ account: agents.aiAccount, agents: count() })
+      .from(agents)
+      .where(and(isNull(agents.archivedAt), isNotNull(agents.aiAccount)))
+      .groupBy(agents.aiAccount);
+    return rows.map((row) => {
+      const state = stateOf(row);
+      const signIn = this.programs.signInNow(row.id);
+      return {
+        agents: using.find((u) => u.account === row.id)?.agents ?? 0,
+        id: row.id,
+        name: row.name,
+        provider: row.provider,
+        signingIn: signIn !== undefined && signIn.state !== "failed",
+        state,
+        ...(state === "limited" && row.limitedUntil !== null
+          ? { until: row.limitedUntil }
+          : {}),
+        ...(row.plan === null ? {} : { plan: row.plan }),
+        ...(row.usage === null ? {} : { usage: row.usage }),
+        ...(row.signedInAt === null ? {} : { signedInAt: row.signedInAt }),
+      };
+    });
+  }
+
+  async options(db: Tx): Promise<AiAccountOption[]> {
+    const rows = await this.list(db);
+    // One nobody ever signed in to is not there to pick.
+    return rows
+      .filter((a) => a.signedInAt !== undefined)
+      .map(({ id, name, provider, state }) => ({ id, name, provider, state }));
+  }
+
+  // ---------- changing ----------
+
+  // A new account, and the start of its sign-in.
+  async connect(
+    actorId: string,
+    p: { provider: unknown; name: unknown },
+    now = Date.now()
+  ): Promise<{ id: string; signIn: AiSignIn }> {
+    const provider = isPlanProvider(p.provider)
+      ? p.provider
+      : refuse("invalid");
+    const name = nameOf(p.name);
+    const id = randomUUID();
+    await this.change(actorId, async (_c, db) => {
+      const made = await db
+        .insert(aiAccounts)
+        .values({ createdAt: now, id, name, provider })
+        .onConflictDoNothing()
+        .returning({ id: aiAccounts.id });
+      if (made.length === 0) {
+        throw new Refusal(L("core.ai.accountNameTaken", { name }));
+      }
+    });
+    return { id, signIn: this.programs.signIn(id) };
+  }
+
+  // Another sign-in to an account there is. What it has goes on answering until
+  // the new one is finished.
+  async signIn(actorId: string, id: string): Promise<AiSignIn> {
+    await this.look(actorId, id);
+    return this.programs.signIn(id);
+  }
+
+  async signInNow(actorId: string, id: string): Promise<AiSignIn | null> {
+    await this.look(actorId, id);
+    return this.programs.signInNow(id) ?? null;
+  }
+
+  // The code the provider's page gave. The first account of an installation
+  // where nothing answers by default becomes its default.
+  async finish(
+    actorId: string,
+    p: { id: string; attempt: string; code: string }
+  ): Promise<void> {
+    const askedAt = Date.now();
+    await this.look(actorId, p.id);
+    const code = p.code.trim();
+    if (code.length > SIGN_IN_CODE.max) {
+      throw new Refusal(L("core.ai.accountCode"));
+    }
+    const signed = await this.programs.code(p.id, p.attempt, code);
+    if (signed === undefined) {
+      throw new Refusal(L("core.ai.accountCode"));
+    }
+    const now = Date.now();
+    await this.change(
+      actorId,
+      async (c, db) => {
+        const { name, provider, signedInAt } = await known(db, p.id);
+        await db
+          .update(aiAccounts)
+          .set({
+            limitedUntil: null,
+            plan: signed.plan ?? null,
+            signedInAt: now,
+            status: "ready",
+            usage: null,
+          })
+          .where(eq(aiAccounts.id, p.id));
+        await note(
+          c,
+          actorId,
+          signedInAt === null ? "ai.account_connected" : "ai.account_signed_in",
+          { at: now, name, provider, target: p.id }
+        );
+        if (!this.o.ownDefault && (await defaultIn(db)) === null) {
+          const model = AI_CATALOG[provider].models[0].id;
+          await putDefault(db, { account: p.id, model, provider }, now);
+          await note(c, actorId, "ai.default", { at: now, model, provider });
+        }
+      },
+      askedAt
+    );
+  }
+
+  // Ends a sign-in under way. An account that never had one goes with it.
+  async cancel(actorId: string, id: string): Promise<void> {
+    await this.look(actorId, id);
+    this.programs.cancel(id);
+    let gone = false;
+    await this.change(actorId, async (_c, db) => {
+      const deleted = await db
+        .delete(aiAccounts)
+        .where(and(eq(aiAccounts.id, id), isNull(aiAccounts.signedInAt)))
+        .returning({ id: aiAccounts.id });
+      gone = deleted.length > 0;
+    });
+    if (gone) {
+      await this.programs.remove(id);
+    }
+  }
+
+  // Signs out and forgets the account. What used it keeps naming it, and stops.
+  async remove(actorId: string, id: string, now = Date.now()): Promise<void> {
+    await this.change(actorId, async (c, db) => {
+      const [gone] = await db
+        .delete(aiAccounts)
+        .where(eq(aiAccounts.id, id))
+        .returning();
+      if (gone === undefined) {
+        refuse("changed");
+      } else if (gone.signedInAt !== null) {
+        await note(c, actorId, "ai.account_removed", {
+          at: now,
+          name: gone.name,
+          provider: gone.provider,
+          target: id,
+        });
+      }
+    });
+    await this.programs.remove(id);
+  }
+
+  private async look(actorId: string, id: string): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await administrator(c, actorId);
+      await known(drizzleOn(c), id);
+    });
+  }
+
+  private async change(
+    actorId: string,
+    apply: Change,
+    askedAt?: number
+  ): Promise<void> {
+    await transaction(this.pool, async (c) => {
+      await lockAdministration(c);
+      await administrator(c, actorId, askedAt);
+      await apply(c, drizzleOn(c));
+    });
+    await this.o.reload();
+  }
+}
+
+// The accounts there are, for the program's folders at the server's start.
+export async function accountIds(pool: Pool): Promise<string[]> {
+  return await transaction(pool, async (c) => {
+    const rows = await drizzleOn(c)
+      .select({ id: aiAccounts.id })
+      .from(aiAccounts);
+    return rows.map((r) => r.id);
+  });
+}
+
+export async function anyAccount(db: Tx): Promise<boolean> {
+  const [row] = await db
+    .select({ id: aiAccounts.id })
+    .from(aiAccounts)
+    .where(isNotNull(aiAccounts.signedInAt))
+    .limit(1);
+  return row !== undefined;
+}

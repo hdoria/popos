@@ -15,7 +15,7 @@ import { seesAgent } from '../../shared/access'
 import { AGENT_LIMITS, type AgentRecord, type AgentWiki, HANDLE, handleFrom, isAgentWiki, missingFor, refuseAgent, toAgent } from '../../shared/agents'
 import type { Agent, Conversation, Person, PersonAccess, Role } from '../../shared/types'
 import type { AiChoice } from '../../shared/ai-providers'
-import { aiChoice } from '../../shared/ai-providers'
+import { aiChoice, sameChoice } from '../../shared/ai-providers'
 import { L } from '../../shared/lang'
 import { isAdmin } from '../policy-people'
 import type { AiServices } from './ai-services'
@@ -81,7 +81,7 @@ function agentAi(v: unknown, was: AiChoice | undefined): AiChoice | undefined {
   return v === null ? undefined : (aiChoice(v) ?? refuseAgent('invalid'))
 }
 
-const aiValues = (ai: AiChoice | undefined): (string | null)[] => [ai?.provider ?? null, ai?.model ?? null]
+const aiValues = (ai: AiChoice | undefined): (string | null)[] => [ai?.provider ?? null, ai?.model ?? null, ai?.account ?? null]
 
 function agentInstructions(v: unknown): string {
   if (typeof v !== 'string') refuseAgent('invalid')
@@ -176,7 +176,7 @@ export class PostgresAgents {
       await this.mayUse(c, ai, undefined)
       const row = (
         await c.query<AgentRow>(
-          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
            ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
           [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now]
         )
@@ -210,7 +210,7 @@ export class PostgresAgents {
       const newAi = await this.mayUse(c, ai, old.ai)
       if (name !== old.name || handle !== old.handle) await checkIdentity(c, name, handle, 'edit', agentId)
       const row = (
-        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, instructions, wiki, now, ...aiValues(ai)])
+        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8, ai_account = $9 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, instructions, wiki, now, ...aiValues(ai)])
       ).rows[0]!
       const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', instructions !== old.instructions && 'instructions', wiki !== old.wiki && 'wiki', newAi && 'ai'].filter((f): f is string => !!f)
       const record = toRecord(row)
@@ -300,7 +300,7 @@ export class PostgresAgents {
 
   // Whether the choice changed. A new one has to be of a connected provider.
   private async mayUse(c: PoolClient, ai: AiChoice | undefined, was: AiChoice | undefined): Promise<boolean> {
-    const changed = ai?.provider !== was?.provider || ai?.model !== was?.model
+    const changed = !sameChoice(ai, was)
     if (changed && ai !== undefined && !(await this.services.offers(drizzleOn(c), ai))) {
       throw new Refusal(L('core.ai.notConnected'))
     }

@@ -1,0 +1,593 @@
+// The subscriptions of an installation on PostgreSQL (docs/adr/0012): who may
+// sign in to them, where a code can't be seen, what an agent answers through,
+// a connected service read and written with a person's approval, and what a
+// limit, a sign-out, a removal and a restored copy leave. Claude Code is
+// test/helpers/fake-claude.ts: no account is signed in to. Real PostgreSQL in
+// Docker: only with POSTGRES_PROOF=1.
+
+/* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { ClaudeAccounts } from "../src/core/engines/claude-accounts";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { accountIds } from "../src/core/postgres/ai-accounts";
+import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
+import { aiKeys } from "../src/core/postgres/ai-keys";
+import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { loadMigrations, migrate } from "../src/core/postgres/migrations";
+import { reconcile } from "../src/core/postgres/restore";
+import { sealer } from "../src/core/postgres/sealing";
+import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import { remoteFetch } from "../src/core/remote-mcp/reach";
+import { AdministrationRefusal } from "../src/shared/administration";
+import { AI_CATALOG } from "../src/shared/ai-providers";
+import type { AiChoice } from "../src/shared/ai-providers";
+import { L } from "../src/shared/lang";
+import { fakeClaude, GOOD, unconfined } from "./helpers/fake-claude";
+import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import { fakeRemote, text } from "./helpers/fake-remote-mcp";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  scratchDatabase,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const MIGRATION = 58;
+const { member, owner } = FIXTURE;
+const [MODEL] = AI_CATALOG.anthropic.models;
+const through = (account: string): AiChoice => ({
+  account,
+  model: MODEL.id,
+  provider: "anthropic",
+});
+
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (error) {
+    if (error instanceof AdministrationRefusal) {
+      return error.code;
+    }
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "ok";
+}
+
+// Everything the database holds, as a dump would have it.
+const everything = async (pool: Pool): Promise<string> => {
+  const { rows } = await pool.query<{ name: string }>(
+    "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'"
+  );
+  const all = await Promise.all(
+    rows.map(async ({ name }) => await pool.query(`SELECT * FROM "${name}"`))
+  );
+  return JSON.stringify(all.map((r) => r.rows as unknown));
+};
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "subscriptions on PostgreSQL",
+  () => {
+    let root = "";
+    let alpha: ProofInstallation;
+    let sql: Pool;
+    let dir = "";
+    let claude: FakeClaude;
+    let respond: (
+      call: FakeCall,
+      n: number
+    ) => FakeAnswer | Promise<FakeAnswer>;
+    const ends: (() => Promise<unknown>)[] = [];
+    let logged: unknown[][] = [];
+    const keepLog = (...args: unknown[]): void => {
+      logged.push(args);
+    };
+
+    const server = async () => {
+      const pool = await startInstallation(alpha);
+      const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const programs = new ClaudeAccounts({
+        confine: unconfined,
+        dir: path.join(dir, "ai-accounts"),
+        memoryMb: 384,
+        processes: 2,
+        program: async () => await Promise.resolve(claude.bin),
+      });
+      await programs.open(await accountIds(pool));
+      const news: string[] = [];
+      const ai = new PostgresAiConnections(pool, {
+        changed: () => {
+          news.push("ai");
+        },
+        env: {},
+        keys: aiKeys(key, alpha.identity.id),
+        programs,
+      });
+      await ai.load();
+      const connectors = new PostgresConnectors(pool, {
+        callback: "https://popos.example/connectors/callback",
+        fetch: remoteFetch({ internal: remotes }),
+        internal: remotes,
+        name: "PopOS",
+        sealer: sealer(key, alpha.identity.id, "connectors v1"),
+      });
+      const wired = agentChat(pool, {
+        connectors,
+        deliver: () => {},
+        limits: { serviceTimeoutMs: 30_000, timeoutMs: 15_000 },
+        revocations: revocationsOf(alpha),
+        service: ai,
+      });
+      ends.push(async () => {
+        await wired.replies.stop();
+        await wired.tools.stop();
+        await programs.close();
+        await pool.end();
+      });
+      await wired.replies.start();
+      await wired.tools.start();
+      const signIn = async (id: string, code: string): Promise<string> => {
+        await vi.waitFor(
+          async () => {
+            const now = await ai.accounts.signInNow(owner, id);
+            expect(now?.state).toBe("waiting");
+          },
+          { timeout: 10_000 }
+        );
+        const { attempt } = (await ai.accounts.signInNow(owner, id)) ?? {
+          attempt: "",
+        };
+        return await refusal(ai.accounts.finish(owner, { attempt, code, id }));
+      };
+      const connect = async (name: string): Promise<string> => {
+        const { id } = await ai.accounts.connect(owner, {
+          name,
+          provider: "anthropic",
+        });
+        await expect(
+          signIn(id, `${GOOD}${name.replaceAll(" ", "-")}`)
+        ).resolves.toBe("ok");
+        return id;
+      };
+      const agent = async (choice: AiChoice | null) =>
+        await wired.agents.create(owner, {
+          ai: choice,
+          handle: `sub-${(made += 1)}`,
+          name: `Sub${made}`,
+        });
+      const settle = async (): Promise<void> => {
+        await wired.replies.idle();
+        await wired.tools.idle();
+        await wired.chat.idle();
+      };
+      const ask = async (agentId: string, words = "Hello?") => {
+        const dm = await wired.agents.openDm(member, agentId);
+        await wired.chat.sendMessage(
+          { id: member },
+          { conversationId: dm.id, text: words }
+        );
+        await settle();
+        const all = await wired.replies.replies(member, dm.id);
+        const { rows } = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+          [dm.id]
+        );
+        return { ...all[0], dm: dm.id, said: rows[0]?.text };
+      };
+      return {
+        agent,
+        ai,
+        ask,
+        connect,
+        connectors,
+        news,
+        pool,
+        settle,
+        signIn,
+        ...wired,
+      };
+    };
+    const remotes: string[] = [];
+    // Counted across tests: they share one database.
+    let made = 0;
+    const names = async ({
+      ai,
+    }: Awaited<ReturnType<typeof server>>): Promise<string[]> => {
+      const { accounts } = await ai.settings(owner);
+      return accounts.map((a) => a.name);
+    };
+
+    beforeAll(async () => {
+      process.env.TUCANO_LOCALE = "en";
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-subs-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+    }, 300_000);
+
+    beforeEach(async () => {
+      logged = [];
+      for (const level of ["log", "info", "warn", "error"] as const) {
+        vi.spyOn(console, level).mockImplementation(keepLog);
+      }
+      dir = mkdtempSync(path.join(tmpdir(), "popos-subs-"));
+      respond = ({ account }) => ({
+        text: `from ${account.slice(GOOD.length)}`,
+      });
+      claude = await fakeClaude(dir, async (call, n) => await respond(call, n));
+    });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      claude.close();
+      await rm(dir, { force: true, recursive: true });
+      remotes.splice(0);
+      await sql.query(
+        "DELETE FROM ai_accounts; DELETE FROM ai_default; DELETE FROM connectors; DELETE FROM activity WHERE kind LIKE 'ai.%' OR kind LIKE 'connector.%'; UPDATE agents SET ai_provider = NULL, ai_model = NULL, ai_account = NULL"
+      );
+    });
+
+    afterAll(async () => {
+      await sql?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    it("connects named accounts, answers through the one each agent was given, and the first by default", async () => {
+      const s = await server();
+      expect(s.ai.state()).toBe("unavailable");
+      const hugo = await s.connect("Claude Hugo");
+      const popcode = await s.connect("Claude Popcode");
+      expect(s.ai.state()).toBe("available");
+      const settings = await s.ai.settings(owner);
+      expect(settings).toMatchObject({
+        accounts: [
+          { agents: 0, name: "Claude Hugo", plan: "max", state: "ready" },
+          { name: "Claude Popcode", signingIn: false, state: "ready" },
+        ],
+        default: through(hugo),
+      });
+
+      const usual = await s.agent(null);
+      const other = await s.agent(through(popcode));
+      await expect(s.ask(usual.id)).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+        status: "done",
+      });
+      await expect(s.ask(other.id)).resolves.toMatchObject({
+        said: "from Claude-Popcode",
+      });
+      const { accounts } = await s.ai.settings(owner);
+      expect(accounts.map((a) => a.agents)).toStrictEqual([0, 1]);
+
+      // The code went to the program alone.
+      const dump = await everything(sql);
+      expect(dump).toContain("Claude Hugo");
+      expect(dump + JSON.stringify(logged)).not.toContain(GOOD);
+      expect(dump).not.toContain("ana@example.com");
+      const history = await new PostgresTeamHistory(s.pool).activity(owner);
+      const told = history.filter((e) => e.kind.startsWith("ai."));
+      expect(
+        told.map((e) => [e.kind, e.detail?.name].join(" ")).toSorted()
+      ).toStrictEqual([
+        "ai.account_connected Claude Hugo",
+        "ai.account_connected Claude Popcode",
+        "ai.default ",
+      ]);
+    }, 60_000);
+
+    it("is the owner's and administrators' alone, and refuses a taken or empty name", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const { accounts } = s.ai;
+      const of = { attempt: "x", code: `${GOOD}x`, id };
+      for (const asked of [
+        accounts.connect(member, { name: "Mine", provider: "anthropic" }),
+        accounts.signIn(member, id),
+        accounts.signInNow(member, id),
+        accounts.finish(member, of),
+        accounts.cancel(member, id),
+        accounts.remove(member, id),
+      ]) {
+        await expect(refusal(asked)).resolves.toBe("not-allowed");
+      }
+      const connect = async (name: unknown, provider: unknown = "anthropic") =>
+        await refusal(accounts.connect(owner, { name, provider }));
+      await expect(connect("claude hugo")).resolves.toBe(
+        L("core.ai.accountNameTaken", { name: "claude hugo" })
+      );
+      await expect(connect("  ")).resolves.toBe(
+        L("core.ai.accountName", { max: 40 })
+      );
+      await expect(connect("Codex", "openai")).resolves.toBe("invalid");
+      await expect(connect("Codex", "__proto__")).resolves.toBe("invalid");
+      await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+
+      // Nobody gives an agent an account that is not here, or not signed in to.
+      const never = await accounts.connect(owner, {
+        name: "Later",
+        provider: "anthropic",
+      });
+      for (const account of [
+        "00000000-0000-4000-8000-000000000000",
+        never.id,
+      ]) {
+        await expect(refusal(s.agent(through(account)))).resolves.toBe(
+          L("core.ai.notConnected")
+        );
+      }
+      await accounts.cancel(owner, never.id);
+      await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+    }, 60_000);
+
+    it("refuses a wrong code and keeps answering with the sign-in it had", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      await s.ai.accounts.signIn(owner, id);
+      await expect(s.signIn(id, "wrong-code")).resolves.toBe(
+        L("core.ai.accountCode")
+      );
+      const agent = await s.agent(through(id));
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+      });
+      await s.ai.accounts.signIn(owner, id);
+      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        said: "from again",
+      });
+    }, 60_000);
+
+    it("reads a connected service and writes to it only once someone approves", async () => {
+      const remote = await fakeRemote({
+        auth: "none",
+        tools: [
+          {
+            annotations: { readOnlyHint: true },
+            description: "Finds issues",
+            inputSchema: { type: "object" },
+            name: "find_issues",
+          },
+          {
+            description: "Creates an issue",
+            inputSchema: { type: "object" },
+            name: "create_issue",
+          },
+        ],
+      });
+      ends.push(async () => {
+        await remote.close();
+      });
+      remote.answers.find_issues = () => text("PRO-7: the pear fell");
+      remotes.push(remote.origin);
+      const s = await server();
+      const account = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(account));
+      const linear = await s.connectors.connect(owner, {
+        auth: "none",
+        name: "Linear",
+        url: remote.url,
+      });
+      if (!("id" in linear)) {
+        throw new Error("Not connected");
+      }
+      await s.connectors.setAccess(owner, {
+        agentId: agent.id,
+        id: linear.id,
+        level: "write",
+      });
+      const calls = [
+        {
+          arguments: {
+            arguments: "{}",
+            service: "Linear",
+            tool: "find_issues",
+          },
+          name: "service_read",
+        },
+        {
+          arguments: {
+            arguments: JSON.stringify({ title: "Pick the pear" }),
+            service: "Linear",
+            tool: "create_issue",
+          },
+          name: "service_propose",
+        },
+      ];
+      respond = (_call, n) => {
+        const call = calls[n - 1];
+        return call === undefined ? { text: "Done" } : { calls: [call] };
+      };
+      const reply = await s.ask(agent.id, "Look at the issues and add one");
+      expect(remote.calls).toStrictEqual([{ args: {}, name: "find_issues" }]);
+      expect(JSON.stringify(claude.calls[1]?.input)).toContain("the pear fell");
+      expect(reply.proposal).toMatchObject({
+        call: "create_issue",
+        service: "Linear",
+        status: "pending",
+      });
+
+      await s.tools.decide(member, reply.proposal?.id ?? "", "approved");
+      await s.settle();
+      expect(remote.calls.slice(1)).toStrictEqual([
+        { args: { title: "Pick the pear" }, name: "create_issue" },
+      ]);
+    }, 60_000);
+
+    it("says a plan's limit and its renewal, and a sign-out, by their kind", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      const until = Date.now() + 3_600_000;
+      respond = () => ({
+        error: "rate_limit",
+        resetsAt: Math.floor(until / 1000),
+      });
+      const limited = await s.ask(agent.id);
+      expect(limited).toMatchObject({ reason: "plan-limit", status: "failed" });
+      expect(limited.said).toMatch(
+        /(?:It renews on|Ele renova em) .+ \(UTC\)/u
+      );
+      expect(limited.said).not.toContain("raw words");
+      await expect(s.ai.settings(owner)).resolves.toMatchObject({
+        accounts: [
+          { state: "limited", until: Math.floor(until / 1000) * 1000 },
+        ],
+      });
+      expect(s.news).toStrictEqual(["ai"]);
+
+      respond = () => ({
+        text: "Back",
+        usage: { five_hour: { resetsAt: 1_900_000_000, utilization: 0.1 } },
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ said: "Back" });
+      await expect(s.ai.settings(owner)).resolves.toMatchObject({
+        accounts: [
+          { state: "ready", usage: { fiveHour: { utilization: 0.1 } } },
+        ],
+      });
+
+      respond = () => ({ error: "authentication_failed" });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "signed-out",
+        said: L("core.agentNotes.signedOut"),
+      });
+      // It is not tried again until someone signs in.
+      const { length } = claude.calls;
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "signed-out",
+      });
+      expect(claude.calls).toHaveLength(length);
+      respond = () => ({ text: "Hello again" });
+      await s.ai.accounts.signIn(owner, id);
+      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        said: "Hello again",
+      });
+    }, 60_000);
+
+    it("stops what an agent answers through when its account goes, and never moves it to another", async () => {
+      const s = await server();
+      const gone = await s.connect("Claude Hugo");
+      await s.connect("Claude Popcode");
+      const agent = await s.agent(through(gone));
+      await s.ai.accounts.remove(owner, gone);
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "provider-unavailable",
+        status: "failed",
+      });
+      expect(claude.calls).toHaveLength(0);
+      expect(readdirSync(path.join(dir, "ai-accounts"))).toHaveLength(1);
+      await expect(s.agents.list(owner)).resolves.toContainEqual(
+        expect.objectContaining({ ai: through(gone), id: agent.id })
+      );
+    }, 60_000);
+
+    it("ends the program when the person stops the reply", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      respond = () => ({ hang: true });
+      const asked = s.ask(agent.id);
+      await vi.waitFor(
+        () => {
+          expect(claude.calls).toHaveLength(1);
+        },
+        { timeout: 10_000 }
+      );
+      const dm = await s.agents.openDm(member, agent.id);
+      const [running] = await s.replies.replies(member, dm.id);
+      await s.replies.cancel(member, running?.id ?? "");
+      await expect(asked).resolves.toMatchObject({ status: "cancelled" });
+      await vi.waitFor(() => {
+        expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
+      });
+    }, 60_000);
+
+    it("asks for a new sign-in in a restored copy, and keeps the accounts across a restart", async () => {
+      const before = await server();
+      const id = await before.connect("Claude Hugo");
+      const agent = await before.agent(through(id));
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      const after = await server();
+      await expect(after.ask(agent.id)).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+      });
+      await reconcile(sql, revocationsOf(alpha), Date.now());
+      await expect(after.ai.settings(owner)).resolves.toMatchObject({
+        accounts: [{ name: "Claude Hugo", state: "signed-out" }],
+      });
+      await expect(after.ask(agent.id)).resolves.toMatchObject({
+        reason: "signed-out",
+      });
+    }, 60_000);
+
+    it("migrates an installation with agents, changing nothing they do", async () => {
+      const { drop, pool } = await scratchDatabase(alpha, sql);
+      try {
+        const all = loadMigrations();
+        await migrate(
+          pool,
+          all.filter((m) => m.version < MIGRATION)
+        );
+        await pool.query(`
+          INSERT INTO agents (id, name, handle, ai_provider, ai_model, created_at, updated_at) VALUES ('a', 'Old', 'old', 'anthropic', 'claude-sonnet-5-6', 1, 1), ('b', 'Usual', 'usual', NULL, NULL, 1, 1);
+          INSERT INTO ai_default (provider, model, updated_at) VALUES ('gemini', 'gemini-helium', 1)`);
+        await migrate(pool, all);
+        const { rows } = await pool.query(
+          "SELECT ai_provider, ai_account FROM agents ORDER BY id"
+        );
+        expect(rows).toStrictEqual([
+          { ai_account: null, ai_provider: "anthropic" },
+          { ai_account: null, ai_provider: null },
+        ]);
+        const { rows: usual } = await pool.query(
+          "SELECT provider, account FROM ai_default"
+        );
+        expect(usual).toStrictEqual([{ account: null, provider: "gemini" }]);
+        await expect(
+          pool.query("UPDATE agents SET ai_account = 'x' WHERE id = 'b'")
+        ).rejects.toThrow(/agents_ai_account_check/u);
+      } finally {
+        await drop();
+      }
+    }, 60_000);
+  }
+);

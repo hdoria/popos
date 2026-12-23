@@ -46,6 +46,7 @@ import { AgentRefusal } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
+import { noPrograms } from "./helpers/fake-claude";
 import {
   cleanProof,
   connection,
@@ -224,6 +225,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         env: o.env ?? {},
         keys: aiKeys(serverKey, installation.identity.id),
         probe,
+        programs: noPrograms(),
         transport,
       });
       await ai.load();
@@ -876,6 +878,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           alpha.identity.id
         ),
         probe: async () => ({ json: async () => ({}), status: 200 }),
+        programs: noPrograms(),
       });
 
       const older = ai.load();
@@ -920,6 +923,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           alpha.identity.id
         ),
         probe: async () => ({ json: async () => ({}), status: 200 }),
+        programs: noPrograms(),
       });
       await ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
       expect(taken).toBe(3);

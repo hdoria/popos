@@ -12,7 +12,6 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import type { AuditKind } from "../../shared/administration";
 import type { AgentServiceState } from "../../shared/agents";
 import {
   AI_CATALOG,
@@ -21,6 +20,7 @@ import {
   aiChoice,
   aiKey,
   isAiProvider,
+  sameChoice,
 } from "../../shared/ai-providers";
 import type {
   AiChoice,
@@ -34,15 +34,20 @@ import { checkKey, serviceFor } from "../ai/providers";
 import type { KeyCheck } from "../ai/providers";
 import { fetchTransport } from "../ai/service";
 import type { AgentService, Probe, Transport } from "../ai/service";
-import { isAdmin } from "../policy-people";
 import {
   actorOf,
-  audit,
   lockAdministration,
   permissionsIn,
   refuse,
 } from "./administration";
-import { presentPerson } from "./agents";
+import { anyAccount, offersAccount, PostgresAiAccounts } from "./ai-accounts";
+import type { PlanPrograms } from "./ai-accounts";
+import {
+  administrator,
+  defaultIn,
+  note,
+  putDefault,
+} from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
 import type { AiServices, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
@@ -67,6 +72,10 @@ export interface AiConnectionsOptions {
   env?: Readonly<Record<string, string | undefined>>;
   transport?: Transport;
   probe?: Probe;
+  // The programs subscriptions answer through, and who hears that an account
+  // changed on its own.
+  programs: PlanPrograms;
+  changed?: () => void;
 }
 
 const REFUSALS: Record<
@@ -77,18 +86,6 @@ const REFUSALS: Record<
   refused: () => L("core.ai.keyRefused"),
   unreachable: () => L("core.ai.checkFailed"),
 };
-
-// `askedAt`: see presentPerson.
-async function administrator(
-  c: PoolClient,
-  actorId: string,
-  askedAt?: number
-): Promise<void> {
-  const here = await presentPerson(c, actorId, askedAt);
-  if (here === undefined || !isAdmin(await actorOf(c, actorId))) {
-    refuse("not-allowed");
-  }
-}
 
 async function connectionOf(
   db: Tx,
@@ -106,45 +103,8 @@ async function anyConnected(db: Tx): Promise<boolean> {
     .select({ id: aiConnections.id })
     .from(aiConnections)
     .limit(1);
-  return rows.length > 0;
+  return rows.length > 0 || (await anyAccount(db));
 }
-
-async function defaultIn(db: Tx): Promise<AiChoice | null> {
-  const [row] = await db
-    .select({ model: aiDefault.model, provider: aiDefault.provider })
-    .from(aiDefault);
-  return row ?? null;
-}
-
-async function putDefault(
-  db: Tx,
-  choice: AiChoice,
-  now: number
-): Promise<void> {
-  const values = { ...choice, updatedAt: now };
-  await db
-    .insert(aiDefault)
-    .values(values)
-    .onConflictDoUpdate({ set: values, target: aiDefault.singleton });
-}
-
-// Which provider and model, never the key or its last characters.
-const note = async (
-  c: PoolClient,
-  actor: string,
-  kind: AuditKind,
-  target: string,
-  at: number,
-  more: { model?: string } = {}
-): Promise<void> => {
-  await audit(c, {
-    actor,
-    at,
-    detail: { provider: target, ...more },
-    kind,
-    target,
-  });
-};
 
 export class PostgresAiConnections implements AiServices {
   private readonly keys: AiKeys;
@@ -154,6 +114,7 @@ export class PostgresAiConnections implements AiServices {
   // chose one of OpenAI's models.
   private readonly own: { key: string; model: string } | undefined;
   private readonly pool: Pool;
+  readonly accounts: PostgresAiAccounts;
   private connected = false;
   private loading: Promise<void> = Promise.resolve();
 
@@ -166,6 +127,19 @@ export class PostgresAiConnections implements AiServices {
     const key = o.env?.[OPENAI_KEY_ENV]?.trim();
     this.own =
       model !== undefined && key !== undefined ? { key, model } : undefined;
+    this.accounts = new PostgresAiAccounts(pool, {
+      changed: o.changed,
+      ownDefault: this.own !== undefined,
+      programs: o.programs,
+      reload: async () => {
+        try {
+          await this.load();
+        } catch {
+          // The change is kept. Without an account left, each call says so.
+          this.connected = true;
+        }
+      },
+    });
   }
 
   // Whether anything is connected here: before anyone connects, and after each
@@ -210,6 +184,9 @@ export class PostgresAiConnections implements AiServices {
     if (use === null && own === undefined) {
       return "not-configured";
     }
+    if (use?.account !== undefined) {
+      return await this.accounts.resolve(db, { ...use, account: use.account });
+    }
     const provider = use?.provider ?? "openai";
     const row = await connectionOf(db, provider);
     const key = row === undefined ? this.serverKey(provider) : this.keyOf(row);
@@ -249,7 +226,13 @@ export class PostgresAiConnections implements AiServices {
         const using = await db
           .select({ agents: count(), provider: agents.aiProvider })
           .from(agents)
-          .where(and(isNull(agents.archivedAt), isNotNull(agents.aiProvider)))
+          .where(
+            and(
+              isNull(agents.archivedAt),
+              isNotNull(agents.aiProvider),
+              isNull(agents.aiAccount)
+            )
+          )
           .groupBy(agents.aiProvider);
         const connections = AI_PROVIDERS.flatMap((provider): AiConnection[] => {
           const row = rows.find((r) => r.provider === provider);
@@ -274,6 +257,7 @@ export class PostgresAiConnections implements AiServices {
             : [{ ...of, source: "server", state: "ready" }];
         });
         return {
+          accounts: await this.accounts.list(db),
           connections,
           default: await defaultIn(db),
           ...(this.own ? { serverModel: this.own.model } : {}),
@@ -302,6 +286,7 @@ export class PostgresAiConnections implements AiServices {
           provider: "openai" as const,
         };
         return {
+          accounts: await this.accounts.options(db),
           default: (await defaultIn(db)) ?? own ?? null,
           providers: AI_PROVIDERS.filter(
             (p) =>
@@ -315,6 +300,9 @@ export class PostgresAiConnections implements AiServices {
   }
 
   async offers(db: Tx, choice: AiChoice): Promise<boolean> {
+    if (choice.account !== undefined) {
+      return await offersAccount(db, choice);
+    }
     if (this.serverKey(choice.provider) !== undefined) {
       return true;
     }
@@ -364,11 +352,11 @@ export class PostgresAiConnections implements AiServices {
           sealedKey: this.keys.seal({ provider, row: id }, key),
         });
         const kind = replaced.length > 0 ? "ai.replaced" : "ai.connected";
-        await note(c, actorId, kind, provider, now);
+        await note(c, actorId, kind, { at: now, provider });
         if (this.own === undefined && (await defaultIn(db)) === null) {
           const model = AI_CATALOG[provider].models[0].id;
           await putDefault(db, { model, provider }, now);
-          await note(c, actorId, "ai.default", provider, now, { model });
+          await note(c, actorId, "ai.default", { at: now, model, provider });
         }
       },
       askedAt
@@ -409,7 +397,7 @@ export class PostgresAiConnections implements AiServices {
         if (checked.length === 0) {
           refuse("changed");
         }
-        await note(c, actorId, "ai.checked", which, now);
+        await note(c, actorId, "ai.checked", { at: now, provider: which });
       },
       askedAt
     );
@@ -428,7 +416,7 @@ export class PostgresAiConnections implements AiServices {
         .where(eq(aiConnections.provider, which))
         .returning({ id: aiConnections.id });
       if (gone.length > 0) {
-        await note(c, actorId, "ai.removed", which, now);
+        await note(c, actorId, "ai.removed", { at: now, provider: which });
       }
     });
   }
@@ -455,15 +443,12 @@ export class PostgresAiConnections implements AiServices {
         }
         await putDefault(db, choice, now);
       }
-      if (was?.provider !== choice?.provider || was?.model !== choice?.model) {
-        await note(
-          c,
-          actorId,
-          "ai.default",
-          choice?.provider ?? "server",
-          now,
-          choice === null ? {} : { model: choice.model }
-        );
+      if (!sameChoice(was, choice)) {
+        await note(c, actorId, "ai.default", {
+          at: now,
+          provider: choice?.provider ?? "server",
+          ...(choice === null ? {} : { model: choice.model }),
+        });
       }
     });
   }

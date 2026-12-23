@@ -126,7 +126,7 @@ interface Reading {
   // The connected services whose words are in the exchanges.
   uses: ServiceUse[]
   startedAt?: number
-  // The provider and model of the first round: only they can read back what they wrote.
+  // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
 }
 
@@ -582,7 +582,7 @@ export class AgentReplies implements ChatAgents {
         return service
       }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
-      const answers = `${service.provider} ${service.model}`
+      const answers = `${service.provider} ${service.model} ${service.account}`
       if (state.answers !== undefined && state.answers !== answers) {
         return 'interrupted' as const
       }
@@ -730,7 +730,7 @@ export class AgentReplies implements ChatAgents {
         }
       }
       if (this.stopped || this.cancelled.has(row.id)) return
-      if (!outcome.ok) return this.fail(row, outcome.reason)
+      if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(SERVICE_TOOLS, t.name))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
@@ -779,8 +779,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The agent's note in place of an answer, or nothing where it may no longer go.
-  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now()): Promise<void> {
-    return this.answer(row, failureNote(reason), 'failed', reason, now)
+  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), until?: number): Promise<void> {
+    return this.answer(row, failureNote(reason, until), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
