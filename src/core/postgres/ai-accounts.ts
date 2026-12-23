@@ -204,6 +204,14 @@ export class PostgresAiAccounts {
   ): Promise<PlanAnswer> {
     const stop = new AbortController();
     const call: Call = { account: row.id, askedBy: o.askedBy, stop };
+    // Read again after the call waited for its turn, however it was changed.
+    const still = async (): Promise<boolean> => {
+      if (!(await o.round.still())) {
+        return false;
+      }
+      await this.recheck([call]);
+      return !stop.signal.aborted;
+    };
     this.calls.add(call);
     try {
       // From here on a change ends it (follow). One made since it was asked is
@@ -213,7 +221,7 @@ export class PostgresAiAccounts {
         ? PRIVATE
         : await this.programs.answer(
             row,
-            o.round,
+            { ...o.round, still },
             AbortSignal.any([o.signal, stop.signal])
           );
       return stop.signal.aborted ? PRIVATE : answer;

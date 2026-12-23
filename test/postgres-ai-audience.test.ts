@@ -22,7 +22,8 @@ import {
 } from "vitest";
 
 import type { SignInEnded } from "../src/core/engines/plan-accounts";
-import type { PlanAnswer } from "../src/core/engines/plan-round";
+import { UNASKED } from "../src/core/engines/plan-round";
+import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
 import { PostgresAgents } from "../src/core/postgres/agents";
 import type { PlanPrograms } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
@@ -112,6 +113,8 @@ const REFUSED = "account-private: said";
 // `holding`, an answer waits for `release` or for its end.
 class Programs implements PlanPrograms {
   asked: string[] = [];
+  // Of those, the calls whose words went to the model.
+  sent: string[] = [];
   ended = 0;
   removed: string[] = [];
   holding = false;
@@ -119,7 +122,7 @@ class Programs implements PlanPrograms {
 
   async answer(
     account: { id: string },
-    _round: unknown,
+    round: PlanRound,
     signal: AbortSignal
   ): Promise<PlanAnswer> {
     this.asked.push(account.id);
@@ -135,9 +138,11 @@ class Programs implements PlanPrograms {
         });
       });
     }
-    return signal.aborted
-      ? { ok: false, reason: "unavailable" }
-      : { calls: [], end: "completed", ok: true, text: this.text };
+    if (signal.aborted || !(await round.still())) {
+      return UNASKED;
+    }
+    this.sent.push(account.id);
+    return { calls: [], end: "completed", ok: true, text: this.text };
   }
 
   private readonly held: (() => void)[] = [];
@@ -750,6 +755,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       expect(programs.asked).toStrictEqual([id]);
+    }, 60_000);
+
+    // Nothing here tells the call that waits: it reads the choice again itself.
+    it("sends nothing once it is its person's alone, however long it waited", async () => {
+      const s = await server();
+      const id = await s.connect("everyone");
+      const { id: agentId } = await s.agent(through(id));
+      programs.holding = true;
+      const replies = [s.ask(member, agentId), s.ask(ana, agentId)];
+      await vi.waitFor(() => {
+        expect(programs.asked).toHaveLength(2);
+      });
+      await sql.query("UPDATE ai_accounts SET audience = 'owner'");
+      programs.release();
+      await expect(replies[0]).resolves.toMatchObject({
+        reason: "account-private",
+      });
+      await expect(replies[1]).resolves.toMatchObject({ status: "done" });
+      expect(programs.sent).toStrictEqual([id]);
     }, 60_000);
 
     it("does not start what was asked before it changed", async () => {

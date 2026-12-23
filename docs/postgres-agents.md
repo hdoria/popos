@@ -117,7 +117,7 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 | Sign in to it again, see the page or the code, cancel it | yes | no |
 | Remove the account | yes | yes |
 
-The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, before anything leaves. Other people's messages may be in the context.
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. Other people's messages may be in the context.
 
 | What needs the model | Who asked |
 | --- | --- |
