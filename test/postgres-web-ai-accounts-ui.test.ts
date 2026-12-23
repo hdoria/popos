@@ -182,6 +182,8 @@ const sayOn = async (page: Page, words: string): Promise<void> => {
   await field.fill(words);
   await field.press("Enter");
 };
+const focused = async (on: Locator): Promise<boolean> =>
+  await on.evaluate((e) => e === document.activeElement);
 const account = (page: Page, name: string): Locator =>
   page.locator(`[data-account="${name}"]`);
 const cardOf = (page: Page, title: string): Locator =>
@@ -724,6 +726,35 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await paste(SECOND);
     await dialog.waitFor({ state: "detached" });
     await account(page, "Claude de Ana 2").getByText("Pronta").waitFor();
+
+    // ---------- renaming ----------
+    const rename = account(page, "Grok de Ana").getByRole("button", {
+      name: "Renomear",
+    });
+    const named = page.getByRole("textbox", {
+      name: "Novo nome para Grok de Ana",
+    });
+    await rename.click();
+    await expect(focused(named)).resolves.toBeTruthy();
+    await both(page, "account-rename", named);
+    await named.press("Escape");
+    await named.waitFor({ state: "detached" });
+    await expect(focused(rename)).resolves.toBeTruthy();
+    await rename.click();
+    await named.fill("claude de ana");
+    await named.press("Enter");
+    await account(page, "Grok de Ana")
+      .getByRole("alert")
+      .getByText("Já existe uma conta chamada claude de ana.")
+      .waitFor();
+    await both(page, "account-rename-taken", named);
+    await named.fill("Grok pessoal");
+    await named.press("Enter");
+    const renamed = account(page, "Grok pessoal");
+    await renamed.waitFor();
+    await expect(
+      focused(renamed.getByRole("button", { name: "Renomear" }))
+    ).resolves.toBeTruthy();
 
     // ---------- removing ----------
     expect(folders()).toStrictEqual(ids.rows.map((r) => r.id).toSorted());

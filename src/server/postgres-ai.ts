@@ -80,6 +80,10 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     await accounts.cancel(actorId, p);
     pages.aiChanged();
   });
+  on("renameAiAccount", async (actorId, p) => {
+    await accounts.rename(actorId, p);
+    pages.aiChanged();
+  });
   on("removeAiAccount", async (actorId, p) => {
     await accounts.remove(actorId, p.id);
     pages.aiChanged();

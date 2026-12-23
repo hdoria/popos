@@ -434,6 +434,7 @@ export const NEEDS: Record<Method, Need> = {
   finishAiAccount: 'anyone',
   setAiAccountAudience: 'anyone',
   cancelAiAccount: 'anyone',
+  renameAiAccount: 'anyone',
   removeAiAccount: 'anyone',
   connections: 'anyone',
   connectService: 'anyone',

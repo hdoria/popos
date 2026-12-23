@@ -2,7 +2,7 @@
 // AiAccountDialog.tsx): first what kind, then a subscription starts at once
 // under a name of its own, with the provider's page one click away, or a key is
 // typed. The rules read in one line, whole on asking, and an account asks to be
-// signed in to only once its sign-in is gone.
+// signed in to only once its sign-in is gone. Its name changes in place.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -27,6 +27,10 @@ Object.assign(globalThis, {
 });
 // React checks for it before it listens for typing.
 Object.assign(document, { oninput: null });
+// linkedom keeps no focus: what was given it last, as in a browser.
+const focusing = vi.fn<() => void>();
+window.HTMLElement.prototype.focus = focusing;
+const focused = (): unknown => focusing.mock.contexts.at(-1);
 
 let fake: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => {
@@ -168,6 +172,53 @@ const row = (name: string): Element | null =>
   document.querySelector(`[data-account="${name}"]`);
 const asked = (method: string): unknown[] =>
   calls.filter((c) => c.method === method).map((c) => c.p);
+// linkedom's fields don't reach React's onChange and onKeyDown: their own
+// handlers, as typing calls them.
+interface Handlers {
+  onChange: (e: unknown) => void;
+  onKeyDown: (e: unknown) => void;
+}
+const isHandlers = (v: unknown): v is Handlers =>
+  typeof v === "object" &&
+  v !== null &&
+  "onChange" in v &&
+  typeof v.onChange === "function" &&
+  "onKeyDown" in v &&
+  typeof v.onKeyDown === "function";
+const handlers = (input: Element | null): Handlers => {
+  const at = input ?? {};
+  const key = Object.keys(at).find((k) => k.startsWith("__reactProps"));
+  const props: unknown = key === undefined ? undefined : Reflect.get(at, key);
+  if (!isHandlers(props)) {
+    throw new Error("no field");
+  }
+  return props;
+};
+const typeIn = async (input: Element | null, value: string): Promise<void> => {
+  await act(async () => {
+    handlers(input).onChange({ target: { value } });
+  });
+};
+const submit = async (form: Element | null | undefined): Promise<void> => {
+  await act(async () => {
+    form?.dispatchEvent(
+      new window.Event("submit", { bubbles: true, cancelable: true })
+    );
+  });
+  await settle();
+};
+const ignore = (): void => {
+  // A handler's event: nothing else hears it.
+};
+const press = async (input: Element | null, key: string): Promise<void> => {
+  await act(async () => {
+    handlers(input).onKeyDown({
+      key,
+      preventDefault: ignore,
+      stopPropagation: ignore,
+    });
+  });
+};
 
 beforeEach(() => {
   const at = document.querySelector("#root");
@@ -181,6 +232,7 @@ beforeEach(() => {
     },
   };
   calls.length = 0;
+  focusing.mockClear();
 });
 afterEach(async () => {
   await act(async () => {
@@ -470,23 +522,23 @@ describe("AI accounts, added from one button", () => {
   });
 
   it("puts the focus on each screen it shows", async () => {
-    const focused: Element[] = [];
+    const seen: Element[] = [];
     vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(
       function record(this: HTMLElement) {
-        focused.push(this);
+        seen.push(this);
       }
     );
     const made = later<{ id: string; signIn: AiSignIn }>();
     answers.connectAiAccount = async () => await made.answer;
     await show({});
     await click(button("Adicionar conta"));
-    expect(focused.at(-1)).toBe(button("Claude", dialog()));
+    expect(seen.at(-1)).toBe(button("Claude", dialog()));
     await click(button("Claude", dialog()));
-    expect(focused.at(-1)).toBe(
+    expect(seen.at(-1)).toBe(
       dialog()?.querySelector(".ai-accounts__rule button")
     );
     await click(button("Voltar", dialog()));
-    expect(focused.at(-1)).toBe(button("Claude", dialog()));
+    expect(seen.at(-1)).toBe(button("Claude", dialog()));
     made.give({
       id: "acc-9",
       signIn: { attempt: "try-1", reason: "expired", state: "failed" },
@@ -498,9 +550,9 @@ describe("AI accounts, added from one button", () => {
     });
     answers.signInAiAccount = () => ({ attempt: "try-2", state: "preparing" });
     await click(button("Claude", dialog()));
-    focused.length = 0;
+    seen.length = 0;
     await click(button("Começar de novo", dialog()));
-    expect(focused.at(-1)).toBe(
+    expect(seen.at(-1)).toBe(
       dialog()?.querySelector(".ai-accounts__rule button")
     );
     vi.restoreAllMocks();
@@ -591,5 +643,88 @@ describe("AI accounts, added from one button", () => {
       "Já existe uma conta chamada Claude de Renata 9. Escolha outro nome."
     );
     expect(button("Começar de novo", dialog())).toBeDefined();
+  });
+});
+
+const field = (): Element | null =>
+  document.querySelector(".ai-accounts__rename input");
+
+describe("an account's name, changed in place", () => {
+  it("saves the typed name and gives the focus back to Rename", async () => {
+    answers.renameAiAccount = () => {
+      // Taken: the list says it once read again.
+    };
+    await show({ accounts: [account({})] });
+    await click(button("Renomear", row("Claude de Renata")));
+    const input = field();
+    expect(input?.getAttribute("aria-label")).toBe(
+      "Novo nome para Claude de Renata"
+    );
+    expect(input?.getAttribute("maxLength")).toBe("40");
+    expect(focused()).toBe(input);
+    expect(row("Claude de Renata")?.querySelector("strong")).toBeNull();
+    expect(button("Renomear", row("Claude de Renata"))).toBeUndefined();
+
+    await typeIn(input, "  Claude pessoal ");
+    await submit(input?.closest("form"));
+    expect(asked("renameAiAccount")).toStrictEqual([
+      { id: "acc-1", name: "Claude pessoal" },
+    ]);
+    expect(field()).toBeNull();
+    const again = button("Renomear", row("Claude de Renata"));
+    expect(again).toBeDefined();
+    expect(focused()).toBe(again);
+  });
+
+  it("shows the server's refusal in place, and keeps what was typed", async () => {
+    answers.renameAiAccount = () => {
+      throw new Refused(
+        "Já existe uma conta chamada Claude Popcode. Escolha outro nome.",
+        "name-taken"
+      );
+    };
+    await show({ accounts: [account({})] });
+    await click(button("Renomear", row("Claude de Renata")));
+    await typeIn(field(), "Claude Popcode");
+    await submit(field()?.closest("form"));
+    const alert = row("Claude de Renata")?.querySelector('[role="alert"]');
+    expect(text(alert ?? null)).toBe(
+      "Já existe uma conta chamada Claude Popcode. Escolha outro nome."
+    );
+    expect(field()?.getAttribute("aria-invalid")).toBe("true");
+    expect(field()?.getAttribute("aria-describedby")).toBe(
+      alert?.getAttribute("id")
+    );
+    expect(field()).toHaveProperty("value", "Claude Popcode");
+
+    await typeIn(field(), "Claude Popcode 2");
+    expect(row("Claude de Renata")?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("leaves the name as it was on Escape or Cancel, with nothing asked", async () => {
+    await show({ accounts: [account({})] });
+    await click(button("Renomear", row("Claude de Renata")));
+    await typeIn(field(), "Outro");
+    await press(field(), "Escape");
+    expect(field()).toBeNull();
+    expect(text(row("Claude de Renata")?.querySelector("strong") ?? null)).toBe(
+      "Claude de Renata"
+    );
+    expect(focused()).toBe(button("Renomear", row("Claude de Renata")));
+
+    await click(button("Renomear", row("Claude de Renata")));
+    await click(button("Cancelar", row("Claude de Renata")));
+    expect(field()).toBeNull();
+    expect(focused()).toBe(button("Renomear", row("Claude de Renata")));
+    expect(asked("renameAiAccount")).toStrictEqual([]);
+  });
+
+  it("can't save an empty name", async () => {
+    await show({ accounts: [account({})] });
+    await click(button("Renomear", row("Claude de Renata")));
+    await typeIn(field(), "   ");
+    expect(
+      button("Salvar", row("Claude de Renata"))?.hasAttribute("disabled")
+    ).toBeTruthy();
   });
 });

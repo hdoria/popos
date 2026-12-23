@@ -506,6 +506,79 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
     };
 
+    it("renames an account for whoever may remove it, to a name no other account has", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const hugo = await s.connect("Claude Hugo");
+      const popcode = await s.connect("Claude Popcode");
+      const rename = async (name: unknown, id = hugo, by: string = owner) =>
+        await refusal(accounts.rename(by, { id, name }));
+
+      await expect(rename("  Claude   de Hugo ")).resolves.toBe("ok");
+      await expect(rename("claude de hugo")).resolves.toBe("ok");
+      await expect(rename("claude de hugo")).resolves.toBe("ok");
+      await expect(names(s)).resolves.toStrictEqual([
+        "claude de hugo",
+        "Claude Popcode",
+      ]);
+      await expect(rename("CLAUDE POPCODE")).resolves.toBe(
+        L("core.ai.accountNameTaken", { name: "CLAUDE POPCODE" })
+      );
+      await expect(
+        accounts.rename(owner, { id: hugo, name: "claude popcode" })
+      ).rejects.toMatchObject({ code: "name-taken" });
+      for (const name of ["  ", "x".repeat(41), "a\u0007b", 7]) {
+        await expect(rename(name)).resolves.toBe(
+          L("core.ai.accountName", { max: 40 })
+        );
+      }
+      await expect(
+        rename("Elsewhere", "00000000-0000-4000-8000-000000000000")
+      ).resolves.toBe("changed");
+
+      // A member renames their own alone, and never to a name they can't see.
+      await sql.query("UPDATE ai_accounts SET owner = $1 WHERE id = $2", [
+        member,
+        popcode,
+      ]);
+      await expect(rename("Mine", hugo, member)).resolves.toBe("not-allowed");
+      await expect(rename("Claude de Hugo", popcode, member)).resolves.toBe(
+        L("core.ai.accountNameTaken", { name: "Claude de Hugo" })
+      );
+      await expect(rename("Claude da Maria", popcode, member)).resolves.toBe(
+        "ok"
+      );
+      await expect(accounts.mine(member)).resolves.toMatchObject([
+        { id: popcode, name: "Claude da Maria" },
+      ]);
+
+      // The name and its line in the history go together, or neither.
+      await sql.query("ALTER TABLE activity RENAME TO activity_away");
+      try {
+        await expect(
+          accounts.rename(owner, { id: hugo, name: "Claude Novo" })
+        ).rejects.toThrow('relation "activity" does not exist');
+      } finally {
+        await sql.query("ALTER TABLE activity_away RENAME TO activity");
+      }
+      await expect(names(s)).resolves.toStrictEqual([
+        "claude de hugo",
+        "Claude da Maria",
+      ]);
+
+      const history = await new PostgresTeamHistory(s.pool).activity(owner);
+      expect(
+        history
+          .filter((e) => e.kind === "ai.account_renamed")
+          .map((e) => [e.detail?.was, e.detail?.name].join(" > "))
+          .toSorted()
+      ).toStrictEqual([
+        "Claude Hugo > Claude de Hugo",
+        "Claude Popcode > Claude da Maria",
+        "Claude de Hugo > claude de hugo",
+      ]);
+    }, 60_000);
+
     it("leaves a sign-in to the account's person", async () => {
       const s = await server();
       const { accounts } = s.ai;

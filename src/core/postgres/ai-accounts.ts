@@ -7,7 +7,7 @@
 // through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, asc, count, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -642,6 +642,44 @@ export class PostgresAiAccounts {
     if (gone) {
       await this.programs.remove(account);
     }
+  }
+
+  // Another name, for whoever may remove it. Names are the installation's, so
+  // one taken by an account the person can't see is refused all the same.
+  async rename(
+    actorId: string,
+    p: { id: string; name: unknown },
+    now = Date.now()
+  ): Promise<void> {
+    const name = nameOf(p.name);
+    await this.change(reaching(actorId, p.id), async (c, db) => {
+      const row = await known(db, p.id);
+      if (row.name === name) {
+        return;
+      }
+      const [taken] = await db
+        .select({ id: aiAccounts.id })
+        .from(aiAccounts)
+        .where(
+          and(
+            ne(aiAccounts.id, p.id),
+            eq(sql`lower(${aiAccounts.name})`, sql`lower(${name})`)
+          )
+        );
+      if (taken !== undefined) {
+        throw nameTaken(name);
+      }
+      await db.update(aiAccounts).set({ name }).where(eq(aiAccounts.id, p.id));
+      if (row.signedInAt !== null) {
+        await note(c, actorId, "ai.account_renamed", {
+          at: now,
+          name,
+          provider: row.provider,
+          target: p.id,
+          was: row.name,
+        });
+      }
+    });
   }
 
   // Signs out and forgets the account. What used it keeps naming it, and stops.

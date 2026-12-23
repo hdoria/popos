@@ -473,6 +473,8 @@ export interface Api {
   setAiAccountAudience: (p: { id: string; audience: AiAudience }) => void
   // Ends that sign-in alone. An account that never had one goes with it.
   cancelAiAccount: (p: { id: string; attempt: string }) => void
+  // Another name, for whoever may remove it. Agents that use it keep using it.
+  renameAiAccount: (p: { id: string; name: string }) => void
   // Signed out and forgotten: agents that use it stop until they get another.
   removeAiAccount: (p: { id: string }) => void
   // The outside services agents may use (src/shared/connections.ts), PostgreSQL's. The owner's and administrators' alone.

@@ -298,6 +298,28 @@
   width: auto;
   max-width: 100%;
 }
+.ai-accounts__rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 4px;
+}
+.ai-accounts__rename input {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 320px;
+}
+.ai-accounts__rename .note {
+  flex-basis: 100%;
+}
+/* On a phone the name takes the whole line, and its buttons go under it. */
+@media (max-width: 560px) {
+  .ai-accounts__rename input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
 .ai-accounts__go {
   display: flex;
   flex-wrap: wrap;

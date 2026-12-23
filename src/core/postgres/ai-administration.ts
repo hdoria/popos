@@ -64,6 +64,7 @@ export const note = async (
     model?: string;
     audience?: AiAudience;
     name?: string;
+    was?: string;
   }
 ): Promise<void> => {
   const { at, target, ...detail } = o;

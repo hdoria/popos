@@ -105,6 +105,7 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
 - **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
 - **Removing an account** ends its calls, signs it out and deletes its folder. Grok forgets the sign-in here and doesn't tell xAI.
+- **Renaming an account** is for whoever may remove it, where it is listed. Names are the installation's, so a name another account has is refused, whatever its case, even when the person can't see that account. Agents that use it keep using it.
 
 ### Whom a subscription answers
 
@@ -140,7 +141,7 @@ An account answers only while its person is here:
 
 Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0061_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0061_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to, renamed and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
