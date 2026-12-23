@@ -99,6 +99,8 @@ export class ClaudeAccounts {
   private readonly attempts = new Map<string, Attempt>();
   // What runs for each account.
   private readonly running = new Map<Started, string>();
+  // Removed. An account's id is never used again.
+  private readonly gone = new Set<string>();
   private readonly waiting: (() => void)[] = [];
   private calls = 0;
   private closed = false;
@@ -404,12 +406,16 @@ export class ClaudeAccounts {
   // Ends what runs for the account, signs it out with Anthropic when it can,
   // and deletes its folder whatever happens.
   async remove(account: string): Promise<void> {
+    this.gone.add(account);
     this.cancel(account);
     const its = [...this.running].filter(([, a]) => a === account);
     await this.end(its.map(([child]) => child));
     try {
       await within(async (home) => {
-        const child = await this.launch(account, ["auth", "logout"], { home });
+        const child = await this.launch(account, ["auth", "logout"], {
+          home,
+          leaving: true,
+        });
         const timer = setTimeout(() => {
           void child?.stop();
         }, STATUS_MS);
@@ -443,13 +449,24 @@ export class ClaudeAccounts {
   private async launch(
     account: string,
     args: readonly string[],
-    o: { env?: (folder: string) => Record<string, string>; home: string }
+    o: {
+      env?: (folder: string) => Record<string, string>;
+      home: string;
+      // Of an account removed, its own end alone still runs.
+      leaving?: true;
+    }
   ): Promise<Started | null> {
     const folder = this.folder(account);
+    const over = (): boolean =>
+      this.closed || (this.gone.has(account) && o.leaving === undefined);
     let bin: string;
     try {
       bin = await this.o.program();
     } catch {
+      return null;
+    }
+    // It may have been removed while this waited for room or for the program.
+    if (over()) {
       return null;
     }
     await mkdir(folder, { mode: 0o700, recursive: true });
@@ -457,7 +474,7 @@ export class ClaudeAccounts {
       { bin, folders: [folder, o.home] },
       args
     );
-    if (command === null || this.closed) {
+    if (command === null || over()) {
       return null;
     }
     const child = start(command, {

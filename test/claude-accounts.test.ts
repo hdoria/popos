@@ -587,6 +587,37 @@ describe.runIf(unix)("signing in", () => {
     });
   });
 
+  it("never runs what waited for an account removed meanwhile", async () => {
+    await host.close();
+    host = make({ processes: 1 });
+    await signIn(ONE, `${GOOD}one`);
+    const gate = new EventTarget();
+    respond = async () => {
+      await once(gate, "open");
+      return { text: "Hi!" };
+    };
+    const busy = host.answer(TWO, ROUND, never);
+    await vi.waitFor(
+      () => {
+        expect(fake.calls).toHaveLength(1);
+      },
+      { timeout: 10_000 }
+    );
+    const waiting = host.answer(ONE, ROUND, never);
+    await host.remove(ONE);
+    gate.dispatchEvent(new Event("open"));
+    await expect(busy).resolves.toMatchObject({ ok: true });
+    await expect(waiting).resolves.toMatchObject({ ok: false });
+    expect(fake.calls).toHaveLength(1);
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
+    // Nor one that was still being got ready, nor a sign-in.
+    host.signIn(ONE);
+    await vi.waitFor(() => {
+      expect(host.signInNow(ONE)?.state).toBe("failed");
+    });
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
+  });
+
   it("drops the folders of accounts there are no more, and refuses a path", async () => {
     await signIn(ONE, `${GOOD}one`);
     await signIn(TWO, `${GOOD}two`);
