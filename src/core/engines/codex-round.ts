@@ -39,9 +39,13 @@ export const CATALOG = "models.json";
 export const AUTHORITIES = "authorities.pem";
 
 // What it writes beside the sign-in goes with the call: its folder keeps no
-// word of any conversation.
+// word of any conversation. A setting it doesn't know, as one a new version
+// renamed, ends it before anything is asked.
 export const codexArgs = (home: string): string[] =>
-  codexAppArgs(flags({ ...SETTINGS, log_dir: home, sqlite_home: home }));
+  codexAppArgs([
+    "--strict-config",
+    ...flags({ ...SETTINGS, log_dir: home, sqlite_home: home }),
+  ]);
 
 export const roundArgs = (home: string): string[] => [
   ...codexArgs(home),

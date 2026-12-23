@@ -19,7 +19,12 @@ import { zstdCompressSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { codexPage } from "../src/core/engines/codex-round";
+import { CODEX_DISABLED_FEATURES } from "../src/core/engines/codex";
+import {
+  codexPage,
+  roundArgs,
+  SIGN_OUT,
+} from "../src/core/engines/codex-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import type { SignedIn } from "../src/core/engines/plan-program";
 import { UNASKED } from "../src/core/engines/plan-round";
@@ -556,6 +561,52 @@ describe.runIf(unix)("an account whose workspace", () => {
       expect(fake.calls).toHaveLength(0);
     }
   );
+});
+
+const after = (flag: string, args: readonly string[]): string[] =>
+  args.filter((_a, i) => args[i - 1] === flag);
+
+// Each one matters by itself, and Codex would say nothing of one missing.
+describe("what Codex is started with", () => {
+  const SET = [
+    "analytics.enabled=false",
+    "check_for_update_on_startup=false",
+    'cli_auth_credentials_store="file"',
+    "feedback.enabled=false",
+    "include_environment_context=false",
+    'otel.metrics_exporter="none"',
+    "tools.experimental_request_user_input.enabled=false",
+    "tools.update_plan.enabled=false",
+    'web_search="disabled"',
+  ];
+
+  it("is exactly this, for a call", () => {
+    const args = roundArgs("/home");
+    expect(args[0]).toBe("app-server");
+    expect(args).toContain("--strict-config");
+    expect(after("--disable", args)).toStrictEqual(CODEX_DISABLED_FEATURES);
+    expect(after("-c", args).toSorted()).toStrictEqual(
+      [
+        ...SET,
+        'approval_policy="never"',
+        'history.persistence="none"',
+        'log_dir="/home"',
+        "mcp_optional_startup_grace_ms=0",
+        'model_catalog_json="/home/models.json"',
+        "project_doc_max_bytes=0",
+        'sandbox_mode="read-only"',
+        "skills.bundled.enabled=false",
+        "skills.include_instructions=false",
+        'sqlite_home="/home"',
+        "include_permissions_instructions=false",
+      ].toSorted()
+    );
+  });
+
+  it("is exactly this, to sign out", () => {
+    expect(SIGN_OUT[0]).toBe("logout");
+    expect(after("-c", SIGN_OUT).toSorted()).toStrictEqual(SET.toSorted());
+  });
 });
 
 const pageOf = (verificationUrl: unknown, userCode: unknown = USER_CODE) =>
