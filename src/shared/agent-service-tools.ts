@@ -100,6 +100,8 @@ export type ServiceCall =
       tool: string;
       // Unset: not one JSON object within the limits.
       arguments?: ServiceArguments;
+      // Unset arguments because of a number that would not arrive as written.
+      inexact?: true;
     };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -129,6 +131,17 @@ const unkeepable = (v: unknown): boolean => {
     v !== null &&
     Object.entries(v).some(([key, held]) => unkeepable(key) || unkeepable(held))
   );
+};
+
+// A whole number past what JavaScript holds was already rounded to another by
+// the time it is read, and one past every limit would be sent as null.
+const inexact = (v: unknown): boolean => {
+  if (typeof v === "number") {
+    return (
+      !Number.isFinite(v) || (Number.isInteger(v) && !Number.isSafeInteger(v))
+    );
+  }
+  return typeof v === "object" && v !== null && Object.values(v).some(inexact);
 };
 
 // Some models send the object itself, which providers' readers turn to text.
@@ -174,6 +187,9 @@ export function serviceCall(
     args.arguments ?? {},
     name === "service_read" ? SERVICE_LIMITS.read : SERVICE_LIMITS.proposed
   );
+  if (inexact(sent)) {
+    return { inexact: true, name, service, tool: args.tool.trim() };
+  }
   return {
     name,
     service,
@@ -196,13 +212,23 @@ export interface ServiceAction {
   arguments: ServiceArguments;
 }
 
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]/gu;
+const HIDDEN =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const EMOJI = /\p{Extended_Pictographic}$/u;
+
+// The one invisible character people do write: right after an emoji, once, it
+// asks for its picture.
+const plain = (c: string, at: number, whole: string): boolean =>
+  c === "\n" ||
+  (c === "\uFE0F" && EMOJI.test(whole.slice(Math.max(0, at - 2), at)));
 
 // The arguments as the person reads them before approving. A character that
 // would hide, or turn the text around, shows as its code.
 export const shownArguments = (args: ServiceArguments): string =>
-  JSON.stringify(args, null, 2).replaceAll(HIDDEN, (c) =>
-    c === "\n"
-      ? c
-      : `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`
+  JSON.stringify(args, null, 2).replaceAll(
+    HIDDEN,
+    (c, at: number, whole: string) =>
+      plain(c, at, whole)
+        ? c
+        : `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`
   );

@@ -19683,9 +19683,6 @@
     },
     "unicorn/no-array-reverse": {
       "count": 1
-    },
-    "unicorn/no-negated-condition": {
-      "count": 1
     }
   },
   "src/renderer/src/components/Report.tsx": {

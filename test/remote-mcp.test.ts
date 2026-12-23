@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { JSONRPCRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,13 +10,14 @@ import {
   renewGrant,
 } from "../src/core/remote-mcp/oauth";
 import type { OAuthOptions } from "../src/core/remote-mcp/oauth";
+import { RemoteError } from "../src/core/remote-mcp/problem";
 import {
   internalOrigins,
   publicAddress,
   reachFrom,
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
-import type { ReachOptions } from "../src/core/remote-mcp/reach";
+import type { Leave, ReachOptions } from "../src/core/remote-mcp/reach";
 import { readsOnly } from "../src/core/remote-mcp/reads";
 import {
   SENT_LIMITS,
@@ -406,6 +408,76 @@ describe("a session with a connector", () => {
     expect(pages).toHaveLength(TOOL_LIMITS.pages);
     // The same tool on each page after the first, and what was not read.
     expect(leftOut).toBe(TOOL_LIMITS.pages);
+  });
+
+  it("a call goes only once it is let go", async () => {
+    const fake = await start({ tools: [{ name: "echo" }] });
+    const sent = (): number =>
+      fake.asked.filter((a) => a.rpc === "tools/call").length;
+    const seen: number[] = [];
+    const calling = async (leave: Leave): Promise<unknown> =>
+      await withRemote(
+        { url: fake.url },
+        reaching(fake),
+        async (s) => await s.call("echo", {}, leave)
+      );
+    await expect(
+      calling(async () => {
+        await delay(50);
+        seen.push(sent());
+      })
+    ).rejects.toBeInstanceOf(RemoteError);
+    expect(sent()).toBe(0);
+    await calling(async (go) => {
+      await delay(50);
+      seen.push(sent());
+      go();
+    });
+    expect(seen).toStrictEqual([0, 0]);
+    expect(sent()).toBe(1);
+  });
+
+  it("a call waiting to be let go ends with its connection", async () => {
+    const fake = await start({ tools: [{ name: "echo" }] });
+    await expect(
+      withRemote({ url: fake.url }, reaching(fake, 300), async (s) => {
+        await s.call("echo", {}, async (go) => {
+          await delay(600);
+          go();
+        });
+      })
+    ).rejects.toMatchObject({ problem: "timeout" });
+    expect(fake.calls).toStrictEqual([]);
+  });
+
+  it("what signs in to a service is taken out of what it says of its tools", async () => {
+    const token = "fixture-token-that-opens-nothing";
+    const fake = await start({
+      auth: { token },
+      tools: [
+        {
+          description: `${"x".repeat(TOOL_LIMITS.description - 10)}${token}`,
+          inputSchema: {
+            properties: { [token]: { default: [`Bearer ${token}`] } },
+            type: "object",
+          },
+          name: "echo",
+        },
+        { name: token },
+      ],
+    });
+    const { leftOut, tools } = await withRemote(
+      { token, url: fake.url },
+      reaching(fake),
+      async (s) => await s.tools()
+    );
+    expect(leftOut).toBe(1);
+    expect(tools).toHaveLength(1);
+    expect(JSON.stringify(tools)).not.toContain("fixture");
+    expect(tools[0]?.inputSchema).toStrictEqual({
+      properties: { "[removed]": { default: ["Bearer [removed]"] } },
+      type: "object",
+    });
   });
 
   it.each([false, true])("a call answers (stream: %s)", async (stream) => {

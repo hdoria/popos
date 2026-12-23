@@ -74,6 +74,42 @@ describe("a call to a connected service", () => {
     );
   });
 
+  it("takes no number that would arrive as another", () => {
+    for (const bad of [
+      '{"id":12345678901234567890}',
+      '{"deep":[{"id":-9007199254740993}]}',
+      '{"id":1e400}',
+      { id: 2 ** 53 },
+    ]) {
+      expect(reading(bad)).toHaveProperty("inexact", true);
+      expect(reading(bad)).not.toHaveProperty("arguments");
+    }
+    const args = {
+      at: 9_007_199_254_740_991,
+      id: "12345678901234567890",
+      x: 0.5,
+    };
+    expect(reading(args)).toHaveProperty("arguments", args);
+    expect(reading(args)).not.toHaveProperty("inexact");
+  });
+
+  it.each([
+    ["a selector on its own", "a\uFE0F", "a\\u{FE0F}"],
+    ["a second selector after an emoji", "❤\uFE0F\uFE0F", "❤\uFE0F\\u{FE0F}"],
+    ["another selector after an emoji", "❤\uFE0E", "❤\\u{FE0E}"],
+    ["a supplementary selector", "a\u{E0100}", "a\\u{E0100}"],
+    ["a grapheme joiner", "a\u034F", "a\\u{34F}"],
+    ["an inherent vowel", "a\u17B4", "a\\u{17B4}"],
+    ["a Mongolian selector", "a\u180B", "a\\u{180B}"],
+    ["a blank braille pattern", "a\u2800", "a\\u{2800}"],
+  ])("shows %s by its code", (_name, sent, seen) => {
+    expect(shownArguments({ q: sent })).toBe(`{\n  "q": "${seen}"\n}`);
+  });
+
+  it("shows an emoji as it is written", () => {
+    expect(shownArguments({ q: "❤\uFE0F 🌳" })).toContain("❤\uFE0F 🌳");
+  });
+
   it("shows every character of its arguments, hidden ones by their code", () => {
     const args = { note: "pay\u202E001\u200B", path: "a\nb", é: "ação" };
     const shown = shownArguments(args);
