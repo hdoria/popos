@@ -18,6 +18,7 @@
 // commits, `told` gets everyone who saw what changed before it or sees it after (someone who just lost a folder too),
 // and only then: a refusal, a rollback or a call that changed nothing tells no one.
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { and, asc, count, desc, eq, gt, inArray, isNull, ne, notInArray, or, sql, sum, type SQL } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { actorOfPerson, docKind, folderPath, folderPathWithin, OUTSIDE, type AgentLevel, type Doc, type DocEvent, type DocFolder, type DocHit, type DocKind, type DocLevel, type DocsTree, type DocVersion, type FolderAccess, type InboxDoc } from '../../shared/docs'
@@ -40,7 +41,7 @@ import { audienceOf, depthOf, folderOf, isAdmin, isTeam, loadWorld, may, reaches
 import { conversationAt } from './chat'
 import type { AiServices, AiSource } from './ai-services'
 import { aiServices } from './ai-services'
-import { decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
+import { catalogueMaterial, decideDate, keepProposal, personalRoot, startCatalogue, upcomingDates, withArrivals } from './document-arrivals'
 import { documentArrivals, documentAttachments, documentEvents, documentFolderAccess, documentFolderAgentAccess, documentFolders, documents } from './documents-schema'
 import { documentContains, documentSnippet } from './document-search'
 import { bodyOf, cleanFileName, cleanName, cleanText, decodeUpload, DOC_LIMITS, docGone, fileKind, folderGone, idOf, invalid, notAKind, notAllowed, notShared, onlyAdmin, refuse, searchWords, sha256, summaryOf, uniqueName, unsupportedHere } from './documents-rules'
@@ -433,8 +434,16 @@ export class PostgresDocuments {
       const folderId = await this.read(actor, async ({ w }) => personalRoot(w))
       const doc = await this.addFile(actor, folderId, { name, data, arrival: true }, now)
       if (!catalogued) return doc
+      const still = async (sent: unknown): Promise<boolean> => {
+        try {
+          const again = await this.write(actor, async ({ c, db, w }) => same(await catalogueMaterial(c, db, w, doc)), undefined, askedAt)
+          return isDeepStrictEqual(sent, again.value)
+        } catch {
+          return false
+        }
+      }
       const started = await this.write(actor, async ({ c, db, w }) =>
-        same(await startCatalogue(c, db, w, doc, this.services, abort.signal, now)), undefined, askedAt)
+        same(await startCatalogue(c, db, w, doc, { services: this.services, signal: abort.signal, now, still })), undefined, askedAt)
       const proposal = await started.value?.response
       if (!proposal) return doc
       const kept = await this.write(actor, async ({ c, db, w }) =>

@@ -25,6 +25,7 @@ import {
 } from "./codex-round";
 import type { Started } from "./confined";
 import type { PlanProgram, Run } from "./plan-program";
+import { UNASKED } from "./plan-round";
 
 const HELD_MS = 500;
 
@@ -102,6 +103,9 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
     const codex = await new Conversation(child).open();
     if (!hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS))) {
       return { ok: false, reason: "signed-out" };
+    }
+    if (!(await round.still())) {
+      return UNASKED;
     }
     const started = await codex.ask("thread/start", threadOf(round, run.home));
     const thread = isRecord(started) ? started.thread : undefined;

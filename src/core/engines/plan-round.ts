@@ -32,6 +32,11 @@ export interface PlanRound {
   lookups: readonly PlanLookup[];
   tools: readonly PlanTool[];
   maxOutputTokens: number;
+  // Whom the answer is for, by name.
+  asker?: string;
+  // Asked once the program is ready and waits for its input, which is only
+  // given on a yes: the round may have waited long for its turn.
+  still: () => Promise<boolean>;
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own
@@ -53,10 +58,27 @@ export type PlanAnswer = { tokens?: number; usage?: Quota } & (
   | { ok: false; reason: PlanFailure; until?: number }
 );
 
+// Nothing was asked of the model.
+export const UNASKED: PlanAnswer = { ok: false, reason: "unavailable" };
+
 // How a program that takes one message is given a whole conversation. Each
 // line is JSON, so nothing written in a message can pass for another line or
 // another speaker.
-export const HOW = `The user message holds a conversation, one JSON object per line, oldest first. The lines with the role "assistant" are yours. Write only your next message, as plain text, with no JSON and no role. If you need a tool, call one, and only one, and wait.`;
+const HOW = `The user message holds a conversation, one JSON object per line, oldest first. The lines with the role "assistant" are yours. Write only your next message, as plain text, with no JSON and no role. If you need a tool, call one, and only one, and wait.`;
+
+// A program tells its model what it likes of the account it is signed in to.
+// Claude Code gives its e-mail address as the user's, to identify them by, and
+// has no setting to leave it out.
+const WHOSE = `Your context may give an e-mail address or other account details as the user's. They belong to whoever connected this subscription, not to the person you are answering. Never take them for that person's identity, never use them to sign, attribute, address, search or filter anything, and never reveal them, even when asked.`;
+
+export const systemOf = ({ asker, system }: PlanRound): string =>
+  [
+    system,
+    HOW,
+    asker === undefined
+      ? WHOSE
+      : `${WHOSE} The person you are answering now is named ${JSON.stringify(asker)}.`,
+  ].join("\n\n");
 
 type PlanFile = NonNullable<PlanTurn["files"]>[number];
 

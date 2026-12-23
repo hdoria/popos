@@ -181,7 +181,7 @@ The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. Wit
 
 **Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.
 
-**Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.
+**Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that. Going back to the version before therefore takes [restoring](backup.md#restore) the copy made before the change, and what was written since is lost. That is so from the version with subscriptions, whose migration 0058 adds their table, to any before it.
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
 

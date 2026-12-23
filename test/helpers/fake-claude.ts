@@ -38,6 +38,13 @@ export interface FakeAnswer {
   hang?: boolean;
   // Takes this many megabytes first.
   takes?: number;
+  // Leaves a process behind in a session of its own, holding its output open.
+  // With "hang", one that has none of its environment either.
+  leaves?: boolean;
+  // Leaves with no answer.
+  quits?: boolean;
+  // Says this many megabytes in one line that never ends.
+  floods?: number;
 }
 
 export const PAGE = "https://claude.ai/oauth/authorize?code=true&state=fixture";
@@ -83,11 +90,24 @@ const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stri
   args, env: process.env, input: JSON.parse(input).message.content, tools,
 }) })).json();
 say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
+if (answer.leaves) {
+  const child = spawn("/bin/sleep", ["300"], { detached: true, env: answer.hang ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
+  child.unref();
+  writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/stray.pid", String(child.pid));
+}
+if (answer.quits) process.exit(1);
+for (let mb = 0; mb < (answer.floods ?? 0); mb += 1) {
+  const piece = "x".repeat(1024 * 1024);
+  if (!process.stdout.write(piece)) await new Promise((r) => process.stdout.once("drain", r));
+}
+if (answer.floods) setInterval(() => taken.at(0), 1000);
 const taken = Buffer.alloc((answer.takes ?? 0) * 1024 * 1024, 1);
 if (answer.hang) {
   const child = spawn("sleep", ["300"], { stdio: "ignore" });
   writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
   setInterval(() => taken.at(0), 1000);
+} else if (answer.floods) {
+  // Until it is ended.
 } else if (answer.error) {
   if (answer.resetsAt) say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: answer.resetsAt } });
   say({ type: "assistant", error: answer.error, message: { content: [{ type: "text", text: "raw words of the program" }] } });
@@ -185,14 +205,15 @@ export async function fakeClaude(
 export const unconfined: Confine = async ({ bin }, args) =>
   await Promise.resolve({ args: [...args], file: bin });
 
-const at = (of?: () => string) => async (): Promise<string> =>
+type At = () => Promise<string> | string;
+const at = (of?: At) => async (): Promise<string> =>
   await (of === undefined
     ? Promise.reject(new Error("no program"))
     : Promise.resolve(of()));
 
 // The programs a test has a stand-in of, by its path.
 export const programs = (
-  bins: { claude?: () => string; codex?: () => string } = {}
+  bins: { claude?: At; codex?: At } = {}
 ): PlanAccountsOptions["programs"] => ({
   anthropic: claudeProgram(at(bins.claude)),
   openai: codexProgram(at(bins.codex)),

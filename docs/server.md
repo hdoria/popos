@@ -328,7 +328,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 
 ## Subscriptions
 
-An agent can answer through a [Claude or ChatGPT subscription](postgres-agents.md#subscriptions). The server then runs Claude Code or Codex as a child process and holds it with Landlock, a protection of the Linux kernel. There is nothing to install in the Docker image.
+An agent can answer through a [Claude or ChatGPT subscription](postgres-agents.md#subscriptions). The server then runs Claude Code or Codex as a child process and holds it with Landlock and a seccomp filter, protections of the Linux kernel. There is nothing to install in the Docker image.
 
 - **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
 - **Without it** the accounts don't answer, and signing in says that the program couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
@@ -339,9 +339,11 @@ An agent can answer through a [Claude or ChatGPT subscription](postgres-agents.m
   | --- | --- | --- | --- | --- |
   | Claude Code | `downloads.claude.ai` | 330 MB | 330 MB | `claude.ai`, `platform.claude.com`, `api.anthropic.com` |
   | Codex | `github.com`, `release-assets.githubusercontent.com` | 92 MB | 320 MB | `auth.openai.com`, `chatgpt.com` |
-- **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock: util-linux 2.41 or newer.
+- **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock and `--seccomp-filter`: util-linux 2.41 or newer.
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
+
+Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a Claude subscription could learn the address. Codex tells its model nothing of the account.
 
 ## A company's brand
 

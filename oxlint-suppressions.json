@@ -9744,7 +9744,7 @@
   },
   "src/core/postgres/document-arrivals.ts": {
     "curly": {
-      "count": 15
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 6
