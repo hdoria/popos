@@ -186,6 +186,8 @@ describe('Tucano itself', () => {
     expect(isTucano({ name: 'Tucano.exe' })).toBe(true)
     expect(isTucano({ name: 'Electron' })).toBe(true)
     expect(isTucano({ name: 'Algo', bundleId: 'dev.tucano.app' })).toBe(true)
+    expect(isTucano({ name: 'PopOS.exe' })).toBeTruthy()
+    expect(isTucano({ name: 'Algo', bundleId: 'br.com.popcode.popos.desktop' })).toBeTruthy()
     expect(isTucano({ name: 'Notas', bundleId: 'com.apple.Notes' })).toBe(false)
   })
 })

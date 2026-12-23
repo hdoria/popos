@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { askedMinutes, browserName, CODE_MINUTES, codeMinutes, deviceLabel, MAX_CODE_MINUTES, PairCodes } from '../src/server/pair-codes'
+import { TUCANO_SCHEME } from '../src/shared/identity'
 import { pairingLink, parsePairing } from '../src/shared/servers'
 
 const file = (): string => join(mkdtempSync(join(tmpdir(), 'tucano-pair-')), 'pair-codes.json')
@@ -73,7 +74,9 @@ describe('one-time pairing codes', () => {
 
 describe('the link a code makes', () => {
   it('carries the code, not a token, and the token link still reads', () => {
-    expect(pairingLink({ origin: 'https://ana.example.com', code: 'abcDEF123_-abcDEF123_-ab' })).toBe('tucano://connect?url=https%3A%2F%2Fana.example.com&code=abcDEF123_-abcDEF123_-ab')
+    expect(pairingLink({ origin: 'https://ana.example.com', code: 'abcDEF123_-abcDEF123_-ab' })).toBe('popos://connect?url=https%3A%2F%2Fana.example.com&code=abcDEF123_-abcDEF123_-ab')
+    // The phone apps out there read only this scheme (mobile/).
+    expect(pairingLink({ origin: 'https://ana.example.com', code: 'abcDEF123_-abcDEF123_-ab' }, TUCANO_SCHEME)).toBe('tucano://connect?url=https%3A%2F%2Fana.example.com&code=abcDEF123_-abcDEF123_-ab')
     const p = { origin: 'https://ana.example.com', token: 'abcdefghijklmnopqrstuvwxyz' }
     expect(parsePairing(pairingLink(p))).toEqual(p)
   })
