@@ -25,6 +25,8 @@ Object.assign(globalThis, {
   Node: window.Node,
   window,
 });
+// React checks for it before it listens for typing.
+Object.assign(document, { oninput: null });
 
 let fake: State;
 vi.mock(import("../src/renderer/src/store"), async (original) => {
@@ -150,6 +152,16 @@ const pressed = (label: string): void => {
   button(label, dialog())?.dispatchEvent(
     new window.Event("click", { bubbles: true })
   );
+};
+const type = async (into: Element | null | undefined, value: string) => {
+  expect(into).toBeInstanceOf(window.HTMLInputElement);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(into, value);
+    into?.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
 };
 const row = (name: string): Element | null =>
   document.querySelector(`[data-account="${name}"]`);
@@ -426,5 +438,30 @@ describe("AI accounts, added from one button", () => {
     expect(dialog()?.getAttribute("aria-label")).toBe(
       "Adicionar uma conta de IA"
     );
+  });
+
+  it("keeps Back off while the code is checked", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    const checked = later<null>();
+    answers.finishAiAccount = async () => {
+      await checked.answer;
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await type(dialog()?.querySelector(".field input"), "page-code");
+    expect(button("Concluir", dialog())?.hasAttribute("disabled")).toBeFalsy();
+    await act(async () => {
+      dialog()
+        ?.querySelector("form")
+        ?.dispatchEvent(new window.Event("submit", { bubbles: true }));
+    });
+    await settle();
+    expect(asked("finishAiAccount")).toStrictEqual([
+      { attempt: "try-1", code: "page-code", id: "acc-9" },
+    ]);
+    expect(button("Voltar", dialog())?.hasAttribute("disabled")).toBeTruthy();
+    checked.give(null);
+    await settle();
   });
 });

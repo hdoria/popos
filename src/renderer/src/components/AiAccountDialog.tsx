@@ -167,10 +167,13 @@ function Mark({ provider }: { provider: PlanProvider }): ReactNode {
 }
 
 function Foot({
+  busy = false,
   children,
   onBack,
   onClose,
 }: {
+  // Going back waits for this to end.
+  busy?: boolean;
   children?: ReactNode;
   onBack?: () => void;
   onClose: () => void;
@@ -180,6 +183,7 @@ function Foot({
       {onBack !== undefined && (
         <button
           className="btn btn--ghost btn--sm"
+          disabled={busy}
           onClick={onBack}
           type="button"
         >
@@ -647,6 +651,7 @@ export function AiAccountDialog({
   };
   const make = async (provider: PlanProvider): Promise<void> => {
     making.current += 1;
+    setCurrent(null);
     const mine = making.current;
     const still = (): boolean => making.current === mine;
     try {
@@ -676,13 +681,18 @@ export function AiAccountDialog({
     attempt: string,
     code: string
   ): Promise<void> => {
+    const mine = making.current;
     setFinishing(true);
     try {
       await call("finishAiAccount", { attempt, code, id });
-      connected();
-      onClose();
+      if (making.current === mine) {
+        connected();
+        onClose();
+      }
     } catch (error) {
-      setCurrent({ id, said: message(error), signIn: ended(attempt) });
+      if (making.current === mine) {
+        setCurrent({ id, said: message(error), signIn: ended(attempt) });
+      }
     }
     setFinishing(false);
   };
@@ -703,7 +713,7 @@ export function AiAccountDialog({
   };
   const onBack = account === undefined ? back : undefined;
   const foot = (submit?: ReactNode): ReactNode => (
-    <Foot onBack={onBack} onClose={leave}>
+    <Foot busy={finishing} onBack={onBack} onClose={leave}>
       {submit}
     </Foot>
   );
