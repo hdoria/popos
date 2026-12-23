@@ -505,4 +505,90 @@ describe("AI accounts, added from one button", () => {
     );
     vi.restoreAllMocks();
   });
+
+  it.each(["Voltar", "Cancelar"])(
+    "ends an account that comes after %s",
+    async (leaving) => {
+      const made = later<{ id: string; signIn: AiSignIn }>();
+      answers.connectAiAccount = async () => await made.answer;
+      await show({});
+      await click(button("Adicionar conta"));
+      await click(button("Claude", dialog()));
+      await click(button(leaving, dialog()));
+      expect(asked("cancelAiAccount")).toStrictEqual([]);
+      made.give({ id: "acc-9", signIn: waiting() });
+      await settle();
+      expect(asked("cancelAiAccount")).toStrictEqual([
+        { attempt: "try-1", id: "acc-9" },
+      ]);
+    }
+  );
+
+  it("ends the sign-in on closing", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Cancelar", dialog()));
+    expect(dialog()).toBeNull();
+    expect(asked("cancelAiAccount")).toStrictEqual([
+      { attempt: "try-1", id: "acc-9" },
+    ]);
+  });
+
+  it("stops reading the sign-in once closed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    answers.aiAccountSignIn = () => waiting();
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(asked("aiAccountSignIn")).toHaveLength(1);
+    await click(button("Cancelar", dialog()));
+    await act(async () => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(asked("aiAccountSignIn")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it("asks no one but its own person to sign in again", async () => {
+    await show({
+      accounts: [
+        account({
+          id: "b",
+          mine: false,
+          name: "Grok de Bruno",
+          owner: "Bruno Lima",
+          provider: "xai",
+          state: "signed-out",
+        }),
+      ],
+    });
+    expect(row("Grok de Bruno")).not.toBeNull();
+    expect(button("Entrar de novo", row("Grok de Bruno"))).toBeUndefined();
+  });
+
+  it("says why once every name is taken", async () => {
+    answers.connectAiAccount = (p) => {
+      const name =
+        typeof p === "object" && p !== null && "name" in p
+          ? String(p.name)
+          : "";
+      throw new Error(
+        `Já existe uma conta chamada ${name}. Escolha outro nome.`
+      );
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    expect(asked("connectAiAccount")).toHaveLength(9);
+    expect(text(dialog()?.querySelector('[role="alert"]') ?? null)).toBe(
+      "Já existe uma conta chamada Claude de Renata 9. Escolha outro nome."
+    );
+    expect(button("Começar de novo", dialog())).toBeDefined();
+  });
 });
