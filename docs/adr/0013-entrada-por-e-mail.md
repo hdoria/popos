@@ -1,0 +1,79 @@
+# Entrada por código de e-mail
+
+**Decisão de 23/12/2026.** Quem abre o PopOS no navegador ou no app de mesa digita o e-mail, recebe um código de 6 dígitos e entra. Não há senha. Os links de convite e de uso único continuam valendo. O administrador da instalação precisa configurar um servidor SMTP. Sem ele, a página não oferece e-mail e diz como entrar.
+
+Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está em [app de mesa](../desktop-client.md#signing-in).
+
+## De quem é cada e-mail
+
+- **Só a própria pessoa define o e-mail da conta dela.** Ela digita o endereço nas configurações e confirma com o código que chega nele. Enquanto não confirma, nada muda.
+- **Um administrador nunca escreve o e-mail de uma conta que já existe.** Se pudesse, bastaria pôr o próprio endereço na conta de um colega para entrar como ele.
+- **O convite pode levar um e-mail.** Ele só serve para criar uma pessoa nova. Quem prova que lê aquela caixa aceita o convite, sem precisar do link. Quem entra pelo link continua não precisando provar e-mail nenhum, e nesse caso a conta nasce sem e-mail.
+- **Um endereço, uma pessoa.** Ele é guardado em minúsculas e só com caracteres ASCII, para que duas letras parecidas não virem a mesma conta. Pontos e sufixos (`ana+x@`) não são mexidos, porque cada provedor os trata de um jeito.
+- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
+- **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
+- Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
+
+Quem convida é avisado se o endereço já é de alguém da equipe. Isso conta a quem pode convidar que aquele endereço tem conta. Aceitamos, porque a alternativa é um convite que nunca vai funcionar e ninguém sabe por quê. A página pública não conta nada disso.
+
+## O código
+
+São 6 dígitos sorteados por `crypto.randomInt`. Vale 10 minutos, uma vez, e aceita 5 tentativas.
+
+O código só vale junto com um segredo de 256 bits que fica com quem pediu: num cookie do navegador, ou na memória do app. Quem lê o código por cima do ombro não o usa em outro lugar. O segredo muda a cada pedido e muda de novo quando o código é aceito e falta só dizer o nome. Assim, um segredo plantado no navegador de alguém não serve para entrar depois dela.
+
+**Um pedido novo apaga o anterior do mesmo navegador, e não os de outros.** Se apagasse todos os do endereço, qualquer estranho que soubesse o e-mail de alguém impediria essa pessoa de entrar, pedindo códigos sem parar.
+
+O banco guarda o hash do segredo e um HMAC do código com a chave do servidor (`server.key`). Um hash simples de 6 dígitos se desfaz em segundos por quem tem uma cópia do banco.
+
+A chave do aparelho nasce na mesma transação que gasta o código e que confere se a pessoa pode entrar. Uma suspensão no meio do caminho ou termina antes, e o código não abre nada, ou vem depois, e leva a chave junto. A chave é feita pelo mesmo caminho dos links. Aparece em **Seus aparelhos** e pode ser desconectada.
+
+## Não dizer quem tem conta
+
+Endereço conhecido, desconhecido, suspenso ou removido recebe a mesma resposta. O pedido também faz o mesmo trabalho no banco: grava um código e uma mensagem na fila em todos os casos. Só quem envia, depois e fora da resposta, decide se há a quem mandar. Um código certo de quem não pode entrar é lido como errado.
+
+## A fila
+
+A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São até 5 envios, com esperas de 10, 30, 60 e 120 segundos, e nunca depois que o código venceu.
+
+Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
+
+## Os limites
+
+| Quem pede | Limite |
+| --- | --- |
+| Um estranho, por e-mail e rede | 5 por hora, 10 por dia |
+| Um estranho, por rede | 40 em 15 minutos |
+| Todos os estranhos, por e-mail | 30 por hora, 60 por dia |
+| Todos os estranhos | 3000 por hora |
+| Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
+| Quem confirma o próprio e-mail | 5 por hora, 15 por dia |
+
+O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. Uma rede é um endereço IPv4 ou um bloco IPv6 de 48 bits. As contagens ficam no banco sob um HMAC.
+
+Com 60 códigos por dia e 5 tentativas em cada um, quem tenta adivinhar tem no máximo 300 palpites por dia contra um e-mail, em um milhão de códigos: 0,03% de chance por dia.
+
+**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. O app de mesa não tem a prova do navegador conhecido: conta como estranho.
+
+## O app de mesa
+
+A primeira tela pede o e-mail. O endereço do servidor vem de `config/product.json`, do build ou de um arquivo na pasta de dados. Sem nenhum, o app pede o endereço e confere se quem responde é um PopOS.
+
+Quem fala com o servidor é o processo principal. A página só desenha o que ele manda, e nunca vê a chave nem o segredo do pedido. O app confere que o computador sabe guardar a chave antes de pedir o código, para não gastar um à toa.
+
+O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa do sistema e receber um sim. Um convite aberto assim ainda pede o nome antes de ser usado.
+
+## O que foi descartado
+
+- **Link no e-mail em vez de código.** Leitores de e-mail e antivírus abrem links sozinhos, e o link abre no navegador do celular quando a pessoa está no computador. Um código também evita ensinar a clicar em links que pedem para entrar.
+- **Endereço de e-mail escrito pelo administrador em contas existentes.** Vira tomada de conta.
+- **Servidor de e-mail próprio ou a conta do Tucano.** O PopOS não manda nada por serviço de outros. `TUCANO_ACCOUNT` não é usada.
+- **Limites em memória.** Um reinício os zeraria.
+
+## Consequências
+
+- A migração 60 impede a volta a uma imagem anterior sem restaurar uma cópia.
+- Quem controla a caixa de e-mail entra como a pessoa. É o preço de não ter senha, e vale também para o domínio inteiro da empresa.
+- Quem controla o servidor SMTP lê os códigos. Por isso o TLS é obrigatório fora da própria máquina, e uma restauração não traz a configuração de SMTP da cópia: ela nomeia as variáveis para o administrador pôr de volta.
+- Atrás de um proxy, o servidor precisa de `TUCANO_TRUST_PROXY=1`. Sem isso, todos contam como uma rede só. O `new-client` já configura.
+- Ficam para depois: enviar o convite por e-mail, remover o próprio e-mail sem pôr outro e os passos de primeiro acesso.
