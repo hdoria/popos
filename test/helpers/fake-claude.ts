@@ -33,6 +33,8 @@ export interface FakeAnswer {
   offered?: string[];
   // Starts a process of its own and never answers.
   hang?: boolean;
+  // Takes this many megabytes first.
+  takes?: number;
 }
 
 export const PAGE = "https://claude.ai/oauth/authorize?code=true&state=fixture";
@@ -78,10 +80,11 @@ const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stri
   args, env: process.env, input: JSON.parse(input).message.content, tools,
 }) })).json();
 say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
+const taken = Buffer.alloc((answer.takes ?? 0) * 1024 * 1024, 1);
 if (answer.hang) {
   const child = spawn("sleep", ["300"], { stdio: "ignore" });
   writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
-  setInterval(() => {}, 1000);
+  setInterval(() => taken.at(0), 1000);
 } else if (answer.error) {
   if (answer.resetsAt) say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: answer.resetsAt } });
   say({ type: "assistant", error: answer.error, message: { content: [{ type: "text", text: "raw words of the program" }] } });

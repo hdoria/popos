@@ -1,7 +1,13 @@
 // Claude Code answering for the server through a subscription (docs/adr/0012),
 // with a stand-in for the program: test/helpers/fake-claude.ts.
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -88,6 +94,18 @@ const alive = (pid: number): boolean => {
     return false;
   }
 };
+
+// The process a call that hangs started, once it is there.
+async function started(): Promise<number> {
+  const pid = path.join(dir, "accounts", ONE, "child.pid");
+  await vi.waitFor(
+    () => {
+      expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
+    },
+    { timeout: 10_000 }
+  );
+  return Number(readFileSync(pid, "utf-8"));
+}
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-claude-test-"));
@@ -185,18 +203,8 @@ describe.runIf(unix)("a call", () => {
     respond = () => ({ hang: true });
     const stop = new AbortController();
     const answer = host.answer(ONE, ROUND, stop.signal);
-    await vi.waitFor(
-      () => {
-        expect(fake.calls).toHaveLength(1);
-      },
-      { timeout: 10_000 }
-    );
+    const child = await started();
     const home = fake.calls[0]?.env.HOME ?? "";
-    const pid = path.join(dir, "accounts", ONE, "child.pid");
-    await vi.waitFor(() => {
-      expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
-    });
-    const child = Number(readFileSync(pid, "utf-8"));
     expect(alive(child)).toBeTruthy();
     expect(existsSync(home)).toBeTruthy();
     stop.abort();
@@ -205,6 +213,50 @@ describe.runIf(unix)("a call", () => {
     await vi.waitFor(() => {
       expect(alive(child)).toBeFalsy();
     });
+  });
+
+  it("ends with the server, with everything it started", async () => {
+    respond = () => ({ hang: true });
+    const answer = host.answer(ONE, ROUND, never);
+    const child = await started();
+    await host.close();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => {
+      expect(alive(child)).toBeFalsy();
+    });
+    await expect(host.answer(ONE, ROUND, never)).resolves.toMatchObject({
+      ok: false,
+    });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  // Read from /proc, which only Linux has.
+  it.runIf(process.platform === "linux")(
+    "ends one that takes more memory than it may, and leaves the others",
+    async () => {
+      respond = (_call, n) =>
+        n === 1 ? { hang: true, takes: 600 } : { hang: true, takes: 1 };
+      const stop = new AbortController();
+      const greedy = host.answer(ONE, ROUND, never);
+      const child = await started();
+      const modest = host.answer(TWO, ROUND, stop.signal);
+      await expect(greedy).resolves.toMatchObject({ ok: false });
+      expect(alive(child)).toBeFalsy();
+      await delay(1500);
+      const left = Symbol("still running");
+      await expect(Promise.race([modest, Promise.resolve(left)])).resolves.toBe(
+        left
+      );
+      stop.abort();
+      await modest;
+    }
+  );
+
+  it("keeps each account in a folder only the server's user opens", async () => {
+    await host.answer(ONE, ROUND, never);
+    for (const folder of ["accounts", `accounts/${ONE}`]) {
+      expect(statSync(path.join(dir, folder)).mode % 0o1000).toBe(0o700);
+    }
   });
 
   it("waits for room, and gives up the wait when it is cancelled", async () => {
