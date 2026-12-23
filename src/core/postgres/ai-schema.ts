@@ -10,9 +10,10 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import { PLAN_PROVIDERS } from "../../shared/ai-accounts";
+import { AI_AUDIENCES, PLAN_PROVIDERS } from "../../shared/ai-accounts";
 import { AI_PROVIDERS } from "../../shared/ai-providers";
 import type { Quota } from "../../shared/types";
+import { people } from "./people-schema";
 
 const time = (name: string) => bigint(name, { mode: "number" });
 
@@ -55,10 +56,17 @@ export const aiConnections = pgTable(
 export const aiAccounts = pgTable(
   "ai_accounts",
   {
+    // 0060: whom it answers, and whose it is: the person who signed in to it.
+    audience: text("audience", { enum: AI_AUDIENCES })
+      .notNull()
+      .default("owner"),
     createdAt: time("created_at").notNull(),
     id: text("id").primaryKey(),
     limitedUntil: time("limited_until"),
     name: text("name").notNull(),
+    owner: text("owner")
+      .notNull()
+      .references(() => people.id),
     plan: text("plan"),
     provider: text("provider", { enum: PLAN_PROVIDERS }).notNull(),
     // Unset until its first sign-in is finished.
@@ -74,6 +82,10 @@ export const aiAccounts = pgTable(
       "ai_accounts_provider_check",
       // 0059
       sql.raw("(provider = ANY (ARRAY['anthropic'::text, 'openai'::text]))")
+    ),
+    check(
+      "ai_accounts_audience_check",
+      sql.raw("(audience = ANY (ARRAY['owner'::text, 'everyone'::text]))")
     ),
     check(
       "ai_accounts_name_check",

@@ -39,6 +39,16 @@ export const isGone = (
     ? !here.providers.includes(c.provider)
     : !here.accounts.some((a) => a.id === c.account);
 
+// A subscription's group, saying when it answers one person alone.
+function groupOf(a: AiAccountOption): string {
+  if (a.answers === "everyone") {
+    return L("ui.aiAccounts.group", { name: a.name });
+  }
+  return a.mine
+    ? L("ui.aiAccounts.groupMine", { name: a.name })
+    : L("ui.aiAccounts.groupOne", { name: a.name });
+}
+
 export function AiModelSelect(p: {
   accounts: AiAccountOption[];
   describedBy?: string;
@@ -78,7 +88,7 @@ export function AiModelSelect(p: {
         </optgroup>
       )}
       {p.accounts.map((a) => (
-        <optgroup key={a.id} label={L("ui.aiAccounts.group", { name: a.name })}>
+        <optgroup key={a.id} label={groupOf(a)}>
           {modelsOf({ account: a.id, provider: a.provider }).map((m) => {
             const choice = { account: a.id, model: m.id, provider: a.provider };
             return (

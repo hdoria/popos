@@ -7,6 +7,7 @@
 import { useEffect, useId, useState } from "react";
 import type { SyntheticEvent, ReactNode } from "react";
 
+import type { AiAccount } from "../../../shared/ai-accounts";
 import { AI_CATALOG, AI_PROVIDERS } from "../../../shared/ai-providers";
 import type {
   AiChoice,
@@ -171,6 +172,41 @@ function Connection({
   );
 }
 
+// The default answers through a subscription that is not everyone's.
+function DefaultAudience({ account: a }: { account: AiAccount }): ReactNode {
+  if (a.answers === "everyone") {
+    return null;
+  }
+  const person = a.owner;
+  if (a.answers === "nobody") {
+    return (
+      <p className="note note--error" role="alert">
+        {L("ui.aiAccounts.defaultNobody", { person })}
+      </p>
+    );
+  }
+  return (
+    <p className="ai-accounts__rules small">
+      {a.mine
+        ? L("ui.aiAccounts.defaultOnlyYou")
+        : L("ui.aiAccounts.defaultOnlyOne", { person })}
+    </p>
+  );
+}
+
+// Only its person can sign in to a subscription again.
+function stoppedNote(
+  choice: AiChoice | null,
+  account: AiAccount | undefined
+): string {
+  if (choice?.account === undefined) {
+    return L("ui.aiProviders.defaultStopped");
+  }
+  return account?.mine === false
+    ? L("ui.aiAccounts.defaultStoppedOther", { person: account.owner })
+    : L("ui.aiAccounts.defaultStopped");
+}
+
 function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
   const hint = useId();
   const [busy, setBusy] = useState(false);
@@ -196,6 +232,7 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
       : !settings.accounts.some(
           (a) => a.id === choice.account && a.state !== "signed-out"
         ));
+  const account = settings.accounts.find((a) => a.id === choice?.account);
   // The server's own key went away with no default chosen.
   const missing = answers === undefined;
   return (
@@ -228,10 +265,11 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
       )}
       {stopped && (
         <p className="note note--error" role="alert">
-          {choice?.account === undefined
-            ? L("ui.aiProviders.defaultStopped")
-            : L("ui.aiAccounts.defaultStopped")}
+          {stoppedNote(choice, account)}
         </p>
+      )}
+      {!stopped && account !== undefined && (
+        <DefaultAudience account={account} />
       )}
     </div>
   );

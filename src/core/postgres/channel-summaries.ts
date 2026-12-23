@@ -12,7 +12,7 @@ import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import { channelSummaries as summaries, type Membership } from './channel-summaries-schema'
 import type { AiServices, AiSource } from './ai-services'
-import { aiServices, serviceOrRefuse } from './ai-services'
+import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
 import { database } from './message-store'
@@ -165,7 +165,7 @@ export class ChannelSummaries {
           throw new Refusal(L('core.dmSummary.noNewMessages'))
         }
         const input: ReplyTurn[] = draft.lines.map(m => ({ role: m.kind === 'person' ? 'user' : 'assistant', text: m.text }))
-        const service = await serviceOrRefuse(this.services, drizzleOn(c))
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), actorId)
         this.busy.add(id)
         started = true
         // Start under the access locks, observe rejections even on commit failure, wait outside.
@@ -180,6 +180,7 @@ export class ChannelSummaries {
         return { draft, response }
       })
       const result = await job.response
+      refuseUnanswered(result)
       if (!result?.ok || result.cut || result.calls?.length || !result.text.trim()) throw new Refusal(L('core.dmSummary.failed'))
       return await this.save(actorId, id, result.text, expectedAt, { ...job, askedAt })
     } finally {
