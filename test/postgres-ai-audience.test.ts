@@ -226,7 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       servePeople(
         pages,
         pool,
-        () => ({ browser: "", code: "", expiresAt: 0, link: "" }),
+        () => ({ browser: "", code: "", expiresAt: 0, link: "", phone: "" }),
         ai.accounts
       );
       spied.mockRestore();
@@ -818,6 +818,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    // Demoting narrows it too, so only a row left wide shows this check.
+    it("answers its person alone while they don't run the installation, even left wide", async () => {
+      const s = await server();
+      const id = await s.connect("everyone");
+      const { id: agentId } = await s.agent(through(id));
+      await s.people(owner, "setRole", { id: ana, role: "member" });
+      await sql.query("UPDATE ai_accounts SET audience = 'everyone'");
+
+      await expect(answersOf(s, id)).resolves.toBe("owner");
+      await expect(s.ask(member, agentId)).resolves.toMatchObject({
+        reason: "account-private",
+      });
+      expect(programs.asked).toStrictEqual([]);
+      await expect(s.ask(ana, agentId)).resolves.toMatchObject({
+        status: "done",
+      });
+    }, 60_000);
 
     it("tells the open pages when its person's access changes, and that nothing answers once it is gone", async () => {
       const s = await server();
