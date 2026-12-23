@@ -18,7 +18,13 @@ No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na
 
 A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela.
 
-Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
+Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova no provedor, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Se o servidor para no meio, a conta também segue como estava, mas ninguém sai da entrada nova no provedor: a pasta é só apagada, o mais tardar no próximo início, quando sai toda pasta que o banco não conhece.
+
+Se a gravação falha, o servidor relê o banco antes de desfazer, porque ele pode ter gravado e só a resposta ter se perdido. Gravada, a entrada nova vale. Se nem reler dá, as duas pastas ficam, a tela diz que falhou, e o próximo início fica com a que o banco conhece.
+
+Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Se essa entrada já não é a que vale, por ter sido trocada ou desfeita, o que a chamada diz dela, que acabou ou chegou ao limite, não conta para a conta.
+
+A primeira versão com assinaturas guardava a única entrada na própria pasta da conta. Ao subir, o servidor move essa pasta inteira para o lugar da entrada em vigor, sem abrir nada, e a conta continua valendo. São duas trocas de nome, e um servidor que para entre elas termina no próximo início. Voltar àquela versão depois disso pede uma entrada nova em cada conta.
 
 O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
 
