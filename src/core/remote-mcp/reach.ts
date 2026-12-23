@@ -9,6 +9,7 @@
 import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import { IncomingMessage, request as httpRequest } from "node:http";
+import type { ClientRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { RequestOptions } from "node:https";
 import { BlockList, isIP } from "node:net";
@@ -144,6 +145,12 @@ function bodyOf({ body }: RequestInit): string {
   throw new TypeError("a connector is sent text only");
 }
 
+// Node closes a request answered with 101 and says nothing else of it.
+async function closed(req: ClientRequest): Promise<never> {
+  await once(req, "close");
+  throw Object.assign(new Error("no answer"), { code: "ECONNRESET" });
+}
+
 // One request, straight to the checked address and never through a proxy, which
 // would look the name up again on its own.
 async function send(
@@ -182,7 +189,7 @@ async function send(
   req.end(bodyOf(init));
   // A connection that fails after its answer began is told by the answer.
   req.on("error", ignored);
-  const said: unknown[] = await answered;
+  const said: unknown[] = await Promise.race([answered, closed(req)]);
   const answer = said.at(0);
   if (!(answer instanceof IncomingMessage)) {
     throw new TypeError("no answer");

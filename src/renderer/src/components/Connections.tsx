@@ -12,7 +12,11 @@ import { L } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
-import { CONNECTION_STATE, ConnectionDialog } from "./ConnectionDialog";
+import {
+  CONNECTION_STATE,
+  ConnectionDialog,
+  connectionHint,
+} from "./ConnectionDialog";
 import { CatalogLogo } from "./ConnectorStore";
 import { ConnectServiceDialog, remoteEntry } from "./ConnectService";
 import { message } from "./Invite";
@@ -43,6 +47,7 @@ function Row({
   onOpen: () => void;
 }): ReactNode {
   const state = CONNECTION_STATE[c.state];
+  const hint = connectionHint(c);
   return (
     <div
       className="table__row people-roles__role-row"
@@ -59,9 +64,7 @@ function Row({
           {" · "}
           {L("ui.connections.tools", { reads: c.reads, writes: c.writes })}
         </span>
-        {state.hint !== undefined && (
-          <span className="small">{state.hint()}</span>
-        )}
+        {hint !== undefined && <span className="small">{hint}</span>}
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label()}</span>

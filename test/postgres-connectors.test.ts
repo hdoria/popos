@@ -531,8 +531,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [{ id, state: "ready" }],
       });
-      // Renewed, and what came of it refused as well.
+      // Nor is one that answers with nothing at all, and the next one asks.
       delete fake.oauth.tokenAnswer;
+      fake.before = (req, res) => {
+        if (req.url !== "/token") {
+          return false;
+        }
+        res.writeHead(101, { connection: "upgrade", upgrade: "other" });
+        res.end();
+        return true;
+      };
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe(
+        L("core.remote.unreachable")
+      );
+      delete fake.before;
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe("ok");
+      fake.oauth.live.clear();
+      // Renewed, and what came of it refused as well.
       fake.auth = { token: OTHER_TOKEN };
       await expect(refusal(s.connectors.check(owner, id))).resolves.toBe(
         L("core.remote.unauthorized")
@@ -756,6 +771,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect.arrayContaining(["TAKİP", "TAKİP 2"])
       );
       await expect(rename("TAKİP")).resolves.toBe(L("core.remote.nameTaken"));
+      // A number at its end would cut the emoji in half.
+      const long = `${"a".repeat(CONNECTION_LIMITS.name - 3)}🚀`;
+      await s.connectors.connect(owner, { ...asked, name: long });
+      await s.connectors.connect(owner, { ...asked, name: long });
+      await expect(names()).resolves.toStrictEqual(
+        expect.arrayContaining([
+          long,
+          `${"a".repeat(CONNECTION_LIMITS.name - 3)} 2`,
+        ])
+      );
     }, 60_000);
 
     it("keeps nothing for an administrator suspended while the service answered", async () => {

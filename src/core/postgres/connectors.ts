@@ -214,7 +214,11 @@ async function freeName(db: Tx, wanted: string): Promise<string> {
     { length: CONNECTION_LIMITS.connections },
     (_, i) => {
       const end = i === 0 ? "" : ` ${i + 1}`;
-      return wanted.slice(0, CONNECTION_LIMITS.name - end.length) + end;
+      // Cut in the middle of an emoji, the half left is no text to keep.
+      const start = wanted
+        .slice(0, CONNECTION_LIMITS.name - end.length)
+        .replaceAll(/\p{Surrogate}/gu, "");
+      return start + end;
     }
   );
   const { rows } = await db.execute<{ name: string }>(sql`
