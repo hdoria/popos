@@ -35,7 +35,9 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
   };
 });
 // The server, as the page reaches it: what each method answers, and every call.
-type Answers = { [M in Method]?: (p: unknown) => Result<M> };
+type Answers = {
+  [M in Method]?: (p: unknown) => Result<M> | Promise<Result<M>>;
+};
 let answers: Answers = {};
 const calls: { method: Method; p: unknown }[] = [];
 async function fakeCall<M extends Method>(
@@ -47,7 +49,7 @@ async function fakeCall<M extends Method>(
   if (answer === undefined) {
     throw new Error(`nothing answers ${method}`);
   }
-  return answer(p);
+  return await answer(p);
 }
 vi.mock(import("../src/renderer/src/rpc"), () => ({ call: fakeCall }));
 vi.mock(import("../src/renderer/src/components/Modal"), () => ({
@@ -90,6 +92,22 @@ const waiting = (userCode?: string): AiSignIn => ({
   ...(userCode === undefined ? {} : { userCode }),
 });
 
+// An answer the test gives when it chooses.
+function later<T>(): { answer: Promise<T>; give: (value: T) => void } {
+  const resolves: ((value: T) => void)[] = [];
+  const answer = new Promise<T>((resolve) => {
+    resolves.push(resolve);
+  });
+  return {
+    answer,
+    give: (value) => {
+      for (const resolve of resolves) {
+        resolve(value);
+      }
+    },
+  };
+}
+
 let root: Root;
 const settle = async (): Promise<void> => {
   await act(async () => {
@@ -127,6 +145,11 @@ const click = async (el: Element | undefined): Promise<void> => {
     el?.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
   await settle();
+};
+const pressed = (label: string): void => {
+  button(label, dialog())?.dispatchEvent(
+    new window.Event("click", { bubbles: true })
+  );
 };
 const row = (name: string): Element | null =>
   document.querySelector(`[data-account="${name}"]`);
@@ -352,5 +375,29 @@ describe("AI accounts, added from one button", () => {
     expect(button("Entrar", row("Claude de Renata"))).toBeUndefined();
     expect(button("Entrar de novo", row("ChatGPT de Renata"))).toBeDefined();
     expect(button("Remover", row("Claude de Renata"))).toBeDefined();
+  });
+
+  it("going back leaves at once, and ends the sign-in once", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    const ending = later<null>();
+    answers.cancelAiAccount = async () => {
+      await ending.answer;
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await act(async () => {
+      pressed("Voltar");
+      pressed("Voltar");
+    });
+    await settle();
+    expect(dialog()?.getAttribute("aria-label")).toBe(
+      "Adicionar uma conta de IA"
+    );
+    expect(asked("cancelAiAccount")).toStrictEqual([
+      { attempt: "try-1", id: "acc-9" },
+    ]);
+    ending.give(null);
+    await settle();
   });
 });

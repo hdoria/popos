@@ -611,23 +611,28 @@ export function AiAccountDialog({
       onClose();
     }
   }, [done, onClose]);
+  // The attempt this dialog last ended, so ending it twice asks the server once.
+  const dropped = useRef<string | null>(null);
+  // A new account no one signed in to goes with its attempt (the server's
+  // cancel), and its name with it. The dialog lets go of the sign-in before
+  // the server answers, so nothing reads it again meanwhile.
   const cancel = async (): Promise<void> => {
     making.current += 1;
-    if (current !== null) {
-      const { attempt } = current.signIn;
-      await call("cancelAiAccount", { attempt, id: current.id });
+    setCurrent(null);
+    if (current === null || dropped.current === current.signIn.attempt) {
+      return;
     }
+    const { attempt } = current.signIn;
+    dropped.current = attempt;
+    await call("cancelAiAccount", { attempt, id: current.id });
   };
   const leave = (): void => {
     cancel().catch(failed);
     onClose();
   };
-  // A new account no one signed in to goes with its attempt (the server's
-  // cancel), and its name with it.
-  const back = async (): Promise<void> => {
-    await cancel();
-    setCurrent(null);
+  const back = (): void => {
     setStep({ kind: "choose" });
+    cancel().catch(failed);
   };
   const make = async (provider: PlanProvider): Promise<void> => {
     making.current += 1;
@@ -673,12 +678,7 @@ export function AiAccountDialog({
   const again = async (id: string): Promise<void> => {
     setCurrent({ id, signIn: await call("signInAiAccount", { id }) });
   };
-  const onBack =
-    account === undefined
-      ? () => {
-          back().catch(failed);
-        }
-      : undefined;
+  const onBack = account === undefined ? back : undefined;
   const foot = (submit?: ReactNode): ReactNode => (
     <Foot onBack={onBack} onClose={leave}>
       {submit}
