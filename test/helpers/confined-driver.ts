@@ -30,8 +30,8 @@ const AT = 1;
 const ONE = `${DIR}/one/${AT}`;
 const TWO = `${DIR}/two/${AT}`;
 // The published program, signed in to a made-up subscription: after a sign-in
-// of its own, right away, or given the largest pictures a message may bring.
-const real = how === "real" || how === "subscribed" || how === "pictures";
+// of its own, or given the largest pictures a message may bring.
+const real = how === "real" || how === "pictures";
 
 mkdirSync(ONE, { mode: 0o700, recursive: true });
 mkdirSync(TWO, { mode: 0o700, recursive: true });
@@ -178,8 +178,6 @@ const confine: Confine = async (reach, args) => {
       ? { ...command, args: [...command.args, "-c", to] }
       : command;
   }
-  // Not when it is asked of the account, whose workspace sends no settings to
-  // another address.
   return real && command !== null && args[0] === "-p"
     ? {
         args: [`ANTHROPIC_BASE_URL=${url}`, command.file, ...command.args],

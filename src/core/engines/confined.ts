@@ -3,8 +3,9 @@
 // here and enforced by the kernel (Landlock, through setpriv): the system's own
 // files, the program, and the two folders of its call. Not the server's key,
 // another account's folder, nor what any process was started with. A filter of
-// its calls (mode-filter.ts) keeps it from closing the server's files. Where
-// the kernel can't enforce that, nothing runs.
+// its calls (call-filter.ts) keeps it from starting another program, from
+// ending the server or another account's, and from closing the server's files.
+// Where the kernel can't enforce that, nothing runs.
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -19,7 +20,7 @@ import {
 } from "node:timers/promises";
 
 import { killTree } from "../platform";
-import { modeFilter } from "./mode-filter";
+import { callFilter } from "./call-filter";
 
 export interface Reach {
   // The program itself.
@@ -42,12 +43,27 @@ export type Confine = (
 const READ = "read-file,read-dir";
 const WRITE = `${READ},write-file,truncate,refer,make-reg,make-dir,make-sym,make-sock,remove-file,remove-dir`;
 
+// The filter names the process it holds, which only that process knows: it
+// writes its own, opens it and takes it away, and then becomes `setpriv` and the
+// program. Every step before the program is ours.
+const FILTERED = String.raw`umask 077
+bytes() { printf '\\0%o' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
+own=$1.$$ calls=$2
+shift 2
+printf "$calls" "$(bytes $$)" "$(bytes -$$)" >"$own" && exec 3<"$own" && rm "$own" && exec "$@"`;
+
+interface Filter {
+  // Where each is written, with its process's number added.
+  at: string;
+  calls: string;
+}
+
 // `nice` and `choom` put the server first when the container runs short of
 // processor or memory.
 function confined(
   reach: Reach,
   args: readonly string[],
-  filter: string
+  filter: Filter
 ): Command {
   const rules = [
     [`${READ},execute`, "/usr"],
@@ -58,14 +74,18 @@ function confined(
   ];
   return {
     args: [
-      ..."-n 10 choom -n 1000 --".split(" "),
+      ..."-n 10 choom -n 1000 -- sh -c".split(" "),
+      FILTERED,
+      "sh",
+      filter.at,
+      filter.calls,
       ..."setpriv --no-new-privs --landlock-access fs".split(" "),
       ...rules.flatMap(([may, at]) => [
         "--landlock-rule",
         `path-beneath:${may}:${at}`,
       ]),
       "--seccomp-filter",
-      filter,
+      "/dev/fd/3",
       "--",
       reach.bin,
       ...args,
@@ -87,34 +107,43 @@ const probe = async (command: Command): Promise<boolean> =>
   });
 
 // Holds only once seen: a confined `cat` opens a file of the system and is
-// refused `secret`, which this process can read, and a confined `chmod` closes
-// nothing. Asked again after a failure. The filter is kept beside `secret`.
+// refused `secret`, which this process can read; a confined `chmod` closes
+// nothing; and a confined shell can't signal this process nor start another.
+// Asked again after a failure. The filters are written beside `secret`.
 export function landlock(secret: string): Confine {
-  const filter = path.join(path.dirname(secret), "program-calls.bpf");
+  const at = path.join(path.dirname(secret), "program-calls");
+  const calls = callFilter();
   let holds: Promise<boolean> | undefined;
-  const run = async (bin: string, args: string[]): Promise<boolean> =>
-    await probe(confined({ bin, folders: [] }, args, filter));
-  const check = async (): Promise<boolean> => {
-    const calls = modeFilter();
-    if (calls === undefined) {
-      return false;
-    }
+  const check = async (filter: Filter): Promise<boolean> => {
+    const run = async (bin: string, ...args: string[]): Promise<boolean> =>
+      await probe(confined({ bin, folders: [] }, args, filter));
+    const open = `${at}.open`;
     try {
       await readFile(secret);
-      await writeFile(filter, calls, { mode: 0o600 });
+      await writeFile(open, "", { mode: 0o600 });
     } catch {
       return false;
     }
-    const [opens, leaks, asked] = await Promise.all([
-      run("/usr/bin/cat", ["/etc/passwd"]),
-      run("/usr/bin/cat", [secret]),
-      run("/usr/bin/chmod", ["000", filter]),
+    const seen = await Promise.all([
+      run("/usr/bin/cat", "/etc/passwd"),
+      run("/usr/bin/cat", secret),
+      run("/usr/bin/chmod", "000", open),
+      run("/usr/bin/sh", "-c", "kill -0 $$"),
+      run("/usr/bin/sh", "-c", `kill -0 ${process.pid}`),
+      run("/usr/bin/sh", "-c", "(:)"),
     ]);
-    const { mode } = await stat(filter);
-    return opens && !leaks && asked && mode % 0o1000 === 0o600;
+    const { mode } = await stat(open);
+    return (
+      seen.join(",") === "true,false,true,true,false,false" &&
+      mode % 0o1000 === 0o600
+    );
   };
   return async (reach, args) => {
-    holds ??= process.platform === "linux" ? check() : Promise.resolve(false);
+    if (process.platform !== "linux" || calls === undefined) {
+      return null;
+    }
+    const filter = { at, calls };
+    holds ??= check(filter);
     if (await holds) {
       return confined(reach, args, filter);
     }
