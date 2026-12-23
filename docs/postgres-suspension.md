@@ -30,6 +30,7 @@ Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `man
 | `server.js pair` | Recusa e diz que a conta está suspensa |
 | Convites que a pessoa criou | Os que ninguém usou são cancelados, como na remoção |
 | Respostas de agentes em andamento | Canceladas. A chamada ao serviço de IA é interrompida e nada é gravado |
+| [Assinatura de IA](postgres-agents.md#whom-a-subscription-answers) que a pessoa conectou | Para de responder a todos, e as chamadas em andamento são interrompidas, também as de outras pessoas. Na reativação volta a responder, só a ela |
 | Ações à espera de aprovação e perguntas de agentes | Expiram |
 | Leitura num [serviço conectado](postgres-connectors.md#in-an-answer) | O que o serviço responder é descartado, e a resposta não é publicada |
 | Ação num serviço, já aprovada | Não sai, se ainda não saiu. Uma que já saiu termina, e o resultado fica registrado |
@@ -65,6 +66,7 @@ O acesso é o de agora. A pessoa volta com as equipes, os papéis e a seleção 
 - Se o link se perder, use `server.js pair` no servidor, ou suspenda e reative de novo.
 - Nenhuma rotina volta sozinha. A tela diz isso.
 - Convites, respostas e pedidos que pararam não voltam.
+- A [assinatura de IA](postgres-agents.md#whom-a-subscription-answers) dela volta a responder só a ela. Quem tem o link também pode usá-la: é mais um motivo para enviá-lo só para ela.
 - O que foi dito enquanto a conta estava suspensa aparece nas conversas, mas não conta como não lido.
 
 ## RPC e tela
