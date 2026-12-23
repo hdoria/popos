@@ -67,13 +67,16 @@ export type ReplyOutcome = { tokens?: number } & (
       calls?: ToolCall[];
       continuation?: ReadContinuation;
     }
-  | { ok: false; reason: ServiceFailure }
+  // `until`: when a plan's limit renews.
+  | { ok: false; reason: ServiceFailure; until?: number }
 );
 
 export interface AgentService {
   // Unset only by a test's own service.
   readonly provider?: AiProvider;
   readonly model: string;
+  // The subscription it answers through; unset for a provider's key.
+  readonly account?: string;
   // The files its model takes. Unset: every picture and PDF a message sends.
   readonly takes?: Pick<AiModel, "images" | "pdfs" | "pictures">;
   // Settles once, whatever the provider does; never rejects. `signal` ends the

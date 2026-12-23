@@ -1,0 +1,190 @@
+// A stand-in for Claude Code: a program that takes its flags, its environment
+// and its input as the real one does, reads its tools from the server's list,
+// and prints the lines the real one printed (test/fixtures/claude-stream.jsonl).
+// What it answers comes from `brain`, in the test's own process. No account is
+// ever signed in to and nothing leaves the machine.
+import { chmodSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import path from "node:path";
+
+import { isRecord } from "../../src/core/ai/service";
+import { ClaudeAccounts } from "../../src/core/engines/claude-accounts";
+import type { Confine } from "../../src/core/engines/confined";
+
+export interface FakeCall {
+  args: string[];
+  env: Record<string, string>;
+  // The signed-in code of the account's folder.
+  account: string;
+  input: { type: string; text?: string; source?: unknown }[];
+  tools: { name: string }[];
+}
+
+export interface FakeAnswer {
+  text?: string;
+  calls?: { name: string; arguments: unknown }[];
+  stop?: string;
+  error?: string;
+  // Of a limit, in seconds.
+  resetsAt?: number;
+  usage?: { five_hour: { utilization: number; resetsAt: number } };
+  // What it says it was started with, when not what it was given.
+  offered?: string[];
+  // Starts a process of its own and never answers.
+  hang?: boolean;
+}
+
+export const PAGE = "https://claude.ai/oauth/authorize?code=true&state=fixture";
+export const GOOD = "good-code-";
+
+const SCRIPT = String.raw`
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
+const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
+let input = "";
+if (args[0] === "auth") {
+  if (args[1] === "status") {
+    const loggedIn = existsSync(file);
+    process.stdout.write(JSON.stringify(loggedIn
+      ? { loggedIn, authMethod: "claude.ai", subscriptionType: "max", email: "ana@example.com" }
+      : { loggedIn, authMethod: "none" }, null, 2) + "\n");
+    process.exit(loggedIn ? 0 : 1);
+  }
+  if (args[1] === "logout") { rmSync(file, { force: true }); process.exit(0); }
+  process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nPAGE_URL\nPaste code here if prompted > ");
+  for await (const piece of process.stdin) { input += piece; if (input.includes("\n")) break; }
+  if (!input.startsWith("GOOD_CODE")) {
+    process.stderr.write("Couldn't log in: That code wasn't accepted.\n");
+    process.exit(1);
+  }
+  writeFileSync(file, input.trim(), { mode: 0o600 });
+  process.stdout.write("Login successful.\n");
+  process.exit(0);
+}
+for await (const piece of process.stdin) input += piece;
+const url = process.env.TUCANO_MCP_URL;
+const rpc = async (method, params) => {
+  const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  return await res.json();
+};
+const missing = (await rpc("server/discover", {})).error?.code;
+if (missing !== -32601) throw new Error("an unknown method was not refused");
+const { result: { tools } } = await rpc("tools/list", {});
+const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stringify({
+  account: existsSync(file) ? readFileSync(file, "utf-8") : "",
+  args, env: process.env, input: JSON.parse(input).message.content, tools,
+}) })).json();
+say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
+if (answer.hang) {
+  const child = spawn("sleep", ["300"], { stdio: "ignore" });
+  writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
+  setInterval(() => {}, 1000);
+} else if (answer.error) {
+  if (answer.resetsAt) say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: answer.resetsAt } });
+  say({ type: "assistant", error: answer.error, message: { content: [{ type: "text", text: "raw words of the program" }] } });
+  say({ type: "result", subtype: "success", is_error: true, result: "raw words of the program" });
+  process.exit(1);
+} else {
+  const event = (event) => say({ type: "stream_event", event });
+  event({ type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 5 } } });
+  let index = 0;
+  if (answer.text) {
+    event({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+    event({ type: "content_block_delta", index, delta: { type: "text_delta", text: answer.text } });
+    index += 1;
+  }
+  for (const call of answer.calls ?? []) {
+    event({ type: "content_block_start", index, content_block: { type: "tool_use", id: "toolu_" + process.pid + "_" + index, name: "mcp__popos__" + call.name } });
+    event({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.arguments) } });
+    index += 1;
+  }
+  event({ type: "message_delta", delta: { stop_reason: answer.stop ?? (answer.calls ? "tool_use" : "end_turn") }, usage: { output_tokens: 7 } });
+  event({ type: "message_stop" });
+  if (answer.usage) say({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: answer.usage } });
+  if (answer.calls) {
+    await rpc("tools/call", { name: answer.calls[0].name, arguments: answer.calls[0].arguments });
+    throw new Error("the server answered a tool's call");
+  }
+  say({ type: "result", subtype: "success", is_error: false, result: answer.text });
+}
+`;
+
+export interface FakeClaude {
+  bin: string;
+  // Every call so far, oldest first.
+  calls: FakeCall[];
+  close: () => void;
+}
+
+const isCall = (v: unknown): v is FakeCall =>
+  isRecord(v) && Array.isArray(v.input) && Array.isArray(v.tools);
+
+export async function listen(server: Server): Promise<string> {
+  // oxlint-disable-next-line promise/avoid-new -- it says it listens with an event
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("it has no address");
+  }
+  return `http://127.0.0.1:${address.port}`;
+}
+
+// Writes the program in `dir`. `answer` is asked for each call.
+export async function fakeClaude(
+  dir: string,
+  answer: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>
+): Promise<FakeClaude> {
+  const calls: FakeCall[] = [];
+  const server = createServer((req, res) => {
+    const reply = async (): Promise<void> => {
+      let body = "";
+      for await (const piece of req) {
+        body += String(piece);
+      }
+      const call: unknown = JSON.parse(body);
+      if (!isCall(call)) {
+        throw new Error("not a call of the stand-in");
+      }
+      calls.push(call);
+      res.end(JSON.stringify(await answer(call, calls.length)));
+    };
+    void reply();
+  });
+  const url = await listen(server);
+  const bin = path.join(dir, "claude.mjs");
+  writeFileSync(
+    bin,
+    `#!${process.execPath}\n${SCRIPT.replace("PAGE_URL", PAGE)
+      .replace("GOOD_CODE", GOOD)
+      .replace("BRAIN_URL", url)}`
+  );
+  chmodSync(bin, 0o755);
+  return {
+    bin,
+    calls,
+    close: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
+// No confinement: what the real one holds is proved where the kernel can hold
+// it (test/claude-confined-docker.test.ts).
+export const unconfined: Confine = async ({ bin }, args) =>
+  await Promise.resolve({ args: [...args], file: bin });
+
+// Where a test has no subscription: none can run.
+export const noPrograms = (): ClaudeAccounts =>
+  new ClaudeAccounts({
+    confine: async () => await Promise.resolve(null),
+    dir: "/nonexistent",
+    memoryMb: 1,
+    processes: 1,
+    program: async () => await Promise.reject(new Error("no program")),
+  });

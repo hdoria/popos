@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
 import type { Engine, EngineEvent, Turn, TurnShape } from './types'
 import { L } from '../../shared/lang'
+import type { Quota } from '../../shared/types'
 
 export const GATEWAY_NAME = 'tucano'
 const WEB_TOOLS = ['WebSearch', 'WebFetch'] // run on Anthropic's side, on the subscription
@@ -41,13 +42,16 @@ export function userProvider(dir = process.env['CLAUDE_CONFIG_DIR'] || join(home
 // the ones it needs; the app's own tools stay in the prompt (ALWAYS_LOAD in the gateway).
 export const GATEWAY_ENV = 'TUCANO_MCP_URL'
 
-export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcpUrl' | 'web' | 'blocks' | 'images' | 'session'>, apiKeyHelper?: string): string[] {
+// The one MCP server a turn is given. `search` off: its tools are few, and all go in the prompt.
+const GATEWAY = { name: GATEWAY_NAME, search: true }
+
+export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcpUrl' | 'web' | 'blocks' | 'images' | 'session'>, apiKeyHelper?: string, gate = GATEWAY): string[] {
   const web = turn.web ? WEB_TOOLS : []
-  const search = turn.mcpUrl ? [TOOL_SEARCH] : []
-  const allowed = [...(turn.mcpUrl ? [`mcp__${GATEWAY_NAME}`] : []), ...search, ...web]
+  const search = turn.mcpUrl && gate.search ? [TOOL_SEARCH] : []
+  const allowed = [...(turn.mcpUrl ? [`mcp__${gate.name}`] : []), ...search, ...web]
   // The address carries the gateway's token: the CLI fills it in from the environment, so it
   // never shows in the arguments, which any program on the computer can list.
-  const gateway = turn.mcpUrl ? ['--mcp-config', JSON.stringify({ mcpServers: { [GATEWAY_NAME]: { type: 'http', url: `\${${GATEWAY_ENV}}` } } })] : []
+  const gateway = turn.mcpUrl ? ['--mcp-config', JSON.stringify({ mcpServers: { [gate.name]: { type: 'http', url: `\${${GATEWAY_ENV}}` } } })] : []
   return [
     '-p',
     ...(turn.session || turn.blocks?.some((b) => b.trim()) || turn.images?.length ? ['--input-format', 'stream-json'] : []),
@@ -92,6 +96,15 @@ export function claudeInput(turn: Pick<Turn, 'prompt' | 'blocks' | 'images' | 's
   })
   if (!content.length) return turn.prompt
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`
+}
+
+// The subscription's windows in a rate_limit_event, when it says them.
+export function quotaOf(ev: Record<string, unknown>): Quota | undefined {
+  const w = ((ev['rate_limit_info'] as Record<string, unknown> | undefined)?.['unifiedWindows'] ?? {}) as Record<string, Record<string, unknown> | undefined>
+  const win = (k: string): { utilization: number; resetsAt: number } | undefined =>
+    typeof w[k]?.['utilization'] === 'number' ? { utilization: w[k]!['utilization'] as number, resetsAt: num(w[k]!['resetsAt']) * 1000 } : undefined
+  const quota = { fiveHour: win('five_hour'), sevenDay: win('seven_day'), at: Date.now() }
+  return quota.fiveHour || quota.sevenDay ? quota : undefined
 }
 
 // A kept session's result reports in total_cost_usd what the whole session has cost so far: the
@@ -159,11 +172,8 @@ export function claudeParser(session?: SessionCost): Parser {
         const m = (ev['compact_metadata'] ?? {}) as Record<string, unknown>
         out.push({ type: 'compacted', ...(typeof m['pre_tokens'] === 'number' ? { before: m['pre_tokens'] } : {}), ...(typeof m['post_tokens'] === 'number' ? { after: m['post_tokens'] } : {}) })
       } else if (ev['type'] === 'rate_limit_event') {
-        const w = ((ev['rate_limit_info'] as Record<string, unknown> | undefined)?.['unifiedWindows'] ?? {}) as Record<string, Record<string, unknown> | undefined>
-        const win = (k: string): { utilization: number; resetsAt: number } | undefined =>
-          typeof w[k]?.['utilization'] === 'number' ? { utilization: w[k]!['utilization'] as number, resetsAt: num(w[k]!['resetsAt']) * 1000 } : undefined
-        const quota = { fiveHour: win('five_hour'), sevenDay: win('seven_day'), at: Date.now() }
-        if (quota.fiveHour || quota.sevenDay) out.push({ type: 'quota', quota })
+        const quota = quotaOf(ev)
+        if (quota) out.push({ type: 'quota', quota })
       } else if (ev['type'] === 'result') {
         finished = true
         const u = (ev['usage'] ?? {}) as Record<string, unknown>
