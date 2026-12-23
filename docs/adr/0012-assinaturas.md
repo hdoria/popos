@@ -1,26 +1,34 @@
 # Agentes que respondem por assinatura
 
-**Decisão de 23/12/2026.** O dono e os administradores conectam assinaturas Claude pela tela, sem terminal e sem chave de API. Pode haver várias, cada uma com um nome. Cada agente escolhe a conta e o modelo, ou usa o padrão da instalação. As [chaves de API](0010-provedores-de-ia-e-chaves.md) continuam como opção.
+**Decisão de 23/12/2026.** O dono e os administradores conectam assinaturas Claude e ChatGPT pela tela, sem terminal e sem chave de API. Pode haver várias, cada uma com um nome. Cada agente escolhe a conta e o modelo, ou usa o padrão da instalação. As [chaves de API](0010-provedores-de-ia-e-chaves.md) continuam como opção.
 
 O funcionamento está em [assinaturas](../postgres-agents.md#subscriptions).
 
 ## O programa oficial, no lugar da API
 
-Quem fala com a Anthropic é o Claude Code publicado por ela, sem modificação. O servidor o executa como processo filho, no mesmo contêiner. Ele não chama a API com o token da assinatura.
+Quem fala com a Anthropic é o Claude Code, e quem fala com a OpenAI é o Codex, os dois como publicados, sem modificação. O servidor os executa como processos filhos, no mesmo contêiner. Ele não chama a API com o token da assinatura.
 
-O programa não vai na imagem: a licença dele não dá a outros o direito de redistribuir, e instalá-lo num produto pede os termos comerciais da Anthropic. O servidor baixa uma versão fixa no primeiro uso, direto da Anthropic, confere tamanho e SHA-256 e guarda no volume de estado. Atualizar a versão é mudar o código. A atualização automática do programa fica desligada.
+Os programas não vão na imagem. A licença do Claude Code não dá a outros o direito de redistribuir, e instalá-lo num produto pede os termos comerciais da Anthropic. A do Codex (Apache-2.0) permitiria, mas ele segue o mesmo caminho, que evita 320 MB para quem não o usa. O servidor baixa uma versão fixa no primeiro uso, direto de quem publica, confere tamanho e SHA-256 e guarda no volume de estado. Atualizar a versão é mudar o código. A atualização automática fica desligada.
 
 ## A entrada
 
-A pessoa abre a página da Anthropic, autoriza e cola na tela o código que a página mostra. O servidor passa o código à entrada do programa que o pediu. Ele não vai para o banco, para o log nem para outra página, vale para aquela tentativa e serve uma vez.
+No Claude, a pessoa abre a página da Anthropic, autoriza e cola na tela o código que a página mostra. O servidor passa o código à entrada do programa que o pediu. Ele não vai para o banco, para o log nem para outra página, vale para aquela tentativa e serve uma vez.
 
-A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela. Se a pessoa deixar de administrar a instalação entre o código e a gravação, a credencial já está na pasta. O servidor então sai da conta, apaga a pasta e registra: a conta volta a pedir entrada.
+No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na página da OpenAI, e o Codex fica sabendo sozinho. A outra entrada do Codex volta para um endereço da própria máquina, que num servidor não é a da pessoa. A OpenAI recomenda a entrada por código nesses casos e a chama de beta. A pessoa precisa ligá-la nas configurações de segurança do ChatGPT, ou o administrador do workspace.
 
-A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
+A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela.
+
+Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
+
+O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
+
+A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
 **O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
 
-O e-mail some com um token feito por `claude setup-token`. Não foi usado porque o PopOS teria de receber e guardar a credencial.
+O Codex (0.172.0) não diz ao modelo nada da conta. O identificador dela e a credencial vão à OpenAI fora do texto, como em qualquer pedido da assinatura. A mesma instrução vai nas rodadas dele, e a mesma prova registra o que ele manda.
+
+O e-mail do Claude some com um token feito por `claude setup-token`. Não foi usado porque o PopOS teria de receber e guardar a credencial.
 
 ## O que dizem as regras da Anthropic
 
@@ -28,7 +36,7 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 
 | Regra | Aqui |
 | --- | --- |
-| O programa roda como publicado | A versão é conferida por hash. O comportamento só muda por opções e variáveis do próprio programa |
+| O programa roda como publicado | A versão é conferida por hash. O PopOS só muda o comportamento por opções e variáveis do próprio programa. O workspace da conta também pode mudá-lo ([abaixo](#o-que-o-workspace-da-conta-manda)) |
 | Nenhum modo de entrada dele pode ser retirado ou restringido | A tela só oferece a entrada por assinatura, porque uma chave de API vai direto à API, sem o programa. Não respondido se isso conta como restringir |
 | A entrada termina no fluxo da própria Anthropic | A página é dela, e quem troca o código pela credencial é o programa. O código passa pela tela do PopOS |
 | Ninguém guarda, coleta ou intermedeia a credencial | Fica na pasta da conta, escrita pelo programa |
@@ -37,9 +45,23 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 
 **O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não é permitido por elas. A Anthropic pode bloquear a conta sem aviso. A tela diz isso antes de cada entrada, também ao entrar de novo, e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
 
+## O que dizem as regras da OpenAI
+
+Lidas em 23/12/2026.
+
+| Regra | Aqui |
+| --- | --- |
+| A pessoa não pode compartilhar a credencial nem pôr a conta à disposição de outras ([termos de uso](https://openai.com/policies/terms-of-use/)). No plano de empresa, uma conta individual não serve a várias pessoas ([contrato de serviços](https://openai.com/policies/services-agreement/)) | Cada cliente entra com a própria conta. Um agente que atende a equipe pela conta de uma pessoa, numa leitura estrita, não é permitido. A OpenAI pode suspender ou encerrar a conta de quem viola os termos (mesma página), e a tela diz isso antes de cada entrada |
+| A chave de API é o padrão recomendado para automação ([autenticação](https://developers.openai.com/codex/auth)) | A tela diz isso antes da entrada |
+| O Codex não deve ser exposto em ambientes públicos ou não confiáveis (mesma página) | Só quem é da instalação fala com os agentes. O programa fica preso às próprias pastas. As ferramentas dele ficam desligadas, e uma conta cujo workspace manda configuração, que poderia ligá-las, não é usada |
+| O mesmo arquivo de entrada não serve a trabalhos simultâneos (guia de integração contínua) | Uma conta ChatGPT responde a uma chamada por vez |
+| Um aplicativo pago ou hospedado que use o plano pela entrada própria da OpenAI pede um formulário de interesse ([uso do plano em aplicativos](https://developers.openai.com/siwc/token-sharing-open-source)) | O PopOS não usa essa entrada, e sim a do Codex. Não respondido se um PopOS hospedado e vendido cai na mesma exigência |
+
+Como no Claude, oferecer a função a clientes pede confirmação por escrito, aqui da OpenAI.
+
 ## O isolamento
 
-O programa divide contêiner e usuário com o servidor. Sem proteção, leria o `server.key`, as outras contas e a senha do banco em `/proc`. Por isso o alcance dele é imposto pelo kernel, com Landlock, aplicado pelo `setpriv`:
+Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria o `server.key`, as outras contas e a senha do banco em `/proc`. Por isso o alcance dele é imposto pelo kernel, com Landlock, aplicado pelo `setpriv`:
 
 - Lê o sistema (`/usr`, `/etc`), o próprio programa e nada mais.
 - Escreve na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
@@ -53,16 +75,32 @@ Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
 - O programa não descreve ao modelo a máquina em que roda.
-- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas.
+- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las.
+- O Codex sai se não conhecer uma das opções que recebe (`--strict-config`). Sem isso, uma chave que mudasse de nome numa versão nova seria ignorada em silêncio.
+- Antes de cada execução, a pasta da conta ChatGPT fica só com a credencial (`auth.json`) e o número que o Codex dá a si mesmo (`installation_id`). Um `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
 - Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
-- A saída é lida até 4 MB, como a resposta de uma API, e a leitura termina com o programa mesmo que outro processo segure a saída aberta.
+- A saída de cada programa é lida até 4 MB, como a resposta de uma API, mais o tamanho do que ele recebeu, porque o Codex repete a mensagem com as imagens. A leitura termina com o programa mesmo que outro processo segure a saída aberta.
 
 A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landlock.
 
+## O que o workspace da conta manda
+
+Em contas ChatGPT Business, Enterprise e Edu, o Codex baixa da OpenAI a configuração que o workspace impõe, e ela vence as opções do servidor. Numa prova com o programa oficial, um hook e um destino de telemetria enviados assim passaram a valer. O hook é um comando que roda com o alcance do Codex, então leria a credencial, e a telemetria levaria a conversa a outro endereço.
+
+Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as camadas, e `configRequirements/read`) antes de entregar cada conversa:
+
+- Se algo além das opções do servidor tem conteúdo, ou se o workspace impõe requisitos, nada é enviado. A pessoa lê que o workspace dessa conta define como o Codex roda e que ela não pode ser usada aqui.
+- Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada.
+- A mesma pergunta é feita no fim da entrada. Uma conta dessas é recusada ali, e o servidor sai dela.
+
+Um workspace que não manda nada funciona como uma conta pessoal. Se passar a mandar, a conta para na conversa seguinte.
+
+**Em aberto no Claude.** A Anthropic documenta o equivalente para Team e Enterprise ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)), que inclui hooks. O PopOS ainda não confere isso, e não foi provado como o Claude Code se comporta aqui com uma conta dessas. O Landlock continua valendo para o que um hook rodasse, mas a pasta da conta está dentro do alcance.
+
 ## As mesmas regras para as ferramentas
 
-O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas a ele por um MCP local que só lista. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
+O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas ao Claude Code por um MCP local que só lista, e ao Codex na abertura da conversa. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
 
 Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada.
 
@@ -76,6 +114,8 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | --- | --- |
 | Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só |
 | Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
+| O workspace da conta ChatGPT define como o Codex roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
+| O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
 
@@ -90,6 +130,9 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 - O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
 - Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo nem impedir que suba de novo.
 - O limite de processos é o do contêiner, dividido com o servidor. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
+- O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.
+- O Codex pode renovar a entrada antes de responder qualquer coisa. Encerrado no meio, perderia a nova depois de a OpenAI já ter invalidado a antiga. Por isso, ao cancelar, o servidor espera até 5 segundos para encerrá-lo nesse momento. Quem cancelou não espera. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
+- Uma conta de workspace cuja entrada não vale mais pode aparecer como falha sem resposta, e não como "Precisa entrar de novo", porque o Codex falha antes ao baixar a configuração.
 - Quem controla o processo do servidor alcança as credenciais. O isolamento protege o servidor do programa, não o contrário.
 
 ## O que foi descartado
@@ -103,6 +146,6 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 ## Consequências
 
 - O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado. Num Mac, sem Docker, as assinaturas não respondem.
-- Uma chamada usa cerca de 150 MB. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
-- A primeira conexão baixa cerca de 330 MB.
+- Uma chamada usa cerca de 150 MB nos dois programas. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
+- A primeira conexão baixa cerca de 330 MB no Claude e 92 MB no ChatGPT, que ocupam 320 MB depois de abertos.
 - Uma versão nova do programa pede uma versão nova do PopOS.

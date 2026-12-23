@@ -3,7 +3,12 @@
 import type { ReactNode } from "react";
 
 import type { AiAccountOption } from "../../../shared/ai-accounts";
-import { AI_CATALOG, aiChoice, modelOf } from "../../../shared/ai-providers";
+import {
+  AI_CATALOG,
+  aiChoice,
+  modelOf,
+  modelsOf,
+} from "../../../shared/ai-providers";
 import type {
   AiChoice,
   AiOptions,
@@ -74,7 +79,7 @@ export function AiModelSelect(p: {
       )}
       {p.accounts.map((a) => (
         <optgroup key={a.id} label={L("ui.aiAccounts.group", { name: a.name })}>
-          {AI_CATALOG[a.provider].models.map((m) => {
+          {modelsOf({ account: a.id, provider: a.provider }).map((m) => {
             const choice = { account: a.id, model: m.id, provider: a.provider };
             return (
               // Closed, the list shows this alone: two accounts have the same

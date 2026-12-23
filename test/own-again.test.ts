@@ -12,9 +12,25 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ownAgain } from "../src/server/own-again";
+
+const fixed = vi.hoisted(() => new Set<unknown>());
+
+// One mounted to be read alone, whose mode nobody changes.
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  return {
+    ...fs,
+    chmodSync: (file, to) => {
+      if (fixed.has(file)) {
+        throw new Error("EROFS: read-only file system");
+      }
+      fs.chmodSync(file, to);
+    },
+  };
+});
 
 const mode = (file: string): number => statSync(file).mode % 0o1000;
 
@@ -56,6 +72,20 @@ describe.runIf(process.platform !== "win32")("the server's own files", () => {
     ownAgain(path.join(top, "state"));
     expect(mode(program)).toBe(0o700);
     expect(mode(inside)).toBe(0o750);
+  });
+
+  it("are opened though one among them can't be", () => {
+    const first = path.join(inside, "a");
+    const last = path.join(inside, "z");
+    for (const file of [first, last]) {
+      writeFileSync(file, "");
+      chmodSync(file, 0o400);
+    }
+    fixed.add(first);
+    ownAgain(path.join(top, "state"));
+    fixed.clear();
+    expect(mode(first)).toBe(0o400);
+    expect(mode(last)).toBe(0o600);
   });
 
   it("never leave the folder by a link, and need not be there", () => {

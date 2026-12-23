@@ -37,11 +37,13 @@ import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
-import { accountIds } from '../core/postgres/ai-accounts'
+import { planAccounts } from '../core/postgres/ai-accounts'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
-import { ClaudeAccounts, processLimits } from '../core/engines/claude-accounts'
+import { PlanAccounts, processLimits } from '../core/engines/plan-accounts'
+import { claudeProgram } from '../core/engines/claude-program'
+import { codexProgram } from '../core/engines/codex-program'
+import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
-import { claudeProgram } from '../core/engines/claude-release'
 import { landlock } from '../core/engines/confined'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { serveAi } from './postgres-ai'
@@ -760,13 +762,14 @@ try {
   const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
   // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
-  const subscriptions = new ClaudeAccounts({
+  const cli = join(dataDir, 'cli')
+  const subscriptions = new PlanAccounts({
     ...processLimits(process.env),
     dir: join(dataDir, 'ai-accounts'),
-    program: claudeProgram(join(dataDir, 'cli')),
+    programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)) },
     confine: landlock(join(dataDir, 'server.key'))
   })
-  await subscriptions.open(await accountIds(pool))
+  await subscriptions.open(await planAccounts(pool))
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,

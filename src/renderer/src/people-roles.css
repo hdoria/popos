@@ -224,6 +224,17 @@
 .ai-accounts__steps li + li {
   margin-top: 4px;
 }
+.ai-accounts__code {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.ai-accounts__code code {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
 .ai-accounts__dialog a.btn {
   margin-bottom: 16px;
   color: inherit;

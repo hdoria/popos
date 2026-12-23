@@ -1,7 +1,7 @@
 // Agents on PostgreSQL without a database (src/shared/agents.ts, src/core/postgres/openai-responses.ts): who may call
 // one, what @ calls, what a page reads of an agent, and the AI service as the server talks to it. The service is
 // always a transport of the test's own: nothing here reads the machine's environment or reaches OpenAI.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { toRecord } from '../src/core/postgres/agent-rows'
 import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
@@ -81,8 +81,10 @@ describe('an agent as a page reads it', () => {
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0058_ai_accounts.sql`, 'utf8')
-    const reasons = /CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
+    // Each migration that adds one says them all again: the last is what the database holds.
+    const lists = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).toSorted()
+      .flatMap((f) => /agent_replies_reason_check\s+CHECK \(reason IN \(([^)]*)\)\)/.exec(readFileSync(`${MIGRATIONS_DIR}${f}`, 'utf8'))?.[1] ?? [])
+    const reasons = lists.at(-1)!.split(',').map((x) => x.trim().replace(/'/g, ''))
     expect(reasons).toEqual([...REPLY_FAILURES])
     const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')
     const notesIn = (code: string): string[] => inLang(code, () => seen.map((r) => failureNote(r)))

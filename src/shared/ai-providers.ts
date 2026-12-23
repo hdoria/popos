@@ -164,8 +164,26 @@ export const sameChoice = (
   a?.model === b?.model &&
   a?.account === b?.account;
 
+// What a subscription answers with, where its program offers less than the
+// provider's key: Codex has its own list and takes no PDF.
+const PLAN_MODELS: Partial<
+  Record<AiProvider, readonly [AiModel, ...AiModel[]]>
+> = {
+  openai: [
+    model("gpt-6.2-sol", "GPT-6.2 Sol", "images"),
+    model("gpt-6.1-terra", "GPT-6.1 Terra", "images"),
+    model("gpt-6-luna", "GPT-6 Luna", "images"),
+  ],
+};
+
+export const modelsOf = (
+  c: Pick<AiChoice, "account" | "provider">
+): readonly [AiModel, ...AiModel[]] =>
+  (c.account === undefined ? undefined : PLAN_MODELS[c.provider]) ??
+  AI_CATALOG[c.provider].models;
+
 export const modelOf = (c: AiChoice): AiModel | undefined =>
-  AI_CATALOG[c.provider].models.find((m) => m.id === c.model);
+  modelsOf(c).find((m) => m.id === c.model);
 
 export type FilesRefusal = "kind" | "format" | "size";
 
