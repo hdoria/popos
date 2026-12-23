@@ -14,8 +14,10 @@ import {
   audit,
   lockAdministration,
   refuse,
+  revokeInvitesFor,
   shareAdministration,
 } from "./administration";
+import { deviceIdFromHash } from "./devices";
 import {
   CODE_COLUMNS,
   codeMatches,
@@ -28,7 +30,7 @@ import {
 import type { CodeRow } from "./email-codes";
 import { confirmLanes, limited } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
-import { emailTaken, setEmail } from "./person-emails";
+import { emailOf, emailTaken, setEmail } from "./person-emails";
 import { transaction } from "./transaction";
 
 // The notice to an address that someone stopped using.
@@ -58,11 +60,21 @@ export class PostgresMyEmail {
       );
       const [mine] = rows;
       const waiting = await this.waiting(c, me, now);
+      const keys = await c.query<{ created_at: string; hash: string }>(
+        "SELECT hash, created_at FROM person_keys WHERE person_id = $1",
+        [me.personId]
+      );
+      const here = keys.rows.find(
+        ({ hash }) => deviceIdFromHash(hash) === me.device
+      );
       return {
         ...(mine
           ? { confirmedAt: Number(mine.confirmed_at), email: mine.email }
           : {}),
-        ...(waiting ? { pending: pendingOf(waiting) } : {}),
+        ...(waiting
+          ? { pending: { ...pendingOf(waiting), unsent: waiting.unsent } }
+          : {}),
+        ...(here ? { signedInAt: Number(here.created_at) } : {}),
       };
     });
   }
@@ -133,16 +145,17 @@ export class PostgresMyEmail {
     { email, lang }: CodeRow,
     now: number
   ): Promise<ConfirmedEmail> {
-    const { rows } = await c.query<{ email: string }>(
-      "SELECT email FROM person_emails WHERE person_id = $1",
-      [personId]
-    );
-    const before = rows[0]?.email;
+    const before = await emailOf(c, personId);
     const first = before === undefined;
     if (before !== email && (await emailTaken(c, email))) {
       return { status: "taken" };
     }
     await setEmail(c, personId, email, now);
+    await revokeInvitesFor(c, email, {
+      actor: personId,
+      now,
+      reason: "address-in-use",
+    });
     if (before !== email) {
       await audit(c, {
         actor: personId,

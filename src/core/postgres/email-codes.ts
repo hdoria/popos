@@ -25,6 +25,7 @@ export interface CodeRow {
   id: string;
   lang: string;
   proven_at: string | null;
+  unsent: boolean;
 }
 
 export type EmailKind = "changed" | "confirm" | "sign-in";
@@ -35,7 +36,7 @@ export interface Wrong {
 }
 
 export const CODE_COLUMNS =
-  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at";
+  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent";
 
 export const pendingOf = (row: CodeRow): PendingEmail => ({
   email: row.email,

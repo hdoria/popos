@@ -34,8 +34,11 @@ export function typedCode(value: unknown): string | undefined {
 export interface MyEmail {
   confirmedAt?: number;
   email?: string;
-  // Waiting for the code sent to it, asked for on this device.
-  pending?: PendingEmail;
+  // Waiting for the code sent to it, asked for on this device. `unsent`: the
+  // last try to send it failed, which only this person's own settings say.
+  pending?: PendingEmail & { unsent: boolean };
+  // Since when this device is signed in.
+  signedInAt?: number;
 }
 
 // The answer to a code typed in one's own settings. `taken`: another person has

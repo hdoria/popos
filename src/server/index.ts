@@ -831,7 +831,7 @@ try {
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool, pairing)
   if (mail) {
-    emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople })
+    emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })
     serveMyEmail(postgresChat, emails.mine, product)
   }
   serveTeamHistory(postgresChat, pool)

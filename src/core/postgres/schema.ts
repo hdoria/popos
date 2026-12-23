@@ -688,6 +688,7 @@ export const emailCodes = pgTable(
     personId: text('person_id').references(() => people.id),
     provenAt: int8('proven_at'),
     purpose: text('purpose', { enum: EMAIL_CODE_PURPOSES }).notNull(),
+    unsent: boolean('unsent').notNull().default(false),
   },
   (t) => [
     check('email_codes_attempts_check', sql.raw('(attempts >= 0)')),
@@ -741,6 +742,17 @@ export const emailOutbox = pgTable(
       .on(t.codeId)
       .where(sql.raw('(code_id IS NOT NULL)')),
   ]
+)
+
+export const knownBrowsers = pgTable(
+  'known_browsers',
+  {
+    createdAt: int8('created_at').notNull(),
+    id: text('id').primaryKey(),
+    keyHash: text('key_hash').notNull(),
+    personId: text('person_id').notNull().references(() => people.id),
+  },
+  (t) => [index('known_browsers_by_person').on(t.personId)]
 )
 
 export const emailLimits = pgTable(

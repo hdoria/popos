@@ -9,8 +9,9 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **Só a própria pessoa define o e-mail da conta dela.** Ela digita o endereço nas configurações e confirma com o código que chega nele. Enquanto não confirma, nada muda.
 - **Um administrador nunca escreve o e-mail de uma conta que já existe.** Se pudesse, bastaria pôr o próprio endereço na conta de um colega para entrar como ele.
 - **O convite pode levar um e-mail.** Ele só serve para criar uma pessoa nova. Quem prova que lê aquela caixa aceita o convite, sem precisar do link. Quem entra pelo link continua não precisando provar e-mail nenhum, e nesse caso a conta nasce sem e-mail.
+- **Um endereço que já é de alguém não tem convite aberto.** Quando a pessoa confirma o endereço, ou entra por um convite feito para ele, os outros convites do mesmo endereço são cancelados, inclusive os vencidos, que poderiam ser renovados. Quando ela é removida ou sai, também. Sem isso, um segundo convite esquecido a traria de volta sozinha, no papel que ele desse. Os cancelamentos ficam no histórico da equipe. Se o convite foi aceito por link e a pessoa nunca confirmou o endereço, o servidor não sabe que ele é dela: um convite feito depois para esse endereço continua valendo.
 - **Um endereço, uma pessoa.** Ele é guardado em minúsculas e só com caracteres ASCII, para que duas letras parecidas não virem a mesma conta. Pontos e sufixos (`ana+x@`) não são mexidos, porque cada provedor os trata de um jeito.
-- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
+- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Um aparelho que estava fechado, ou que ainda não tinha aberto esta versão, avisa quando abrir. Quem fez a mudança e quem entrou depois dela não recebem aviso. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
 - **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
 - Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
 
@@ -38,6 +39,8 @@ A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São a
 
 Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
 
+Quando o servidor de e-mail recusa ou não responde, só fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que o código não saiu, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta.
+
 ## Os limites
 
 | Quem pede | Limite |
@@ -45,15 +48,18 @@ Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cif
 | Um estranho, por e-mail e rede | 5 por hora, 10 por dia |
 | Um estranho, por rede | 40 em 15 minutos |
 | Todos os estranhos, por e-mail | 30 por hora, 60 por dia |
-| Todos os estranhos | 3000 por hora |
 | Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
+| Todos esses navegadores, por e-mail | 40 por dia |
 | Quem confirma o próprio e-mail | 5 por hora, 15 por dia |
+| Códigos de entrada que saem pelo servidor de e-mail | 3000 por hora |
 
-O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. Uma rede é um endereço IPv4 ou um bloco IPv6 de 48 bits. As contagens ficam no banco sob um HMAC.
+O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo sorteado, e o banco guarda o hash. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
 
-Com 60 códigos por dia e 5 tentativas em cada um, quem tenta adivinhar tem no máximo 300 palpites por dia contra um e-mail, em um milhão de códigos: 0,03% de chance por dia.
+O teto geral conta só a mensagem que vai mesmo sair, na hora de entregá-la ao servidor de e-mail. Se contasse pedidos, poucas redes com endereços inventados travariam a entrada de todos. Passado o teto, a mensagem não sai, o log diz isso sem o endereço, e quem pediu lê a mesma resposta de sempre. Uma rede é um endereço IPv4 ou um bloco IPv6 de 48 bits. As contagens ficam no banco sob um HMAC.
 
-**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. O app de mesa não tem a prova do navegador conhecido: conta como estranho.
+Um estranho consegue no máximo 60 códigos por dia de um e-mail. Com 5 tentativas em cada um, são 300 palpites em um milhão de códigos: 0,03% de chance por dia. Quem também tiver um navegador que já entrou com aquele e-mail soma outros 40 códigos: 100 códigos, 500 palpites, 0,05% por dia.
+
+**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
 
 ## O app de mesa
 

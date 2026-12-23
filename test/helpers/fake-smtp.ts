@@ -20,7 +20,8 @@ export interface FakeSmtp {
   heard: string[];
   mails: FakeMail[];
   port: number;
-  // The answer to every message from now on, instead of taking it.
+  // The answer to every message from now on, instead of taking it. One that
+  // starts with 535 refuses the sign-in.
   refuse: (answer: string | undefined) => void;
 }
 
@@ -104,7 +105,7 @@ export async function fakeSmtp(o: Options = {}): Promise<FakeSmtp> {
       } else if (word === "STARTTLS") {
         say("502 no TLS here");
       } else if (word === "AUTH") {
-        say("235 in");
+        say(refusal?.startsWith("535") === true ? refusal : "235 in");
       } else if (word === "MAIL") {
         from = /<(?<address>.*)>/u.exec(line)?.[1] ?? "";
         say("250 ok");

@@ -59,6 +59,8 @@ export function serveMyEmail(
       // After the answer: the page that asked knows by then that it was the one.
       setImmediate(() => {
         pages.tell({ type: "my_email" }, me.personId);
+        // Any other invite waiting for the address is over.
+        pages.tell({ type: "invites" });
       });
     }
     return done;

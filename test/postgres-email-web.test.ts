@@ -22,6 +22,7 @@ const SHOTS = process.env.EMAIL_SHOTS ?? "";
 const APP = ".composer__field textarea";
 const ANA = "ana.prado@example.com";
 const ANA_NEW = "ana@pomar.example.com";
+const ANA_NEXT = "prado@pomar.example.com";
 const BIA = "bia@example.com";
 const CAIO = "caio@example.com";
 const NOBODY = "nobody@example.com";
@@ -36,8 +37,10 @@ const problems: string[] = [];
 const settings = (): Record<string, string> => ({
   TUCANO_SMTP_FROM: "popos@example.com",
   TUCANO_SMTP_HOST: "127.0.0.1",
+  TUCANO_SMTP_PASSWORD: "hush-hush",
   TUCANO_SMTP_PORT: String(smtp.port),
   TUCANO_SMTP_SECURITY: "none",
+  TUCANO_SMTP_USER: "popos",
 });
 
 const mailsTo = (email: string): FakeMail[] =>
@@ -109,6 +112,12 @@ async function ownerPage(): Promise<Page> {
   await page.locator(APP).waitFor();
   return page;
 }
+
+// How many browsers count apart from strangers when they ask for a code.
+const knownBrowsers = async (): Promise<number> => {
+  const { rowCount } = await server.admin.query("SELECT 1 FROM known_browsers");
+  return rowCount ?? 0;
+};
 
 const openPeople = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "Pessoas e papéis" }).click();
@@ -263,6 +272,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await openPeople(desk);
       await phones.getByRole("button", { name: "Desconectar" }).click();
       await phones.waitFor({ state: "detached" });
+      await expect(knownBrowsers()).resolves.toBe(0);
       await phone.reload();
       await phone.locator("#email").waitFor();
       await shoot(phone, "phone-disconnected");
@@ -281,6 +291,14 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
         await page.locator(APP).waitFor();
       }
+      // Signed in before, and closed since a version that never looked at this.
+      const older = await newPage(390);
+      await signIn(older, ANA);
+      await older.locator(APP).waitFor();
+      await older.evaluate(() => {
+        localStorage.clear();
+      });
+      await older.goto("about:blank");
       await openPeople(here);
       const row = here.locator('[data-testid="my-email"]');
       await row.getByRole("button", { name: "Trocar" }).click();
@@ -304,6 +322,68 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await there.reload();
       await there.locator(APP).waitFor();
       await expect(there.locator(".email-banner").count()).resolves.toBe(0);
+      await older.goto(server.url);
+      await older.getByRole("alert").getByText(ANA_NEW).waitFor();
+      // The one that made the change, and one that came in after it, hear nothing.
+      await here.reload();
+      const newer = await newPage();
+      await signIn(newer, ANA_NEW);
+      await newer.locator(APP).waitFor();
+      for (const page of [here, newer]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await openPeople(page);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(page.locator(".email-banner").count()).resolves.toBe(0);
+      }
+      await Promise.all(
+        [here, there, older, newer].map(async (page) => {
+          await page.context().close();
+        })
+      );
+    },
+    LATE
+  );
+
+  it(
+    "says in settings that the code could not go, and nothing at the door",
+    async () => {
+      const desk = await newPage();
+      await signIn(desk, ANA_NEW);
+      await openPeople(desk);
+      const row = desk.locator('[data-testid="my-email"]');
+      await row.getByRole("button", { name: "Trocar" }).click();
+      smtp.refuse("535 5.7.8 Username and Password not accepted");
+      await row.locator("input[type=email]").fill(ANA_NEXT);
+      await row.getByRole("button", { name: "Receber código" }).click();
+      const alert = row.getByRole("alert");
+      await alert.getByText("Não conseguimos enviar").waitFor();
+      await expect(row.textContent()).resolves.not.toMatch(
+        /535|5\.7\.8|Username|smtp/iu
+      );
+      await shoot(desk, "settings-not-sent");
+      const door = await newPage(390);
+      await door.goto(server.url);
+      await door.locator("#email").fill(ANA_NEW);
+      await door.keyboard.press("Enter");
+      await door.locator("#code").waitFor();
+      await expect(door.getByRole("alert").count()).resolves.toBe(0);
+      await door.context().close();
+      // The server took it on the next try: the page says so by itself.
+      smtp.refuse(undefined);
+      const code = await codeTo(ANA_NEXT, 0);
+      await alert.waitFor({ state: "detached" });
+      expect(code).toMatch(/^\d{6}$/u);
+      // Signing itself out, it still counts apart when it comes back.
+      const had = await knownBrowsers();
+      const current = desk.locator(".table__row").filter({ hasText: "(este)" });
+      await current.getByRole("button", { name: "Desconectar" }).click();
+      await desk
+        .locator(".modal")
+        .getByRole("button", { name: "Desconectar" })
+        .click();
+      await desk.getByText("Este aparelho foi desconectado").waitFor();
+      await expect(knownBrowsers()).resolves.toBe(had);
+      await desk.context().close();
     },
     LATE
   );
@@ -416,6 +496,8 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   );
 
   it("answers the same for an address it knows and one it doesn't", async () => {
+    // The tests before asked for this one more often than a stranger may.
+    await server.admin.query("DELETE FROM email_limits");
     const known = await answersTo(ANA_NEW);
     await expect(answersTo(NOBODY)).resolves.toBe(known);
     expect(known).toContain("it pode entrar aqui");
@@ -488,7 +570,17 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     const codes = smtp.mails.flatMap(({ code }) => code ?? []);
     expect(codes.length).toBeGreaterThan(8);
     const kept = [server.log(), ...visited].join("\n");
-    for (const secret of [ANA, ANA_NEW, BIA, CAIO, NOBODY, "%40", ...codes]) {
+    for (const secret of [
+      ANA,
+      ANA_NEW,
+      ANA_NEXT,
+      BIA,
+      CAIO,
+      NOBODY,
+      "%40",
+      "hush-hush",
+      ...codes,
+    ]) {
       expect(kept).not.toContain(secret);
     }
     expect(problems).toStrictEqual([]);

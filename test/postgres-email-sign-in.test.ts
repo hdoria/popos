@@ -15,7 +15,6 @@ import { MailRefusedError } from "../src/core/mail/mailer";
 import { hashSecret } from "../src/core/people-rules";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresDevices } from "../src/core/postgres/devices";
-import type { Asker } from "../src/core/postgres/email-limits";
 import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
@@ -44,6 +43,11 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 
+interface Asker {
+  ip: string;
+  known?: string;
+}
+
 let alpha: ProofInstallation;
 let pool: Pool;
 let root = "";
@@ -57,6 +61,8 @@ let mails: (Mail & { code: string })[] = [];
 let failure: Error | undefined;
 let log: string[] = [];
 let count = 0;
+// Whose pages were told that the code they wait for could go, or could not.
+let told: string[] = [];
 
 // Each test asks from a network of its own, so none spends another's limits.
 const network = (): Asker => {
@@ -84,7 +90,7 @@ const other = (code: string): string =>
   code === "111111" ? "222222" : "111111";
 
 const request = (email: string, asker = network()) => ({
-  asker,
+  ...asker,
   device: "Chrome · macOS",
   email,
   lang: "en" as const,
@@ -162,6 +168,9 @@ const sender = (): EmailOutbox =>
       },
     },
     secrets,
+    told: (personId) => {
+      told.push(personId);
+    },
     write: emailText,
   });
 
@@ -187,6 +196,85 @@ async function sentAt(
     )
   );
   return asked.filter(({ status }) => status === "sent").length;
+}
+
+// A browser that came in with a code: its key, its device, and the secret it keeps.
+async function browserOf(email: string, person: Person, before?: string) {
+  const flow = await ask(email);
+  const label = `navegador ${randomUUID()}`;
+  const used = await signIn.use(flow, lastCode(email), label);
+  if (used.status !== "in") {
+    throw new Error(used.status);
+  }
+  const known = await signIn.remember(used.key, before);
+  const listed = await new PostgresDevices(pool).list(person.id);
+  const device = listed.find((d) => d.label === label)?.id ?? "";
+  return { device, key: used.key, known };
+}
+
+// Whether this secret counts apart: the address's own limit is spent, so only a
+// browser that signed in before still gets a code.
+async function countsApart(email: string, known: string): Promise<boolean> {
+  const now = Date.now();
+  await sentAt(now, email, Array.from({ length: 31 }, network));
+  const asked = await signIn.ask(
+    request(email, { ...network(), known }),
+    undefined,
+    now
+  );
+  await pool.query("DELETE FROM email_limits");
+  await emptied();
+  return asked.status === "sent";
+}
+
+const openInvites = async (email: string): Promise<number> => {
+  const { rowCount } = await pool.query(
+    "SELECT 1 FROM invites WHERE email = $1",
+    [email]
+  );
+  return rowCount ?? 0;
+};
+
+// An invite for an address that is someone's, however it got there.
+const besides = async (email: string): Promise<string> => {
+  const { id } = await admin.createInvite(FIXTURE.owner, { role: "admin" });
+  await pool.query("UPDATE invites SET email = $2 WHERE hash = $1", [
+    id,
+    email,
+  ]);
+  return id;
+};
+
+// Why invites were taken back, as the team's history has it.
+const revokedFor = async (id: string): Promise<unknown[]> => {
+  const { rows } = await pool.query<{ detail: unknown; person_id: string }>(
+    "SELECT person_id, detail::jsonb AS detail FROM activity WHERE kind = 'invite.revoked' AND target = $1",
+    [id]
+  );
+  return rows;
+};
+
+// How many came in by an invite for a person's address while they were removed,
+// and with a second try after. The address was proved before, as on a page left
+// open at the name.
+async function joinedBeside(joinFirst: boolean): Promise<number> {
+  const { email, person } = await resident();
+  await besides(email);
+  await ask(email);
+  const flow = randomBytes(32).toString("base64url");
+  await pool.query(
+    "UPDATE email_codes SET id = $1, proven_at = created_at WHERE email = $2",
+    [hashSecret(flow), email]
+  );
+  count += 1;
+  const name = `Pessoa Ficticia ${count}`;
+  const join = async () =>
+    await signIn.join(flow, name, { label: "x", lang: "en" });
+  const remove = async () => await admin.removePerson(FIXTURE.owner, person.id);
+  const both = await Promise.all(
+    joinFirst ? [join(), remove()] : [remove(), join()]
+  );
+  return [...both, await join()].filter((x) => "key" in x).length;
 }
 
 describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
@@ -623,6 +711,96 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "is over once its address is someone's, with every other one for it",
+      async () => {
+        // Accepted by the code: the newest is used, the older one goes with it.
+        const first = address();
+        const older = await invited(first);
+        await invited(first);
+        const flow = await ask(first);
+        const used = await signIn.use(flow, lastCode(first), "x");
+        const proof = used.status === "join" ? used.flow : undefined;
+        count += 1;
+        const joined = await signIn.join(proof, `Pessoa Ficticia ${count}`, {
+          label: "x",
+          lang: "en",
+        });
+        const joiner = "person" in joined ? joined.person.id : "";
+        await expect(revokedFor(older.id)).resolves.toStrictEqual([
+          { detail: { reason: "address-in-use" }, person_id: joiner },
+        ]);
+        // By a link made for the address, which proves nothing about it.
+        const second = address();
+        const twin = await invited(second);
+        const { code } = await invited(second);
+        count += 1;
+        await people.join(code, `Pessoa Ficticia ${count}`);
+        await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
+        // By another link, and the address confirmed later. One past its week
+        // goes too: it could be renewed.
+        const third = address();
+        const [open, late] = [await invited(third), await invited(third)];
+        await pool.query("UPDATE invites SET expires_at = 1 WHERE hash = $1", [
+          late.id,
+        ]);
+        const { person } = await resident(third);
+        for (const { id } of [open, late]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(revokedFor(id)).resolves.toStrictEqual([
+            { detail: { reason: "address-in-use" }, person_id: person.id },
+          ]);
+        }
+        await expect(
+          admin.renewInvite(FIXTURE.owner, late.id)
+        ).rejects.toMatchObject({ code: "not-found" });
+        for (const email of [first, second, third]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(openInvites(email)).resolves.toBe(0);
+        }
+      },
+      LATE
+    );
+
+    it(
+      "never brings back a person who was removed, or who left",
+      async () => {
+        for (const leaves of [false, true]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const { email, person } = await resident();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const id = await besides(email);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const effects = await (leaves
+            ? admin.leave(person.id)
+            : admin.removePerson(FIXTURE.owner, person.id));
+          expect(effects.invitesRevoked).toStrictEqual([id]);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(revokedFor(id)).resolves.toStrictEqual([
+            {
+              detail: { reason: "person-removed" },
+              person_id: leaves ? person.id : FIXTURE.owner,
+            },
+          ]);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await ask(email);
+          expect(mailsTo(email)).toHaveLength(0);
+        }
+      },
+      LATE
+    );
+
+    it(
+      "brings nobody back when it is accepted while they are being removed",
+      async () => {
+        for (let round = 0; round < 8; round += 1) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(joinedBeside(round % 2 === 0)).resolves.toBe(0);
+        }
+      },
+      LATE
+    );
+
+    it(
       "opens nothing once it is taken back",
       async () => {
         const email = address();
@@ -760,7 +938,8 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     it(
       "stops one network at an address, and leaves other networks and the person's own browser free",
       async () => {
-        const { email } = await resident();
+        const { email, person } = await resident();
+        const { known } = await browserOf(email, person);
         const stranger = network();
         const now = Date.now();
         const statuses = [];
@@ -781,15 +960,8 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await expect(
           signIn.ask(request(email), undefined, now)
         ).resolves.toMatchObject({ status: "sent" });
-        const proof = signIn.knownBrowser(email);
-        const browser = signIn.browserKnows(proof, email);
-        expect(browser).toBeDefined();
         await expect(
-          signIn.ask(
-            request(email, { browser, ip: stranger.ip }),
-            undefined,
-            now
-          )
+          signIn.ask(request(email, { ...stranger, known }), undefined, now)
         ).resolves.toMatchObject({ status: "sent" });
         // An hour later the same network may ask again.
         await expect(
@@ -805,27 +977,94 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
-      "keeps a known browser open even with the address's own limit spent by many networks",
+      "keeps a known browser open with the address's own limit spent by many networks, up to forty codes a day whatever the browsers",
       async () => {
-        const { email } = await resident();
-        const now = Date.now();
-        const asked = await Promise.all(
-          Array.from(
-            { length: 32 },
-            async () => await signIn.ask(request(email), undefined, now)
-          )
-        );
-        const sent = asked.filter(({ status }) => status === "sent");
-        expect(sent).toHaveLength(30);
-        const browser = signIn.browserKnows(signIn.knownBrowser(email), email);
-        await expect(
-          signIn.ask(
-            request(email, { browser, ip: "192.0.2.77" }),
-            undefined,
-            now
-          )
-        ).resolves.toMatchObject({ status: "sent" });
+        const { email, person } = await resident();
+        const browsers = [
+          await browserOf(email, person),
+          await browserOf(email, person),
+        ];
+        await pool.query("DELETE FROM email_limits");
+        const start = Date.now();
+        const strangers = Array.from({ length: 32 }, network);
+        await expect(sentAt(start, email, strangers)).resolves.toBe(30);
+        const sent = [];
+        for (let quarter = 0; quarter < 3; quarter += 1) {
+          const now = start + quarter * 16 * MINUTE;
+          for (const { known } of browsers) {
+            const same = Array.from({ length: 11 }, () => ({
+              ...network(),
+              known,
+            }));
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            sent.push(await sentAt(now, email, same));
+          }
+        }
+        expect(sent).toStrictEqual([10, 10, 10, 10, 0, 0]);
         await emptied();
+      },
+      LATE
+    );
+
+    it(
+      "knows a browser until another device disconnects it, or its person is suspended or removed",
+      async () => {
+        const { email, person } = await resident();
+        const devices = new PostgresDevices(pool);
+        const [first, second] = [
+          await browserOf(email, person),
+          await browserOf(email, person),
+        ];
+        // Signing itself out is no reason to doubt it.
+        await devices.remove(person.id, first.device, Date.now(), first.device);
+        await expect(countsApart(email, first.known)).resolves.toBeTruthy();
+        await devices.remove(person.id, second.device, Date.now(), "d_other");
+        await expect(countsApart(email, second.known)).resolves.toBeFalsy();
+        // Coming in again, it holds a new secret, and the old one counts no more.
+        const third = await browserOf(email, person, first.known);
+        await expect(countsApart(email, first.known)).resolves.toBeFalsy();
+        await expect(countsApart(email, third.known)).resolves.toBeTruthy();
+        await admin.suspendPerson(FIXTURE.owner, person.id);
+        await admin.reactivatePerson(FIXTURE.owner, person.id);
+        await expect(countsApart(email, third.known)).resolves.toBeFalsy();
+        const fourth = await browserOf(email, person);
+        await admin.removePerson(FIXTURE.owner, person.id);
+        const { rowCount } = await pool.query(
+          "SELECT 1 FROM known_browsers WHERE person_id = $1",
+          [person.id]
+        );
+        expect(rowCount).toBe(0);
+        const again = await resident(email);
+        await expect(countsApart(email, fourth.known)).resolves.toBeFalsy();
+        expect(again.person.id).not.toBe(person.id);
+      },
+      LATE
+    );
+
+    it(
+      "remembers no browser whose device is already gone",
+      async () => {
+        const { email, person } = await resident();
+        const { device, key } = await browserOf(email, person);
+        await new PostgresDevices(pool).remove(person.id, device);
+        const late = await signIn.remember(key, undefined);
+        await expect(countsApart(email, late)).resolves.toBeFalsy();
+      },
+      LATE
+    );
+
+    it(
+      "knows a browser only by a secret this server gave it, for its person's own address",
+      async () => {
+        const [one, two] = [await resident(), await resident()];
+        const { known } = await browserOf(one.email, one.person);
+        await expect(countsApart(one.email, known)).resolves.toBeTruthy();
+        await expect(countsApart(two.email, known)).resolves.toBeFalsy();
+        const made = randomBytes(32).toString("base64url");
+        for (const forged of [made, hashSecret(known), ""]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(countsApart(one.email, forged)).resolves.toBeFalsy();
+        }
       },
       LATE
     );
@@ -862,47 +1101,40 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
-      "stops strangers together, and leaves known browsers out of it",
+      "lets no number of made-up addresses stop anyone, and stops what goes out past three thousand an hour, unsaid",
       async () => {
-        const asker = network();
-        const now = Date.now();
-        await signIn.ask(request(address(), asker), undefined, now);
-        // As if three thousand had asked this hour.
-        await pool.query("UPDATE email_limits SET n = 3000");
-        await expect(
-          signIn.ask(request(address()), undefined, now)
-        ).resolves.toMatchObject({ status: "limited" });
-        const email = address();
+        const residents = [await resident(), await resident()];
         await pool.query("DELETE FROM email_limits");
-        await signIn.ask(request(address(), asker), undefined, now);
-        await pool.query("UPDATE email_limits SET n = 3000");
-        const browser = signIn.browserKnows(signIn.knownBrowser(email), email);
-        await expect(
-          signIn.ask(request(email, { ...asker, browser }), undefined, now)
-        ).resolves.toMatchObject({ status: "sent" });
-        await pool.query("DELETE FROM email_limits");
+        await signIn.ask(request(address()), undefined);
         await emptied();
+        // Nothing went, so nothing but the asking itself was counted.
+        const asking = await pool.query("SELECT key FROM email_limits");
+        await ask(residents[0]?.email ?? "");
+        const { rows } = await pool.query<{ key: string }>(
+          "SELECT key FROM email_limits WHERE key <> ALL($1)",
+          [asking.rows.map(({ key }: { key: string }) => key)]
+        );
+        // The five of the asking, and the message that went.
+        expect(rows).toHaveLength(6);
+        await pool.query("UPDATE email_limits SET n = 3000");
+        const { email } = residents[1] ?? { email: "" };
+        const answers = [];
+        const now = Date.now();
+        for (const asked of [email, address()]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const said = await signIn.ask(request(asked), undefined, now);
+          answers.push({ ...said, email: "", flow: "" });
+        }
+        await emptied();
+        expect(answers[1]).toStrictEqual(answers[0]);
+        expect(answers[0]).toMatchObject({ status: "sent" });
+        expect(mailsTo(email)).toHaveLength(0);
+        expect(log).toStrictEqual(["[email] not sent, too many this hour"]);
+        log = [];
+        await pool.query("DELETE FROM email_limits");
       },
       LATE
     );
-
-    it("takes a proof of a known browser only as this server made it, for that address", () => {
-      const email = address();
-      const proof = signIn.knownBrowser(email);
-      const [id = "", mark = ""] = proof.split(".");
-      expect(signIn.browserKnows(proof, email)).toBe(id);
-      for (const forged of [
-        `${randomUUID()}.${mark}`,
-        `${id}.`,
-        id,
-        "",
-        undefined,
-        `${id}.${mark.slice(1)}a`,
-      ]) {
-        expect(signIn.browserKnows(forged, email)).toBeUndefined();
-      }
-      expect(signIn.browserKnows(proof, address())).toBeUndefined();
-    });
 
     it(
       "limits one network over many addresses, and one person's confirmations",
@@ -1009,6 +1241,77 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         failure = undefined;
         log = [];
         expect(mailsTo(email)).toHaveLength(0);
+      },
+      LATE
+    );
+
+    it(
+      "tells who confirms their own address that the code could not go, and nobody at the door",
+      async () => {
+        const { person } = await newcomer();
+        const { email: known } = await resident();
+        const email = address();
+        const me = confirming(person, email);
+        log = [];
+        told = [];
+        failure = new Error("sign-in refused");
+        await mine.ask(me);
+        await waitFor("a failed send", () => told.length === 1);
+        expect(told).toStrictEqual([person.id]);
+        await expect(mine.read(me)).resolves.toMatchObject({
+          pending: { email, unsent: true },
+        });
+        // It went the second time.
+        failure = undefined;
+        await pool.query("UPDATE email_outbox SET next_at = 0");
+        outbox.kick();
+        await waitFor("the page told", () => told.length === 2);
+        await expect(mine.read(me)).resolves.toMatchObject({
+          pending: { email, unsent: false },
+        });
+        // A final answer stays, and a sign-in says nothing of its own.
+        const later = Date.now() + MINUTE;
+        failure = new MailRefusedError("refused", { cause: 550 });
+        await mine.ask(me, later);
+        const flow = await ask(known);
+        await emptied();
+        failure = undefined;
+        await expect(mine.read(me, later)).resolves.toMatchObject({
+          pending: { unsent: true },
+        });
+        expect(told).toHaveLength(3);
+        const shown = await signIn.flow(flow);
+        expect(Object.keys(shown ?? {}).toSorted()).toStrictEqual([
+          "email",
+          "expiresAt",
+          "lang",
+          "proven",
+          "resendAt",
+        ]);
+        const { rows } = await pool.query(
+          "SELECT 1 FROM email_codes WHERE purpose = 'sign-in' AND unsent"
+        );
+        expect(rows).toHaveLength(0);
+        log = [];
+      },
+      LATE
+    );
+
+    it(
+      "says since when the asking device is signed in",
+      async () => {
+        const { email, person } = await resident();
+        const { device } = await browserOf(email, person);
+        const { rows } = await pool.query<{ created_at: string }>(
+          "SELECT created_at FROM person_keys WHERE person_id = $1 ORDER BY created_at DESC LIMIT 1",
+          [person.id]
+        );
+        await expect(
+          mine.read({ device, personId: person.id })
+        ).resolves.toMatchObject({ signedInAt: Number(rows[0]?.created_at) });
+        await expect(
+          mine.read({ device: "", personId: person.id })
+        ).resolves.not.toHaveProperty("signedInAt");
       },
       LATE
     );

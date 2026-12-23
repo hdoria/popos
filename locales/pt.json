@@ -7242,6 +7242,7 @@
   "ui.myEmail.sent": "Digite os 6 dígitos que enviamos para {email}. Eles valem por 10 minutos.",
   "ui.myEmail.taken": "Outra conta daqui já usa esse e-mail. Use outro ou fale com quem cuida deste servidor.",
   "ui.myEmail.title": "E-mail para entrar",
+  "ui.myEmail.unsent": "Não conseguimos enviar o código para {email}. Confira o endereço e peça outro código daqui a pouco. Se continuar, fale com quem cuida deste servidor.",
   "ui.postgresAgents.readWiki": "Permitir que este agente consulte a wiki da equipe pelo serviço de IA",
   "ui.agentKnowledge.sharePersonal": "Consultar o texto dos meus documentos pessoais só neste pedido",
   "ui.agentKnowledge.personalHint": "O agente pode enviar trechos dos seus documentos pessoais ao serviço de IA para responder a este pedido.",

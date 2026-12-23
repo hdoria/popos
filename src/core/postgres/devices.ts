@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { Device } from '../../shared/types'
 import { hashSecret } from '../people-rules'
+import { forgetBrowsers } from './known-browsers'
 import { transaction } from './transaction'
 
 const KEY = /^p_[\w-]{43}$/
@@ -53,7 +54,9 @@ export class PostgresDevices {
 
   // One of this person's own devices signs out: false when it is no device of theirs now (already disconnected, or
   // someone else's). The person is held while their key goes, so a removal of the person waits for it.
-  async remove(personId: string, id: unknown, now = Date.now()): Promise<boolean> {
+  // Taken out by another device (`by`), one stops being a browser that counts apart when it asks for a code; one that
+  // signs itself out still does (known-browsers.ts).
+  async remove(personId: string, id: unknown, now = Date.now(), by?: string): Promise<boolean> {
     if (!isDeviceId(id)) return false
     return transaction(this.pool, async (c) => {
       const held = await c.query('SELECT 1 FROM people WHERE id = $1 AND active FOR SHARE', [personId])
@@ -63,6 +66,9 @@ export class PostgresDevices {
       if (hash === undefined) return false
       await c.query('INSERT INTO revoked_keys (hash, person_id, revoked_at) VALUES ($1, $2, $3) ON CONFLICT (hash) DO NOTHING', [hash, personId, now])
       await c.query('DELETE FROM person_keys WHERE hash = $1 AND person_id = $2', [hash, personId])
+      if (id !== by) {
+        await forgetBrowsers(c, personId, hash)
+      }
       return true
     })
   }

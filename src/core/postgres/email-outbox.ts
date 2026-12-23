@@ -9,7 +9,7 @@ import type { Mail, Mailer } from "../mail/mailer";
 import { MailRefusedError } from "../mail/mailer";
 import { langIn } from "./email-codes";
 import type { EmailKind } from "./email-codes";
-import { LONGEST_WINDOW } from "./email-limits";
+import { limited, LONGEST_WINDOW, sendLane } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
 import { mayJoin } from "./invite-rows";
 import { openSince } from "./person-suspension";
@@ -46,6 +46,8 @@ interface Options {
   log?: (line: string) => void;
   mailer: Mailer;
   secrets: EmailSecrets;
+  // Whether the code this person waits for in their settings could go changed.
+  told?: (personId: string) => void;
   write: (says: EmailSays) => Omit<Mail, "to">;
 }
 
@@ -187,6 +189,7 @@ export class EmailOutbox {
       const last =
         error instanceof MailRefusedError || row.attempts >= MOST_TRIES;
       this.log(last ? "not sent, given up:" : "not sent yet:", codeOf(error));
+      await this.mark(row, true);
       if (!last) {
         await this.pool.query(
           "UPDATE email_outbox SET next_at = $2 WHERE id = $1",
@@ -194,12 +197,28 @@ export class EmailOutbox {
         );
         return;
       }
+      await this.drop(row);
+      return;
     }
+    await this.mark(row, false);
     await this.drop(row);
   }
 
+  // Only of a code someone signed in waits for: the page before signing in says
+  // the same whatever becomes of a message.
+  private async mark(row: Row, unsent: boolean): Promise<void> {
+    const { rowCount } = await this.pool.query(
+      "UPDATE email_codes SET unsent = $2 WHERE id = $1 AND purpose = 'confirm' AND unsent <> $2",
+      [row.code_id, unsent]
+    );
+    if (rowCount === 1 && row.person_id !== null) {
+      this.o.told?.(row.person_id);
+    }
+  }
+
   // Nobody here has the address, or whoever does may not come in: nothing goes,
-  // and nobody is told. The page that asked said the same either way.
+  // and nobody is told. The page that asked said the same either way, also when
+  // too many codes went this hour.
   private async wanted(row: Row): Promise<boolean> {
     if (row.kind === "changed") {
       return true;
@@ -215,10 +234,20 @@ export class EmailOutbox {
                 WHERE e.email = $1 AND p.active AND ${openSince("$2")}`,
               [row.email, row.created_at]
             );
-      return (
-        rowCount === 1 ||
-        (row.kind === "sign-in" && (await mayJoin(c, row.email, Date.now())))
-      );
+      if (row.kind === "confirm") {
+        return rowCount === 1;
+      }
+      const now = Date.now();
+      if (rowCount !== 1 && !(await mayJoin(c, row.email, now))) {
+        return false;
+      }
+      const full =
+        row.attempts === 1 &&
+        (await limited(c, this.o.secrets, [sendLane], now)) !== undefined;
+      if (full) {
+        this.log("not sent, too many this hour", "");
+      }
+      return !full;
     });
   }
 

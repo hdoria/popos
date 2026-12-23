@@ -26,6 +26,8 @@ CREATE TABLE email_codes (
   expires_at bigint NOT NULL,
   -- The code was right and an invite waits for this address: only the name is missing.
   proven_at bigint,
+  -- The last try to send it failed. Said only to who confirms their own address, already signed in.
+  unsent boolean NOT NULL DEFAULT false,
   CHECK ((purpose = 'confirm') = (person_id IS NOT NULL)),
   CHECK (expires_at > created_at)
 );
@@ -51,7 +53,18 @@ CREATE TABLE email_outbox (
 CREATE INDEX email_outbox_next ON email_outbox (next_at);
 CREATE INDEX email_outbox_by_code ON email_outbox (code_id) WHERE code_id IS NOT NULL;
 
--- How often codes were asked for, by address, network and in all. The key is an HMAC: it names no one.
+-- A browser an account signed in from by email: what it asks for counts apart from strangers. The id is the hash of a
+-- secret only that browser holds, which opens nothing. The row goes when someone disconnects that device from another
+-- one, and when the person is suspended or removed.
+CREATE TABLE known_browsers (
+  id text PRIMARY KEY,
+  person_id text NOT NULL REFERENCES people (id),
+  key_hash text NOT NULL,
+  created_at bigint NOT NULL
+);
+CREATE INDEX known_browsers_by_person ON known_browsers (person_id);
+
+-- How often codes were asked for and sent, by address, network and in all. The key is an HMAC: it names no one.
 CREATE TABLE email_limits (
   key text PRIMARY KEY,
   since bigint NOT NULL,

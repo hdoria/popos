@@ -5,11 +5,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L, locale } from "../../../shared/lang";
-import type {
-  ConfirmedEmail,
-  MyEmail,
-  PendingEmail,
-} from "../../../shared/sign-in-email";
+import type { ConfirmedEmail, MyEmail } from "../../../shared/sign-in-email";
 import { call } from "../rpc";
 import { navigate, toast, useStore } from "../store";
 import { message } from "./Invite";
@@ -103,7 +99,7 @@ function CodeForm({
   onAgain: () => void;
   onCode: (code: string) => void;
   onOther: () => void;
-  pending: PendingEmail;
+  pending: NonNullable<MyEmail["pending"]>;
 }): ReactNode {
   const [code, setCode] = useState("");
   const submit = (event: { preventDefault: () => void }): void => {
@@ -115,7 +111,9 @@ function CodeForm({
     <form className="my-email__form" onSubmit={submit}>
       <label className="field">
         <span className="field__label">
-          {L("ui.myEmail.sent", { email: pending.email })}
+          {pending.unsent
+            ? L("shared.signIn.code")
+            : L("ui.myEmail.sent", { email: pending.email })}
         </span>
         <input
           autoFocus
@@ -246,8 +244,10 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         const minutes = minutesTo(asked.retryAt);
         setError(L("shared.signIn.limited", { minutes }));
       } else {
+        // Read again, not kept from the answer: by now the message may have been
+        // refused.
+        setMine(await call("myEmail"));
         setWriting(false);
-        setMine({ ...confirmed, pending: asked });
       }
     });
   };
@@ -257,7 +257,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       if (done.status === "done") {
         const { confirmedAt, email } = done;
         remember(personId, mark(done));
-        setMine({ confirmedAt, email });
+        setMine({ ...confirmed, confirmedAt, email });
         toast(L("ui.myEmail.done", { email }));
         return;
       }
@@ -299,6 +299,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
           }}
         />
       )}
+      {pending?.unsent === true && error === "" && (
+        <p className="note note--error" role="alert">
+          {L("ui.myEmail.unsent", { email: pending.email })}
+        </p>
+      )}
       {typesAddress && (
         <AddressForm
           busy={busy}
@@ -326,15 +331,16 @@ export function MyEmailNotice(): ReactNode {
   }
   const now = mark(mine);
   const seen = localStorage.getItem(seenKey(personId));
-  if (seen === null) {
+  // A device that never looked was told nothing: what counts is whether the
+  // address changed after it signed in.
+  const news =
+    seen === null
+      ? (mine.confirmedAt ?? 0) > (mine.signedInAt ?? 0)
+      : seen !== now;
+  if (seen === null && !news) {
     remember(personId, now);
   }
-  if (
-    mine.email === undefined ||
-    seen === null ||
-    seen === now ||
-    answered === now
-  ) {
+  if (mine.email === undefined || !news || answered === now) {
     return null;
   }
   const answer = (): void => {

@@ -21,7 +21,7 @@ import { setEmail } from './person-emails'
 import { INVITE_COLUMNS, openInviteFor } from './invite-rows'
 import type { InviteRow } from './invite-rows'
 import { keepKey } from './device-keys'
-import { linkStands, lockAdministration, PostgresAdministration, shareAdministration, validInvite } from './administration'
+import { linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { openSince } from './person-suspension'
@@ -277,8 +277,14 @@ export class PostgresPeople {
           [id, clean, invite.role, about, prefs, invite.access, now]
         )
       ).rows[0]!
+      const { rows: [made] } = await c.query<{ email: string | null }>('SELECT email FROM invites WHERE hash = $1', [invite.hash])
+      const meant = made?.email
       const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
       if (spent.rowCount !== 1) return 'invalid'
+      // By its link too, where nobody proves the address: whoever it was for is in.
+      if (typeof meant === 'string') {
+        await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use' })
+      }
       await setEmail(c, id, email, now)
       await keepKey(c, key, { label: more.label, now, personId: id })
       await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })

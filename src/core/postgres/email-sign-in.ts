@@ -6,7 +6,7 @@
 // when the message's turn comes (email-outbox.ts). A code opens only for the
 // browser or app that asked: the row's id is the hash of a secret that one
 // alone holds.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import type { Pool, PoolClient } from "pg";
 
@@ -27,10 +27,9 @@ import {
 } from "./email-codes";
 import type { CodeRow, Wrong } from "./email-codes";
 import { limited, signInLanes } from "./email-limits";
-import type { Asker } from "./email-limits";
-import { sameText } from "./email-secrets";
 import type { EmailSecrets } from "./email-secrets";
 import { mayJoin, openInviteFor } from "./invite-rows";
+import { knownBrowser, rememberBrowser } from "./known-browsers";
 import type { PostgresPeople } from "./people";
 import { emailTaken } from "./person-emails";
 import { openSince } from "./person-suspension";
@@ -49,7 +48,7 @@ export type Asked =
   | { retryAt: number; status: "limited" };
 
 export type Used =
-  | { email: string; key: string; status: "in" }
+  | { key: string; status: "in" }
   // The address is proved and an invite waits for it. `flow`: the secret that
   // holds the proof from now on, unless the code had already been typed.
   | { flow?: string; status: "join" }
@@ -107,9 +106,16 @@ export class EmailSignIn {
 
   // A code for whoever asks, known here or not. `flow`: the secret this browser
   // got the last time, whose code this one replaces. Someone else's asking for
-  // the same address leaves this one alone, or anyone could undo it.
+  // the same address leaves this one alone, or anyone could undo it. `known`: the
+  // secret of a browser that signed in before.
   async ask(
-    p: { asker: Asker; device: string; email: string; lang: Lang },
+    p: {
+      device: string;
+      email: string;
+      ip: string;
+      known?: string | undefined;
+      lang: Lang;
+    },
     flow: unknown,
     now = Date.now()
   ): Promise<Asked> {
@@ -124,7 +130,8 @@ export class EmailSignIn {
           return { status: "early", ...pending };
         }
       }
-      const lanes = signInLanes(p.email, p.asker);
+      const browser = await knownBrowser(c, p.known, p.email, now);
+      const lanes = signInLanes(p.email, { browser, ip: p.ip });
       const retryAt = await limited(c, this.secrets, lanes, now);
       if (retryAt !== undefined) {
         return { retryAt, status: "limited" };
@@ -197,7 +204,7 @@ export class EmailSignIn {
         await deleteCode(c, row.id);
         const key = newKey();
         await keepKey(c, key, { label, now, personId: person });
-        return { email: row.email, key, status: "in" };
+        return { key, status: "in" };
       }
       if (await mayJoin(c, row.email, now)) {
         // From here no code is asked for, so whoever planted the old secret in
@@ -254,18 +261,17 @@ export class EmailSignIn {
     );
   }
 
-  // Proof, for this browser's cookie, that this email signed in there. It opens
-  // nothing: it only counts its requests apart from strangers' (email-limits.ts).
-  knownBrowser(email: string): string {
-    const browser = randomUUID();
-    return `${browser}.${this.secrets.mark("known", browser, email)}`;
-  }
-
-  browserKnows(proof: unknown, email: string): string | undefined {
-    const [browser = "", mark = ""] =
-      typeof proof === "string" ? proof.split(".", 2) : [];
-    return sameText(mark, this.secrets.mark("known", browser, email))
-      ? browser
-      : undefined;
+  // What a browser that just came in keeps, so its next requests count apart from
+  // strangers'. It opens nothing.
+  async remember(
+    key: string,
+    before: unknown,
+    now = Date.now()
+  ): Promise<string> {
+    const secret = newSecret();
+    await transaction(this.pool, async (c) => {
+      await rememberBrowser(c, { before, key, now, secret });
+    });
+    return secret;
   }
 }

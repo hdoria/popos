@@ -147,11 +147,32 @@ Give the server these variables and restart it:
 
 With any of them set and another one missing or wrong, the server refuses to start and names the variable. It never sends anything before TLS with a certificate that checks out.
 
-Then each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite can carry the address of whoever it is for: that person signs in with it, says their name and is in.
+### Gmail and Google Workspace
+
+An account of Google Workspace can send the codes, with an app password in place of its own:
+
+| Variable | Value |
+|---|---|
+| `TUCANO_SMTP_HOST` | `smtp.gmail.com` |
+| `TUCANO_SMTP_FROM` | The address of that account, such as `popos@example.com` |
+| `TUCANO_SMTP_USER` | The same address, in full |
+| `TUCANO_SMTP_PASSWORD` | The app password, without spaces |
+
+Leave out the security and the port: the defaults are `starttls` on 587, one of the two pairs [Google documents](https://developers.google.com/workspace/gmail/imap/imap-smtp). The other is `tls` on 465, for a network that blocks 587. Set only `TUCANO_SMTP_PORT=465` for it.
+
+- The account needs [2-Step Verification](https://support.google.com/accounts/answer/185833) before it can have an app password. The option doesn't show for an account whose 2-Step Verification takes only security keys, or that is in Advanced Protection, and an organization may hide it.
+- Changing the account's password revokes its app passwords. Every message then fails with `535` in the log until you set a new one.
+- Google lets a paid account send [2,000 messages a day](https://developers.google.com/workspace/gmail/imap/imap-smtp), and a trial one 500. The limit is the account's, shared with whatever else sends from it, so give the codes an account of their own.
+
+### Who has an address
+
+Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite can carry the address of whoever it is for: that person signs in with it, says their name and is in.
 
 A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
 
-When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works.
+When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works. Whoever is confirming their own address reads in the settings that the code could not be sent. The sign-in page never says it, since that would tell which addresses have an account.
+
+At most 3,000 sign-in codes go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
 ## Activating the owner
 

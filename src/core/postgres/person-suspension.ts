@@ -5,6 +5,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { deviceIdFromHash } from './devices'
 import { drizzleOn } from './drizzle'
+import { forgetBrowsers } from './known-browsers'
 import { agentQuestions, agentReplies, emailCodes, routines, toolApprovals } from './schema'
 
 // SQL on `people`: the account was not reactivated since `at`, when something was asked for or a code was made. What
@@ -42,5 +43,6 @@ export async function stopEverythingOf(c: PoolClient, id: string, now: number): 
   await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
   await db.delete(emailCodes).where(eq(emailCodes.personId, id))
+  await forgetBrowsers(c, id)
   return { devices: keys.map(deviceIdFromHash), replies, routines: paused.length > 0 }
 }

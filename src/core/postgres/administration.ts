@@ -48,7 +48,7 @@ import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenE
 import { isAdmin, ownerError } from '../policy-people'
 import { drizzleOn } from './drizzle'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
-import { emailTaken, forgetEmailOf } from './person-emails'
+import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
@@ -272,6 +272,12 @@ export async function validInvite(c: PoolClient, invite: Pick<InviteRow, 'role' 
   }
 }
 
+async function auditRevoked(c: PoolClient, rows: { hash: string }[], p: { actor: string; now: number; reason: string }): Promise<string[]> {
+  const revoked = rows.map((r) => r.hash).toSorted()
+  for (const hash of revoked) await audit(c, { actor: p.actor, kind: 'invite.revoked', target: hash, detail: { reason: p.reason }, at: p.now })
+  return revoked
+}
+
 // Take back unused invites in the same transaction as a loss of permission or access.
 async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Named>, now: number): Promise<string[]> {
   const pending = (await c.query<Pick<InviteRow, 'hash' | 'role' | 'created_by' | 'scoped'>>(
@@ -282,9 +288,14 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
     .map((r) => r.hash)
   if (!stale.length) return []
   const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
-  const revoked = rows.map((r) => r.hash).sort()
-  for (const hash of revoked) await audit(c, { actor, kind: 'invite.revoked', target: hash, detail: { reason: 'maker-may-not-invite' }, at: now })
-  return revoked
+  return await auditRevoked(c, rows, { actor, now, reason: 'maker-may-not-invite' })
+}
+
+// Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
+// someone's now, or was until they lost access, and none of them may bring that person in again.
+export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor: string; now: number; reason: 'address-in-use' | 'person-removed' }): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [email, p.now])
+  return await auditRevoked(c, rows, p)
 }
 
 const toRole = (r: RoleRow, holderIds: string[]): RoleView => ({
@@ -791,10 +802,12 @@ export class PostgresAdministration {
         keeperMessages[id] = (await keeperLine(c, id, text, now)).id
       }
     }
+    const email = await emailOf(c, personId)
+    const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
     await forgetEmailOf(c, personId)
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
-    const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
+    const invitesRevoked = [...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
     return {
       notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
       ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),

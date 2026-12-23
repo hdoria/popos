@@ -25,6 +25,8 @@ export function startEmails(
     key: Buffer;
     mail: MailConfig;
     people: PostgresPeople;
+    // This person's own pages read their address again.
+    told: (personId: string) => void;
   }
 ): Emails {
   const secrets = emailSecrets(o.key, o.installationId);
@@ -36,6 +38,7 @@ export function startEmails(
     },
     mailer: smtpMailer(o.mail, o.brand),
     secrets,
+    told: o.told,
     write: emailText,
   });
   outbox.start();

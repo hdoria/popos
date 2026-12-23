@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Wrong } from "../core/postgres/email-codes";
 import type { EmailSignIn, Flow } from "../core/postgres/email-sign-in";
+import { KNOWN_MS } from "../core/postgres/known-browsers";
 import { inLang, isLang, L } from "../shared/lang";
 import type { Lang } from "../shared/lang";
 import { signInEmail } from "../shared/sign-in-email";
@@ -65,7 +66,6 @@ const FIELDS = [
 const MAX_BODY = 8 * 1024;
 const LONGEST = 1000;
 const FLOW_SECONDS = 40 * 60;
-const KNOWN_SECONDS = 365 * 24 * 60 * 60;
 
 // The path answers a program before anyone signs in: whose server this is, and
 // whether it takes emails.
@@ -243,12 +243,12 @@ async function formAsk(p: Posted, typed: string): Promise<void> {
     return;
   }
   const secret = cookie(p.req, "signin");
-  const browser = p.emails.browserKnows(cookie(p.req, "known"), email);
   const asked = await p.emails.ask(
     {
-      asker: { browser, ip: p.ip },
       device: askedFrom.browser(p.req.headers["user-agent"]),
       email,
+      ip: p.ip,
+      known: cookie(p.req, "known"),
       lang: p.lang,
     },
     secret
@@ -271,12 +271,13 @@ async function formAsk(p: Posted, typed: string): Promise<void> {
   );
 }
 
-// In: this browser's own key, and the proof that this email signed in here.
-function formIn(p: Posted, key: string, email: string): void {
+// In: this browser's own key, and the secret that says it signed in here before.
+async function formIn(p: Posted, key: string): Promise<void> {
+  const known = await p.emails.remember(key, cookie(p.req, "known"));
   back(p.res, "./", [
     cookieFor(p.req, key),
     setCookie(p.req, "signin", "", 0),
-    setCookie(p.req, "known", p.emails.knownBrowser(email), KNOWN_SECONDS),
+    setCookie(p.req, "known", known, KNOWN_MS / 1000),
   ]);
 }
 
@@ -288,7 +289,7 @@ async function formCode(p: Posted): Promise<void> {
   const flow = await p.emails.flow(secret);
   const used = await p.emails.use(secret, p.fields.code, browserLabel(p));
   if (used.status === "in") {
-    formIn(p, used.key, used.email);
+    await formIn(p, used.key);
   } else if (used.status === "join") {
     back(
       p.res,
@@ -320,7 +321,7 @@ async function formJoin(p: Posted): Promise<void> {
     lang: p.lang,
   });
   if ("key" in joined) {
-    formIn(p, joined.key, flow?.email ?? "");
+    await formIn(p, joined.key);
     return;
   }
   const step = await stepOf(p.door, secret, flow);
@@ -379,9 +380,9 @@ async function jsonAsk(p: Posted): Promise<void> {
   }
   const asked = await p.emails.ask(
     {
-      asker: { ip: p.ip },
       device: askedFrom.app(p.fields.platform, p.door.brand.name),
       email,
+      ip: p.ip,
       lang: p.lang,
     },
     p.fields.flow

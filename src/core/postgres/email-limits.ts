@@ -18,8 +18,8 @@ interface Lane {
   window: number;
 }
 
-// Whoever asks for a code: from which address, and the browser when it proved
-// that this email signed in there before.
+// Whoever asks for a code: from which address, and the browser when this email
+// signed in there before (known-browsers.ts).
 export interface Asker {
   browser?: string | undefined;
   ip: string;
@@ -40,7 +40,8 @@ export function networkOf(ip: string): string {
 
 // The narrowest first: one that refuses leaves the wider ones uncounted, so
 // one network's insisting spends little of what others share. No single network
-// reaches what an email gets in an hour or a day.
+// reaches what an email gets in an hour or a day. Nothing here is counted for
+// everyone together: made-up addresses would spend it (see `sendLane`).
 export function signInLanes(email: string, asker: Asker): Lane[] {
   if (asker.browser !== undefined) {
     return [
@@ -49,7 +50,7 @@ export function signInLanes(email: string, asker: Asker): Lane[] {
         of: ["known", email, asker.browser],
         window: 15 * MINUTE,
       },
-      { most: 3000, of: ["all known"], window: HOUR },
+      { most: 40, of: ["known today", email], window: LONGEST_WINDOW },
     ];
   }
   const network = networkOf(asker.ip);
@@ -63,9 +64,13 @@ export function signInLanes(email: string, asker: Asker): Lane[] {
     { most: 40, of: ["network", network], window: 15 * MINUTE },
     { most: 30, of: ["email", email], window: HOUR },
     { most: 60, of: ["email today", email], window: LONGEST_WINDOW },
-    { most: 3000, of: ["all"], window: HOUR },
   ];
 }
+
+// What the SMTP server is given in an hour, whoever asked. Counted when a code
+// is about to go, never when it is asked for, so only addresses that may come in
+// spend it, and the page that asked says the same.
+export const sendLane: Lane = { most: 3000, of: ["sent"], window: HOUR };
 
 export const confirmLanes = (personId: string): Lane[] => [
   { most: 5, of: ["person", personId], window: HOUR },
