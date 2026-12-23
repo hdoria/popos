@@ -368,6 +368,11 @@ PROGRAM
   it("connects accounts, answers through each, and says when one stops", async () => {
     await start();
     const page = await open(1280);
+    // A command beside the server leaves its files as they are: the program it
+    // is running from, above all.
+    const its = (...args: string[]): string =>
+      docker("exec", container, ...args).trim();
+    its("sh", "-c", "echo > /state/program && chmod 500 /state/program");
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(
         docker(
@@ -378,6 +383,7 @@ PROGRAM
           "pair"
         )
       )?.groups?.code ?? "";
+    expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
     await page.goto(`${url()}/?code=${code}`);
     await Promise.all([
       page.waitForURL(`${url()}/`),

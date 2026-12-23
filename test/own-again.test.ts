@@ -48,6 +48,16 @@ describe.runIf(process.platform !== "win32")("the server's own files", () => {
     expect(mode(inside)).toBe(0o750);
   });
 
+  it("keep running when they are programs, and all else they had", () => {
+    const program = path.join(inside, "program");
+    writeFileSync(program, "");
+    chmodSync(program, 0o500);
+    chmodSync(inside, 0o050);
+    ownAgain(path.join(top, "state"));
+    expect(mode(program)).toBe(0o700);
+    expect(mode(inside)).toBe(0o750);
+  });
+
   it("never leave the folder by a link, and need not be there", () => {
     const out = path.join(top, "another's");
     writeFileSync(out, "");

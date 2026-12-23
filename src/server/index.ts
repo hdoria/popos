@@ -130,9 +130,12 @@ const internal = (() => {
   }
 })()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-// Before anything in them is read.
-ownAgain(realpathSync(dataDir))
-ownAgain(revocations)
+// Before the server reads anything in them. The commands below run beside a server that may be answering, whose
+// files are its own to open.
+if (!['pair', 'owner', 'reconcile'].includes(process.argv[2] ?? '')) {
+  ownAgain(realpathSync(dataDir))
+  ownAgain(revocations)
+}
 
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {
