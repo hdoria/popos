@@ -20,7 +20,7 @@ The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not st
 | A PostgreSQL database for the installation | PostgreSQL 17 or newer, with `UTF8` encoding, reachable from the server. Document search uses the `pg_c_utf8` [collation](https://www.postgresql.org/docs/17/collation.html), which older versions and other encodings don't have. The server refuses to start on them, before it changes anything. The proof and the tests use PostgreSQL 18.7 ([postgres-proof.md](postgres-proof.md)) |
 | [Node.js](https://nodejs.org) 24+ | From the source only: the Docker image has it |
 | Optional: an AI provider's API key | For agent replies. The owner or an administrator [connects it in the app](postgres-agents.md#ai-providers), or the server has an OpenAI one in `TUCANO_OPENAI_API_KEY`. Without any, people talk and agents don't answer |
-| Optional: a Claude or ChatGPT subscription | In place of a key. The owner or an administrator [signs in to it in the app](postgres-agents.md#subscriptions). The host has to be Linux with kernel 6.2 or newer ([Subscriptions](#subscriptions), below) |
+| Optional: a Claude, ChatGPT or Grok subscription | In place of a key. The owner or an administrator [signs in to it in the app](postgres-agents.md#subscriptions). The host has to be Linux with kernel 6.2 or newer ([Subscriptions](#subscriptions), below) |
 
 The PostgreSQL roles and their permissions are yours to create. [postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
 
@@ -328,22 +328,25 @@ The client gives each send a `clientId`. The server records a receipt for that p
 
 ## Subscriptions
 
-An agent can answer through a [Claude or ChatGPT subscription](postgres-agents.md#subscriptions). The server then runs Claude Code or Codex as a child process and holds it with Landlock and a seccomp filter, protections of the Linux kernel. There is nothing to install in the Docker image.
+An agent can answer through a [Claude, ChatGPT or Grok subscription](postgres-agents.md#subscriptions). The server then runs Claude Code, Codex or Grok Build as a child process and holds it with Landlock and a seccomp filter, protections of the Linux kernel. There is nothing to install in the Docker image.
 
 - **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
 - **Without it** the accounts don't answer, and signing in says that the program couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
-- **Memory.** A call takes about 150 MB. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
-- **Disk and network.** The first sign-in of each kind fetches its program into the data directory. Both then take about 650 MB.
+- **Memory.** A call takes about 150 MB, and 105 MB with Grok. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
+- **Disk and network.** The first sign-in of each kind fetches its program into the data directory. The three then take about 850 MB.
 
   | Program | Fetched from | Download | On disk | Talks to |
   | --- | --- | --- | --- | --- |
   | Claude Code | `downloads.claude.ai` | 330 MB | 330 MB | `claude.ai`, `platform.claude.com`, `api.anthropic.com` |
   | Codex | `github.com`, `release-assets.githubusercontent.com` | 92 MB | 320 MB | `auth.openai.com`, `chatgpt.com` |
+  | Grok Build | `x.ai` | 186 MB on ARM64, 218 MB on x64 | the same | `accounts.x.ai`, `auth.x.ai`, `cli-chat-proxy.grok.com` |
 - **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock and `--seccomp-filter`: util-linux 2.41 or newer.
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
 
-Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a Claude subscription could learn the address. Codex tells its model nothing of the account.
+Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a Claude subscription could learn the address. Codex and Grok tell their models nothing of the account.
+
+Removing a Grok account deletes its sign-in from the server, but Grok doesn't tell xAI. To end the access there too, its person does it in their xAI account.
 
 ## A company's brand
 
