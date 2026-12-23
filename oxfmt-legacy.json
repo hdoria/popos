@@ -423,7 +423,6 @@
   "src/core/zip.ts",
   "src/main/background-qa.ts",
   "src/main/browser.ts",
-  "src/main/connect-page.ts",
   "src/main/home-link.ts",
   "src/main/home-phone-net.ts",
   "src/main/image-bytes.ts",

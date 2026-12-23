@@ -1,0 +1,145 @@
+// The codes sent by email and the messages that carry them, as rows in the
+// caller's transaction (docs/adr/0013). Signing in (email-sign-in.ts) and
+// confirming one's own address (my-email.ts) use the same ones.
+import { randomInt, randomUUID } from "node:crypto";
+
+import type { PoolClient } from "pg";
+
+import { isLang } from "../../shared/lang";
+import type { Lang } from "../../shared/lang";
+import { CODE_DIGITS, typedCode } from "../../shared/sign-in-email";
+import type { PendingEmail } from "../../shared/sign-in-email";
+import { sameText } from "./email-secrets";
+import type { EmailSecrets } from "./email-secrets";
+
+const CODE_MS = 10 * 60_000;
+const RESEND_MS = 30_000;
+const MOST_TRIES = 5;
+
+export interface CodeRow {
+  attempts: number;
+  code_hash: string;
+  created_at: string;
+  email: string;
+  expires_at: string;
+  id: string;
+  lang: string;
+  proven_at: string | null;
+}
+
+export type EmailKind = "changed" | "confirm" | "sign-in";
+
+export interface Wrong {
+  left: number;
+  status: "wrong";
+}
+
+export const CODE_COLUMNS =
+  "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at";
+
+export const pendingOf = (row: CodeRow): PendingEmail => ({
+  email: row.email,
+  expiresAt: Number(row.expires_at),
+  resendAt: Number(row.created_at) + RESEND_MS,
+});
+
+export const langIn = (lang: string): Lang => (isLang(lang) ? lang : "en");
+
+export const codeMatches = (
+  secrets: EmailSecrets,
+  row: CodeRow,
+  typed: unknown
+): boolean =>
+  sameText(row.code_hash, secrets.codeHash(row.id, typedCode(typed) ?? ""));
+
+export async function deleteCode(c: PoolClient, id: string): Promise<void> {
+  await c.query("DELETE FROM email_codes WHERE id = $1", [id]);
+}
+
+// One try less. The last one takes the code with it.
+export async function missedCode(c: PoolClient, row: CodeRow): Promise<Wrong> {
+  const left = MOST_TRIES - row.attempts - 1;
+  await c.query(
+    left > 0
+      ? "UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1"
+      : "DELETE FROM email_codes WHERE id = $1",
+    [row.id]
+  );
+  return { left, status: "wrong" };
+}
+
+export async function queueEmail(
+  c: PoolClient,
+  secrets: EmailSecrets,
+  p: {
+    codeId?: string;
+    email: string;
+    expiresAt: number;
+    kind: EmailKind;
+    lang: string;
+    now: number;
+    personId?: string | undefined;
+    says: { code?: string; device: string };
+  }
+): Promise<void> {
+  const id = randomUUID();
+  await c.query(
+    `INSERT INTO email_outbox (id, kind, email, person_id, code_id, lang, sealed, next_at, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
+    [
+      id,
+      p.kind,
+      p.email,
+      p.personId ?? null,
+      p.codeId ?? null,
+      p.lang,
+      secrets.sealer.seal([id], JSON.stringify(p.says)),
+      p.now,
+      p.expiresAt,
+    ]
+  );
+}
+
+// A new code for this address, and the message that takes it there. `device`:
+// which one asks, from a fixed list, since the message says it.
+export async function writeCode(
+  c: PoolClient,
+  secrets: EmailSecrets,
+  p: {
+    device: string;
+    email: string;
+    id: string;
+    lang: Lang;
+    now: number;
+    personId?: string;
+  }
+): Promise<PendingEmail> {
+  const code = String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, "0");
+  const expiresAt = p.now + CODE_MS;
+  const kind = p.personId === undefined ? "sign-in" : "confirm";
+  await c.query(
+    `INSERT INTO email_codes (id, purpose, email, person_id, code_hash, lang, created_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      p.id,
+      kind,
+      p.email,
+      p.personId ?? null,
+      secrets.codeHash(p.id, code),
+      p.lang,
+      p.now,
+      expiresAt,
+    ]
+  );
+  await queueEmail(c, secrets, {
+    codeId: p.id,
+    email: p.email,
+    expiresAt,
+    kind,
+    lang: p.lang,
+    now: p.now,
+    personId: p.personId,
+    says: { code, device: p.device },
+  });
+  return { email: p.email, expiresAt, resendAt: p.now + RESEND_MS };
+}

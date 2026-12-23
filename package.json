@@ -53,6 +53,7 @@
     "linkedom": "^0.18.15",
     "magic-string": "^1.4.3",
     "mammoth": "^1.13.0",
+    "nodemailer": "^11.1.0",
     "open-bot-avatar": "0.5.2",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",

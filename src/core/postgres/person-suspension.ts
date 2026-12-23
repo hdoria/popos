@@ -5,7 +5,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { deviceIdFromHash } from './devices'
 import { drizzleOn } from './drizzle'
-import { agentQuestions, agentReplies, routines, toolApprovals } from './schema'
+import { agentQuestions, agentReplies, emailCodes, routines, toolApprovals } from './schema'
 
 // SQL on `people`: the account was not reactivated since `at`, when something was asked for or a code was made. What
 // began before a suspension stays refused once the account is open again.
@@ -41,5 +41,6 @@ export async function stopEverythingOf(c: PoolClient, id: string, now: number): 
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.status, 'pending')))
   await db.update(agentQuestions).set({ status: 'expired', answers: null, closedAt: now })
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
+  await db.delete(emailCodes).where(eq(emailCodes.personId, id))
   return { devices: keys.map(deviceIdFromHash), replies, routines: paused.length > 0 }
 }

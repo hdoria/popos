@@ -4,9 +4,10 @@ import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
 import { drizzleOn, type Tx } from './drizzle'
+import { forgetEmailOf } from './person-emails'
 import {
   agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
+  documentArrivals, emailOutbox, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -39,6 +40,8 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
     ) INSERT INTO revoked_keys (hash, person_id, revoked_at)
       SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING`, [id, now])
 
+  await forgetEmailOf(c, id)
+  await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
   await clearPersonalItems(db, id)
   await db.delete(documentArrivals).where(eq(documentArrivals.personId, id))
   await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
