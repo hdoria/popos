@@ -652,7 +652,7 @@ const field = (): Element | null =>
 describe("an account's name, changed in place", () => {
   it("saves the typed name and gives the focus back to Rename", async () => {
     answers.renameAiAccount = () => {
-      // Taken: the list says it once read again.
+      // Saved: the list brings the new name when it is read again.
     };
     await show({ accounts: [account({})] });
     await click(button("Renomear", row("Claude de Renata")));
@@ -699,6 +699,26 @@ describe("an account's name, changed in place", () => {
 
     await typeIn(field(), "Claude Popcode 2");
     expect(row("Claude de Renata")?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps the editor while a save is out, whatever Escape or Cancel say", async () => {
+    const saved = later<null>();
+    answers.renameAiAccount = async () => {
+      await saved.answer;
+    };
+    await show({ accounts: [account({})] });
+    await click(button("Renomear", row("Claude de Renata")));
+    await typeIn(field(), "Claude pessoal");
+    await submit(field()?.closest("form"));
+    await press(field(), "Escape");
+    expect(field()).not.toBeNull();
+    expect(
+      button("Cancelar", row("Claude de Renata"))?.hasAttribute("disabled")
+    ).toBeTruthy();
+    saved.give(null);
+    await settle();
+    expect(field()).toBeNull();
+    expect(focused()).toBe(button("Renomear", row("Claude de Renata")));
   });
 
   it("leaves the name as it was on Escape or Cancel, with nothing asked", async () => {

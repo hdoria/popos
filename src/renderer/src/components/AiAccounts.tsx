@@ -194,6 +194,7 @@ function Rename({
         autoComplete="off"
         autoFocus
         maxLength={ACCOUNT_NAME.max}
+        readOnly={busy}
         onChange={(e) => {
           setName(e.target.value);
           setRefusal(null);
@@ -202,7 +203,10 @@ function Rename({
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            onDone();
+            // A save already sent goes through: leaving now would hide it.
+            if (!busy) {
+              onDone();
+            }
           }
         }}
         type="text"
@@ -215,7 +219,12 @@ function Rename({
       >
         {L("ui.pages.save")}
       </button>
-      <button className="btn btn--ghost btn--sm" onClick={onDone} type="button">
+      <button
+        className="btn btn--ghost btn--sm"
+        disabled={busy}
+        onClick={onDone}
+        type="button"
+      >
         {L("ui.dialogs.cancel")}
       </button>
       {refusal !== null && (

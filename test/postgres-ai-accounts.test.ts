@@ -552,6 +552,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: popcode, name: "Claude da Maria" },
       ]);
 
+      // Suspended, they rename nothing, not even their own.
+      await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+        member,
+      ]);
+      try {
+        await expect(
+          rename("Claude Suspenso", popcode, member)
+        ).resolves.not.toBe("ok");
+      } finally {
+        await sql.query("UPDATE people SET suspended_at = NULL WHERE id = $1", [
+          member,
+        ]);
+      }
+
+      // One nobody ever signed in to changes name without a line of its own.
+      const started = await accounts.connect(owner, {
+        name: "Claude Sem Entrada",
+        provider: "anthropic",
+      });
+      await expect(rename("Claude Ainda Sem", started.id)).resolves.toBe("ok");
+      await accounts.cancel(owner, {
+        attempt: started.signIn.attempt,
+        id: started.id,
+      });
+
       // The name and its line in the history go together, or neither.
       await sql.query("ALTER TABLE activity RENAME TO activity_away");
       try {
