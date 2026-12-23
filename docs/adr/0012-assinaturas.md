@@ -14,6 +14,8 @@ O programa não vai na imagem: a licença dele não dá a outros o direito de re
 
 A pessoa abre a página da Anthropic, autoriza e cola na tela o código que a página mostra. O servidor passa o código à entrada do programa que o pediu. Ele não vai para o banco, para o log nem para outra página, vale para aquela tentativa e serve uma vez.
 
+A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela. Se a pessoa deixar de administrar a instalação entre o código e a gravação, a credencial já está na pasta. O servidor então sai da conta, apaga a pasta e registra: a conta volta a pedir entrada.
+
 A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
 **O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.

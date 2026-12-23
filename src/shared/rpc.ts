@@ -463,11 +463,12 @@ export interface Api {
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }
   // Signs in again to an account there is.
   signInAiAccount: (p: { id: string }) => AiSignIn
-  // How the sign-in under way stands; null when there is none.
-  aiAccountSignIn: (p: { id: string }) => AiSignIn | null
+  // How this sign-in stands; null when it is no longer the account's. Only whoever started one knows its attempt.
+  aiAccountSignIn: (p: { id: string; attempt: string }) => AiSignIn | null
   // The code the provider's page gave: it goes to the provider's own program and is not kept.
   finishAiAccount: (p: { id: string; attempt: string; code: string }) => void
-  cancelAiAccount: (p: { id: string }) => void
+  // Ends that sign-in alone. An account that never had one goes with it.
+  cancelAiAccount: (p: { id: string; attempt: string }) => void
   // Signed out and forgotten: agents that use it stop until they get another.
   removeAiAccount: (p: { id: string }) => void
   // The outside services agents may use (src/shared/connections.ts), PostgreSQL's. The owner's and administrators' alone.

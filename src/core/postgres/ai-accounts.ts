@@ -42,10 +42,14 @@ import { transaction } from "./transaction";
 
 export type PlanPrograms = Pick<
   ClaudeAccounts,
-  "answer" | "cancel" | "code" | "remove" | "signIn" | "signInNow"
+  "answer" | "cancel" | "code" | "remove" | "signIn" | "signInNow" | "signOut"
 >;
 
 type Row = typeof aiAccounts.$inferSelect;
+interface AttemptOf {
+  attempt: string;
+  id: string;
+}
 type Change = (c: PoolClient, db: Tx) => Promise<void>;
 
 // What a failure says of the account. The others say nothing of it.
@@ -100,6 +104,8 @@ export class PostgresAiAccounts {
   private readonly pool: Pool;
   private readonly programs: PlanPrograms;
   private readonly o: AiAccountsOptions;
+  // Who started the last sign-in of each account. It is theirs until it ends.
+  private readonly starters = new Map<string, string>();
 
   constructor(pool: Pool, o: AiAccountsOptions) {
     this.pool = pool;
@@ -227,26 +233,44 @@ export class PostgresAiAccounts {
         throw new Refusal(L("core.ai.accountNameTaken", { name }));
       }
     });
-    return { id, signIn: this.programs.signIn(id, this.o.changed) };
+    return { id, signIn: this.begin(actorId, id) };
   }
 
   // Another sign-in to an account there is. What it has goes on answering until
-  // the new one is finished.
+  // the new one is finished. Never in place of one someone else has under way.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
     await this.look(actorId, id);
+    const now = this.programs.signInNow(id);
+    if (
+      now !== undefined &&
+      now.state !== "failed" &&
+      this.starters.get(id) !== actorId
+    ) {
+      throw new Refusal(L("core.ai.accountBusy"));
+    }
+    return this.begin(actorId, id);
+  }
+
+  private begin(actorId: string, id: string): AiSignIn {
+    this.starters.set(id, actorId);
     return this.programs.signIn(id, this.o.changed);
   }
 
-  async signInNow(actorId: string, id: string): Promise<AiSignIn | null> {
+  // Of this very attempt, which only whoever started it knows.
+  async signInNow(
+    actorId: string,
+    { attempt, id }: AttemptOf
+  ): Promise<AiSignIn | null> {
     await this.look(actorId, id);
-    return this.programs.signInNow(id) ?? null;
+    const now = this.programs.signInNow(id);
+    return now?.attempt === attempt ? now : null;
   }
 
   // The code the provider's page gave. The first account of an installation
   // where nothing answers by default becomes its default.
   async finish(
     actorId: string,
-    p: { id: string; attempt: string; code: string }
+    p: AttemptOf & { code: string }
   ): Promise<void> {
     const askedAt = Date.now();
     await this.look(actorId, p.id);
@@ -258,30 +282,45 @@ export class PostgresAiAccounts {
     if (signed === undefined) {
       throw new Refusal(L("core.ai.accountCode"));
     }
+    try {
+      await this.signedIn(actorId, p.id, signed.plan ?? null, askedAt);
+    } catch (error) {
+      await this.undo(actorId, p.id);
+      throw error;
+    }
+  }
+
+  // `askedAt`: when the code was given, to check who gave it since then.
+  private async signedIn(
+    actorId: string,
+    id: string,
+    plan: string | null,
+    askedAt: number
+  ): Promise<void> {
     const now = Date.now();
     await this.change(
       actorId,
       async (c, db) => {
-        const { name, provider, signedInAt } = await known(db, p.id);
+        const { name, provider, signedInAt } = await known(db, id);
         await db
           .update(aiAccounts)
           .set({
             limitedUntil: null,
-            plan: signed.plan ?? null,
+            plan,
             signedInAt: now,
             status: "ready",
             usage: null,
           })
-          .where(eq(aiAccounts.id, p.id));
+          .where(eq(aiAccounts.id, id));
         await note(
           c,
           actorId,
           signedInAt === null ? "ai.account_connected" : "ai.account_signed_in",
-          { at: now, name, provider, target: p.id }
+          { at: now, name, provider, target: id }
         );
         if (!this.o.ownDefault && (await defaultIn(db)) === null) {
           const model = AI_CATALOG[provider].models[0].id;
-          await putDefault(db, { account: p.id, model, provider }, now);
+          await putDefault(db, { account: id, model, provider }, now);
           await note(c, actorId, "ai.default", { at: now, model, provider });
         }
       },
@@ -289,9 +328,42 @@ export class PostgresAiAccounts {
     );
   }
 
-  // Ends a sign-in under way. An account that never had one goes with it.
-  async cancel(actorId: string, id: string): Promise<void> {
+  // The code was taken and could not be recorded, as when whoever gave it
+  // stopped running the installation meanwhile. What it left answers for nobody:
+  // the account asks for another sign-in, and the history says why.
+  private async undo(actorId: string, id: string): Promise<void> {
+    try {
+      await this.programs.signOut(id);
+    } finally {
+      await transaction(this.pool, async (c) => {
+        await lockAdministration(c);
+        const [row] = await drizzleOn(c)
+          .update(aiAccounts)
+          .set({ limitedUntil: null, status: "signed-out", usage: null })
+          .where(eq(aiAccounts.id, id))
+          .returning();
+        if (row !== undefined) {
+          await note(c, actorId, "ai.account_sign_in_undone", {
+            at: Date.now(),
+            name: row.name,
+            provider: row.provider,
+            target: id,
+          });
+        }
+      });
+      await this.o.reload();
+      this.o.changed?.();
+    }
+  }
+
+  // Ends a sign-in under way, when it is this one. An account that never had
+  // one goes with it.
+  async cancel(actorId: string, { attempt, id }: AttemptOf): Promise<void> {
     await this.look(actorId, id);
+    const now = this.programs.signInNow(id);
+    if (now !== undefined && now.attempt !== attempt) {
+      return;
+    }
     this.programs.cancel(id);
     let gone = false;
     await this.change(actorId, async (_c, db) => {

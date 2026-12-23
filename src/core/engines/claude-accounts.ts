@@ -403,10 +403,15 @@ export class ClaudeAccounts {
     });
   }
 
-  // Ends what runs for the account, signs it out with Anthropic when it can,
-  // and deletes its folder whatever happens.
+  // For good: nothing runs for this account again.
   async remove(account: string): Promise<void> {
     this.gone.add(account);
+    await this.signOut(account);
+  }
+
+  // Ends what runs for the account, signs it out with Anthropic when it can,
+  // and deletes its folder whatever happens.
+  async signOut(account: string): Promise<void> {
     this.cancel(account);
     const its = [...this.running].filter(([, a]) => a === account);
     await this.end(its.map(([child]) => child));
