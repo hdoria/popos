@@ -22,7 +22,10 @@ function reopen(file: string, stat: Stats): void {
   } catch {
     // Another user's was not closed by ours, and is not ours to open.
     if (stat.uid === process.getuid?.()) {
-      chmodSync(file, folder ? 0o700 : 0o600);
+      // A subscription's program is not writable, and must go on running: this
+      // is also read by `server.js pair`, beside the server that runs it.
+      const runs = Math.floor(stat.mode / 0o100) % 2 === 1;
+      chmodSync(file, folder || runs ? 0o700 : 0o600);
     }
   }
 }

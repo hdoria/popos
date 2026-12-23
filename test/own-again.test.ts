@@ -1,5 +1,6 @@
 // What the server keeps on disk after a program of its own user closed it
 // (src/server/own-again.ts).
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   mkdirSync,
@@ -40,6 +41,13 @@ describe.runIf(process.platform !== "win32")("the server's own files", () => {
     expect(mode(path.join(top, "state"))).toBe(0o700);
     expect(mode(inside)).toBe(0o700);
     expect(mode(file)).toBe(0o600);
+  });
+
+  it("go on running when they are a subscription's program, which a command beside the server passes too", () => {
+    const program = path.join(inside, "claude");
+    writeFileSync(program, "#!/bin/sh\nexit 0\n", { mode: 0o500 });
+    ownAgain(path.join(top, "state"));
+    expect(spawnSync(program).status).toBe(0);
   });
 
   it("stay as the operator left them when nothing is closed", () => {
