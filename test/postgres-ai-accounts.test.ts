@@ -473,6 +473,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     };
 
+    const belongsTo = async (whose: string): Promise<void> => {
+      await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
+    };
+
     it("leaves a sign-in to the account's person", async () => {
       const s = await server();
       const { accounts } = s.ai;
@@ -552,9 +556,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await s.connect("Claude Hugo");
       const agent = await s.agent(through(id));
       const folder = path.join(dir, "ai-accounts", id);
-      const belongsTo = async (whose: string): Promise<void> => {
-        await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
-      };
       // The code was taken and its sign-in is in the folder: what comes after
       // it finds other rights than there were.
       const meanwhile = async (change: string) => {
