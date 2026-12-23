@@ -176,7 +176,13 @@ export class PlanAccounts {
   async open(
     accounts: readonly (PlanAccount & { signedInAt: number | null })[]
   ): Promise<void> {
-    await this.folders.open(accounts);
+    await this.folders.open(
+      accounts.map(({ id, provider, signedInAt }) => ({
+        credential: this.o.programs[provider].credential,
+        id,
+        signedInAt,
+      }))
+    );
     // A new image may bring another version: fetched before anyone waits.
     const ahead = async (provider: PlanProvider): Promise<void> => {
       try {

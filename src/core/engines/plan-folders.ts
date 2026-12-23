@@ -3,17 +3,38 @@
 // force is named by when it was recorded, and one being made has a folder
 // apart, which takes its place only once it is recorded. Whatever is given up
 // never touches what the account had. Nothing here opens a program's files.
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
+
+import { isRecord } from "../ai/service";
 
 // Ours, and a single name: it becomes a folder's.
 const ACCOUNT = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 // Of an account nobody ever signed in to: its program says so itself.
 const NONE = "0";
 
+// Of an account whose one sign-in is being moved. No account's name has a dot.
+const MOVING = ".moving";
+
 const drop = async (folder: string): Promise<void> => {
   await rm(folder, { force: true, recursive: true });
 };
+
+// What is there itself, never what it is a way to.
+async function kindOf(at: string): Promise<"file" | "folder" | undefined> {
+  try {
+    const found = await lstat(at);
+    if (found.isFile()) {
+      return "file";
+    }
+    return found.isDirectory() ? "folder" : undefined;
+  } catch (error) {
+    if (isRecord(error) && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 // Leaves there only the files it names: whatever else a program wrote, or was
 // made to write, may set how it runs the next time.
@@ -29,6 +50,13 @@ export async function onlyThese(
         await drop(path.join(folder, f.name));
       })
   );
+}
+
+export interface Recorded {
+  // The file its program keeps a sign-in in, by its name alone.
+  credential: string;
+  id: string;
+  signedInAt: number | null;
 }
 
 export interface Placed {
@@ -53,10 +81,13 @@ export class PlanFolders {
 
   // At the server's start: all but the sign-ins in force goes. A server that
   // stopped half way may have left one that nothing recorded.
-  async open(
-    accounts: readonly { id: string; signedInAt: number | null }[]
-  ): Promise<void> {
+  async open(accounts: readonly Recorded[]): Promise<void> {
     await mkdir(this.dir, { mode: 0o700, recursive: true });
+    await Promise.all(
+      accounts.map(async (account) => {
+        await this.moved(account);
+      })
+    );
     for (const { id, signedInAt } of accounts) {
       if (signedInAt !== null) {
         this.inForce.set(id, String(signedInAt));
@@ -79,6 +110,28 @@ export class PlanFolders {
     };
     const folders = await readdir(this.dir);
     await Promise.all(folders.map(left));
+  }
+
+  // The server's first version with subscriptions kept an account's one sign-in
+  // in the account's folder itself. That folder becomes the one in force, whole.
+  // A server that stops between the moves finishes them at its next start.
+  private async moved({ credential, id, signedInAt }: Recorded): Promise<void> {
+    if (signedInAt === null) {
+      return;
+    }
+    const account = this.of(id);
+    const moving = `${account}${MOVING}`;
+    const folder = path.join(account, String(signedInAt));
+    if ((await kindOf(folder)) !== undefined) {
+      return;
+    }
+    if ((await kindOf(path.join(account, credential))) === "file") {
+      await rename(account, moving);
+    }
+    if ((await kindOf(moving)) === "folder") {
+      await mkdir(account, { mode: 0o700, recursive: true });
+      await rename(moving, folder);
+    }
   }
 
   private of(account: string): string {
