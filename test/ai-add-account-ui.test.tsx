@@ -61,6 +61,7 @@ vi.mock(import("../src/renderer/src/components/Modal"), () => ({
     </div>
   ),
 }));
+const { Refused } = await import("../src/renderer/src/rpc-errors");
 const { getState } = await import("../src/renderer/src/store");
 const { createRoot } = await import("react-dom/client");
 const { AiProvidersCard } =
@@ -292,9 +293,7 @@ describe("AI accounts, added from one button", () => {
           ? String(p.name)
           : "";
       if (name === "Claude de Renata") {
-        throw new Error(
-          `Já existe uma conta chamada ${name}. Escolha outro nome.`
-        );
+        throw new Refused("Esse nome já é de outra conta.", "name-taken");
       }
       return { id: "acc-9", signIn: waiting() };
     };
@@ -310,8 +309,9 @@ describe("AI accounts, added from one button", () => {
 
   it("says any other refusal, and tries no other name", async () => {
     answers.connectAiAccount = () => {
-      throw new Error(
-        "Só quem administra a instalação conecta uma assinatura."
+      throw new Refused(
+        "Só quem administra a instalação conecta Claude de Renata.",
+        "not-allowed"
       );
     };
     await show({});
@@ -319,7 +319,7 @@ describe("AI accounts, added from one button", () => {
     await click(button("Claude", dialog()));
     expect(asked("connectAiAccount")).toHaveLength(1);
     expect(text(dialog()?.querySelector('[role="alert"]') ?? null)).toBe(
-      "Só quem administra a instalação conecta uma assinatura."
+      "Só quem administra a instalação conecta Claude de Renata."
     );
   });
 
@@ -578,8 +578,9 @@ describe("AI accounts, added from one button", () => {
         typeof p === "object" && p !== null && "name" in p
           ? String(p.name)
           : "";
-      throw new Error(
-        `Já existe uma conta chamada ${name}. Escolha outro nome.`
+      throw new Refused(
+        `Já existe uma conta chamada ${name}. Escolha outro nome.`,
+        "name-taken"
       );
     };
     await show({});

@@ -90,6 +90,10 @@ function nameOf(v: unknown): string {
   return name;
 }
 
+// The page tries another name on its code alone, in any language.
+const nameTaken = (name: string): Refusal =>
+  new Refusal(L("core.ai.accountNameTaken", { name }), "name-taken");
+
 async function accountOf(db: Tx, id: string): Promise<Row | undefined> {
   const [row] = await db.select().from(aiAccounts).where(eq(aiAccounts.id, id));
   return row;
@@ -447,7 +451,7 @@ export class PostgresAiAccounts {
         .onConflictDoNothing()
         .returning({ id: aiAccounts.id });
       if (made.length === 0) {
-        throw new Refusal(L("core.ai.accountNameTaken", { name }));
+        throw nameTaken(name);
       }
     });
     return { id, signIn: this.start(actorId, { id, provider }) };
