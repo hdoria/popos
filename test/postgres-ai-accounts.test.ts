@@ -2,7 +2,7 @@
 // sign in to them, where a code can't be seen, what an agent answers through,
 // a connected service read and written with a person's approval, and what a
 // limit, a sign-out, a removal and a restored copy leave. Claude Code is
-// test/helpers/fake-claude.ts and Codex fake-codex.ts: no account is signed in
+// test/helpers/fake-claude.ts, Codex fake-codex.ts and Grok fake-grok.ts: no account is signed in
 // to. Real PostgreSQL in
 // Docker: only with POSTGRES_PROOF=1.
 
@@ -42,7 +42,7 @@ import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { AdministrationRefusal } from "../src/shared/administration";
-import { AI_CATALOG } from "../src/shared/ai-providers";
+import { AI_CATALOG, modelsOf } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import {
@@ -54,6 +54,8 @@ import {
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
 import { fakeCodex, Person } from "./helpers/fake-codex";
 import type { FakeCodex, FakeSignIn } from "./helpers/fake-codex";
+import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
+import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import {
   cleanProof,
@@ -110,7 +112,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let dir = "";
     let claude: FakeClaude;
     let codex: FakeCodex;
-    // What the person does at Codex's page.
+    let grok: FakeGrok;
+    // What the person does at Codex's page, or Grok's.
     let person: FakeSignIn;
     // What a round waits for before its program, as for a place of its own.
     let held: Promise<void> | undefined;
@@ -141,6 +144,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             await held;
             return codex.bin;
           },
+          grok: () => grok.bin,
         }),
       });
       await programs.open(await planAccounts(pool));
@@ -220,11 +224,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ).resolves.toBe("ok");
         return await forEveryone(id);
       };
-      // Codex's is finished at its page.
-      const connectCodex = async (name: string): Promise<string> => {
+      // These are finished at their pages.
+      const connectAtPage = async (
+        name: string,
+        provider: "openai" | "xai"
+      ): Promise<string> => {
         const { id, signIn: started } = await ai.accounts.connect(owner, {
           name,
-          provider: "openai",
+          provider,
         });
         const { attempt } = started;
         await vi.waitFor(
@@ -270,7 +277,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ai,
         ask,
         connect,
-        connectCodex,
+        connectAtPage,
         connectors,
         give,
         news,
@@ -332,6 +339,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ),
         signIn: async (n) => await person(n),
       });
+      grok = await fakeGrok(dir, {
+        answer: async ({ account }, n) => {
+          const { calls, text: said } = await respond(
+            {
+              account: `${GOOD}${account}`,
+              args: [],
+              env: {},
+              input: [],
+              tools: [],
+            },
+            n
+          );
+          return {
+            ...(said === undefined ? {} : { text: said }),
+            asks: (calls ?? []).map((c) => ({
+              input: { tool_input: c.arguments, tool_name: `popos__${c.name}` },
+            })),
+          };
+        },
+        signIn: async (n) => await person(n),
+      });
     });
 
     afterEach(async () => {
@@ -341,6 +369,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       claude.close();
       codex.close();
+      grok.close();
       await rm(dir, { force: true, recursive: true });
       remotes.splice(0);
       await sql.query(
@@ -624,7 +653,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("signs in to Codex at its own page and answers through it", async () => {
       const s = await server();
-      const id = await s.connectCodex("Codex Popcode");
+      const id = await s.connectAtPage("Codex Popcode", "openai");
       expect(s.ai.state()).toBe("available");
       const choice: AiChoice = {
         account: id,
@@ -726,9 +755,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([{ name: "Codex Popcode" }]);
     }, 60_000);
 
+    it("signs in to Grok at its own page, and answers through that alone", async () => {
+      const s = await server();
+      const ana = new Person();
+      person = ana.signIn;
+      const { id, signIn } = await s.ai.accounts.connect(owner, {
+        name: "Grok Popcode",
+        provider: "xai",
+      });
+      const { attempt } = signIn;
+      await s.waits(id, attempt);
+      await expect(
+        s.ai.accounts.signInNow(owner, { attempt, id })
+      ).resolves.toMatchObject({ url: GROK_PAGE, userCode: GROK_CODE });
+      ana.acts("grok");
+      await vi.waitFor(
+        async () => {
+          const now = await s.ai.accounts.signInNow(owner, { attempt, id });
+          expect(now?.state).toBe("done");
+        },
+        { timeout: 10_000 }
+      );
+      const [{ id: model }] = AI_CATALOG.xai.models;
+      const choice: AiChoice = { account: id, model, provider: "xai" };
+      await expect(s.ai.settings(owner)).resolves.toMatchObject({
+        accounts: [
+          {
+            answers: "owner",
+            name: "Grok Popcode",
+            provider: "xai",
+            state: "ready",
+          },
+        ],
+        default: choice,
+      });
+      const agent = await s.agent(choice);
+      await expect(s.ask(agent.id, "Hello?", owner)).resolves.toMatchObject({
+        said: "from grok",
+        status: "done",
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "account-private",
+      });
+      expect(grok.calls).toHaveLength(1);
+      // There is no key of xAI's to answer by.
+      await expect(
+        refusal(s.agent({ model, provider: "xai" }))
+      ).resolves.not.toBe("ok");
+      await s.ai.accounts.remove(owner, id);
+      expect(grok.signedOut).toStrictEqual(["grok"]);
+      expect(readdirSync(path.join(dir, "ai-accounts"))).toStrictEqual([]);
+      await expect(everything(sql)).resolves.not.toContain("ana@example.com");
+    }, 60_000);
+
     it.each([
       ["Claude Code", "anthropic"],
       ["Codex", "openai"],
+      ["Grok Build", "xai"],
     ] as const)(
       "reads a connected service and writes to it only once someone approves, through %s",
       async (_program, provider) => {
@@ -755,14 +838,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         remotes.push(remote.origin);
         const s = await server();
         const account =
-          provider === "openai"
-            ? await s.connectCodex("Codex Popcode")
-            : await s.connect("Claude Hugo");
-        const agent = await s.agent(
-          provider === "openai"
-            ? { account, model: "gpt-6.2-sol", provider }
-            : through(account)
-        );
+          provider === "anthropic"
+            ? await s.connect("Claude Hugo")
+            : await s.connectAtPage("Popcode", provider);
+        const [{ id: model }] = modelsOf({ account, provider });
+        const agent = await s.agent({ account, model, provider });
         const linear = await s.connectors.connect(owner, {
           auth: "none",
           name: "Linear",
@@ -800,8 +880,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         };
         const reply = await s.ask(agent.id, "Look at the issues and add one");
         expect(remote.calls).toStrictEqual([{ args: {}, name: "find_issues" }]);
-        const { calls: asked } = provider === "openai" ? codex : claude;
-        expect(JSON.stringify(asked[1]?.input)).toContain("the pear fell");
+        const asked = {
+          anthropic: claude.calls[1]?.input,
+          openai: codex.calls[1]?.input,
+          xai: grok.calls[1]?.prompt,
+        }[provider];
+        expect(JSON.stringify(asked)).toContain("the pear fell");
         expect(reply.proposal).toMatchObject({
           call: "create_issue",
           service: "Linear",
