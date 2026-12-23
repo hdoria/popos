@@ -32,7 +32,7 @@ A sign-in at the service's page works once, for the person who started it, withi
 | Waiting for a check | The installation was restored from a backup. Check it, then give the agents their access again |
 | Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed. One connected with no sign-in has none to do again: remove it and connect the service again |
 
-**Check** asks the service for its tools again. **Connect again** replaces the token or the sign-in and keeps the agents' access. **Remove** erases what signs in to it, its tools and every agent's access. Nothing changes at the service itself, so revoke the token there too.
+**Check** asks the service for its tools again. **Connect again** replaces the token or the sign-in, keeps the agents' access and ends the requests waiting for approval. **Remove** erases what signs in to it, its tools and every agent's access. Nothing changes at the service itself, so revoke the token there too.
 
 Limits are in `CONNECTION_LIMITS` ([connections.ts](../src/shared/connections.ts)) and `TOOL_LIMITS` ([session.ts](../src/core/remote-mcp/session.ts)). A tool that is malformed or too large is left out, and the connector says how many were.
 
@@ -54,23 +54,26 @@ An agent with access gets three tools, the same for every service and every [AI 
 
 The code is in `src/shared/agent-service-tools.ts` and `src/core/postgres/connector-use.ts`. Limits are in `SERVICE_LIMITS`: six rounds of tools in an answer, 2,000 characters of arguments in a reading, 8,000 in a request, and 8,000 characters of each result for the model. An answer that used a service has 90 seconds in all, and each reading 20.
 
-An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Once it read something of the team's, it reads no service. This keeps a hostile text in one place from sending private data to another. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
+A whole number too large to arrive as written is refused, and the model is told to send it as text. A tool whose arguments don't fit the limit is listed without them, and says so.
+
+An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Once it read something of the team's, it reads no service. This keeps a hostile text in one place from sending private data to another. A round that carries the person's notes or the conversation's summary doesn't offer `service_read`. Looking a tool up reads only this server's database, and takes both out of the rounds that follow. What the model wrote or reasoned before that stays with it. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
 
 In a channel, services are available only while everyone who reads it sees the agent. [Routines](postgres-routines.md) and new attempts at an answer don't use them.
 
 ### Approve a change
 
-The card shows the service, the tool and the exact arguments. A hidden character shows as its code. Only the person who asked sees it and decides, within 24 hours. "Always allow" is refused. In a channel, the agent's note says neither the service nor the tool.
+The card shows the service, the tool and the exact arguments. A character that would hide shows as its code, except one picture selector right after an emoji. Only the person who asked sees it and decides, within 24 hours. "Always allow" is refused. In a channel, the agent's note says neither the service nor the tool.
 
-Approving sends the call once, as shown. The server first asks the service for its tools again and checks the person, the conversation, the agent and its access.
+Approving sends the call once, as shown. The server first asks the service for its tools again and checks the person, the conversation, the agent and its access. The last check happens once the connection is open, right before the call is handed to it. After access is taken away, no call is handed over; one from just before may still be on its way.
 
 | Outcome | Meaning |
 | --- | --- |
 | `done` | The service confirmed |
-| `failed` | The service refused it, or it was never sent |
+| `failed` | The service said it did not take it, the tool answered with an error, or it was never sent |
 | `revoked` | Someone lost access before it was sent. Taking the agent's access away and giving it back also ends what it asked before |
 | `changed` | The tool is gone, or its description, arguments or class changed. It was not sent |
-| `unknown` | It was sent, and nothing says whether it happened: a timeout, a lost connection, or a server that stopped. Look at the service before asking again |
+| `reconnected` | Someone signed in to the service again after it was asked, maybe with another account. It was not sent, and what was waiting ends at once. Renewing a token by itself ends nothing |
+| `unknown` | It was sent, and nothing says whether it happened: a timeout, a lost connection, an error inside the service, or a server that stopped. Look at the service before asking again |
 
 An approved call has 45 seconds and is never sent a second time. The card never shows the service's own words.
 
