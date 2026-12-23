@@ -71,7 +71,6 @@ export const grokEnvironment = (o: {
   GROK_DISABLE_AUTOUPDATER: "1",
   GROK_DISABLE_EXPERIMENTS: "1",
   GROK_HOME: o.home,
-  GROK_MANAGED_CONFIG: "0",
   GROK_MAX_RETRIES: "0",
   GROK_MEMORY: "0",
   GROK_PROMPT_SUGGESTIONS: "0",
