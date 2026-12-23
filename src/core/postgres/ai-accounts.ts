@@ -288,26 +288,25 @@ export class PostgresAiAccounts {
     return now?.attempt === attempt ? now : null;
   }
 
-  // The code the provider's page gave.
+  // The code the provider's page gave, and the plan it signed in to.
   async finish(
     actorId: string,
     p: AttemptOf & { code: string }
-  ): Promise<void> {
+  ): Promise<SignedIn> {
     await this.look(actorId, p.id);
     const code = p.code.trim();
     const signed =
       code.length > SIGN_IN_CODE.max
         ? undefined
         : await this.programs.code(p.id, p.attempt, code);
-    if (signed === undefined || signed === "declined") {
-      throw new Refusal(L("core.ai.accountCode"));
+    if (signed === undefined || signed === "unsure") {
+      throw new Refusal(
+        signed === undefined
+          ? L("core.ai.accountCode")
+          : L("core.ai.accountUnsure")
+      );
     }
-    if (signed === "managed") {
-      throw new Refusal(L("core.ai.accountManaged"));
-    }
-    if (signed === "unsure") {
-      throw new Refusal(L("core.ai.accountUnsure"));
-    }
+    return signed;
   }
 
   // The first account of an installation where nothing answers by default

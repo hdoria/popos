@@ -68,8 +68,9 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     async (actorId, p) => await accounts.signInNow(actorId, p)
   );
   on("finishAiAccount", async (actorId, p) => {
-    await accounts.finish(actorId, p);
+    const signed = await accounts.finish(actorId, p);
     pages.aiChanged();
+    return signed;
   });
   on("cancelAiAccount", async (actorId, p) => {
     await accounts.cancel(actorId, p);

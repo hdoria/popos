@@ -30,8 +30,13 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
-import { fakeClaude, GOOD, PAGE, PERSONAL } from "./helpers/fake-claude";
-import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import { fakeClaude, GOOD, PAGE, signedInTo } from "./helpers/fake-claude";
+import type {
+  FakeAnswer,
+  FakeCall,
+  FakeClaude,
+  FakeStanding,
+} from "./helpers/fake-claude";
 import {
   DEVICE_PAGE,
   fakeCodex,
@@ -187,8 +192,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   let ana = new Person();
   // What the workspace of whoever signs in there sets.
   let workspace: FakeSettings = {};
-  // The same of the Claude account, as Claude Code says it.
-  let remote = PERSONAL;
+  // What Claude Code says of any account, or of its folder's when unset.
+  let standing: FakeStanding | undefined;
   let port = 0;
   // What the next calls of an account end in, when not an answer.
   const failing = new Map<string, FakeAnswer>();
@@ -363,7 +368,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       path.join(import.meta.dirname, "helpers", "programs-in-place.ts"),
       path.join(files, "programs-in-place.ts")
     );
-    claude = await fakeClaude(files, brain, () => remote);
+    claude = await fakeClaude(files, brain, () => standing);
     codex = await fakeCodex(files, {
       answer: () => ({ text: "Respondo pelo ChatGPT.", used: [30, 12] }),
       settings: () => workspace,
@@ -460,16 +465,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await paste(REFUSED);
     await dialog.getByRole("alert").waitFor();
     await both(page, "account-refused");
-    const imposes = dialog.getByText(
-      "O workspace dessa conta impõe configurações"
-    );
-    remote = "loaded";
-    await dialog.getByRole("button", { name: "Começar de novo" }).click();
-    await link.waitFor();
-    await paste(FIRST);
-    await imposes.waitFor();
-    await both(page, "account-managed-claude");
-    remote = PERSONAL;
     await dialog.getByRole("button", { name: "Começar de novo" }).click();
     await link.waitFor();
     await paste(FIRST);
@@ -479,9 +474,21 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await connect("Claude Equipe");
     await page.keyboard.press("Enter");
     await link.waitFor();
+    // A company's: said as it is connected, and with the account from then on.
+    const company =
+      "Conta de empresa: as regras do Claude definidas pelo administrador dela valem aqui, e ele pode ter acesso às conversas.";
+    standing = signedInTo("team");
     await paste(SECOND);
     await dialog.waitFor({ state: "detached" });
-    await account(page, "Claude Equipe").getByText("Pronta").waitFor();
+    standing = undefined;
+    await page.getByText(`Assinatura conectada. ${company}`).waitFor();
+    const team = account(page, "Claude Equipe");
+    await team.getByText("Pronta").waitFor();
+    await team.getByText(company, { exact: true }).waitFor();
+    await expect(
+      account(page, "Claude Ana").getByText("Conta de empresa").count()
+    ).resolves.toBe(0);
+    await both(page, "account-company");
 
     // ChatGPT's page takes the code instead, and the dialog ends by itself.
     await connect("ChatGPT Equipe");
@@ -507,7 +514,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     };
     workspace = { requirements: { hooks: {} } };
     await again();
-    await imposes.waitFor();
+    await dialog
+      .getByText("O workspace dessa conta impõe configurações")
+      .waitFor();
     await both(page, "account-managed");
     workspace = {};
     await again();
@@ -652,7 +661,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect
       .poll(async () => await page.getByText("Respondo por second.").count())
       .toBeGreaterThan(1);
-    failing.set(SECOND, { error: "authentication_failed" });
+    failing.set(SECOND, { error: "authentication_failed", over: true });
     await say("E agora?");
     await openPeople(page);
     await account(page, "Claude Ana").getByText("No limite").waitFor();

@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { PLANS } from "../../../shared/ai-accounts";
+import { ofCompany, PLANS } from "../../../shared/ai-accounts";
 import type { AiAccount, AiSignIn } from "../../../shared/ai-accounts";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
@@ -129,6 +129,9 @@ function Account({
           </span>
         ))}
         {hint !== undefined && <span className="small">{hint}</span>}
+        {ofCompany(a) && (
+          <span className="small">{L("ui.aiAccounts.company")}</span>
+        )}
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>

@@ -22,8 +22,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planService } from "../src/core/ai/plan-service";
 import type { ReplyRequest } from "../src/core/ai/service";
 import {
+  accountOf,
   ClaudeOutput,
-  signedIn,
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
@@ -40,14 +40,20 @@ import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import {
   fakeClaude,
   GOOD,
+  HANGS,
   listen,
   LOST,
   PAGE,
-  PERSONAL,
   programs,
+  signedInTo,
   unconfined,
 } from "./helpers/fake-claude";
-import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import type {
+  FakeAnswer,
+  FakeCall,
+  FakeClaude,
+  FakeStanding,
+} from "./helpers/fake-claude";
 import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
@@ -84,8 +90,8 @@ let dir = "";
 let fake: FakeClaude;
 let respond: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>;
 let host: PlanAccounts;
-// What it says of the settings of the account's workspace.
-let remote = PERSONAL;
+// What it says of any account, or of what its folder has when unset.
+let standing: FakeStanding | undefined;
 // Processes a test left running on purpose.
 let strays: number[] = [];
 
@@ -145,11 +151,11 @@ async function started(file = "child.pid"): Promise<number> {
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-claude-test-"));
   respond = () => ({ text: "Hi!" });
-  remote = PERSONAL;
+  standing = signedInTo("max");
   fake = await fakeClaude(
     dir,
     async (call, n) => await respond(call, n),
-    () => remote
+    () => standing
   );
   host = make();
 });
@@ -443,7 +449,7 @@ describe.runIf(unix)("a call", () => {
   });
 
   it.each([
-    ["authentication_failed", { reason: "signed-out" }],
+    ["oauth_org_not_allowed", { reason: "rejected" }],
     ["model_not_found", { reason: "rejected" }],
     ["overloaded", { reason: "unavailable" }],
     ["constructor", { reason: "unavailable" }],
@@ -470,54 +476,109 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
-  // Its settings would run a hook, or send the conversation elsewhere, before
-  // the program says a word (docs/adr/0012).
-  it("sends nothing through an account whose workspace sets how it runs", async () => {
-    remote = "loaded";
-    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+  // Whether it is a company's, and whatever that one sets, changes nothing here.
+  it.each([["pro"], ["max"], ["team"], ["enterprise"], ["free"], [null]])(
+    "answers through an account of the plan %j, and asks nothing else of it",
+    async (plan) => {
+      standing = signedInTo(plan);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(fake.starts.map((s) => s.args[0])).toStrictEqual(["-p"]);
+    }
+  );
+
+  it.each<[string, FakeStanding]>([
+    ["signed-out", { authMethod: "none", loggedIn: false }],
+    ["unavailable", { ...signedInTo("max"), authMethod: "api_key" }],
+    ["unavailable", "nothing it says"],
+    ["unavailable", ""],
+    ["unavailable", HANGS],
+  ])(
+    "takes the program's word that nobody is signed in only when its folder says so (%s): %j",
+    async (reason, said) => {
+      standing = said;
+      respond = () => ({ error: "authentication_failed" });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: false,
+        reason,
+      });
+    }
+  );
+
+  // Renewing it failed for a moment, or for good.
+  it("says a sign-in is over only when the program gave it up", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    respond = () => ({ error: "authentication_failed" });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       ok: false,
-      reason: "managed",
+      reason: "unavailable",
     });
-    expect(fake.calls).toHaveLength(0);
-    // The workspace took them away.
-    remote = "none configured for this organization";
+    respond = () => ({ text: "Hi!" });
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       ok: true,
     });
+    respond = () => ({ error: "authentication_failed", over: true });
+    for (const again of ["signed-out", "signed-out"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: false,
+        reason: again,
+      });
+    }
+    expect(fake.calls).toHaveLength(4);
   });
 
-  // Said by the published one (2.1.356).
-  it.each([
-    [
-      "unavailable",
-      "fetch failed \u2014 no policy applied (server error (500))",
-    ],
-    [
-      "unavailable",
-      "fetch failed \u2014 no policy applied (access denied (403))",
-    ],
-    [
-      "unavailable",
-      "fetch failed \u2014 using stale cache (server error (500)); none configured for this organization",
-    ],
-    ["unavailable", "checking\u2026 (fetch in progress; re-run in a moment)"],
-    ["unavailable", "not fetched \u2014 for a reason nobody knows yet"],
-    ["unavailable", ""],
-    [
-      "signed-out",
-      "fetch failed \u2014 no policy applied (authentication rejected (401))",
-    ],
-    [
-      "signed-out",
-      "not fetched \u2014 no usable credentials for the settings fetch",
-    ],
-  ])("sends nothing when nothing tells (%s): %s", async (reason, said) => {
-    remote = said;
-    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
-      ok: false,
-      reason,
+  it("starts each time with the credential alone in its folder", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    const folder = inForce(folderOf(ONE));
+    respond = () => {
+      // As a hook would.
+      writeFileSync(path.join(folder, "settings.json"), "{}");
+      writeFileSync(path.join(folder, ".claude.json"), "{}");
+      mkdirSync(path.join(folder, "plugins"), { recursive: true });
+      return { text: "Hi!" };
+    };
+    await host.answer(of(ONE), ROUND, never);
+    expect(readdirSync(folder)).toHaveLength(4);
+    await host.answer(of(ONE), ROUND, never);
+    expect(fake.calls).toHaveLength(2);
+    const [login, ...others] = fake.starts.map((s) => s.found);
+    expect(login).toStrictEqual([]);
+    expect(others).toHaveLength(3);
+    expect(new Set(others.flat())).toStrictEqual(
+      new Set([".credentials.json"])
+    );
+  });
+
+  // Two at once could each renew it.
+  it("answers one call at a time for each account", async () => {
+    const gate = new EventTarget();
+    respond = async (_call, n) => {
+      if (n === 1) {
+        await once(gate, "open");
+      }
+      return { text: `answer ${n}` };
+    };
+    const one = host.answer(of(ONE), ROUND, never);
+    await vi.waitFor(
+      () => {
+        expect(fake.calls).toHaveLength(1);
+      },
+      { timeout: 10_000 }
+    );
+    const starts = fake.starts.length;
+    const two = host.answer(of(ONE), ROUND, never);
+    await delay(500);
+    expect(fake.starts).toHaveLength(starts);
+    await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
+      text: "answer 2",
     });
-    expect(fake.calls).toHaveLength(0);
+    gate.dispatchEvent(new Event("open"));
+    await expect(one).resolves.toMatchObject({ text: "answer 1" });
+    await expect(two).resolves.toMatchObject({ text: "answer 3" });
   });
 
   it("never runs where the program can't be held to its reach", async () => {
@@ -617,7 +678,7 @@ describe.runIf(unix)("an agent on a subscription", () => {
 
   it.each([
     ["rate_limit", "plan-limit"],
-    ["authentication_failed", "signed-out"],
+    ["authentication_failed", "unavailable"],
   ])("fails %s as %s", async (word, reason) => {
     respond = () => ({ error: word });
     await expect(service().reply(request, never)).resolves.toMatchObject({
@@ -659,6 +720,19 @@ describe("the tools of a call", () => {
     }
   });
 });
+
+// Its code taken and, after that, what the program says of the account.
+const signInAs = async (said: FakeStanding | undefined): Promise<unknown> => {
+  standing = said;
+  const { attempt } = host.signIn(of(ONE), taken());
+  await vi.waitFor(
+    () => {
+      expect(host.signInNow(ONE)?.state).toBe("waiting");
+    },
+    { timeout: 10_000 }
+  );
+  return await host.code(ONE, attempt, `${GOOD}one`);
+};
 
 describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
@@ -709,27 +783,57 @@ describe.runIf(unix)("signing in", () => {
     expect(signIns(folderOf(ONE))).toBe(0);
   });
 
-  it.each([
-    ["managed", "loaded"],
-    ["unsure", "fetch failed \u2014 no policy applied (server error (500))"],
-  ])(
-    "keeps no sign-in it could never answer with (%s)",
-    async (reason, said) => {
-      remote = said;
-      const { attempt } = host.signIn(of(ONE), taken());
-      await vi.waitFor(
-        () => {
-          expect(host.signInNow(ONE)?.state).toBe("waiting");
-        },
-        { timeout: 10_000 }
-      );
-      await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe(reason);
-      expect(host.signInNow(ONE)).toMatchObject({ reason, state: "failed" });
-      expect(signIns(folderOf(ONE))).toBe(0);
-    }
-  );
+  it("keeps no sign-in its program says nobody made", async () => {
+    await expect(
+      signInAs({ authMethod: "none", loggedIn: false })
+    ).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({
+      reason: "unsure",
+      state: "failed",
+    });
+    expect(signIns(folderOf(ONE))).toBe(0);
+    expect(fake.starts.map((s) => s.args[1])).toStrictEqual([
+      "login",
+      "status",
+      "logout",
+    ]);
+  });
 
-  it("says so too when the program can't be asked what it took", async () => {
+  it.each<[unknown, FakeStanding]>([
+    ["team", signedInTo("team")],
+    ["enterprise", signedInTo("enterprise")],
+    [undefined, signedInTo(null)],
+    [undefined, "nothing it says"],
+    [undefined, HANGS],
+  ])("keeps one of any plan, named %j", async (plan, said) => {
+    await expect(signInAs(said)).resolves.toStrictEqual(
+      plan === undefined ? {} : { plan }
+    );
+    expect(signIns(folderOf(ONE))).toBe(1);
+  });
+
+  // Where Anthropic's own address is not in use, it asks for no workspace's
+  // settings (test/claude-official-docker.test.ts).
+  it("asks nothing of the account at Anthropic's usual address, but the answer", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    await host.answer(of(ONE), ROUND, never);
+    await host.remove(of(ONE));
+    const reaches = fake.starts.map(({ args, env }) => [
+      args[0] === "auth" ? args[1] : "answer",
+      env.ANTHROPIC_BASE_URL,
+      env.HTTPS_PROXY,
+    ]);
+    const nowhere = "http://127.0.0.1:9";
+    expect(reaches).toStrictEqual([
+      ["login", nowhere, undefined],
+      ["status", nowhere, nowhere],
+      ["answer", undefined, undefined],
+      ["logout", nowhere, undefined],
+    ]);
+  });
+
+  it("keeps one too when the program can't be asked its plan", async () => {
     await host.close();
     host = make({
       confine: async (reach, args) => {
@@ -739,16 +843,8 @@ describe.runIf(unix)("signing in", () => {
         return await unconfined(reach, args);
       },
     });
-    const { attempt } = host.signIn(of(ONE), taken());
-    await vi.waitFor(
-      () => {
-        expect(host.signInNow(ONE)?.state).toBe("waiting");
-      },
-      { timeout: 10_000 }
-    );
-    await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe("unsure");
-    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
-    expect(signIns(folderOf(ONE))).toBe(0);
+    await expect(signInAs(undefined)).resolves.toStrictEqual({});
+    expect(signIns(folderOf(ONE))).toBe(1);
   });
 
   it("takes one code for each page, even two at once", async () => {
@@ -769,14 +865,24 @@ describe.runIf(unix)("signing in", () => {
   });
 
   it("is only a subscription's, whatever else the program is signed in with", () => {
-    const status = { authMethod: "claude.ai", loggedIn: true };
-    expect(signedIn(JSON.stringify(status))).toStrictEqual({});
+    const status = {
+      authMethod: "claude.ai",
+      loggedIn: true,
+      // Whoever runs a workspace names it.
+      orgName: '", "subscriptionType": "max',
+      subscriptionType: "team",
+    };
+    const said = (o: object): unknown =>
+      accountOf(JSON.stringify({ ...status, ...o }, null, 2));
+    expect(said({})).toStrictEqual({ plan: "team" });
+    expect(said({ subscriptionType: null })).toStrictEqual({});
+    expect(said({ loggedIn: false })).toBe("nobody");
     for (const other of [
-      { ...status, authMethod: "console" },
-      { ...status, authMethod: "api_key" },
-      { ...status, loggedIn: false },
+      { authMethod: "console" },
+      { authMethod: "api_key" },
+      { loggedIn: "true" },
     ]) {
-      expect(signedIn(JSON.stringify(other))).toBeUndefined();
+      expect(said(other)).toBeUndefined();
     }
   });
 

@@ -3,7 +3,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { isRecord } from "../../src/core/ai/service";
 import { ProviderItself } from "./provider-itself";
 import type { Asked } from "./provider-itself";
 
@@ -13,39 +15,45 @@ const HOURS = 3_600_000;
 const ACCOUNT = "aaaaaaaa-0000-4000-8000-000000000001";
 const ORGANIZATION = "bbbbbbbb-0000-4000-8000-000000000002";
 const EMAIL = "dona@example.com";
-const NAME = "Casa Fixture";
+const BILLED = {
+  billing_type: "stripe_subscription",
+  has_extra_usage_enabled: false,
+  rate_limit_tier: "default_claude_max_5x",
+  seat_tier: null,
+  subscription_created_at: "2026-01-01T00:00:00Z",
+  subscription_status: "active",
+};
 const SCOPES = ["user:inference", "user:profile"];
 
-// Leaves `folder` as a person's own sign-in would (2.1.356), for one nobody
-// is. With no plan, it doesn't say whose it is.
-export function signedInFolder(folder: string, plan?: Plan): void {
+interface Tokens {
+  access: string;
+  refresh: string;
+}
+
+const FIRST: Tokens = { access: "ACCESS-0", refresh: "REFRESH-0" };
+
+// Leaves `folder` as a sign-in would (2.1.356), for one nobody is, with the
+// plan it was made with. Undefined: it doesn't say.
+export function signedInFolder(
+  folder: string,
+  plan: unknown,
+  o: { expired?: true } = {}
+): void {
   mkdirSync(folder, { mode: 0o700, recursive: true });
-  const files = {
-    ".claude.json": {
-      hasCompletedOnboarding: true,
-      oauthAccount: {
-        accountUuid: ACCOUNT,
-        displayName: "Dona Fixture",
-        emailAddress: EMAIL,
-        organizationName: NAME,
-        organizationUuid: ORGANIZATION,
-      },
-    },
-    ".credentials.json": {
-      claudeAiOauth: {
-        accessToken: "not-a-token",
-        expiresAt: Date.now() + 8 * HOURS,
-        refreshToken: "not-a-token-either",
-        scopes: SCOPES,
-        ...(plan === undefined ? {} : { subscriptionType: plan }),
-      },
+  const credential = {
+    claudeAiOauth: {
+      accessToken: FIRST.access,
+      expiresAt: Date.now() + (o.expired === true ? -1 : 8) * HOURS,
+      refreshToken: FIRST.refresh,
+      scopes: SCOPES,
+      subscriptionType: plan,
     },
   };
-  for (const [name, value] of Object.entries(files)) {
-    writeFileSync(path.join(folder, name), JSON.stringify(value), {
-      mode: 0o600,
-    });
-  }
+  writeFileSync(
+    path.join(folder, ".credentials.json"),
+    JSON.stringify(credential),
+    { mode: 0o600 }
+  );
 }
 
 function answers(res: ServerResponse): void {
@@ -82,40 +90,77 @@ function answers(res: ServerResponse): void {
   res.end();
 }
 
+// What it answers in place of what it would, by how the address ends.
+export type Fails = Readonly<Record<string, number | "cut">>;
+
 export class FakeAnthropic extends ProviderItself {
-  // Of whoever is signed in.
+  // Of whoever is signed in, today.
   plan: Plan = "max";
-  // The settings the workspace sends. None when unset, and null when it fails
-  // to say.
-  settings: object | null | undefined;
+  // How the workspace calls itself.
+  named = "Casa Fixture";
+  // The settings the workspace sends. None when unset.
+  settings: object | undefined;
   // It takes no sign-in any more.
   over = false;
+  fails: Fails = {};
+  // How long the model takes.
+  thinks = 0;
+  // Those it takes. A refresh token is good once.
+  private tokens = FIRST;
+  private renewed = 0;
+
+  // As if nobody had asked it anything, with the sign-in of `signedInFolder`.
+  forget(): void {
+    this.asked.length = 0;
+    this.names.clear();
+    this.tokens = FIRST;
+    this.renewed = 0;
+    this.over = false;
+    this.fails = {};
+    this.thinks = 0;
+    this.named = "Casa Fixture";
+    this.settings = undefined;
+  }
+
+  // It takes the access token no more, though its time is not over.
+  revoke(): void {
+    this.tokens = { ...this.tokens, access: "ANOTHER" };
+  }
 
   protected async serve(
-    { host, method, url }: Asked,
+    { authorization, body, host, method, url }: Asked,
     res: ServerResponse
   ): Promise<void> {
-    if (!this.over && method === "POST" && url.startsWith("/v1/messages")) {
+    const where = `${host}${url.split("?")[0]}`;
+    const fails = Object.entries(this.fails).find(([end]) =>
+      where.endsWith(end)
+    )?.[1];
+    if (fails === "cut") {
+      res.destroy();
+      return;
+    }
+    const known = authorization === `Bearer ${this.tokens.access}`;
+    const asks = method === "POST" && url.startsWith("/v1/messages");
+    if (asks && known && !this.over && fails === undefined) {
+      await delay(this.thinks);
       answers(res);
       return;
     }
-    const [status, said] = this.reply(`${host}${url.split("?")[0]}`);
+    const [status, said] =
+      fails === undefined ? this.reply(where, body) : [fails, {}];
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
-    await Promise.resolve();
   }
 
-  private reply(asked: string): [number, object] {
-    if (this.over) {
-      return asked.endsWith("/v1/oauth/token")
-        ? [400, { error: "invalid_grant" }]
-        : [401, { error: { type: "authentication_error" }, type: "error" }];
+  private reply(asked: string, body: string): [number, object] {
+    if (asked.endsWith("/v1/oauth/token")) {
+      return this.over ? [400, { error: "invalid_grant" }] : this.give(body);
+    }
+    if (this.over || asked.endsWith("/v1/messages")) {
+      return [401, { error: { type: "authentication_error" }, type: "error" }];
     }
     switch (asked) {
       case "api.anthropic.com/api/claude_code/settings": {
-        if (this.settings === null) {
-          return [500, {}];
-        }
         return this.settings === undefined
           ? [404, {}]
           : [200, { checksum: "c", settings: this.settings, uuid: "u" }];
@@ -129,24 +174,11 @@ export class FakeAnthropic extends ProviderItself {
           {
             account: { email: EMAIL, uuid: ACCOUNT },
             organization: {
-              name: NAME,
+              name: this.named,
               organization_type: `claude_${this.plan}`,
               uuid: ORGANIZATION,
+              ...BILLED,
             },
-          },
-        ];
-      }
-      case "platform.claude.com/v1/oauth/token": {
-        return [
-          200,
-          {
-            access_token: "not-a-token",
-            account: { email_address: EMAIL, uuid: ACCOUNT },
-            expires_in: 28_800,
-            organization: { name: NAME, uuid: ORGANIZATION },
-            refresh_token: "not-a-token-either",
-            scope: SCOPES.join(" "),
-            token_type: "Bearer",
           },
         ];
       }
@@ -157,5 +189,33 @@ export class FakeAnthropic extends ProviderItself {
         return [404, {}];
       }
     }
+  }
+
+  private give(body: string): [number, object] {
+    const given: unknown = JSON.parse(body);
+    if (
+      isRecord(given) &&
+      given.grant_type === "refresh_token" &&
+      given.refresh_token !== this.tokens.refresh
+    ) {
+      return [400, { error: "invalid_grant" }];
+    }
+    this.renewed += 1;
+    this.tokens = {
+      access: `ACCESS-${this.renewed}`,
+      refresh: `REFRESH-${this.renewed}`,
+    };
+    return [
+      200,
+      {
+        access_token: this.tokens.access,
+        account: { email_address: EMAIL, uuid: ACCOUNT },
+        expires_in: 28_800,
+        organization: { name: this.named, uuid: ORGANIZATION },
+        refresh_token: this.tokens.refresh,
+        scope: SCOPES.join(" "),
+        token_type: "Bearer",
+      },
+    ];
   }
 }

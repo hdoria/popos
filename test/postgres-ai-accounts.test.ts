@@ -50,11 +50,16 @@ import {
   fakeClaude,
   GOOD,
   LOST,
-  PERSONAL,
+  signedInTo,
   programs as standIns,
   unconfined,
 } from "./helpers/fake-claude";
-import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import type {
+  FakeAnswer,
+  FakeCall,
+  FakeClaude,
+  FakeStanding,
+} from "./helpers/fake-claude";
 import { fakeCodex, Person } from "./helpers/fake-codex";
 import type {
   FakeCodex,
@@ -129,9 +134,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let person: FakeSignIn;
     // What Codex waits for before it says how its account is.
     let opens: () => FakeStatus | Promise<FakeStatus>;
+    // What Claude Code says of any account, or of its folder's when unset.
+    let standing: FakeStanding | undefined;
     // What Codex says it runs with.
-    // What Claude Code says of the settings of the account's workspace.
-    let imposed = PERSONAL;
     let runsWith: FakeSettings;
     // What a round waits for before its program, as for a place of its own.
     let held: Promise<void> | undefined;
@@ -328,11 +333,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       respond = ({ account }) => ({
         text: `from ${account.slice(GOOD.length)}`,
       });
-      imposed = PERSONAL;
+      standing = undefined;
       claude = await fakeClaude(
         dir,
         async (call, n) => await respond(call, n),
-        () => imposed
+        () => standing
       );
       person = () => "codex";
       opens = () => "said";
@@ -960,7 +965,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ],
       });
 
+      // It could not be renewed for a moment, which says nothing of it.
       respond = () => ({ error: "authentication_failed" });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "unavailable",
+      });
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      respond = () => ({ error: "authentication_failed", over: true });
       await expect(s.ask(agent.id)).resolves.toMatchObject({
         reason: "signed-out",
         said: L("core.agentNotes.signedOut"),
@@ -995,7 +1006,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { timeout: 10_000 }
       );
       await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
-      end?.({ error: "authentication_failed" });
+      end?.({ error: "authentication_failed", over: true });
       await expect(old).resolves.toMatchObject({ reason: "signed-out" });
       await expect(s.ai.settings(owner)).resolves.toMatchObject({
         accounts: [{ name: "Claude Hugo", state: "ready" }],
@@ -1101,7 +1112,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    // Neither says anything of the account, which answers for everyone.
     it("doesn't answer through an account whose workspace sets how Codex runs, and says so", async () => {
       const s = await server();
       const account = await s.connectCodex("Codex Popcode");
@@ -1125,28 +1135,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("doesn't answer through an account whose workspace sets how Claude Code runs, nor signs in to one, and says so", async () => {
-      const s = await server();
-      const id = await s.connect("Claude Popcode");
-      const agent = await s.agent(through(id));
-      imposed = "loaded";
-      await expect(s.ask(agent.id)).resolves.toMatchObject({
-        reason: "account-managed",
-        said: L("core.agentNotes.accountManaged"),
-        status: "failed",
-      });
-      expect(claude.calls).toHaveLength(0);
-      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe(
-        L("core.ai.accountManaged")
-      );
-      // The sign-in it had is as good as it was.
-      expect(signIns(path.join(dir, "ai-accounts", id))).toBe(1);
-      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
-      imposed = "none configured for this organization";
-      await expect(s.ask(agent.id)).resolves.toMatchObject({
-        said: "from Claude-Popcode",
-      });
-    }, 60_000);
+    // Signed in here or by the version before.
+    it.each([["team"], ["enterprise"], ["max"], [null]])(
+      "signs in to an account of the plan %j and answers through it",
+      async (plan) => {
+        const s = await server();
+        standing = signedInTo(plan);
+        const id = await s.connect("Claude Popcode");
+        const agent = await s.agent(through(id));
+        await expect(s.ai.settings(owner)).resolves.toMatchObject({
+          accounts: [{ state: "ready", ...(plan === null ? {} : { plan }) }],
+        });
+        const after = await server();
+        await expect(after.ask(agent.id)).resolves.toMatchObject({
+          said: "from Claude-Popcode",
+        });
+      },
+      60_000
+    );
 
     it("keeps a ChatGPT account ready when a reply, the server or Codex itself stops before Codex says how it is", async () => {
       const s = await server();

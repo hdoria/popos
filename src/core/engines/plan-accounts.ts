@@ -15,7 +15,6 @@ import type {
   AiSignIn,
   PlanProvider,
   SignInFailure,
-  SignInRefused,
   SignInState,
 } from "../../shared/ai-accounts";
 import { start } from "./confined";
@@ -468,14 +467,14 @@ export class PlanAccounts {
     return attempt?.finishing === true ? attempt.outcome : undefined;
   }
 
-  // The code of this very attempt, once. Undefined when it was not taken, why
-  // when its program refused what it made, and rejects when that could not be
+  // The code of this very attempt, once. Undefined when it was not taken,
+  // "unsure" when nothing tells, and rejects when what it made could not be
   // recorded: in all of them the account is as it was.
   async code(
     account: string,
     attemptId: string,
     code: string
-  ): Promise<SignedIn | SignInRefused | undefined> {
+  ): Promise<SignedIn | "unsure" | undefined> {
     const attempt = this.attempts.get(account);
     if (
       attempt?.now.state !== "waiting" ||
@@ -499,7 +498,7 @@ export class PlanAccounts {
       throw outcome.lost;
     }
     if (outcome !== undefined && "failed" in outcome) {
-      return outcome.failed;
+      return outcome.failed === "unsure" ? "unsure" : undefined;
     }
     return outcome?.signed;
   }
