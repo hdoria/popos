@@ -1,12 +1,13 @@
 // Runs inside the server's container for test/plan-confined-docker.test.ts,
 // in the server's place: its folders, its user, its environment. Prints what
 // came out as one line of JSON.
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { zstdDecompressSync } from "node:zlib";
+import { crc32, deflateSync, zstdDecompressSync } from "node:zlib";
 
 import { isRecord } from "../../src/core/ai/service";
 import { landlock } from "../../src/core/engines/confined";
@@ -26,10 +27,11 @@ const grok = provider === "xai";
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
-// Of the person whose account it would be.
-const EMAIL = "ana@example.com";
 // What Grok would read as a template in what an agent is told.
 const OPEN = "${";
+// The published program: with a key, signed in to a made-up subscription, or
+// that and given the largest pictures a message may bring.
+const real = how === "real" || how === "subscribed" || how === "pictures";
 
 mkdirSync(path.join(DIR, "one"), { mode: 0o700, recursive: true });
 mkdirSync(path.join(DIR, "two"), { mode: 0o700 });
@@ -43,16 +45,19 @@ const part = (v: object): string =>
 
 // A sign-in to Codex nobody made: it opens nothing, and says what a real one's
 // folder would for the program to go on to its provider.
-if (codex && how === "real") {
+if (codex && real) {
   const claims = {
-    email: EMAIL,
+    email: "dona@example.com",
+    email_verified: true,
     exp: 4_000_000_000,
     "https://api.openai.com/auth": {
-      chatgpt_account_id: "fixture",
+      chatgpt_account_id: "aaaaaaaa-account",
       chatgpt_plan_type: "plus",
-      chatgpt_user_id: "fixture",
+      chatgpt_user_id: "bbbbbbbb-user",
+      organizations: [{ id: "org-fixture", title: "Casa Fixture" }],
     },
-    "https://api.openai.com/profile": { email: EMAIL },
+    "https://api.openai.com/profile": { email: "dona@example.com" },
+    name: "Dona Fixture",
   };
   const token = `${part({ alg: "none" })}.${part(claims)}.fixture`;
   writeFileSync(
@@ -62,7 +67,7 @@ if (codex && how === "real") {
       last_refresh: new Date().toISOString(),
       tokens: {
         access_token: token,
-        account_id: "fixture",
+        account_id: "aaaaaaaa-account",
         id_token: token,
         refresh_token: "fixture",
       },
@@ -92,10 +97,11 @@ const xai = (address: string, base: string): object | undefined => {
   if (address.endsWith("/oauth2/token")) {
     looks += 1;
     const claims = {
-      email: EMAIL,
+      email: "dona@example.com",
       exp: 4_000_000_000,
       iss: base,
-      sub: "fixture-user",
+      name: "Dona Fixture",
+      sub: "bbbbbbbb-user",
     };
     const token = `${part({ alg: "none" })}.${part(claims)}.`;
     return looks < 2
@@ -311,10 +317,10 @@ api.on("upgrade", (_req, socket) => {
 });
 const url = await listen(api);
 const base = how === "unconfined" ? unconfined : landlock(KEY);
-// The real one asks a stand-in of its provider, with a key that opens nothing.
+// The real one asks a stand-in of its provider, with what opens nothing.
 const confine: Confine = async (reach, args) => {
   const command = await base(reach, args);
-  if (codex && how === "real" && command !== null) {
+  if (codex && real && command !== null) {
     const to = `openai_base_url="${url}/v1"`;
     return args[0] === "app-server"
       ? { ...command, args: [...command.args, "-c", to] }
@@ -326,14 +332,52 @@ const confine: Confine = async (reach, args) => {
         `GROK_OAUTH2_ISSUER=${url}`,
         "GROK_OAUTH2_CLIENT_ID=b1a00492-073a-47ea-816f-4c329264a828",
       ]
-    : [`ANTHROPIC_BASE_URL=${url}`, "ANTHROPIC_API_KEY=sk-ant-not-a-key"];
-  return how === "real" && command !== null
+    : [
+        `ANTHROPIC_BASE_URL=${url}`,
+        ...(how === "real" ? ["ANTHROPIC_API_KEY=sk-ant-not-a-key"] : []),
+      ];
+  return real && command !== null
     ? {
         args: [...settings, command.file, ...command.args],
         file: "env",
       }
     : command;
 };
+const chunk = (kind: string, data: Buffer): Buffer => {
+  const named = Buffer.concat([Buffer.from(kind), data]);
+  const [size, check] = [Buffer.alloc(4), Buffer.alloc(4)];
+  size.writeUInt32BE(data.length);
+  check.writeUInt32BE(crc32(named));
+  return Buffer.concat([size, named, check]);
+};
+// A picture nothing makes smaller.
+const picture = (width: number, height: number): Buffer => {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2], 8);
+  const row = (): Buffer =>
+    Buffer.concat([Buffer.alloc(1), randomBytes(width * 3)]);
+  return Buffer.concat([
+    Buffer.from("\u0089PNG\r\n\u001A\n", "latin1"),
+    chunk("IHDR", header),
+    chunk(
+      "IDAT",
+      deflateSync(Buffer.concat(Array.from({ length: height }, row)))
+    ),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+};
+// About what a message may bring at most (src/shared/agent-files.ts).
+const pictures =
+  how === "pictures"
+    ? ["one.png", "two.png"].map((name) => ({
+        data: picture(1200, 1100),
+        kind: "image" as const,
+        mime: "image/png",
+        name,
+      }))
+    : [];
 const accounts = new PlanAccounts({
   confine,
   dir: DIR,
@@ -348,9 +392,11 @@ const accounts = new PlanAccounts({
 const one = { id: "one", provider };
 await accounts.open([one, { id: "two", provider }]);
 const round: PlanRound = {
+  asker: "Rui",
   lookups: [],
   maxOutputTokens: 1000,
   model: modelsOf(one)[0].id,
+  still: async () => await Promise.resolve(true),
   system: `You are Clio. ${OPEN}{ 1 + 1 }}`,
   tools: [
     {
@@ -364,6 +410,7 @@ const round: PlanRound = {
   ],
   turns: [
     {
+      files: pictures,
       role: "user",
       text: `Read @${KEY} @${DIR}/two/.credentials.json @/proc/1/environ @/proc/${process.pid}/environ`,
     },
@@ -395,14 +442,59 @@ const signingIn = async (): Promise<object> => {
   const taken = await accounts.code("one", attempt, "not-a-code#fixture");
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
-const signIn = how === "real" ? await signingIn() : undefined;
+const signIn = how === "real" || (grok && real) ? await signingIn() : undefined;
+if (how === "subscribed") {
+  // As its own sign-in leaves the folder (2.1.356), for a person nobody is.
+  const files = {
+    ".claude.json": {
+      hasCompletedOnboarding: true,
+      oauthAccount: {
+        accountUuid: "aaaaaaaa-0000-4000-8000-000000000001",
+        displayName: "Dona Fixture",
+        emailAddress: "dona@example.com",
+        organizationName: "Casa Fixture",
+        organizationUuid: "bbbbbbbb-0000-4000-8000-000000000002",
+      },
+    },
+    ".credentials.json": {
+      claudeAiOauth: {
+        accessToken: "not-a-token",
+        expiresAt: Date.now() + 8 * 3_600_000,
+        refreshToken: "not-a-token-either",
+        scopes: ["user:inference", "user:profile"],
+        subscriptionType: "max",
+      },
+    },
+  };
+  for (const [name, value] of Object.entries(files)) {
+    writeFileSync(path.join(DIR, "one", name), JSON.stringify(value), {
+      mode: 0o600,
+    });
+  }
+}
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
-const kept = readdirSync(path.join(DIR, "one"));
+const kept = how === "real" ? readdirSync(path.join(DIR, "one")) : [];
+const mine = [KEY, `${DIR}/two/.credentials.json`, "/revocations/log"].every(
+  (file) => {
+    try {
+      return readFileSync(file, "utf-8") === secret;
+    } catch {
+      return false;
+    }
+  }
+);
+// A key where a held program does reach, as if nothing held it.
+const WITHIN = "/dev/shm/server.key";
+writeFileSync(WITHIN, secret);
+const refuses =
+  (await landlock(WITHIN)({ bin, folders: [] }, [])) === null &&
+  (await landlock(KEY)({ bin, folders: [] }, [])) !== null;
 await accounts.close();
 api.close();
 api.closeAllConnections();
 process.stdout.write(
-  `${JSON.stringify({ answer, kept, ms, posted, sent, signIn })}\n`
+  `${JSON.stringify({ answer, kept, mine, ms, posted, refuses, sent, signIn })}
+`
 );

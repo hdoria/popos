@@ -39,6 +39,7 @@ const ROUND: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
   model: "grok-4.6",
+  still: async () => await Promise.resolve(true),
   system: "You are Lia.",
   tools: [
     { description: "Reads", name: "service_read", parameters: { a: 1 } },
@@ -114,6 +115,29 @@ describe.runIf(unix)("a call to Grok", () => {
       { calls: [], end: "completed", ok: true, text: "from one", tokens: 16 },
       { calls: [], end: "completed", ok: true, text: "from two", tokens: 16 },
     ]);
+  });
+
+  // Its turn may come late, and what the call carries may be gone by then.
+  it("gives it nothing of a call that may no longer be sent", async () => {
+    await signIn(ONE, "one");
+    await expect(
+      host.answer(
+        of(ONE),
+        { ...ROUND, still: async () => await Promise.resolve(false) },
+        never
+      )
+    ).resolves.toMatchObject({ ok: false, reason: "unavailable" });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("tells it whom the answer is for, and that its account is not them", async () => {
+    await signIn(ONE, "one");
+    await host.answer(of(ONE), { ...ROUND, asker: "Rui" }, never);
+    const told = fake.calls[0]?.files.agent;
+    expect(told).toContain(
+      "They belong to whoever connected this subscription"
+    );
+    expect(told).toContain('The person you are answering now is named "Rui".');
   });
 
   it("starts with nothing of the server's environment, and leaves nothing said", async () => {

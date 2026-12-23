@@ -8,7 +8,7 @@ import { isRecord, records, wordIn } from "../ai/service";
 import { num, parseJson } from "./cli";
 import { SYSTEM_PATH } from "./confined";
 import type { SignInPage } from "./plan-program";
-import { HOW, roundParts } from "./plan-round";
+import { roundParts, systemOf } from "./plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 
 const GATE = "popos";
@@ -141,9 +141,9 @@ const literal = (text: string): string =>
 export const agentFile = (round: PlanRound): string => {
   const pictures = round.turns.some((t) => (t.files ?? []).length > 0);
   const body = [
-    round.system,
+    systemOf(round),
     // roundPrompt writes it so.
-    String.raw`${HOW} In it, \u0040 stands for the at sign.`,
+    String.raw`In the user message, \u0040 stands for the at sign.`,
     ...(pictures ? [PICTURES] : []),
     ...(round.tools.length === 0
       ? []

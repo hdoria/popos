@@ -9,7 +9,7 @@ import { num, parseJson } from "./cli";
 import { SYSTEM_PATH } from "./confined";
 import { planNamed } from "./plan-program";
 import type { SignedIn } from "./plan-program";
-import { HOW, roundParts } from "./plan-round";
+import { roundParts, systemOf } from "./plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 
 const GATE = "popos";
@@ -22,7 +22,7 @@ export const roundArgs = (round: PlanRound): string[] => [
       effort: "low",
       mcpUrl: "set",
       model: round.model,
-      system: `${round.system}\n\n${HOW}`,
+      system: systemOf(round),
     },
     undefined,
     { name: GATE, search: false }
@@ -41,6 +41,8 @@ export const claudeEnvironment = (o: {
   CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  // What the server's machine runs.
+  CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO: "1",
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   CLAUDE_CODE_MAX_RETRIES: "0",
   CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1",
@@ -293,7 +295,8 @@ export class ClaudeOutput {
 }
 
 // What `claude auth status` says of the folder it was given: whether it is
-// signed in with a subscription, and to which plan. Whose it is stays out.
+// signed in with a subscription, and to which plan. Whose it is stays out of the
+// database and the page. The program itself tells the model (plan-round.ts).
 export function signedIn(json: string): SignedIn | undefined {
   let status: unknown;
   try {

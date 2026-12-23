@@ -29,7 +29,8 @@ const PAGE_MS = 200;
 async function launch(
   run: Run,
   args: readonly string[],
-  files: Record<string, string>
+  files: Record<string, string>,
+  still?: PlanRound["still"]
 ): Promise<Started> {
   const all = { [AUTHORITIES]: rootCertificates.join("\n"), ...files };
   await Promise.all(
@@ -37,7 +38,7 @@ async function launch(
       await writeFile(path.join(run.home, name), text, { mode: 0o600 });
     })
   );
-  const child = await run.launch(args, grokEnvironment(run));
+  const child = await run.launch(args, grokEnvironment(run), still);
   child.end();
   return child;
 }
@@ -48,15 +49,21 @@ async function ask(
   tools: string | undefined
 ): Promise<PlanAnswer> {
   const { maxOutputTokens } = round;
-  const child = await launch(run, roundArgs(round, run.home), {
-    [AGENT]: agentFile(round),
-    [CONFIG]: grokConfig({
-      home: run.home,
-      maxOutputTokens,
-      ...(tools === undefined ? {} : { tools }),
-    }),
-    [PROMPT]: roundPrompt(round),
-  });
+  const child = await launch(
+    run,
+    roundArgs(round, run.home),
+    {
+      [AGENT]: agentFile(round),
+      [CONFIG]: grokConfig({
+        home: run.home,
+        maxOutputTokens,
+        ...(tools === undefined ? {} : { tools }),
+      }),
+      [PROMPT]: roundPrompt(round),
+    },
+    // It takes a file and asks its model as soon as it starts.
+    round.still
+  );
   const output = new GrokOutput(round.tools);
   for await (const line of child.lines) {
     const answer = output.line(line);

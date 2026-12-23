@@ -18,6 +18,7 @@ import type {
 import { start } from "./confined";
 import type { Confine, Started } from "./confined";
 import type { PlanProgram, Run, SignedIn } from "./plan-program";
+import { UNASKED } from "./plan-round";
 import type { PlanAnswer, PlanRound } from "./plan-round";
 
 const PAGE_MS = 30_000;
@@ -80,8 +81,6 @@ const ACCOUNT = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 // One line, as the page gives it.
 const CODE = /^[\u0021-\u007E]{4,}$/u;
 
-const CANCELLED: PlanAnswer = { ok: false, reason: "unavailable" };
-
 // It can't be held to its reach here, or is not there to run.
 const MISSING = new Error("the program can't run on this server");
 
@@ -92,6 +91,8 @@ export class PlanAccounts {
   private readonly running = new Map<Started, string>();
   // The accounts that answer one call at a time, while they do.
   private readonly alone = new Set<string>();
+  // Removed. An account's id is never used again.
+  private readonly gone = new Set<string>();
   private readonly waiting: (() => void)[] = [];
   private calls = 0;
   private closed = false;
@@ -148,7 +149,7 @@ export class PlanAccounts {
     const program = this.o.programs[of.provider];
     const alone = program.alone === true;
     if (!(await this.turn(of.id, alone, signal))) {
-      return CANCELLED;
+      return UNASKED;
     }
     try {
       return await this.run(
@@ -157,7 +158,7 @@ export class PlanAccounts {
         async (run) => await program.answer(round, run)
       );
     } catch (error) {
-      return error === MISSING ? { ok: false, reason: "missing" } : CANCELLED;
+      return error === MISSING ? { ok: false, reason: "missing" } : UNASKED;
     } finally {
       this.calls -= 1;
       if (alone) {
@@ -265,12 +266,13 @@ export class PlanAccounts {
           },
         });
       });
-      if (signed !== undefined && this.attempts.get(of.id) === attempt) {
-        if (attempt.given) {
-          this.cancel(of.id);
-        } else {
+      // Kept even when it was given up a moment before: it is in the folder.
+      if (signed !== undefined) {
+        if (!attempt.given) {
           await ended?.(signed);
           tell({ state: "done" });
+        } else if (this.attempts.get(of.id) === attempt) {
+          this.cancel(of.id);
         }
         return signed;
       }
@@ -334,17 +336,28 @@ export class PlanAccounts {
     attempt.stop.abort();
   }
 
+  // For good: nothing runs for this account again.
+  async remove(of: PlanAccount): Promise<void> {
+    this.gone.add(of.id);
+    await this.signOut(of);
+  }
+
   // Ends what runs for the account, signs it out with its provider when it can,
   // and deletes its folder whatever happens.
-  async remove(of: PlanAccount): Promise<void> {
+  async signOut(of: PlanAccount): Promise<void> {
     this.cancel(of.id);
     const its = [...this.running].filter(([, a]) => a === of.id);
     await this.end(its.map(([child]) => child));
     const folder = this.folder(of.id);
     try {
-      await this.run(of, AbortSignal.timeout(SIGN_OUT_MS), async (run) => {
-        await this.o.programs[of.provider].signOut(run);
-      });
+      await this.run(
+        of,
+        AbortSignal.timeout(SIGN_OUT_MS),
+        async (run) => {
+          await this.o.programs[of.provider].signOut(run);
+        },
+        true
+      );
     } catch {
       // Nothing to sign out with.
     } finally {
@@ -375,7 +388,9 @@ export class PlanAccounts {
   private async run<T>(
     of: PlanAccount,
     signal: AbortSignal,
-    work: (run: Run) => Promise<T>
+    work: (run: Run) => Promise<T>,
+    // Of an account removed, its own end alone still runs.
+    leaving = false
   ): Promise<T> {
     const account = this.folder(of.id);
     const home = await mkdtemp(path.join(tmpdir(), "popos-ai-"));
@@ -388,8 +403,17 @@ export class PlanAccounts {
       return await work({
         account,
         home,
-        launch: async (args, env) =>
-          await this.launch(of, args, { children, env, home, signal }),
+        launch: async (args, env, still) =>
+          await this.launch(of, args, {
+            children,
+            env,
+            home,
+            over: () =>
+              this.closed ||
+              signal.aborted ||
+              (this.gone.has(of.id) && !leaving),
+            ...(still === undefined ? {} : { still }),
+          }),
       });
     } finally {
       signal.removeEventListener("abort", stop);
@@ -406,7 +430,8 @@ export class PlanAccounts {
       children: Started[];
       env: Record<string, string>;
       home: string;
-      signal: AbortSignal;
+      over: () => boolean;
+      still?: PlanRound["still"];
     }
   ): Promise<Started> {
     const folder = this.folder(of.id);
@@ -416,6 +441,13 @@ export class PlanAccounts {
     } catch {
       throw MISSING;
     }
+    const refuse = (): void => {
+      if (o.over()) {
+        throw new Error("nobody waits for it any more");
+      }
+    };
+    // It may have been removed while this waited for room or for the program.
+    refuse();
     await mkdir(folder, { mode: 0o700, recursive: true });
     const command = await this.o.confine(
       { bin, folders: [folder, o.home] },
@@ -424,9 +456,10 @@ export class PlanAccounts {
     if (command === null) {
       throw MISSING;
     }
-    if (this.closed || o.signal.aborted) {
-      throw new Error("nobody waits for it any more");
+    if ((await o.still?.()) === false) {
+      throw new Error("it may no longer be sent");
     }
+    refuse();
     const child = start(command, {
       cwd: o.home,
       env: o.env,

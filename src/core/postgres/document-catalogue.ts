@@ -4,7 +4,7 @@ import { AGENT_LIMITS } from '../../shared/agents'
 import { L } from '../../shared/lang'
 import { isoDay, validDate } from '../../shared/types'
 import { cleanFileName, invalid, refuse } from './documents-rules'
-import type { AgentService, ReplyOutcome } from './openai-responses'
+import type { AgentService, ReplyOutcome, ReplyRequest } from './openai-responses'
 
 export interface CatalogueInput {
   consent?: boolean
@@ -12,6 +12,7 @@ export interface CatalogueInput {
   text: string
   folders: readonly { id: string; path: string }[]
   now: number
+  still?: ReplyRequest['still']
 }
 
 export interface CatalogueProposal {
@@ -90,7 +91,8 @@ export async function catalogueDocument(service: AgentService | undefined, p: Ca
     reply = await Promise.race([stopped, service.reply({
       instructions: L('core.documentCatalogue.instructions'),
       input: [{ role: 'user', text: JSON.stringify({ today, name, text, folders }) }],
-      maxOutputTokens: AGENT_LIMITS.outputTokens
+      maxOutputTokens: AGENT_LIMITS.outputTokens,
+      ...(p.still ? { still: p.still } : {})
     }, call)])
   } catch {
     return failed()

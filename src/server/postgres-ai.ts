@@ -65,7 +65,7 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
   });
   on(
     "aiAccountSignIn",
-    async (actorId, p) => await accounts.signInNow(actorId, p.id)
+    async (actorId, p) => await accounts.signInNow(actorId, p)
   );
   on("finishAiAccount", async (actorId, p) => {
     await accounts.finish(actorId, p);
@@ -76,7 +76,7 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     pages.aiChanged();
   });
   on("cancelAiAccount", async (actorId, p) => {
-    await accounts.cancel(actorId, p.id);
+    await accounts.cancel(actorId, p);
     pages.aiChanged();
   });
   on("removeAiAccount", async (actorId, p) => {

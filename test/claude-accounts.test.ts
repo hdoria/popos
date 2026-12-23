@@ -2,11 +2,13 @@
 // with a stand-in for the program: test/helpers/fake-claude.ts.
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -18,12 +20,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { planService } from "../src/core/ai/plan-service";
 import type { ReplyRequest } from "../src/core/ai/service";
-import { ClaudeOutput, signInPage } from "../src/core/engines/claude-round";
+import {
+  ClaudeOutput,
+  signedIn,
+  signInPage,
+} from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
-import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
+import type {
+  PlanAnswer,
+  PlanRound,
+  PlanTool,
+} from "../src/core/engines/plan-round";
 import { published } from "../src/core/engines/releases";
+import { ToolLists } from "../src/core/engines/tool-list";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import {
   fakeClaude,
@@ -50,11 +61,17 @@ const ROUND: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",
+  still: async () => await Promise.resolve(true),
   system: "You are Lia.",
   tools: [],
   turns: [{ role: "user", text: "hello" }],
 };
 const never = new AbortController().signal;
+const tool = (name: string): PlanTool => ({
+  description: "",
+  name,
+  parameters: {},
+});
 // The server on PostgreSQL runs on Linux. The stand-in is a script that says
 // what runs it, which Windows doesn't read.
 const unix = process.platform !== "win32";
@@ -63,6 +80,8 @@ let dir = "";
 let fake: FakeClaude;
 let respond: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>;
 let host: PlanAccounts;
+// Processes a test left running on purpose.
+let strays: number[] = [];
 
 const make = (o: Partial<PlanAccountsOptions> = {}): PlanAccounts =>
   new PlanAccounts({
@@ -97,9 +116,13 @@ const alive = (pid: number): boolean => {
   }
 };
 
+// What left its group is found by /proc, which only Linux has.
+const foundAlive = (pid: number): boolean =>
+  process.platform === "linux" && alive(pid);
+
 // The process a call that hangs started, once it is there.
-async function started(): Promise<number> {
-  const pid = path.join(dir, "accounts", ONE, "child.pid");
+async function started(file = "child.pid"): Promise<number> {
+  const pid = path.join(dir, "accounts", ONE, file);
   await vi.waitFor(
     () => {
       expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
@@ -116,6 +139,10 @@ beforeEach(async () => {
   host = make();
 });
 afterEach(async () => {
+  for (const pid of strays.filter((p) => alive(p))) {
+    process.kill(pid, "SIGKILL");
+  }
+  strays = [];
   await host.close();
   fake.close();
   await rm(dir, { force: true, recursive: true });
@@ -151,7 +178,7 @@ describe.runIf(unix)("a call", () => {
     expect(
       Object.keys(env).filter(
         (k) =>
-          !/^(?:BROWSER|CLAUDE_|DISABLE_|ENABLE_|LANG$|PATH$|TMPDIR$|TUCANO_MCP_URL$|__CF)/u.test(
+          !/^(?:BROWSER|CLAUDE_|DISABLE_|ENABLE_|LANG$|PATH$|POPOS_RUN$|TMPDIR$|TUCANO_MCP_URL$|__CF)/u.test(
             k
           )
       )
@@ -231,6 +258,58 @@ describe.runIf(unix)("a call", () => {
     });
     expect(fake.calls).toHaveLength(1);
   });
+
+  it("ends when the program does, whatever still holds its output", async () => {
+    await host.close();
+    host = make({ processes: 1 });
+    respond = (_call, n) =>
+      n === 1 ? { leaves: true, quits: true } : { text: "next" };
+    const child = started("stray.pid");
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    strays.push(await child);
+    // Its room is free again.
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "next",
+    });
+  });
+
+  it("ends in time, whatever still holds its output", async () => {
+    respond = () => ({ hang: true, leaves: true });
+    const stop = new AbortController();
+    const answer = host.answer(of(ONE), ROUND, stop.signal);
+    const pid = await started("stray.pid");
+    strays.push(pid);
+    stop.abort();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => {
+      expect(foundAlive(pid)).toBeFalsy();
+    });
+  });
+
+  it("ends one that says more than any answer, with no line's end", async () => {
+    respond = () => ({ floods: 5 });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+  });
+
+  // Read from /proc, which only Linux has.
+  it.runIf(process.platform === "linux")(
+    "ends what left its group",
+    async () => {
+      respond = () => ({ leaves: true, quits: true });
+      const child = started("stray.pid");
+      await host.answer(of(ONE), ROUND, never);
+      const pid = await child;
+      await vi.waitFor(() => {
+        expect(alive(pid)).toBeFalsy();
+      });
+    }
+  );
 
   // Read from /proc, which only Linux has.
   it.runIf(process.platform === "linux")(
@@ -367,6 +446,7 @@ describe.runIf(unix)("an agent on a subscription", () => {
     input: [{ role: "user", text: "what is open in Linear?" }],
     instructions: "You are Lia.",
     maxOutputTokens: 1000,
+    still: async () => await Promise.resolve(true),
     tools: [SERVICE_TOOLS.service_read, SERVICE_TOOLS.service_propose],
   };
   const read = { service: "linear", tool: "list_issues" };
@@ -424,6 +504,39 @@ describe.runIf(unix)("an agent on a subscription", () => {
   });
 });
 
+const listed = async (url: string): Promise<string> => {
+  const res = await fetch(url, {
+    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list" }),
+    method: "POST",
+  });
+  return `${res.status} ${await res.text()}`;
+};
+
+describe("the tools of a call", () => {
+  it("are told only at that call's own address, while it lasts", async () => {
+    const lists = new ToolLists();
+    const [mine, other] = await Promise.all([
+      lists.open([tool("mine")]),
+      lists.open([tool("theirs")]),
+    ]);
+    try {
+      await expect(listed(mine.url)).resolves.toMatch(/^200 .*"mine"/u);
+      await expect(listed(other.url)).resolves.toMatch(/^200 .*"theirs"/u);
+      expect(new URL(mine.url).pathname).toMatch(/^\/[0-9a-f]{48}$/u);
+      const guesses = ["/", "/0", "/mine"].map(
+        (g) => new URL(g, mine.url).href
+      );
+      await expect(
+        Promise.all(guesses.map(async (g) => await listed(g)))
+      ).resolves.toStrictEqual(["404 ", "404 ", "404 "]);
+      mine.close();
+      await expect(listed(mine.url)).resolves.toBe("404 ");
+    } finally {
+      await lists.close();
+    }
+  });
+});
+
 describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
     await signIn(ONE, `${GOOD}one`);
@@ -458,6 +571,35 @@ describe.runIf(unix)("signing in", () => {
     });
     // Its page is closed: not even the right code is taken now.
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
+  });
+
+  it("takes one code for each page, even two at once", async () => {
+    const { attempt } = host.signIn(of(ONE));
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(
+      Promise.all([
+        host.code(ONE, attempt, `${GOOD}one`),
+        host.code(ONE, attempt, `${GOOD}two`),
+      ])
+    ).resolves.toStrictEqual([{ plan: "max" }, undefined]);
+    await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
+  });
+
+  it("is only a subscription's, whatever else the program is signed in with", () => {
+    const status = { authMethod: "claude.ai", loggedIn: true };
+    expect(signedIn(JSON.stringify(status))).toStrictEqual({});
+    for (const other of [
+      { ...status, authMethod: "console" },
+      { ...status, authMethod: "api_key" },
+      { ...status, loggedIn: false },
+    ]) {
+      expect(signedIn(JSON.stringify(other))).toBeUndefined();
+    }
   });
 
   it("tells when a sign-in ends on its own, and why", async () => {
@@ -527,6 +669,37 @@ describe.runIf(unix)("signing in", () => {
     });
   });
 
+  it("never runs what waited for an account removed meanwhile", async () => {
+    await host.close();
+    host = make({ processes: 1 });
+    await signIn(ONE, `${GOOD}one`);
+    const gate = new EventTarget();
+    respond = async () => {
+      await once(gate, "open");
+      return { text: "Hi!" };
+    };
+    const busy = host.answer(of(TWO), ROUND, never);
+    await vi.waitFor(
+      () => {
+        expect(fake.calls).toHaveLength(1);
+      },
+      { timeout: 10_000 }
+    );
+    const waiting = host.answer(of(ONE), ROUND, never);
+    await host.remove(of(ONE));
+    gate.dispatchEvent(new Event("open"));
+    await expect(busy).resolves.toMatchObject({ ok: true });
+    await expect(waiting).resolves.toMatchObject({ ok: false });
+    expect(fake.calls).toHaveLength(1);
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
+    // Nor one that was still being got ready, nor a sign-in.
+    host.signIn(of(ONE));
+    await vi.waitFor(() => {
+      expect(host.signInNow(ONE)?.state).toBe("failed");
+    });
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
+  });
+
   it("drops the folders of accounts there are no more, and refuses a path", async () => {
     await signIn(ONE, `${GOOD}one`);
     await signIn(TWO, `${GOOD}two`);
@@ -572,6 +745,12 @@ describe("the program", () => {
       // What is there already is checked, not fetched again.
       await published("anthropic", cli, { ...release, sha256 })();
       expect(asked).toBe(3);
+      // And fetched again when it is no longer the one it was.
+      chmodSync(a, 0o600);
+      writeFileSync(a, "another one");
+      await published("anthropic", cli, { ...release, sha256 })();
+      expect(readFileSync(a, "utf-8")).toBe("the program");
+      expect(asked).toBe(4);
       server.close();
     }
   );

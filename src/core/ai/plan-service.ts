@@ -88,8 +88,10 @@ export function planService(
               request.maxOutputTokens + (model.thinks ? THINKING_ROOM : 0),
             model: model.id,
             system: request.instructions,
+            still: request.still ?? (async () => await Promise.resolve(false)),
             tools: request.tools ?? [],
             turns: turnsOf(request),
+            ...(request.asker === undefined ? {} : { asker: request.asker }),
           },
           signal
         );

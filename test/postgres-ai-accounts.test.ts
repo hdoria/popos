@@ -7,7 +7,13 @@
 // Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -106,6 +112,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let codex: FakeCodex;
     // What the person does at Codex's page.
     let person: FakeSignIn;
+    // What a round waits for before its program, as for a place of its own.
+    let held: Promise<void> | undefined;
     let respond: (
       call: FakeCall,
       n: number
@@ -125,8 +133,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         memoryMb: 384,
         processes: 2,
         programs: standIns({
-          claude: () => claude.bin,
-          codex: () => codex.bin,
+          claude: async () => {
+            await held;
+            return claude.bin;
+          },
+          codex: async () => {
+            await held;
+            return codex.bin;
+          },
         }),
       });
       await programs.open(await planAccounts(pool));
@@ -162,18 +176,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await wired.replies.start();
       await wired.tools.start();
-      const signIn = async (id: string, code: string): Promise<string> => {
+      const waits = async (
+        id: string,
+        attempt: string,
+        by: string = owner
+      ): Promise<void> => {
         await vi.waitFor(
           async () => {
-            const now = await ai.accounts.signInNow(owner, id);
+            const now = await ai.accounts.signInNow(by, { attempt, id });
             expect(now?.state).toBe("waiting");
           },
           { timeout: 10_000 }
         );
-        const { attempt } = (await ai.accounts.signInNow(owner, id)) ?? {
-          attempt: "",
-        };
-        return await refusal(ai.accounts.finish(owner, { attempt, code, id }));
+      };
+      const give = async (
+        { attempt, id }: { attempt: string; id: string },
+        code: string,
+        by: string = owner
+      ): Promise<string> => {
+        await waits(id, attempt, by);
+        return await refusal(ai.accounts.finish(by, { attempt, code, id }));
+      };
+      // Another sign-in to an account there is.
+      const signIn = async (id: string, code: string): Promise<string> => {
+        const { attempt } = await ai.accounts.signIn(owner, id);
+        return await give({ attempt, id }, code);
       };
       // Who asks here is not its person (test/postgres-ai-audience.test.ts).
       const forEveryone = async (id: string): Promise<string> => {
@@ -181,24 +208,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return id;
       };
       const connect = async (name: string): Promise<string> => {
-        const { id } = await ai.accounts.connect(owner, {
+        const { id, signIn: started } = await ai.accounts.connect(owner, {
           name,
           provider: "anthropic",
         });
         await expect(
-          signIn(id, `${GOOD}${name.replaceAll(" ", "-")}`)
+          give(
+            { attempt: started.attempt, id },
+            `${GOOD}${name.replaceAll(" ", "-")}`
+          )
         ).resolves.toBe("ok");
         return await forEveryone(id);
       };
       // Codex's is finished at its page.
       const connectCodex = async (name: string): Promise<string> => {
-        const { id } = await ai.accounts.connect(owner, {
+        const { id, signIn: started } = await ai.accounts.connect(owner, {
           name,
           provider: "openai",
         });
+        const { attempt } = started;
         await vi.waitFor(
           async () => {
-            const now = await ai.accounts.signInNow(owner, id);
+            const now = await ai.accounts.signInNow(owner, { attempt, id });
             expect(now?.state).toBe("done");
           },
           { timeout: 10_000 }
@@ -241,11 +272,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         connect,
         connectCodex,
         connectors,
+        give,
         news,
         pool,
         programs,
         settle,
         signIn,
+        waits,
         ...wired,
       };
     };
@@ -275,6 +308,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     beforeEach(async () => {
       logged = [];
+      held = undefined;
       for (const level of ["log", "info", "warn", "error"] as const) {
         vi.spyOn(console, level).mockImplementation(keepLog);
       }
@@ -381,12 +415,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             provider: "anthropic",
           }),
         async () => await accounts.signIn(member, id),
-        async () => await accounts.signInNow(member, id),
+        async () => await accounts.signInNow(member, { attempt: "x", id }),
         async () => {
           await accounts.finish(member, of);
         },
         async () => {
-          await accounts.cancel(member, id);
+          await accounts.cancel(member, { attempt: "x", id });
         },
         async () => {
           await accounts.remove(member, id);
@@ -419,14 +453,162 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           L("core.ai.notConnected")
         );
       }
-      await accounts.cancel(owner, never.id);
+      const { attempt } = never.signIn;
+      await accounts.cancel(owner, { attempt, id: never.id });
       await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+    }, 60_000);
+
+    // Someone who runs the installation beside the owner, for as long as `work`.
+    const besideOwner = async (work: () => Promise<void>): Promise<void> => {
+      await sql.query("UPDATE people SET role = 'admin' WHERE id = $1", [
+        member,
+      ]);
+      try {
+        await work();
+      } finally {
+        await sql.query(
+          "UPDATE people SET role = 'member', reactivated_at = NULL WHERE id = $1",
+          [member]
+        );
+      }
+    };
+
+    const belongsTo = async (whose: string): Promise<void> => {
+      await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
+    };
+
+    it("leaves a sign-in to the account's person", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      await besideOwner(async () => {
+        const { id, signIn } = await accounts.connect(owner, {
+          name: "Claude Hugo",
+          provider: "anthropic",
+        });
+        const { attempt } = signIn;
+        await s.waits(id, attempt);
+        // The other sees that it goes on, not its page, and can't end it, take
+        // its place or finish it with a code of their own.
+        const theirs = { attempt: "another", id };
+        await expect(
+          refusal(accounts.signInNow(member, { attempt, id }))
+        ).resolves.toBe(L("core.ai.accountNotYours"));
+        await expect(accounts.signInNow(owner, theirs)).resolves.toBeNull();
+        await accounts.cancel(member, theirs);
+        await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
+          L("core.ai.accountNotYours")
+        );
+        await expect(
+          refusal(accounts.finish(member, { ...theirs, code: `${GOOD}theirs` }))
+        ).resolves.toBe(L("core.ai.accountNotYours"));
+        await expect(s.give({ attempt, id }, `${GOOD}mine`)).resolves.toBe(
+          "ok"
+        );
+        await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+
+        // Its person may start again in place of one under way.
+        const other = await accounts.signIn(owner, id);
+        await s.waits(id, other.attempt);
+        const again = await accounts.signIn(owner, id);
+        await expect(
+          s.give({ attempt: again.attempt, id }, `${GOOD}other`)
+        ).resolves.toBe("ok");
+      });
+    }, 60_000);
+
+    // The code to type at OpenAI's page would sign another person's plan in.
+    it("shows Codex's code to the account's person alone", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const ana = new Person();
+      person = ana.signIn;
+      await besideOwner(async () => {
+        const { id, signIn } = await accounts.connect(owner, {
+          name: "Codex Popcode",
+          provider: "openai",
+        });
+        const { attempt } = signIn;
+        await s.waits(id, attempt);
+        const theirs = { attempt: "another", id };
+        await expect(
+          refusal(accounts.signInNow(member, { attempt, id }))
+        ).resolves.toBe(L("core.ai.accountNotYours"));
+        await expect(accounts.signInNow(owner, theirs)).resolves.toBeNull();
+        await accounts.cancel(member, theirs);
+        await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
+          L("core.ai.accountNotYours")
+        );
+        ana.acts("codex");
+        await vi.waitFor(
+          async () => {
+            const now = await accounts.signInNow(owner, { attempt, id });
+            expect(now?.state).toBe("done");
+          },
+          { timeout: 10_000 }
+        );
+        await expect(names(s)).resolves.toStrictEqual(["Codex Popcode"]);
+      });
+    }, 60_000);
+
+    it("undoes the sign-in of someone who stopped running the installation meanwhile", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      const folder = path.join(dir, "ai-accounts", id);
+      // The code was taken and its sign-in is in the folder: what comes after
+      // it finds other rights than there were.
+      const meanwhile = async (change: string) => {
+        const { attempt } = await accounts.signIn(member, id);
+        await s.waits(id, attempt, member);
+        let go: (() => void) | undefined;
+        held = new Promise((resolve) => {
+          go = resolve;
+        });
+        const finished = s.give({ attempt, id }, `${GOOD}theirs`, member);
+        await vi.waitFor(() => {
+          expect(readFileSync(`${folder}/.credentials.json`, "utf-8")).toBe(
+            `${GOOD}theirs`
+          );
+        });
+        await sql.query(change, [member]);
+        go?.();
+        return await finished;
+      };
+      for (const change of [
+        "UPDATE people SET role = 'member' WHERE id = $1",
+        // Suspended and back since: whoever gave the code had left.
+        `UPDATE people SET reactivated_at = ${Date.now() + 3_600_000} WHERE id = $1`,
+      ]) {
+        await besideOwner(async () => {
+          await belongsTo(member);
+          await expect(meanwhile(change)).resolves.toBe("not-allowed");
+          await belongsTo(owner);
+        });
+        expect(existsSync(folder)).toBeFalsy();
+        await expect(s.ai.settings(owner)).resolves.toMatchObject({
+          accounts: [{ name: "Claude Hugo", state: "signed-out" }],
+        });
+        const { length } = claude.calls;
+        await expect(s.ask(agent.id)).resolves.toMatchObject({
+          reason: "signed-out",
+        });
+        expect(claude.calls).toHaveLength(length);
+        const [last] = await new PostgresTeamHistory(s.pool).activity(owner);
+        expect(last).toMatchObject({
+          detail: { name: "Claude Hugo" },
+          kind: "ai.account_sign_in_undone",
+        });
+        await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
+        await expect(s.ask(agent.id)).resolves.toMatchObject({
+          said: "from again",
+        });
+      }
     }, 60_000);
 
     it("refuses a wrong code and keeps answering with the sign-in it had", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");
-      await s.ai.accounts.signIn(owner, id);
       await expect(s.signIn(id, "wrong-code")).resolves.toBe(
         L("core.ai.accountCode")
       );
@@ -434,7 +616,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.ask(agent.id)).resolves.toMatchObject({
         said: "from Claude-Hugo",
       });
-      await s.ai.accounts.signIn(owner, id);
       await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
       await expect(s.ask(agent.id)).resolves.toMatchObject({
         said: "from again",
@@ -503,6 +684,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
       for (const [name, go] of Object.entries(goes)) {
+        const { signedOut } = codex;
+        const { length: ended } = signedOut;
         const ana = new Person();
         person = ana.signIn;
         await role("admin");
@@ -516,16 +699,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
           { timeout: 10_000 }
         );
+        const folder = path.join(dir, "ai-accounts", late);
         await go(late);
         ana.acts("late");
+        // Signed out with OpenAI again, and its folder goes.
         await vi.waitFor(
           () => {
-            expect(s.programs.signInNow(late)?.state).toBe("failed");
+            expect(signedOut).toHaveLength(ended + 1);
+            expect(s.programs.signInNow(late)).toBeUndefined();
+            expect(existsSync(folder)).toBeFalsy();
           },
           { timeout: 10_000 }
         );
       }
       await role("member");
+      await vi.waitFor(async () => {
+        const [last] = await new PostgresTeamHistory(s.pool).activity(owner);
+        expect(last).toMatchObject({
+          detail: { name: "The right" },
+          kind: "ai.account_sign_in_undone",
+        });
+      });
       const { rows } = await sql.query(
         "SELECT name FROM ai_accounts WHERE signed_in_at IS NOT NULL"
       );
@@ -668,11 +862,95 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(claude.calls).toHaveLength(length);
       respond = () => ({ text: "Hello again" });
-      await s.ai.accounts.signIn(owner, id);
       await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
       await expect(s.ask(agent.id)).resolves.toMatchObject({
         said: "Hello again",
       });
+    }, 60_000);
+
+    it("leaves a new sign-in alone when an answer of the one before says it is over", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      let end: ((answer: FakeAnswer) => void) | undefined;
+      respond = async () =>
+        await new Promise((resolve) => {
+          end = resolve;
+        });
+      const old = s.ask(agent.id);
+      await vi.waitFor(
+        () => {
+          expect(claude.calls).toHaveLength(1);
+        },
+        { timeout: 10_000 }
+      );
+      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
+      end?.({ error: "authentication_failed" });
+      await expect(old).resolves.toMatchObject({ reason: "signed-out" });
+      await expect(s.ai.settings(owner)).resolves.toMatchObject({
+        accounts: [{ name: "Claude Hugo", state: "ready" }],
+      });
+    }, 60_000);
+
+    it("never goes on through another account in the middle of an answer", async () => {
+      const remote = await fakeRemote({
+        auth: "none",
+        tools: [
+          {
+            annotations: { readOnlyHint: true },
+            description: "Finds issues",
+            inputSchema: { type: "object" },
+            name: "find_issues",
+          },
+        ],
+      });
+      ends.push(async () => {
+        await remote.close();
+      });
+      remotes.push(remote.origin);
+      const s = await server();
+      const first = await s.connect("Claude Hugo");
+      const second = await s.connect("Claude Popcode");
+      const agent = await s.agent(through(first));
+      const linear = await s.connectors.connect(owner, {
+        auth: "none",
+        name: "Linear",
+        url: remote.url,
+      });
+      if (!("id" in linear)) {
+        throw new Error("Not connected");
+      }
+      await s.connectors.setAccess(owner, {
+        agentId: agent.id,
+        id: linear.id,
+        level: "read",
+      });
+      respond = async () => {
+        await sql.query("UPDATE agents SET ai_account = $2 WHERE id = $1", [
+          agent.id,
+          second,
+        ]);
+        return {
+          calls: [
+            {
+              arguments: {
+                arguments: "{}",
+                service: "Linear",
+                tool: "find_issues",
+              },
+              name: "service_read",
+            },
+          ],
+        };
+      };
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "interrupted",
+        status: "failed",
+      });
+      expect(remote.calls).toHaveLength(1);
+      expect(claude.calls.map((c) => c.account)).toStrictEqual([
+        `${GOOD}Claude-Hugo`,
+      ]);
     }, 60_000);
 
     it("stops what an agent answers through when its account goes, and never moves it to another", async () => {
@@ -711,6 +989,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await vi.waitFor(() => {
         expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
       });
+    }, 60_000);
+
+    it("sends nothing its person lost, or changed, while it waited", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const waiting = async (change?: string) => {
+        const agent = await s.agent(through(id));
+        let go: (() => void) | undefined;
+        held = new Promise((resolve) => {
+          go = resolve;
+        });
+        const asked = s.ask(agent.id);
+        const dm = await s.agents.openDm(member, agent.id);
+        await vi.waitFor(async () => {
+          const [now] = await s.replies.replies(member, dm.id);
+          expect(now?.status).toBe("running");
+        });
+        if (change !== undefined) {
+          await sql.query(change, [dm.id, agent.id]);
+        }
+        go?.();
+        return await asked;
+      };
+      await expect(waiting()).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+        status: "done",
+      });
+      expect(claude.calls).toHaveLength(1);
+      for (const change of [
+        "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1 AND $2 <> ''",
+        "UPDATE agents SET archived_at = 1 WHERE $1 <> '' AND id = $2",
+      ]) {
+        await expect(waiting(change)).resolves.toMatchObject({
+          reason: "revoked",
+          status: "refused",
+        });
+      }
+      expect(claude.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("tells the model who is asking, and whose the account it answers through is", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      await s.ask(agent.id);
+      const people = await sql.query<{ name: string }>(
+        "SELECT name FROM people WHERE id = $1",
+        [member]
+      );
+      const [call] = claude.calls;
+      const system = call?.args[call.args.indexOf("--system-prompt") + 1];
+      expect(system).toContain(
+        `The person you are answering now is named ${JSON.stringify(people.rows[0]?.name)}.`
+      );
+      expect(system).toContain(
+        "They belong to whoever connected this subscription"
+      );
     }, 60_000);
 
     it("asks for a new sign-in in a restored copy, and keeps the accounts across a restart", async () => {

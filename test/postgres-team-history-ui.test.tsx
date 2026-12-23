@@ -228,6 +228,7 @@ test('says what happened to connectors and subscriptions, by the names they had'
     ['connector.access', undefined, L('ui.teamHistory.updated')],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
+    ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],
     ['ai.account_removed', { name: 'Claude Ira' }, L('ui.teamHistory.removedAiAccount', { name: 'Claude Ira' })]
   ] as const
   activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail, target: undefined })))

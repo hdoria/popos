@@ -9,7 +9,7 @@
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
@@ -44,6 +44,7 @@ import { claudeProgram } from '../core/engines/claude-program'
 import { codexProgram } from '../core/engines/codex-program'
 import { grokProgram } from '../core/engines/grok-program'
 import { published } from '../core/engines/releases'
+import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { serveAi } from './postgres-ai'
@@ -132,6 +133,9 @@ const internal = (() => {
   }
 })()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+// Before anything in them is read.
+ownAgain(realpathSync(dataDir))
+ownAgain(revocations)
 
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {

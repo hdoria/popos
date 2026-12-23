@@ -10,6 +10,7 @@ import {
   signInPage,
 } from "./claude-round";
 import type { PlanProgram, Run, SignedIn } from "./plan-program";
+import { UNASKED } from "./plan-round";
 import { ToolLists } from "./tool-list";
 
 const HELD_MS = 500;
@@ -40,6 +41,9 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
           roundArgs(round),
           roundEnvironment(round, { ...run, tools: list.url })
         );
+        if (!(await round.still())) {
+          return UNASKED;
+        }
         child.end(roundInput(round));
         const output = new ClaudeOutput(round.tools);
         for await (const line of child.lines) {

@@ -9,9 +9,12 @@ import type { PlanAnswer, PlanRound } from "./plan-round";
 export interface Run {
   account: string;
   home: string;
+  // `still` is asked right before it starts, which it doesn't on a no: for a
+  // program that doesn't wait to be told what to send.
   launch: (
     args: readonly string[],
-    env: Record<string, string>
+    env: Record<string, string>,
+    still?: PlanRound["still"]
   ) => Promise<Started>;
 }
 

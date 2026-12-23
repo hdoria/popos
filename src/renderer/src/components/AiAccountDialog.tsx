@@ -34,7 +34,11 @@ interface Current {
   said?: string;
 }
 
-const ENDED = { attempt: "", reason: "expired", state: "failed" } as const;
+const ended = (attempt: string): AiSignIn => ({
+  attempt,
+  reason: "expired",
+  state: "failed",
+});
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -88,6 +92,11 @@ function Foot({
     </footer>
   );
 }
+
+// Said before every sign-in, the first and the next ones.
+const Rules = ({ provider }: { provider: PlanProvider }): ReactNode => (
+  <p className="ai-accounts__rules small">{rulesOf(provider)}</p>
+);
 
 function NameStep({
   onClose,
@@ -146,7 +155,7 @@ function NameStep({
           </button>
         ))}
       </div>
-      <p className="ai-accounts__rules small">{rulesOf(provider)}</p>
+      <Rules provider={provider} />
       <p className="small">{L("ui.aiAccounts.startsYours")}</p>
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.name")}</span>
@@ -355,17 +364,18 @@ function useSignIn(
 ): [Current | null, (next: Current | null) => void] {
   const [current, setCurrent] = useState(start);
   const id = current?.id;
+  const attempt = current?.signIn.attempt;
   const state = current?.signIn.state;
   const still = finishing || state === "failed" || state === "done";
   useEffect(() => {
-    let live = id !== undefined && !still;
+    let live = !still;
     const read = async (): Promise<void> => {
-      if (id === undefined || !live) {
+      if (id === undefined || attempt === undefined || !live) {
         return;
       }
-      const signIn = await call("aiAccountSignIn", { id });
+      const signIn = await call("aiAccountSignIn", { attempt, id });
       if (live) {
-        setCurrent({ id, signIn: signIn ?? ENDED });
+        setCurrent({ id, signIn: signIn ?? ended(attempt) });
       }
     };
     const timer = setInterval(() => {
@@ -376,7 +386,7 @@ function useSignIn(
       live = false;
       clearInterval(timer);
     };
-  }, [id, still]);
+  }, [attempt, id, still]);
   return [current, setCurrent];
 }
 
@@ -416,7 +426,7 @@ export function AiAccountDialog({
       connected();
       onClose();
     } catch (error) {
-      setCurrent({ id, said: message(error), signIn: ENDED });
+      setCurrent({ id, said: message(error), signIn: ended(attempt) });
     }
     setFinishing(false);
   };
@@ -425,7 +435,8 @@ export function AiAccountDialog({
   };
   const leave = (): void => {
     if (current !== null) {
-      call("cancelAiAccount", { id: current.id }).catch(failed);
+      const { attempt } = current.signIn;
+      call("cancelAiAccount", { attempt, id: current.id }).catch(failed);
     }
     onClose();
   };
@@ -440,6 +451,7 @@ export function AiAccountDialog({
           : L("ui.aiAccounts.againTitle", { name: account.of.name })
       }
     >
+      {account !== undefined && <Rules provider={provider} />}
       {current === null && (
         <NameStep
           onClose={onClose}

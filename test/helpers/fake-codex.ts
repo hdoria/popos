@@ -35,6 +35,12 @@ export interface FakeCodexAnswer {
   used?: [number, number];
   // Starts a process of its own and never answers.
   hang?: boolean;
+  // Leaves a process in a group of its own that holds its output open.
+  leaves?: boolean;
+  // Ends with no answer.
+  quits?: boolean;
+  // Megabytes it says with no line's end, and then waits.
+  floods?: number;
 }
 
 // What the person does at the page: an account's name, or null to refuse.
@@ -81,6 +87,7 @@ const read = (f) => (f !== null && existsSync(f) ? readFileSync(f, "utf-8") : ""
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const tell = (method, params) => say({ method, params });
 let ready = 0;
+let silent = [];
 let thread;
 const turn = async (input) => {
   tell("turn/started", {});
@@ -94,6 +101,21 @@ const turn = async (input) => {
   if (tools.length > 0) item({ type: "additional_tools", role: "developer", tools: [{ type: "namespace", name: "functions", tools: tools.map((name) => ({ type: "function", name })) }] });
   item({ type: "message", role: "developer", content: [{ type: "input_text", text: thread.baseInstructions }] });
   item({ type: "message", role: "user", content: input });
+  for (const method of ["item/started", "item/completed"]) {
+    if (!silent.includes(method)) tell(method, { item: { type: "userMessage", content: input } });
+  }
+  if (answer.leaves) {
+    const child = spawn("/bin/sleep", ["300"], { detached: true, env: answer.hang ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
+    child.unref();
+    writeFileSync(process.env.CODEX_HOME + "/stray.pid", String(child.pid));
+  }
+  if (answer.quits) process.exit(1);
+  if (answer.floods) {
+    for (let mb = 0; mb < answer.floods; mb += 1) {
+      if (!process.stdout.write("x".repeat(1024 * 1024))) await new Promise((r) => process.stdout.once("drain", r));
+    }
+    return;
+  }
   if (answer.hang) {
     const child = spawn("sleep", ["300"], { stdio: "ignore" });
     writeFileSync(process.env.CODEX_HOME + "/child.pid", String(child.pid));
@@ -127,7 +149,7 @@ const turn = async (input) => {
 };
 const answers = {
   getAuthStatus: () => ({ authMethod: existsSync(file) ? "chatgpt" : null, authToken: null }),
-  initialize: () => ({ userAgent: "stand-in" }),
+  initialize: ({ capabilities }) => { silent = capabilities.optOutNotificationMethods ?? []; return { userAgent: "stand-in" }; },
   "account/read": () => ({ requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null }),
   "account/login/start": (params) => {
     if (params.type !== "chatgptDeviceCode") throw new Error("not the sign-in with a code");

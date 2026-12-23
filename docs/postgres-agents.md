@@ -38,7 +38,7 @@ The worker reads context from the original request's thread, independently of th
 
 A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
-The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
+The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A [subscription](#subscriptions) can make a request wait for its turn, so the worker repeats those checks just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
 The initial context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
@@ -98,10 +98,12 @@ ChatGPT's page takes that code only when device code sign-in is on in the accoun
 There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
+- **The account's e-mail address** reaches the model of a Claude account, because Claude Code itself puts it in every request. Codex tells its model nothing of the account. The address isn't in the database or on the page. For both, the server adds that such details belong to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
 - **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it.
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
+- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
 ### Whom a subscription answers
@@ -112,10 +114,10 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 | --- | --- | --- |
 | Let it answer everyone | yes | no |
 | Make it answer only its person | yes | yes |
-| Sign in to it again, see the page or the code | yes | no |
-| Cancel a sign-in, remove the account | yes | yes |
+| Sign in to it again, see the page or the code, cancel it | yes | no |
+| Remove the account | yes | yes |
 
-The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, before anything leaves. Other people's messages may be in the context.
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. Other people's messages may be in the context.
 
 | What needs the model | Who asked |
 | --- | --- |
@@ -136,7 +138,7 @@ An account answers only while its person is here:
 
 Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, and who changed whom it answers.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
