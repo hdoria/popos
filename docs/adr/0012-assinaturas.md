@@ -16,9 +16,11 @@ No Claude, a pessoa abre a página da Anthropic, autoriza e cola na tela o códi
 
 No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na página da OpenAI, e o Codex fica sabendo sozinho. A outra entrada do Codex volta para um endereço da própria máquina, que num servidor não é a da pessoa. A OpenAI recomenda a entrada por código nesses casos e a chama de beta. A pessoa precisa ligá-la nas configurações de segurança do ChatGPT, ou o administrador do workspace.
 
-A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela. Se a pessoa deixar de administrar a instalação entre o código e a gravação, a credencial já está na pasta. O servidor então sai da conta, apaga a pasta e registra: a conta volta a pedir entrada.
+A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela.
 
-A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
+Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
+
+A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
 **O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
 

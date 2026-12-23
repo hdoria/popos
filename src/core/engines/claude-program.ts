@@ -67,6 +67,7 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
     close: async () => {
       await lists.close();
     },
+    credential: ".credentials.json",
     signIn: async (run, o) => {
       const child = await run.launch(
         ["auth", "login", "--claudeai"],
@@ -90,11 +91,7 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
       }
       const left = await child.exited;
       clearTimeout(slow);
-      if (left === 0) {
-        return (await status(run)) ?? "unsure";
-      }
-      // Ended before it said, or it said no.
-      return left === null ? "unsure" : undefined;
+      return left === 0 ? await status(run) : undefined;
     },
     signOut: async (run) => {
       const child = await run.launch(

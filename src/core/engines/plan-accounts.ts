@@ -1,12 +1,11 @@
 // The subscriptions signed in to on the server, each answering through its
 // provider's own program (docs/adr/0012): claude-program.ts and
-// codex-program.ts. Each account is a folder of its own, where the program
-// itself keeps the sign-in: nothing here opens those files. A person signs in
-// at the provider's page, and a code it gives them goes straight to the
-// program that asked for it.
+// codex-program.ts. The program itself keeps each sign-in, in the account's
+// folder (plan-folders.ts). A person signs in at the provider's page, and a
+// code it gives them goes straight to the program that asked for it.
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,6 +17,8 @@ import type {
 } from "../../shared/ai-accounts";
 import { start } from "./confined";
 import type { Confine, Started } from "./confined";
+import { PlanFolders } from "./plan-folders";
+import type { Placed } from "./plan-folders";
 import type { PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
 import type { PlanAnswer, PlanRound } from "./plan-round";
@@ -63,22 +64,36 @@ export function processLimits(
   };
 }
 
+// What became of a sign-in: nothing when nobody signed in, or why the one that
+// was made could not be kept.
+type Outcome = { signed: SignedIn } | { lost: unknown } | undefined;
+
 interface Attempt {
   now: AiSignIn;
+  // Where it is made.
+  folder: string;
   stop: AbortController;
   timer?: NodeJS.Timeout;
   // Hands it the code its page gave, once: what comes of it is told by `code`.
   give?: ((code: string) => void) | undefined;
   given: boolean;
-  signed: Promise<SignedIn | "unsure" | undefined>;
+  // Past giving up: its code was given, or what it made is being recorded.
+  finishing: boolean;
+  outcome: Promise<Outcome>;
 }
 
-// Hears what became of a sign-in that ended on its own: signed in with no code
-// to give back, or not at all.
-export type SignInEnded = (signed?: SignedIn) => Promise<void> | void;
+export interface SignInEnds {
+  // Records a sign-in that was made. `place` puts it in force, with the time
+  // it is recorded at: the last thing before the record stands. A rejection
+  // leaves the account as it was.
+  keep: (
+    signed: SignedIn,
+    place: (at: number) => Promise<void>
+  ) => Promise<void>;
+  // It ended on its own: at its page, or with nobody signed in.
+  ended?: () => void;
+}
 
-// Ours, and a single name: it becomes a folder's.
-const ACCOUNT = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 // One line, as the page gives it.
 const CODE = /^[\u0021-\u007E]{4,}$/u;
 
@@ -107,7 +122,10 @@ async function before(
 
 export class PlanAccounts {
   private readonly o: PlanAccountsOptions;
+  private readonly folders: PlanFolders;
+  // The last sign-in of each account, and all that did not end yet.
   private readonly attempts = new Map<string, Attempt>();
+  private readonly unsettled = new Map<Attempt, string>();
   // What runs for each account.
   private readonly running = new Map<Started, string>();
   // The accounts that answer one call at a time, while they do.
@@ -120,18 +138,14 @@ export class PlanAccounts {
 
   constructor(o: PlanAccountsOptions) {
     this.o = o;
+    this.folders = new PlanFolders(o.dir);
   }
 
-  // At the server's start: the folders of the accounts there are no more go.
-  async open(accounts: readonly PlanAccount[]): Promise<void> {
-    await mkdir(this.o.dir, { mode: 0o700, recursive: true });
-    const folders = await readdir(this.o.dir);
-    const gone = folders.filter((f) => !accounts.some((a) => a.id === f));
-    await Promise.all(
-      gone.map(async (f) => {
-        await rm(path.join(this.o.dir, f), { force: true, recursive: true });
-      })
-    );
+  // At the server's start, with the sign-in recorded for each account.
+  async open(
+    accounts: readonly (PlanAccount & { signedInAt: number | null })[]
+  ): Promise<void> {
+    await this.folders.open(accounts);
     // A new image may bring another version: fetched before anyone waits.
     const ahead = async (provider: PlanProvider): Promise<void> => {
       try {
@@ -175,7 +189,7 @@ export class PlanAccounts {
     try {
       return await this.run(
         of,
-        signal,
+        { folder: this.folders.current(of.id), signal },
         async (run) =>
           await program.answer(
             { ...round, still: async () => await before(signal, round.still) },
@@ -242,8 +256,10 @@ export class PlanAccounts {
   // ---------- signing in ----------
 
   // Starts a sign-in, in place of one still open for this account. What the
-  // folder has stays until another sign-in is finished.
-  signIn(of: PlanAccount, ended?: SignInEnded): AiSignIn {
+  // account has stays in force until another sign-in is recorded.
+  signIn(of: PlanAccount, ends: SignInEnds): AiSignIn {
+    const id = randomUUID();
+    const folder = this.folders.apart(of.id, id);
     this.cancel(of.id);
     let give: Attempt["give"];
     // oxlint-disable-next-line promise/avoid-new -- the person gives it, or never does
@@ -251,76 +267,134 @@ export class PlanAccounts {
       give = resolve;
     });
     const attempt: Attempt = {
+      finishing: false,
+      folder,
       give,
       given: false,
-      now: { attempt: randomUUID(), state: "preparing" },
-      signed: Promise.resolve(undefined),
+      now: { attempt: id, state: "preparing" },
+      outcome: Promise.resolve(undefined),
       stop: new AbortController(),
     };
     this.attempts.set(of.id, attempt);
-    attempt.signed = this.signing(of, attempt, code, ended);
+    this.unsettled.set(attempt, of.id);
+    attempt.outcome = this.signing(of, attempt, { code, ends });
     return attempt.now;
   }
 
   private async signing(
     of: PlanAccount,
     attempt: Attempt,
-    code: Promise<string>,
-    ended: SignInEnded | undefined
-  ): Promise<SignedIn | "unsure" | undefined> {
+    { code, ends }: { code: Promise<string>; ends: SignInEnds }
+  ): Promise<Outcome> {
     const tell = (now: SignInState): void => {
       attempt.now = { attempt: attempt.now.attempt, ...now };
     };
-    let signed: SignedIn | "unsure" | undefined;
+    const signed = await this.made(of, attempt, { code, tell });
+    clearTimeout(attempt.timer);
+    let outcome: Outcome;
+    // Given up, or out of time, just before it was made: nobody keeps it.
+    if (signed !== undefined && !attempt.stop.signal.aborted) {
+      attempt.finishing = true;
+      outcome = await this.keep(of, attempt, { ends, signed });
+    } else {
+      await this.discard(of, attempt.folder);
+    }
+    this.unsettled.delete(attempt);
+    attempt.finishing = false;
+    if (this.attempts.get(of.id) !== attempt) {
+      return outcome;
+    }
+    if (outcome === undefined || "lost" in outcome) {
+      // One that left before its page never ran as it should.
+      const early = attempt.now.state === "preparing" ? "missing" : "expired";
+      tell({ reason: attempt.given ? "refused" : early, state: "failed" });
+      ends.ended?.();
+    } else if (attempt.given) {
+      this.cancel(of.id);
+    } else {
+      tell({ state: "done" });
+      this.timed(attempt, SIGN_IN_MS, () => {
+        this.cancel(of.id);
+      });
+      ends.ended?.();
+    }
+    return outcome;
+  }
+
+  // The program's own sign-in, in a folder apart. Never rejects.
+  private async made(
+    of: PlanAccount,
+    attempt: Attempt,
+    o: { code: Promise<string>; tell: (now: SignInState) => void }
+  ): Promise<SignedIn | undefined> {
+    const program = this.o.programs[of.provider];
+    const { folder } = attempt;
+    const { signal } = attempt.stop;
+    const over = (): void => {
+      attempt.stop.abort();
+    };
     try {
-      signed = await this.run(of, attempt.stop.signal, async (run) => {
+      return await this.run(of, { folder, signal }, async (run) => {
         // Fetching the program may take longer than either wait.
-        await this.o.programs[of.provider].bin();
-        const end = (): void => {
-          this.expire(of.id, attempt);
-        };
-        attempt.timer = setTimeout(end, PAGE_MS);
-        return await this.o.programs[of.provider].signIn(run, {
-          code,
+        await program.bin();
+        this.timed(attempt, PAGE_MS, over);
+        return await program.signIn(run, {
+          code: o.code,
           page: (page) => {
             if (attempt.now.state === "preparing") {
-              tell({ state: "waiting", ...page });
-              clearTimeout(attempt.timer);
-              attempt.timer = setTimeout(end, SIGN_IN_MS);
-              attempt.timer.unref();
+              o.tell({ state: "waiting", ...page });
+              this.timed(attempt, SIGN_IN_MS, over);
             }
           },
         });
       });
-      // Kept even when it was given up a moment before: it is in the folder.
-      if (signed !== undefined && signed !== "unsure") {
-        if (!attempt.given) {
-          await ended?.(signed);
-          tell({ state: "done" });
-        } else if (this.attempts.get(of.id) === attempt) {
-          this.cancel(of.id);
-        }
-        return signed;
-      }
     } catch {
-      // Told below, by how far it went.
+      return undefined;
     }
-    clearTimeout(attempt.timer);
-    if (this.attempts.get(of.id) === attempt) {
-      // One that left before its page never ran as it should.
-      const early = attempt.now.state === "preparing" ? "missing" : "expired";
-      tell({ reason: attempt.given ? "refused" : early, state: "failed" });
-      await ended?.();
-    }
-    return signed === "unsure" ? signed : undefined;
   }
 
-  // What is done was seen by now, and goes. The rest ends where it is.
-  private expire(account: string, attempt: Attempt): void {
-    if (attempt.now.state === "done") {
-      this.cancel(account);
-    } else {
-      attempt.stop.abort();
+  // Records what was made and puts it in force, or leaves all as it was.
+  private async keep(
+    of: PlanAccount,
+    attempt: Attempt,
+    o: { ends: SignInEnds; signed: SignedIn }
+  ): Promise<Outcome> {
+    let placed: Placed | undefined;
+    try {
+      await o.ends.keep(o.signed, async (at) => {
+        placed = await this.folders.place(of.id, attempt.folder, at);
+      });
+    } catch (error) {
+      placed?.undo();
+      await this.discard(of, placed?.folder ?? attempt.folder);
+      return { lost: error };
+    }
+    if (placed?.old !== undefined) {
+      await this.folders.drop(placed.old);
+    }
+    return { signed: o.signed };
+  }
+
+  // A sign-in nobody keeps: ended with its provider too, when one was made.
+  private async discard(of: PlanAccount, folder: string): Promise<void> {
+    const program = this.o.programs[of.provider];
+    try {
+      await access(path.join(folder, program.credential));
+      const signal = AbortSignal.timeout(SIGN_OUT_MS);
+      await this.run(of, { folder, leaving: true, signal }, async (run) => {
+        await program.signOut(run);
+      });
+    } catch {
+      // Nothing to sign out of, or to sign out with.
+    }
+    await this.folders.drop(folder);
+  }
+
+  private timed(attempt: Attempt, ms: number, end: () => void): void {
+    clearTimeout(attempt.timer);
+    if (!this.closed) {
+      attempt.timer = setTimeout(end, ms);
+      attempt.timer.unref();
     }
   }
 
@@ -328,14 +402,20 @@ export class PlanAccounts {
     return this.attempts.get(account)?.now;
   }
 
-  // The code of this very attempt, once. Undefined when it was not taken: what
-  // the account had is as it was. "unsure" when nothing tells which sign-in its
-  // folder has now.
+  // What comes of a sign-in that is past giving up, if this account has one.
+  finishing(account: string): Promise<unknown> | undefined {
+    const attempt = this.attempts.get(account);
+    return attempt?.finishing === true ? attempt.outcome : undefined;
+  }
+
+  // The code of this very attempt, once. Undefined when it was not taken, and
+  // rejects when what it made could not be recorded: either way the account is
+  // as it was.
   async code(
     account: string,
     attemptId: string,
     code: string
-  ): Promise<SignedIn | "unsure" | undefined> {
+  ): Promise<SignedIn | undefined> {
     const attempt = this.attempts.get(account);
     if (
       attempt?.now.state !== "waiting" ||
@@ -349,9 +429,16 @@ export class PlanAccounts {
       return undefined;
     }
     attempt.given = true;
+    attempt.finishing = true;
+    // The program checks it in its own time.
+    clearTimeout(attempt.timer);
     attempt.give?.(code);
     attempt.give = undefined;
-    return await attempt.signed;
+    const outcome = await attempt.outcome;
+    if (outcome !== undefined && "lost" in outcome) {
+      throw outcome.lost;
+    }
+    return outcome?.signed;
   }
 
   cancel(account: string): void {
@@ -364,33 +451,18 @@ export class PlanAccounts {
     attempt.stop.abort();
   }
 
-  // For good: nothing runs for this account again.
+  // For good: ends what runs for the account, signs it out with its provider
+  // when it can, and deletes its folder whatever happens.
   async remove(of: PlanAccount): Promise<void> {
+    const folder = this.folders.current(of.id);
     this.gone.add(of.id);
-    await this.signOut(of);
-  }
-
-  // Ends what runs for the account, signs it out with its provider when it can,
-  // and deletes its folder whatever happens.
-  async signOut(of: PlanAccount): Promise<void> {
     this.cancel(of.id);
     const its = [...this.running].filter(([, a]) => a === of.id);
     await this.end(its.map(([child]) => child));
-    const folder = this.folder(of.id);
-    try {
-      await this.run(
-        of,
-        AbortSignal.timeout(SIGN_OUT_MS),
-        async (run) => {
-          await this.o.programs[of.provider].signOut(run);
-        },
-        true
-      );
-    } catch {
-      // Nothing to sign out with.
-    } finally {
-      await rm(folder, { force: true, recursive: true });
-    }
+    const making = [...this.unsettled].filter(([, a]) => a === of.id);
+    await Promise.all(making.map(async ([attempt]) => await attempt.outcome));
+    await this.discard(of, folder);
+    await this.folders.remove(of.id);
   }
 
   // ---------- running ----------
@@ -404,23 +476,26 @@ export class PlanAccounts {
     );
   }
 
-  private folder(account: string): string {
-    if (!ACCOUNT.test(account)) {
-      throw new Error("not an account of this installation");
-    }
-    return path.join(this.o.dir, account);
-  }
-
   // What a program does for an account, in an empty folder that is its home and
   // where it works. All it started ends with it, or with `signal`.
   private async run<T>(
     of: PlanAccount,
-    signal: AbortSignal,
-    work: (run: Run) => Promise<T>,
     // Of an account removed, its own end alone still runs.
-    leaving = false
+    o: { folder: string; leaving?: true; signal: AbortSignal },
+    work: (run: Run) => Promise<T>
   ): Promise<T> {
-    const account = this.folder(of.id);
+    return await this.folders.using(
+      o.folder,
+      async () => await this.ran(of, o, work)
+    );
+  }
+
+  private async ran<T>(
+    of: PlanAccount,
+    o: { folder: string; leaving?: true; signal: AbortSignal },
+    work: (run: Run) => Promise<T>
+  ): Promise<T> {
+    const { folder, signal } = o;
     const home = await mkdtemp(path.join(tmpdir(), "popos-ai-"));
     const children: Started[] = [];
     const stop = (): void => {
@@ -429,17 +504,18 @@ export class PlanAccounts {
     signal.addEventListener("abort", stop, { once: true });
     try {
       return await work({
-        account,
+        account: folder,
         home,
         launch: async (args, env) =>
           await this.launch(of, args, {
             children,
             env,
+            folder,
             home,
             over: () =>
               this.closed ||
               signal.aborted ||
-              (this.gone.has(of.id) && !leaving),
+              (this.gone.has(of.id) && o.leaving !== true),
           }),
       });
     } finally {
@@ -456,11 +532,11 @@ export class PlanAccounts {
     o: {
       children: Started[];
       env: Record<string, string>;
+      folder: string;
       home: string;
       over: () => boolean;
     }
   ): Promise<Started> {
-    const folder = this.folder(of.id);
     let bin: string;
     try {
       bin = await this.o.programs[of.provider].bin();
@@ -474,9 +550,9 @@ export class PlanAccounts {
     };
     // It may have been removed while this waited for room or for the program.
     refuse();
-    await mkdir(folder, { mode: 0o700, recursive: true });
+    await mkdir(o.folder, { mode: 0o700, recursive: true });
     const command = await this.o.confine(
-      { bin, folders: [folder, o.home] },
+      { bin, folders: [o.folder, o.home] },
       args
     );
     if (command === null) {

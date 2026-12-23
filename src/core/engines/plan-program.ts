@@ -36,14 +36,15 @@ export interface PlanProgram {
   bin: () => Promise<string>;
   // An account answers one call at a time.
   alone?: boolean;
+  // The file it keeps a sign-in in, by its name alone.
+  credential: string;
   answer: (round: PlanRound, run: Run) => Promise<PlanAnswer>;
   // Shows the page, and waits: for the code it gives, or for the person to be
-  // done there. Undefined when nobody signed in: what the folder had is as it
-  // was. "unsure" when nothing tells which sign-in it has now.
+  // done there. Undefined when nobody signed in, or nothing tells.
   signIn: (
     run: Run,
     o: { code: Promise<string>; page: (page: SignInPage) => void }
-  ) => Promise<SignedIn | "unsure" | undefined>;
+  ) => Promise<SignedIn | undefined>;
   signOut: (run: Run) => Promise<void>;
   close?: () => Promise<void>;
 }

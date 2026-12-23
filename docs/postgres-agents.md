@@ -103,10 +103,10 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
-- **A sign-in under way** belongs to the person who started it. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
+- **A sign-in under way** belongs to the person who started it. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table and `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts. The audit records who connected, signed in to and removed an account, and a sign-in that was undone.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table and `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts. The audit records who connected, signed in to and removed an account, and a sign-in that was undone.
 
 ## Files sent to an agent
 

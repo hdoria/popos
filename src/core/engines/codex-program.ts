@@ -130,6 +130,7 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
     return answer ?? output.ended();
   },
   bin,
+  credential: "auth.json",
   signIn: async (run, o) => {
     const child = await launch(run, codexArgs(run.home));
     const codex = await new Conversation(child).open();

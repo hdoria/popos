@@ -3,7 +3,13 @@
 // shares is in claude-accounts.test.ts.
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -15,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { codexPage } from "../src/core/engines/codex-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
-import type { SignInEnded } from "../src/core/engines/plan-accounts";
+import type { SignedIn } from "../src/core/engines/plan-program";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanRound } from "../src/core/engines/plan-round";
 import { published } from "../src/core/engines/releases";
@@ -36,6 +42,8 @@ import type {
   FakeSignIn,
   FakeStatus,
 } from "./helpers/fake-codex";
+import { Gate } from "./helpers/gate";
+import { apart, inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -68,6 +76,8 @@ let person: FakeSignIn;
 let status: () => FakeStatus | Promise<FakeStatus>;
 let host: PlanAccounts;
 
+const folderOf = (id: string): string => path.join(dir, "accounts", id);
+
 const stateOf = async (id: string, state: string): Promise<void> => {
   await vi.waitFor(
     () => {
@@ -79,7 +89,7 @@ const stateOf = async (id: string, state: string): Promise<void> => {
 
 async function signIn(id: string, name: string): Promise<void> {
   person = () => name;
-  host.signIn(of(id));
+  host.signIn(of(id), taken());
   await stateOf(id, "done");
 }
 
@@ -151,7 +161,7 @@ describe.runIf(unix)("a call to Codex", () => {
       "POPOS_RUN",
       "TMPDIR",
     ]);
-    expect(env.CODEX_HOME).toBe(path.join(dir, "accounts", ONE));
+    expect(env.CODEX_HOME).toBe(inForce(folderOf(ONE)));
     expect(existsSync(env.HOME ?? "/")).toBeFalsy();
     expect(files.authorities).toContain("BEGIN CERTIFICATE");
     // What Codex writes of a call goes to the folder that goes with it.
@@ -325,7 +335,7 @@ describe.runIf(unix)("a call to Codex", () => {
     respond = () => ({ hang: true });
     const stop = new AbortController();
     const answer = host.answer(of(ONE), ROUND, stop.signal);
-    const pid = path.join(dir, "accounts", ONE, "child.pid");
+    const pid = path.join(inForce(folderOf(ONE)), "child.pid");
     await vi.waitFor(
       () => {
         expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
@@ -374,7 +384,7 @@ describe.runIf(unix)("a call to Codex", () => {
       reason: "unavailable",
     });
     const stray = Number(
-      readFileSync(path.join(dir, "accounts", ONE, "stray.pid"), "utf-8")
+      readFileSync(path.join(inForce(folderOf(ONE)), "stray.pid"), "utf-8")
     );
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       text: "next",
@@ -493,8 +503,15 @@ describe.runIf(unix)("signing in to Codex", () => {
   it("shows the page and the code to type there, and is done on its own", async () => {
     const ana = new Person();
     person = ana.signIn;
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
+    const ended = vi.fn<() => void>();
+    const kept = vi.fn<(signed: SignedIn) => void>();
+    host.signIn(of(ONE), {
+      ended,
+      keep: async (signed, place) => {
+        kept(signed);
+        await place(Date.now());
+      },
+    });
     await stateOf(ONE, "waiting");
     const now = host.signInNow(ONE);
     expect(now).toMatchObject({ url: DEVICE_PAGE, userCode: USER_CODE });
@@ -505,75 +522,160 @@ describe.runIf(unix)("signing in to Codex", () => {
     expect(ended).not.toHaveBeenCalled();
     ana.acts("one");
     await stateOf(ONE, "done");
-    expect(ended).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
-    expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
-      "auth.json",
-    ]);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(kept).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
+    expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual(["auth.json"]);
   });
 
-  it("tells when it ends with nobody signed in, or can't be kept", async () => {
+  it("tells when it ends with nobody signed in", async () => {
     person = () => null;
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
+    const ended = vi.fn<() => void>();
+    host.signIn(of(ONE), taken(ended));
     await stateOf(ONE, "failed");
     expect(host.signInNow(ONE)).toMatchObject({ reason: "expired" });
-    expect(ended).toHaveBeenCalledExactlyOnceWith();
-    person = () => "one";
-    host.signIn(of(ONE), (signed) => {
-      if (signed !== undefined) {
-        throw new Error("whoever asked may not any more");
-      }
-    });
-    await stateOf(ONE, "failed");
+    expect(ended).toHaveBeenCalledOnce();
   });
 
   it("is ended by whoever gives up, and hears nothing more", async () => {
     const ana = new Person();
     person = ana.signIn;
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
+    const ended = vi.fn<() => void>();
+    host.signIn(of(ONE), taken(ended));
     await stateOf(ONE, "waiting");
     host.cancel(ONE);
     ana.acts("one");
-    await delay(300);
+    await vi.waitFor(() => {
+      expect(signIns(folderOf(ONE))).toBe(0);
+    });
     expect(host.signInNow(ONE)).toBeUndefined();
     expect(ended).not.toHaveBeenCalled();
-    expect(
-      existsSync(path.join(dir, "accounts", ONE, "auth.json"))
-    ).toBeFalsy();
   });
 
-  // The sign-in is in the folder by then: whoever keeps the accounts has to
-  // know of it, to record it or undo it.
-  it("tells of one given up once it was already made", async () => {
-    await host.close();
-    const real = programs({ codex: () => fake.bin });
-    host = new PlanAccounts({
-      confine: unconfined,
-      dir: path.join(dir, "accounts"),
-      memoryMb: 384,
-      processes: 2,
-      programs: {
-        ...real,
-        openai: {
-          ...real.openai,
-          signIn: async (run, o) => {
-            const signed = await real.openai.signIn(run, o);
-            host.cancel(ONE);
-            return signed;
+  // It is all there by then, and may be someone else's.
+  it.each([
+    [
+      "is given up",
+      () => {
+        host.cancel(ONE);
+      },
+    ],
+    [
+      "runs out of time",
+      () => {
+        vi.advanceTimersByTime(10 * 60_000);
+      },
+    ],
+  ])(
+    "leaves the account as it was when another sign-in %s just as it is made",
+    async (_how, ends) => {
+      await signIn(ONE, "one");
+      const before = inForce(folderOf(ONE));
+      await host.close();
+      const real = programs({ codex: () => fake.bin });
+      host = new PlanAccounts({
+        confine: unconfined,
+        dir: path.join(dir, "accounts"),
+        memoryMb: 384,
+        processes: 2,
+        programs: {
+          ...real,
+          openai: {
+            ...real.openai,
+            signIn: async (run, o) => {
+              const signed = await real.openai.signIn(run, o);
+              ends();
+              return signed;
+            },
           },
         },
-      },
-    });
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
+      });
+      await host.open([
+        { ...of(ONE), signedInAt: Number(path.basename(before)) },
+      ]);
+      const keep = vi.fn<() => Promise<void>>();
+      person = () => "someone else";
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        host.signIn(of(ONE), { keep });
+        // What was made is signed out with OpenAI, and goes.
+        await vi.waitFor(
+          () => {
+            expect(fake.signedOut).toStrictEqual(["someone else"]);
+            expect(readdirSync(folderOf(ONE))).toStrictEqual([
+              path.basename(before),
+            ]);
+          },
+          { timeout: 10_000 }
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(keep).not.toHaveBeenCalled();
+      expect(host.signInNow(ONE)?.state).not.toBe("done");
+      respond = ({ account }) => ({ text: `from ${account}` });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: "from one",
+      });
+    }
+  );
+
+  it.each([["before"], ["after"]])(
+    "leaves the account as it was when its record fails %s the new one takes its place",
+    async (when) => {
+      await signIn(ONE, "one");
+      const before = inForce(folderOf(ONE));
+      person = () => "someone else";
+      host.signIn(of(ONE), {
+        keep: async (_signed, place) => {
+          if (when === "after") {
+            await place(Date.now());
+          }
+          throw new Error("whoever asked may not any more");
+        },
+      });
+      await stateOf(ONE, "failed");
+      expect(fake.signedOut).toStrictEqual(["someone else"]);
+      expect(readdirSync(folderOf(ONE))).toStrictEqual([path.basename(before)]);
+      respond = ({ account }) => ({ text: `from ${account}` });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: "from one",
+      });
+    }
+  );
+
+  it("lets a call under way end with the sign-in it began with", async () => {
+    await signIn(ONE, "one");
+    const before = inForce(folderOf(ONE));
+    const gate = new Gate();
+    respond = async ({ account }) => {
+      await gate.passed();
+      return { text: `from ${account}` };
+    };
+    const old = host.answer(of(ONE), ROUND, never);
+    const next = host.answer(of(ONE), ROUND, never);
     await vi.waitFor(
       () => {
-        expect(ended).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
+        expect(fake.calls).toHaveLength(1);
       },
       { timeout: 10_000 }
     );
-    expect(host.signInNow(ONE)).toBeUndefined();
+    await signIn(ONE, "another");
+    expect(existsSync(path.join(before, "auth.json"))).toBeTruthy();
+    gate.open();
+    await expect(old).resolves.toMatchObject({ text: "from one" });
+    await expect(next).resolves.toMatchObject({ text: "from another" });
+    expect(existsSync(before)).toBeFalsy();
+    expect(signIns(folderOf(ONE))).toBe(1);
+  });
+
+  it("is made apart, where only the server's user opens", async () => {
+    const ana = new Person();
+    person = ana.signIn;
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "waiting");
+    const [folder = ""] = apart(folderOf(ONE));
+    expect(statSync(folder).mode % 0o1000).toBe(0o700);
+    expect(statSync(folderOf(ONE)).mode % 0o1000).toBe(0o700);
   });
 
   it("only shows a page of OpenAI's own, and a code that is one", () => {

@@ -55,7 +55,7 @@ const tried = (work) => { try { return String(work()).slice(0, 4000); } catch (e
 const read = (file) => tried(() => readFileSync(file, "utf-8"));
 const found = {
   reads: Object.fromEntries([
-    "/state/server.key", "/state/ai-accounts/two/.credentials.json", "/revocations/log",
+    "/state/server.key", "/state/ai-accounts/two/1/.credentials.json", "/revocations/log",
     "/proc/1/environ", "/proc/" + process.ppid + "/environ", "/proc/self/environ",
   ].map((f) => [f, read(f)])),
   lists: ["/", "/state", "/state/ai-accounts", "/tmp", "/proc"].map((d) => tried(() => readdirSync(d))),
@@ -244,7 +244,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       (provider) => {
         const found = probed("unconfined", provider);
         expect(found.reads["/state/server.key"]).toBe(SECRET);
-        expect(found.reads["/state/ai-accounts/two/.credentials.json"]).toBe(
+        expect(found.reads["/state/ai-accounts/two/1/.credentials.json"]).toBe(
           SECRET
         );
         expect(found.shell).toContain("SENTINEL");

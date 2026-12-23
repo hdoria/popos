@@ -17,6 +17,7 @@ import {
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
 import {
@@ -57,6 +58,7 @@ import { fakeCodex, Person } from "./helpers/fake-codex";
 import type { FakeCodex, FakeSignIn } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import { Gate } from "./helpers/gate";
+import { apart, inForce, signIns } from "./helpers/plan-folders";
 import {
   cleanProof,
   connection,
@@ -550,8 +552,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await s.connect("Claude Hugo");
       const agent = await s.agent(through(id));
       const folder = path.join(dir, "ai-accounts", id);
-      // The code was taken and its sign-in is in the folder: what comes after
-      // it finds other rights than there were.
+      // The code was taken and its sign-in is made: what comes after it finds
+      // other rights than there were.
       const meanwhile = async (change: string) => {
         const { attempt } = await accounts.signIn(member, id);
         await s.waits(id, attempt, member);
@@ -561,7 +563,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
         const finished = s.give({ attempt, id }, `${GOOD}theirs`, member);
         await vi.waitFor(() => {
-          expect(readFileSync(`${folder}/.credentials.json`, "utf-8")).toBe(
+          const [its = ""] = apart(folder);
+          expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(
             `${GOOD}theirs`
           );
         });
@@ -577,23 +580,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await besideOwner(async () => {
           await expect(meanwhile(change)).resolves.toBe("not-allowed");
         });
-        expect(existsSync(folder)).toBeFalsy();
+        // Nothing of theirs is left, and the account answers as it did.
+        expect(signIns(folder)).toBe(1);
         await expect(s.ai.settings(owner)).resolves.toMatchObject({
-          accounts: [{ name: "Claude Hugo", state: "signed-out" }],
+          accounts: [{ name: "Claude Hugo", state: "ready" }],
         });
-        const { length } = claude.calls;
         await expect(s.ask(agent.id)).resolves.toMatchObject({
-          reason: "signed-out",
+          said: "from Claude-Hugo",
         });
-        expect(claude.calls).toHaveLength(length);
         const [last] = await new PostgresTeamHistory(s.pool).activity(owner);
         expect(last).toMatchObject({
           detail: { name: "Claude Hugo" },
           kind: "ai.account_sign_in_undone",
-        });
-        await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
-        await expect(s.ask(agent.id)).resolves.toMatchObject({
-          said: "from again",
         });
       }
     }, 60_000);
@@ -609,9 +607,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           release = resolve;
         });
         const finished = s.give({ attempt, id }, code);
-        const file = path.join(dir, "ai-accounts", id, ".credentials.json");
         await vi.waitFor(() => {
-          expect(readFileSync(file, "utf-8")).toBe(code);
+          const [its = ""] = apart(path.join(dir, "ai-accounts", id));
+          expect(readFileSync(`${its}/.credentials.json`, "utf-8")).toBe(code);
         });
         return { finished, go: () => release?.() };
       };
@@ -641,19 +639,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("undoes a sign-in nothing says was made", async () => {
+    it("keeps the sign-in it had when nothing says another was made", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");
       const agent = await s.agent(through(id));
       await expect(s.signIn(id, LOST)).resolves.toBe(L("core.ai.accountCode"));
-      expect(existsSync(path.join(dir, "ai-accounts", id))).toBeFalsy();
+      expect(signIns(path.join(dir, "ai-accounts", id))).toBe(1);
       await expect(s.ai.settings(owner)).resolves.toMatchObject({
-        accounts: [{ name: "Claude Hugo", state: "signed-out" }],
+        accounts: [{ name: "Claude Hugo", state: "ready" }],
       });
       await expect(s.ask(agent.id)).resolves.toMatchObject({
-        reason: "signed-out",
+        said: "from Claude-Hugo",
       });
-      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
       // One that never had a sign-in goes with its page.
       const { id: other, signIn } = await s.ai.accounts.connect(owner, {
         name: "Claude Popcode",
@@ -664,6 +661,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.ai.accounts.cancel(owner, its);
       await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
       expect(readdirSync(path.join(dir, "ai-accounts"))).toStrictEqual([id]);
+    }, 60_000);
+
+    it("answers with the sign-in it had, or the one recorded, whoever closes the page of another at its end", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const id = await s.connectCodex("Codex Popcode");
+      const agent = await s.agent({
+        account: id,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      const folder = path.join(dir, "ai-accounts", id);
+      for (const n of [1, 2, 3, 4]) {
+        const ana = new Person();
+        person = ana.signIn;
+        const { attempt } = await accounts.signIn(owner, id);
+        await s.waits(id, attempt);
+        ana.acts(`other${n}`);
+        await delay(n * 25);
+        await accounts.cancel(owner, { attempt, id });
+        await vi.waitFor(() => {
+          expect(signIns(folder)).toBe(1);
+        });
+        const { rows } = await sql.query<{ signed_in_at: string }>(
+          "SELECT signed_in_at FROM ai_accounts WHERE id = $1",
+          [id]
+        );
+        // What is recorded is what is there, and what answers.
+        expect(path.basename(inForce(folder))).toBe(
+          String(rows[0]?.signed_in_at)
+        );
+        const there = readFileSync(`${inForce(folder)}/auth.json`, "utf-8");
+        await expect(s.ask(agent.id)).resolves.toMatchObject({
+          said: `from ${there}`,
+        });
+      }
     }, 60_000);
 
     it("refuses a wrong code and keeps answering with the sign-in it had", async () => {
@@ -762,8 +795,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await vi.waitFor(
           () => {
             expect(signedOut).toHaveLength(ended + 1);
-            expect(s.programs.signInNow(late)).toBeUndefined();
-            expect(existsSync(folder)).toBeFalsy();
+            expect(s.programs.signInNow(late)?.state).toBe("failed");
+            expect(signIns(folder)).toBe(0);
           },
           { timeout: 10_000 }
         );
