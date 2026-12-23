@@ -8569,6 +8569,7 @@
   "ui.aiAccounts.group": "{name} (subscription)",
   "ui.aiAccounts.goneGroup": "Removed subscription",
   "ui.aiAccounts.defaultStopped": "The default subscription isn't answering. Sign in to it again or choose another model.",
+  "ui.aiAccounts.defaultStoppedOther": "The default subscription isn't answering. Only {person} can sign in to it again, while they run the installation. You can choose another model.",
   "ui.aiAccounts.defaultOnlyYou": "The default subscription answers only you. For everyone else, agents with no choice of their own, summaries, the wiki and documents refuse.",
   "ui.aiAccounts.defaultOnlyOne": "The default subscription answers only {person}. For everyone else, agents with no choice of their own, summaries, the wiki and documents refuse.",
   "ui.aiAccounts.defaultNobody": "The default subscription answers nobody while {person}'s access is suspended. Choose another model.",

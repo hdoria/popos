@@ -6698,6 +6698,7 @@
   "ui.aiAccounts.group": "{name} (abonelik)",
   "ui.aiAccounts.goneGroup": "Kaldırılmış abonelik",
   "ui.aiAccounts.defaultStopped": "Varsayılan abonelik yanıt vermiyor. Yeniden oturum aç ya da başka bir model seç.",
+  "ui.aiAccounts.defaultStoppedOther": "Varsayılan abonelik yanıt vermiyor. Yalnızca {person}, kurulumu yönettiği sürece onda yeniden oturum açabilir. Başka bir model seçebilirsin.",
   "ui.aiAccounts.defaultOnlyYou": "Varsayılan abonelik yalnızca sana yanıt verir. Diğer herkes için kendi seçimi olmayan ajanlar, özetler, wiki ve belgeler reddeder.",
   "ui.aiAccounts.defaultOnlyOne": "Varsayılan abonelik yalnızca {person} adlı kişiye yanıt verir. Diğer herkes için kendi seçimi olmayan ajanlar, özetler, wiki ve belgeler reddeder.",
   "ui.aiAccounts.defaultNobody": "{person} adlı kişinin erişimi askıdayken varsayılan abonelik kimseye yanıt vermez. Başka bir model seç.",

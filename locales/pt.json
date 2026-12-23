@@ -8569,6 +8569,7 @@
   "ui.aiAccounts.group": "{name} (assinatura)",
   "ui.aiAccounts.goneGroup": "Assinatura removida",
   "ui.aiAccounts.defaultStopped": "A assinatura padrão não está respondendo. Entre nela de novo ou escolha outro modelo.",
+  "ui.aiAccounts.defaultStoppedOther": "A assinatura padrão não está respondendo. Só {person} pode entrar nela de novo, enquanto administrar a instalação. Você pode escolher outro modelo.",
   "ui.aiAccounts.defaultOnlyYou": "A assinatura padrão responde só a você. Para as outras pessoas, os agentes sem escolha própria, os resumos, a wiki e os documentos recusam.",
   "ui.aiAccounts.defaultOnlyOne": "A assinatura padrão responde só a {person}. Para as outras pessoas, os agentes sem escolha própria, os resumos, a wiki e os documentos recusam.",
   "ui.aiAccounts.defaultNobody": "A assinatura padrão não responde a ninguém enquanto o acesso de {person} estiver suspenso. Escolha outro modelo.",
