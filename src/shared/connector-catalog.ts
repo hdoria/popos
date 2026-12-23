@@ -17,7 +17,7 @@ export type CatalogCategory = 'google' | 'microsoft' | 'dev' | 'work' | 'busines
 export interface CatalogField {
   id: string
   label: () => string
-  placeholder: string
+  placeholder: () => string
   hint?: () => string
   // Said after the hint where a secret can stay in 1Password: not on a server.
   reference?: () => string
@@ -83,7 +83,7 @@ const opHint = (): string => L('shared.connectorCatalog.orA1passwordReferenceLik
 const tokenField = (placeholder: string, hint: () => string, label = (): string => L('shared.connectorCatalog.token')): CatalogField => ({
   id: 'token',
   label,
-  placeholder,
+  placeholder: () => placeholder,
   secret: true,
   clean: plain,
   hint,
@@ -192,7 +192,7 @@ export const CATALOG: CatalogEntry[] = [
       {
         id: 'organization',
         label: () => L('shared.connectorCatalog.organization'),
-        placeholder: 'contoso',
+        placeholder: () => 'contoso',
         hint: () => L('shared.connectorCatalog.nameInDevAzureComOrganization'),
         clean: (v) => {
           const t = v.trim().replace(/^https?:\/\//i, '')
@@ -207,16 +207,16 @@ export const CATALOG: CatalogEntry[] = [
       {
         id: 'profile',
         label: () => L('shared.connectorCatalog.awsProfile'),
-        placeholder: 'default',
+        placeholder: () => 'default',
         hint: () => L('shared.connectorCatalog.profileInAwsConfigFromAws'),
         clean: plain
       },
-      { id: 'region', label: () => L('shared.connectorCatalog.region'), placeholder: 'us-east-1', clean: (v) => v.trim().toLowerCase() }
+      { id: 'region', label: () => L('shared.connectorCatalog.region'), placeholder: () => 'us-east-1', clean: (v) => v.trim().toLowerCase() }
     ]
   }),
   e('dynatrace', 'Dynatrace', 'https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp', 'dev', 'shared.connectorCatalog.about.dynatrace', 'token', {
     fields: [
-      { id: 'environment', label: () => L('shared.connectorCatalog.environment'), placeholder: 'abc12345', hint: () => L('shared.connectorCatalog.startOfItsAddressAbc12345'), clean: firstLabel },
+      { id: 'environment', label: () => L('shared.connectorCatalog.environment'), placeholder: () => 'abc12345', hint: () => L('shared.connectorCatalog.startOfItsAddressAbc12345'), clean: firstLabel },
       tokenField('dt0s16.…', () => L('shared.connectorCatalog.platformTokenWithTheScopes'), () => 'Platform token')
     ]
   }),
@@ -240,10 +240,10 @@ export const CATALOG: CatalogEntry[] = [
   e('airtable', 'Airtable', 'https://mcp.airtable.com/mcp', 'business', 'shared.connectorCatalog.about.airtable'),
   e('snowflake', 'Snowflake', 'https://{account}.snowflakecomputing.com/api/v2/databases/{database}/schemas/{schema}/mcp-servers/{server}', 'business', 'shared.connectorCatalog.about.snowflake', 'token', {
     fields: [
-      { id: 'account', label: () => L('shared.connectorCatalog.account'), placeholder: L('shared.connectorCatalog.myorgMyaccount'), hint: () => L('shared.connectorCatalog.startOfItsAddressMyorgMyaccount'), clean: firstLabel },
-      { id: 'database', label: () => L('shared.connectorCatalog.database'), placeholder: 'ANALYTICS', clean: plain },
-      { id: 'schema', label: () => 'Schema', placeholder: 'PUBLIC', clean: plain },
-      { id: 'server', label: () => L('shared.connectorCatalog.mcpServer'), placeholder: 'AGENTS', hint: () => L('shared.connectorCatalog.nameGivenInCreateMcpServer'), clean: plain },
+      { id: 'account', label: () => L('shared.connectorCatalog.account'), placeholder: () => L('shared.connectorCatalog.myorgMyaccount'), hint: () => L('shared.connectorCatalog.startOfItsAddressMyorgMyaccount'), clean: firstLabel },
+      { id: 'database', label: () => L('shared.connectorCatalog.database'), placeholder: () => 'ANALYTICS', clean: plain },
+      { id: 'schema', label: () => 'Schema', placeholder: () => 'PUBLIC', clean: plain },
+      { id: 'server', label: () => L('shared.connectorCatalog.mcpServer'), placeholder: () => 'AGENTS', hint: () => L('shared.connectorCatalog.nameGivenInCreateMcpServer'), clean: plain },
       tokenField('…', () => L('shared.connectorCatalog.programmaticAccessTokenOf'), () => 'Programmatic access token')
     ]
   }),
@@ -252,7 +252,7 @@ export const CATALOG: CatalogEntry[] = [
       {
         id: 'site',
         label: () => L('shared.connectorCatalog.yourMetabaseAddress'),
-        placeholder: L('shared.connectorCatalog.httpsMetabaseYourcompanyCom'),
+        placeholder: () => L('shared.connectorCatalog.httpsMetabaseYourcompanyCom'),
         hint: () => L('shared.connectorCatalog.withTheAiFeaturesOnInAdmin'),
         clean: site
       }
@@ -381,7 +381,7 @@ export function catalogView(entries: CatalogEntry[] = CATALOG): CatalogView[] {
     category: c.category,
     about: c.about(),
     auth: c.auth,
-    ...(c.fields?.length ? { fields: c.fields.map((f) => ({ id: f.id, label: f.label(), placeholder: f.placeholder, ...(f.hint ? { hint: [f.hint(), ...(f.reference ? [f.reference()] : [])].join(' ') } : {}), ...(f.secret ? { secret: true } : {}) })) } : {}),
+    ...(c.fields?.length ? { fields: c.fields.map((f) => ({ id: f.id, label: f.label(), placeholder: f.placeholder(), ...(f.hint ? { hint: [f.hint(), ...(f.reference ? [f.reference()] : [])].join(' ') } : {}), ...(f.secret ? { secret: true } : {}) })) } : {}),
     ...(c.app ? { app: c.app.provider } : {}),
     ...(c.warning ? { warning: c.warning() } : {}),
     ...(c.local ? { runs: [c.local.command, ...c.local.args.filter((a) => !a.includes('{'))].join(' ') } : {})

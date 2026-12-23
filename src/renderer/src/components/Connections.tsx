@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/connections";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
+import { NoAnswer } from "../rpc-errors";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
 import {
@@ -127,6 +128,11 @@ function Dialogs({
   );
 }
 
+// A read the network lost is asked for again by itself, after each of these. A
+// Wi-Fi that changes, or a container that comes up beside the server, drops
+// every request under way, and the next one goes through.
+const AGAIN_MS = [1000, 3000, 9000];
+
 export function ConnectionsCard(): ReactNode {
   const rev = useStore((s) => s.connectionsRev);
   const [view, setView] = useState<ConnectionsView | null>(null);
@@ -135,22 +141,34 @@ export function ConnectionsCard(): ReactNode {
   const [open, setOpen] = useState<Open | null>(null);
   useEffect(() => {
     let live = true;
-    const read = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async (lost: number): Promise<void> => {
       try {
         const found = await call("connections");
         if (live) {
           setView(found);
           setUnread(false);
         }
-      } catch {
-        if (live) {
+      } catch (error) {
+        if (!live) {
+          return;
+        }
+        const wait = error instanceof NoAnswer ? AGAIN_MS[lost] : undefined;
+        // The first one lost is not worth a word: the next is on its way.
+        if (lost > 0 || wait === undefined) {
           setUnread(true);
+        }
+        if (wait !== undefined) {
+          timer = setTimeout(() => {
+            read(lost + 1).catch(failed);
+          }, wait);
         }
       }
     };
-    read().catch(failed);
+    read(0).catch(failed);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the list is old
   }, [rev, tries]);

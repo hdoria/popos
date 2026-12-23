@@ -167,8 +167,9 @@ const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || 
 // One-time codes that sign a device in as a person (pair-codes.ts).
 const pairCodes = new PairCodes(join(dataDir, 'pair-codes.json'))
 
-// `server.js pair [minutes] [person]`: a one-time code for the owner, as the link the phone opens (or a QR
-// code of it) and as the browser's. Good once, for 10 minutes unless asked otherwise (up to a week). With a name
+// `server.js pair [minutes] [person]`: a one-time code for the owner, as the desktop app's link, the
+// browser's and the phone app's (a phone's Camera hands it only the scheme it registers, tucano://). The first one
+// used spends it. Good for 10 minutes unless asked otherwise (up to a week). With a name
 // or id, for that person: how the others come back after a restore, when no key opens anything (docs/backup.md).
 if (process.argv[2] === 'pair') {
   const minutes = askedMinutes(process.argv[3])
@@ -180,7 +181,7 @@ if (process.argv[2] === 'pair') {
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
   console.log(pairingLink({ origin: publicUrl, code }))
-  console.log(`${publicUrl}/?code=${code}`)
+  console.log(`${publicUrl}/?code=${code}\nOn a phone, in the Tucano app: ${pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME)}`)
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).

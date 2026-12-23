@@ -102,7 +102,7 @@ async function signIn(page: Page, email: string): Promise<void> {
 
 // Signs a page in as the owner with the link the operator's command prints.
 async function ownerPage(): Promise<Page> {
-  const link = server.command("pair").trim().split("\n").at(-1) ?? "";
+  const link = /^http\S+$/mu.exec(server.command("pair"))?.[0] ?? "";
   const page = await newPage();
   await page.goto(link);
   await page.locator("form button").first().click();
