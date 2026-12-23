@@ -405,6 +405,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(refusal(s.ai.options(member))).resolves.toBe("not-allowed");
       await expect(s.ai.options(manager)).resolves.toStrictEqual({
+        accounts: [],
         default: CLAUDE,
         providers: ["anthropic", "gemini"],
       });
@@ -482,6 +483,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const settings = await s.ai.settings(FIXTURE.owner);
       expect(settings.connections[0]?.checkedAt).toBeGreaterThan(0);
       expect(settings).toStrictEqual({
+        accounts: [],
         connections: [
           {
             agents: 0,
@@ -690,6 +692,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { model: "gpt-5.5", provider: "openai" },
       ]);
       await expect(s.ai.settings(FIXTURE.owner)).resolves.toStrictEqual({
+        accounts: [],
         connections: [
           { agents: 0, provider: "openai", source: "server", state: "ready" },
         ],

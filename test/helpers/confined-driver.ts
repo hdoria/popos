@@ -4,6 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { isRecord } from "../../src/core/ai/service";
 import { ClaudeAccounts } from "../../src/core/engines/claude-accounts";
@@ -125,10 +126,24 @@ const round: PlanRound = {
     },
   ],
 };
+const signingIn = async (): Promise<object> => {
+  const { attempt } = accounts.signIn("one");
+  for (let i = 0; i < 200; i += 1) {
+    if (accounts.signInNow("one")?.state !== "preparing") {
+      break;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- a page is waited for
+    await delay(100);
+  }
+  const page = accounts.signInNow("one");
+  const taken = await accounts.code("one", attempt, "not-a-code#fixture");
+  return { left: accounts.signInNow("one"), page, taken: taken ?? null };
+};
+const signIn = how === "real" ? await signingIn() : undefined;
 const started = Date.now();
 const answer = await accounts.answer("one", round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
 await accounts.close();
 api.close();
 api.closeAllConnections();
-process.stdout.write(`${JSON.stringify({ answer, ms, sent })}\n`);
+process.stdout.write(`${JSON.stringify({ answer, ms, sent, signIn })}\n`);

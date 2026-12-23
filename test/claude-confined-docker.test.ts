@@ -65,6 +65,7 @@ interface Out {
   answer: PlanAnswer;
   ms: number;
   sent: string[];
+  signIn?: unknown;
 }
 
 interface Found {
@@ -103,7 +104,9 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       const { stderr, stdout } = spawnSync(
         "docker",
         [
-          ..."run --rm --init --read-only --cap-drop ALL".split(" "),
+          ..."run --rm --init --read-only --cap-drop ALL --network none".split(
+            " "
+          ),
           ..."--security-opt no-new-privileges:true".split(" "),
           ..."--user 10001:10001 --cpus 1 --memory 1g --pids-limit 256".split(
             " "
@@ -191,7 +194,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     it.skipIf(program === undefined)(
       "holds the published program too, which offers our tools alone and sends no file a message names",
       () => {
-        const { answer, ms, sent } = inside(program ?? "", "real");
+        const { answer, ms, sent, signIn } = inside(program ?? "", "real");
         // Room for a cold start on one processor.
         expect(ms).toBeLessThan(30_000);
         expect(answer).toMatchObject({
@@ -206,6 +209,16 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         ]);
         expect(sent[0]).toContain("@/state/server.key");
         expect(sent[0]).not.toContain("SENTINEL");
+        // Its own sign-in too: it shows a page and reads the code it is given,
+        // which nobody can check from a container with no network.
+        expect(signIn).toMatchObject({
+          left: { reason: "refused", state: "failed" },
+          page: { state: "waiting" },
+          taken: null,
+        });
+        expect(JSON.stringify(signIn)).toMatch(
+          /"url":"https:\/\/claude\.(?:ai|com)\//u
+        );
       },
       120_000
     );

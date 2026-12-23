@@ -47,6 +47,9 @@ const ROUND: PlanRound = {
   turns: [{ role: "user", text: "hello" }],
 };
 const never = new AbortController().signal;
+// The server on PostgreSQL runs on Linux. The stand-in is a script that says
+// what runs it, which Windows doesn't read.
+const unix = process.platform !== "win32";
 
 let dir = "";
 let fake: FakeClaude;
@@ -98,7 +101,7 @@ afterEach(async () => {
   await rm(dir, { force: true, recursive: true });
 });
 
-describe("a call", () => {
+describe.runIf(unix)("a call", () => {
   it("answers with the account it was asked for", async () => {
     await signIn(ONE, `${GOOD}one`);
     await signIn(TWO, `${GOOD}two`);
@@ -305,7 +308,7 @@ const service = (): NonNullable<ReturnType<typeof planService>> => {
   return made;
 };
 
-describe("an agent on a subscription", () => {
+describe.runIf(unix)("an agent on a subscription", () => {
   const request: ReplyRequest = {
     input: [{ role: "user", text: "what is open in Linear?" }],
     instructions: "You are Lia.",
@@ -367,7 +370,7 @@ describe("an agent on a subscription", () => {
   });
 });
 
-describe("signing in", () => {
+describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
     await signIn(ONE, `${GOOD}one`);
     expect(host.signInNow(ONE)).toBeUndefined();
@@ -446,38 +449,41 @@ describe("signing in", () => {
 });
 
 describe("the program", () => {
-  it("is fetched once, and refused when it is not the one its release says", async () => {
-    let asked = 0;
-    const body = Buffer.from("the program");
-    const server = createServer((_req, res) => {
-      asked += 1;
-      res.end(body);
-    });
-    const url = await listen(server);
-    const release = {
-      sha256: "0".repeat(64),
-      size: body.length,
-      url,
-    };
-    const cli = path.join(dir, "cli");
-    await expect(claudeProgram(cli, release)()).rejects.toThrow(
-      "not the one its release says"
-    );
-    expect(readdirSync(cli)).toStrictEqual([]);
-    const { createHash } = await import("node:crypto");
-    const sha256 = createHash("sha256").update(body).digest("hex");
-    await expect(
-      claudeProgram(cli, { ...release, sha256, size: 3 })()
-    ).rejects.toThrow("not the size");
-    const program = claudeProgram(cli, { ...release, sha256 });
-    const [a, b] = await Promise.all([program(), program()]);
-    expect(a).toBe(b);
-    expect(readFileSync(a, "utf-8")).toBe("the program");
-    // What is there already is checked, not fetched again.
-    await claudeProgram(cli, { ...release, sha256 })();
-    expect(asked).toBe(3);
-    server.close();
-  });
+  it.runIf(unix)(
+    "is fetched once, and refused when it is not the one its release says",
+    async () => {
+      let asked = 0;
+      const body = Buffer.from("the program");
+      const server = createServer((_req, res) => {
+        asked += 1;
+        res.end(body);
+      });
+      const url = await listen(server);
+      const release = {
+        sha256: "0".repeat(64),
+        size: body.length,
+        url,
+      };
+      const cli = path.join(dir, "cli");
+      await expect(claudeProgram(cli, release)()).rejects.toThrow(
+        "not the one its release says"
+      );
+      expect(readdirSync(cli)).toStrictEqual([]);
+      const { createHash } = await import("node:crypto");
+      const sha256 = createHash("sha256").update(body).digest("hex");
+      await expect(
+        claudeProgram(cli, { ...release, sha256, size: 3 })()
+      ).rejects.toThrow("not the size");
+      const program = claudeProgram(cli, { ...release, sha256 });
+      const [a, b] = await Promise.all([program(), program()]);
+      expect(a).toBe(b);
+      expect(readFileSync(a, "utf-8")).toBe("the program");
+      // What is there already is checked, not fetched again.
+      await claudeProgram(cli, { ...release, sha256 })();
+      expect(asked).toBe(3);
+      server.close();
+    }
+  );
 
   it("is limited by the operator's settings, and says a wrong one", () => {
     expect(processLimits({})).toStrictEqual({ memoryMb: 384, processes: 2 });

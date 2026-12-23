@@ -55,6 +55,7 @@ on:
       - 'docker-compose.yml'
       - 'deploy/**'
       - 'ops/**'
+      - 'test/claude-*.test.ts'
       - 'test/new-client*.test.ts'
       - 'test/backup*.test.ts'
       - 'config/product.json'
@@ -141,3 +142,29 @@ jobs:
         run: npx vitest run test/backup.test.ts test/backup-docker.test.ts --maxWorkers=1
         env:
           NEW_CLIENT_PROOF: '1'
+
+  # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
+  # kernel with Docker's own seccomp and AppArmor profiles. The program is the published one, signed in to nothing.
+  confined:
+    name: A subscription's program held to its folders
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fetch the program as the server does
+        run: npx -y tsx@4.23.16 test/helpers/claude-program.ts "$RUNNER_TEMP/cli" && chmod -R a+rX "$RUNNER_TEMP/cli"
+      - name: Try every door
+        env:
+          CONFINED_PROOF: '1'
+        run: |
+          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)"
+          uname -r
+          docker info --format '{{.SecurityOptions}}'
+          npx vitest run test/claude-confined-docker.test.ts test/claude-accounts.test.ts

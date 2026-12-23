@@ -317,14 +317,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { accounts } = s.ai;
       const of = { attempt: "x", code: `${GOOD}x`, id };
       for (const asked of [
-        accounts.connect(member, { name: "Mine", provider: "anthropic" }),
-        accounts.signIn(member, id),
-        accounts.signInNow(member, id),
-        accounts.finish(member, of),
-        accounts.cancel(member, id),
-        accounts.remove(member, id),
+        async () =>
+          await accounts.connect(member, {
+            name: "Mine",
+            provider: "anthropic",
+          }),
+        async () => await accounts.signIn(member, id),
+        async () => await accounts.signInNow(member, id),
+        async () => {
+          await accounts.finish(member, of);
+        },
+        async () => {
+          await accounts.cancel(member, id);
+        },
+        async () => {
+          await accounts.remove(member, id);
+        },
       ]) {
-        await expect(refusal(asked)).resolves.toBe("not-allowed");
+        await expect(refusal(asked())).resolves.toBe("not-allowed");
       }
       const connect = async (name: unknown, provider: unknown = "anthropic") =>
         await refusal(accounts.connect(owner, { name, provider }));
