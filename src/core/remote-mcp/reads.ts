@@ -17,7 +17,7 @@ import {
 const RUNS = new Set([...RUNS_CODE, "call", "evaluate", "invoke", "trigger"]);
 // Verbs the shared lists leave to "write", which is already their default.
 const ALSO_CHANGES = new Set(
-  "assign ban book buy charge clear disable enable grant install kill purge refund register replace reset submit terminate uninstall wipe".split(
+  "assign ban book buy charge checkout clear disable enable grant install kill purge reboot refund register replace reset restart rotate submit terminate uninstall wipe".split(
     " "
   )
 );
