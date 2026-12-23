@@ -6,7 +6,7 @@
 // No permission opens a conversation: a DM stays its person's alone, whatever anyone's role, and calling an agent
 // in a channel needs being able to read that channel first.
 import type { Permission } from './administration'
-import { L } from './lang'
+import { L, locale } from './lang'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { AiChoice } from './ai-providers'
@@ -97,8 +97,12 @@ export type ReplyFailure =
   | 'provider-unavailable'
   // The agent's model doesn't take the files sent.
   | 'files-unsupported'
+  // The subscription it answers through: signed out, at the plan's own limit, or its program can't run on this server.
+  | 'signed-out'
+  | 'plan-limit'
+  | 'program-missing'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing']
 
 // What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
 // was sent, or how.
@@ -114,9 +118,17 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   network: 'core.agentNotes.network',
   interrupted: 'core.agentNotes.interrupted',
   'provider-unavailable': 'core.agentNotes.providerUnavailable',
-  'files-unsupported': 'core.agentNotes.filesUnsupported'
+  'files-unsupported': 'core.agentNotes.filesUnsupported',
+  'signed-out': 'core.agentNotes.signedOut',
+  'plan-limit': 'core.agentNotes.planLimit',
+  'program-missing': 'core.agentNotes.programMissing'
 }
-export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>): string => L(FAILURE_NOTES[reason])
+const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
+// `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.
+export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string =>
+  reason === 'plan-limit' && until !== undefined
+    ? L(PLAN_LIMIT_UNTIL, { when: new Date(until).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) })
+    : L(FAILURE_NOTES[reason])
 
 // The board uses only the progress of requests the person can already read in the chat.
 // Approval details stay in the conversation.

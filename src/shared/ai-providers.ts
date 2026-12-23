@@ -4,6 +4,8 @@
 // and PDF support come from each provider's official documentation, read in
 // December 2026.
 
+import type { AiAccount, AiAccountOption } from "./ai-accounts";
+
 export const AI_PROVIDERS = [
   "openai",
   "anthropic",
@@ -146,11 +148,21 @@ export const AI_CATALOG: Record<
 };
 
 // Which provider and model answer. Unset on an agent: the installation's
-// default.
+// default. With an account, through that subscription (ai-accounts.ts);
+// without one, through the provider's key.
 export interface AiChoice {
   provider: AiProvider;
   model: string;
+  account?: string;
 }
+
+export const sameChoice = (
+  a: AiChoice | null | undefined,
+  b: AiChoice | null | undefined
+): boolean =>
+  a?.provider === b?.provider &&
+  a?.model === b?.model &&
+  a?.account === b?.account;
 
 export const modelOf = (c: AiChoice): AiModel | undefined =>
   AI_CATALOG[c.provider].models.find((m) => m.id === c.model);
@@ -179,14 +191,29 @@ export function filesRefusal(
 
 // A choice on the list, or undefined. Extra fields are not a choice.
 export function aiChoice(v: unknown): AiChoice | undefined {
-  if (typeof v !== "object" || v === null || Object.keys(v).length !== 2) {
+  if (typeof v !== "object" || v === null) {
     return undefined;
   }
-  const { provider, model: id } = v as { provider?: unknown; model?: unknown };
-  if (!isAiProvider(provider) || typeof id !== "string") {
+  const {
+    account,
+    model: id,
+    provider,
+    ...rest
+  } = v as Partial<Record<keyof AiChoice, unknown>>;
+  if (
+    Object.keys(rest).length > 0 ||
+    !isAiProvider(provider) ||
+    typeof id !== "string"
+  ) {
     return undefined;
   }
-  const choice = { model: id, provider };
+  if (account === undefined) {
+    return modelOf({ model: id, provider }) && { model: id, provider };
+  }
+  if (typeof account !== "string" || !/^[0-9a-f-]{36}$/u.test(account)) {
+    return undefined;
+  }
+  const choice = { account, model: id, provider };
   return modelOf(choice) ? choice : undefined;
 }
 
@@ -222,6 +249,7 @@ export interface AiConnection {
 
 export interface AiSettings {
   connections: AiConnection[];
+  accounts: AiAccount[];
   // Null: the server's own settings, when it has them.
   default: AiChoice | null;
   // The model the server's own settings name, when they name an AI service.
@@ -231,6 +259,7 @@ export interface AiSettings {
 // What whoever manages agents picks from. Nothing of the keys.
 export interface AiOptions {
   providers: AiProvider[];
+  accounts: AiAccountOption[];
   // What an agent with no choice of its own uses now; null when nothing does.
-  default: { provider: AiProvider; model: string } | null;
+  default: AiChoice | null;
 }
