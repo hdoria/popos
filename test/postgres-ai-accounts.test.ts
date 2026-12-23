@@ -649,7 +649,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const closed = accounts.cancel(owner, { attempt: signIn.attempt, id });
       await besideOwner(async () => {
         await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
-          L("core.ai.accountBusy")
+          L("core.ai.accountNotYours")
         );
       });
       // Nor by the same code given twice.
@@ -667,7 +667,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         accounts: [{ name: "Claude Hugo", state: "ready" }],
       });
       const agent = await s.agent(through(id));
-      await expect(s.ask(agent.id)).resolves.toMatchObject({
+      await expect(s.ask(agent.id, "Hello?", owner)).resolves.toMatchObject({
         said: "from first",
       });
     }, 60_000);
@@ -1204,6 +1204,95 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(after.ask(other.id)).resolves.toMatchObject({
         said: "from codex",
         status: "done",
+      });
+    }, 60_000);
+
+    it("says how a ChatGPT account stands to its person alone, and never opens it for anyone else", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const account = await s.connectCodex("Codex Popcode");
+      await accounts.setAudience(owner, { audience: "owner", id: account });
+      const agent = await s.agent({
+        account,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      let opened = 0;
+      opens = () => {
+        opened += 1;
+        return "said";
+      };
+      const both = async () => {
+        const before = opened;
+        const theirs = await s.ask(agent.id);
+        expect(opened).toBe(before);
+        const { reason, said } = await s.ask(agent.id, "Hello?", owner);
+        return [theirs.reason, theirs.said, reason ?? said];
+      };
+      const refused = ["account-private", L("core.agentNotes.accountPrivate")];
+
+      runsWith = { requirements: { features: { hooks: true } } };
+      await expect(both()).resolves.toStrictEqual([
+        ...refused,
+        "account-managed",
+      ]);
+      runsWith = { signedIn: false };
+      await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
+      await expect(states(sql)).resolves.toStrictEqual([
+        { status: "signed-out" },
+      ]);
+      await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
+
+      // Another sign-in is as private as the one before.
+      runsWith = {};
+      person = () => "again";
+      const { attempt } = await accounts.signIn(owner, account);
+      await vi.waitFor(async () => {
+        const its = { attempt, id: account };
+        const now = await accounts.signInNow(owner, its);
+        expect(now?.state).toBe("done");
+      });
+      await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
+    }, 60_000);
+
+    it("ends a reply at once when its account is narrowed, and lets Codex keep the sign-in it was renewing", async () => {
+      const s = await server();
+      const account = await s.connectCodex("Codex Popcode");
+      const agent = await s.agent({
+        account,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      const reached = new Gate();
+      const gate = new Gate();
+      opens = async () => {
+        reached.open();
+        await gate.passed();
+        return "renews" as const;
+      };
+      const asked = s.ask(agent.id);
+      await reached.passed();
+      await s.ai.accounts.setAudience(owner, {
+        audience: "owner",
+        id: account,
+      });
+      await expect(asked).resolves.toMatchObject({
+        reason: "account-private",
+        said: L("core.agentNotes.accountPrivate"),
+      });
+      const folder = inForce(path.join(dir, "ai-accounts", account));
+      expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe("codex");
+      gate.open();
+      await vi.waitFor(() => {
+        expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe(
+          "codex renewed"
+        );
+      });
+      opens = () => "said";
+      expect(codex.calls).toHaveLength(0);
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      await expect(s.ask(agent.id, "Hello?", owner)).resolves.toMatchObject({
+        said: "from codex renewed",
       });
     }, 60_000);
 
