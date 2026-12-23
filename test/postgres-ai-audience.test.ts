@@ -149,6 +149,7 @@ class Programs implements PlanPrograms {
   }
 
   cancel = vi.fn<() => void>();
+  signOut = vi.fn<() => Promise<void>>();
   code = vi.fn<PlanPrograms["code"]>(async () => await Promise.resolve({}));
 
   async remove(account: { id: string }): Promise<void> {
@@ -580,7 +581,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(answersOf(s, id)).resolves.toBe("owner");
       for (const refused of [
         async () => await accounts.signIn(owner, id),
-        async () => await accounts.signInNow(owner, id),
+        async () => await accounts.signInNow(owner, { attempt: "attempt", id }),
         async () => {
           await accounts.finish(owner, { attempt: "attempt", code: "x", id });
         },
@@ -588,7 +589,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(refusal(refused())).resolves.toBe(notYours);
       }
       expect(programs.code).not.toHaveBeenCalled();
-      await expect(accounts.signInNow(ana, id)).resolves.toMatchObject({
+      await expect(
+        accounts.signInNow(ana, { attempt: "attempt", id })
+      ).resolves.toMatchObject({
         userCode: "ABCD-1234",
       });
 

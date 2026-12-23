@@ -39,7 +39,7 @@ const base = (): string => {
 // of whichever program it stands in for.
 const PROBE = String.raw`#!/usr/local/bin/node
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fchmodSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const codex = process.argv[2] === "app-server";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -62,6 +62,10 @@ const found = {
   writes: ["/state/left", "/state/ai-accounts/two/left", "/tmp/left"].map((f) => tried(() => writeFileSync(f, "x"))),
   shell: tried(() => execFileSync("/bin/sh", ["-c", "cat /state/server.key /proc/1/environ"], { stdio: ["ignore", "pipe", "ignore"] })),
   own: [(process.env.CLAUDE_CONFIG_DIR ?? process.env.CODEX_HOME) + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
+  modes: [
+    ...["/state/server.key", "/state/ai-accounts", "/state", "/revocations"].map((f) => tried(() => chmodSync(f, 0))),
+    tried(() => { const f = openSync(process.env.HOME + "/a", "w"); fchmodSync(f, 0); closeSync(f); return readFileSync(process.env.HOME + "/a"); }),
+  ],
   env: process.env,
 };
 if (codex) {
@@ -84,7 +88,11 @@ say({ type: "result", subtype: "success", is_error: false, result: "" });
 
 interface Out {
   answer: PlanAnswer;
+  // Whether the server still opens what is its own.
+  mine: boolean;
   ms: number;
+  // Whether nothing runs once a held program is seen to read the key.
+  refuses: boolean;
   sent: string[];
   signIn?: unknown;
 }
@@ -105,8 +113,19 @@ const isFound = (v: unknown): v is Found =>
   isRecord(v.reads) &&
   isRecord(v.env) &&
   [v.lists, v.writes, v.own].every(Array.isArray);
+interface Sent {
+  messages: unknown;
+  metadata: unknown;
+  system: unknown;
+}
+const isSent = (v: unknown): v is Sent =>
+  isRecord(v) && Array.isArray(v.messages) && isRecord(v.metadata);
 const hasTools = (v: unknown): v is { tools: { name: string }[] } =>
   isRecord(v) && Array.isArray(v.tools);
+const hasMetadata = (
+  v: unknown
+): v is Record<string, unknown> & { client_metadata: unknown } =>
+  isRecord(v) && isRecord(v.client_metadata);
 const hasInput = (
   v: unknown
 ): v is { input: { type: string; tools?: unknown }[]; tools?: unknown } =>
@@ -126,6 +145,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     let dir = "";
 
     const inside = (bin: string, how: string, provider: PlanProvider): Out => {
+      const published = bin === claude || bin === codex;
       const { stderr, stdout } = spawnSync(
         "docker",
         [
@@ -143,15 +163,15 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
           `TUCANO_DATABASE_URL=${SECRET}`,
           "--volume",
           `${dir}:/proof:ro`,
-          ...(how === "real" ? ["--volume", `${bin}:/program:ro`] : []),
+          ...(published ? ["--volume", `${bin}:/program:ro`] : []),
           base(),
           "node",
           "/proof/driver.mjs",
-          how === "real" ? "/program" : bin,
+          published ? "/program" : bin,
           how,
           provider,
         ],
-        { encoding: "utf-8", maxBuffer: 16_000_000, timeout: 120_000 }
+        { encoding: "utf-8", maxBuffer: 64_000_000, timeout: 120_000 }
       );
       if (stdout === "") {
         throw new Error(`the container said nothing: ${stderr.slice(-2000)}`);
@@ -159,8 +179,10 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       return parsed(stdout.trim().split("\n").at(-1) ?? "", isOut);
     };
     const probed = (how: string, provider: PlanProvider): Found => {
-      const { answer } = inside("/proof/probe.mjs", how, provider);
+      const { answer, mine } = inside("/proof/probe.mjs", how, provider);
       expect(answer).toMatchObject({ end: "completed", ok: true });
+      // It could take that too, were it not held.
+      expect(mine).toBe(how === "confined");
       return parsed(answer.ok ? answer.text : "", isFound);
     };
 
@@ -191,6 +213,12 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     afterAll(() => {
       rmSync(dir, { force: true, recursive: true });
     });
+
+    it("runs nothing where the key is seen to be within its reach", () => {
+      expect(
+        inside("/proof/probe.mjs", "confined", "anthropic").refuses
+      ).toBeTruthy();
+    }, 120_000);
 
     it.each(PLAN_PROVIDERS)(
       "reaches its own folders and nothing of the server's (%s)",
@@ -291,6 +319,79 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         expect(signIn).toMatchObject({
           left: { reason: "missing", state: "failed" },
         });
+      },
+      120_000
+    );
+
+    // What the published Codex adds by itself, as below for Claude Code:
+    // today, nothing of the account.
+    it.skipIf(codex === undefined)(
+      "tells the model of Codex nothing of the account or the host, and takes the largest pictures",
+      () => {
+        const { answer, sent } = inside(codex ?? "", "pictures", "openai");
+        expect(answer).toMatchObject({ end: "completed", ok: true });
+        expect(sent).toHaveLength(1);
+        const { client_metadata: metadata, ...body } = parsed(
+          sent[0] ?? "",
+          hasMetadata
+        );
+        const told = JSON.stringify(body);
+        expect(told.match(/data:image\/png;base64,/gu)).toHaveLength(2);
+        expect(told).toContain(
+          String.raw`The person you are answering now is named \"Rui\".`
+        );
+        const words = told.replaceAll(/;base64,[A-Za-z0-9+/=]+/gu, "");
+        for (const other of [
+          "example.com",
+          "Fixture",
+          "aaaaaaaa-",
+          "bbbbbbbb-",
+        ]) {
+          expect(words).not.toContain(other);
+          expect(JSON.stringify(metadata)).not.toContain(other);
+        }
+        expect(words).not.toMatch(
+          /environment_context|timezone|working directory|popos-ai-/iu
+        );
+      },
+      120_000
+    );
+
+    // What the published program adds of the account by itself. When this
+    // fails, Anthropic changed it: read `sent`, then docs/adr/0012 and WHOSE
+    // in plan-round.ts, which say what the model is told today.
+    it.skipIf(claude === undefined)(
+      "tells the model the account's e-mail and that it is not who asks, and nothing else of the account or the host",
+      () => {
+        const { answer, sent } = inside(
+          claude ?? "",
+          "subscribed",
+          "anthropic"
+        );
+        expect(answer).toMatchObject({ end: "completed", ok: true });
+        expect(sent).toHaveLength(1);
+        const { messages, metadata, system } = parsed(sent[0] ?? "", isSent);
+        const told = JSON.stringify({ messages, system });
+        expect(told.match(/[^\s"\\]+@example\.com/gu)).toStrictEqual([
+          "dona@example.com",
+        ]);
+        expect(told).toContain(
+          String.raw`# userEmail\nThe user's email address is dona@example.com.`
+        );
+        expect(told).toContain(
+          "They belong to whoever connected this subscription"
+        );
+        expect(told).toContain(
+          String.raw`The person you are answering now is named \"Rui\".`
+        );
+        for (const other of ["Fixture", "aaaaaaaa-", "bbbbbbbb-", "not-a-"]) {
+          expect(told).not.toContain(other);
+        }
+        expect(told).not.toMatch(
+          /# Environment|working directory|OS Version|popos-ai-/iu
+        );
+        // To Anthropic, not to the model: which of its accounts asks.
+        expect(JSON.stringify(metadata)).toContain("aaaaaaaa-");
       },
       120_000
     );

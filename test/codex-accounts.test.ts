@@ -18,6 +18,7 @@ import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import type { SignInEnded } from "../src/core/engines/plan-accounts";
 import type { PlanRound } from "../src/core/engines/plan-round";
 import { published } from "../src/core/engines/releases";
+import { AGENT_FILES } from "../src/shared/agent-files";
 import { AI_CATALOG, aiChoice, modelsOf } from "../src/shared/ai-providers";
 import { listen, programs, unconfined } from "./helpers/fake-claude";
 import {
@@ -44,6 +45,7 @@ const ROUND: PlanRound = {
   lookups: [],
   maxOutputTokens: 1000,
   model: "gpt-6.2-sol",
+  still: async () => await Promise.resolve(true),
   system: "You are Lia.",
   tools: [
     { description: "Reads", name: "service_read", parameters: {} },
@@ -141,6 +143,7 @@ describe.runIf(unix)("a call to Codex", () => {
       "HOME",
       "LANG",
       "PATH",
+      "POPOS_RUN",
       "TMPDIR",
     ]);
     expect(env.CODEX_HOME).toBe(path.join(dir, "accounts", ONE));
@@ -263,6 +266,27 @@ describe.runIf(unix)("a call to Codex", () => {
     expect(read?.text).toContain("PRO-1");
   });
 
+  // It repeats what it was given, which is not its answer.
+  it("answers a message with the largest pictures one may bring", async () => {
+    await signIn(ONE, "one");
+    const picture = {
+      data: Buffer.alloc(AGENT_FILES.total / 2, "pear"),
+      kind: "image" as const,
+      mime: "image/png",
+      name: "pear.png",
+    };
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          turns: [{ files: [picture, picture], role: "user", text: "Look" }],
+        },
+        never
+      )
+    ).resolves.toMatchObject({ ok: true, text: "Hi!" });
+  });
+
   it("answers one call at a time for an account, and others meanwhile", async () => {
     await signIn(ONE, "one");
     await signIn(TWO, "two");
@@ -311,6 +335,85 @@ describe.runIf(unix)("a call to Codex", () => {
         "ESRCH"
       );
     });
+  });
+
+  // Its turn may come late, and what the call carries may be gone by then.
+  it("gives it nothing of a call that may no longer be sent", async () => {
+    await signIn(ONE, "one");
+    await expect(
+      host.answer(
+        of(ONE),
+        { ...ROUND, still: async () => await Promise.resolve(false) },
+        never
+      )
+    ).resolves.toMatchObject({ ok: false, reason: "unavailable" });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("tells it whom the answer is for, and that its account is not them", async () => {
+    await signIn(ONE, "one");
+    await host.answer(of(ONE), { ...ROUND, asker: "Rui" }, never);
+    const told = String(fake.calls[0]?.thread.baseInstructions);
+    expect(told).toContain(
+      "They belong to whoever connected this subscription"
+    );
+    expect(told).toContain('The person you are answering now is named "Rui".');
+  });
+
+  it("answers the next one, whatever the last left holding its output", async () => {
+    await signIn(ONE, "one");
+    respond = (_call, n) =>
+      n === 1 ? { leaves: true, quits: true } : { text: "next" };
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    const stray = Number(
+      readFileSync(path.join(dir, "accounts", ONE, "stray.pid"), "utf-8")
+    );
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "next",
+    });
+    // What left its group is found by /proc, which only Linux has.
+    if (process.platform !== "linux") {
+      process.kill(stray, "SIGKILL");
+    }
+    await vi.waitFor(() => {
+      expect(() => process.kill(stray, 0)).toThrow("ESRCH");
+    });
+  });
+
+  it("ends one that says more than any answer, with no line's end", async () => {
+    await signIn(ONE, "one");
+    respond = () => ({ floods: 5 });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+  });
+
+  it("answers nothing for an account removed while its call waited", async () => {
+    await signIn(ONE, "one");
+    const gate = new EventTarget();
+    respond = async () => {
+      await once(gate, "open");
+      return { text: "Hi!" };
+    };
+    const stop = new AbortController();
+    const busy = host.answer(of(ONE), ROUND, stop.signal);
+    await vi.waitFor(
+      () => {
+        expect(fake.calls).toHaveLength(1);
+      },
+      { timeout: 10_000 }
+    );
+    const waiting = host.answer(of(ONE), ROUND, never);
+    await host.remove(of(ONE));
+    gate.dispatchEvent(new Event("open"));
+    await expect(busy).resolves.toMatchObject({ ok: false });
+    await expect(waiting).resolves.toMatchObject({ ok: false });
+    expect(fake.calls).toHaveLength(1);
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([]);
   });
 
   it.each([

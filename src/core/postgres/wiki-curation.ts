@@ -84,13 +84,22 @@ export class PostgresWikiCuration extends PostgresWiki {
     this.actors.add(actorId)
     let reading: string | undefined
     try {
+      let sent: Awaited<ReturnType<typeof material>> | undefined
+      const still = async (): Promise<boolean> => {
+        try {
+          return await this.write(actorId, async (db, person) => isDeepStrictEqual(sent, await material(db, person, target)), askedAt)
+        } catch {
+          return false
+        }
+      }
       const { initial, response } = await this.write(actorId, async (db, person) => {
         const initial = await material(db, person, target)
         if (this.reading.has(initial.source.id)) return busy()
         const service = await serviceOrRefuse(this.services, db, actorId)
         reading = initial.source.id
+        sent = initial
         this.reading.add(reading)
-        return { initial, response: service.reply(request(initial), AbortSignal.timeout(AGENT_LIMITS.timeoutMs)) }
+        return { initial, response: service.reply({ ...request(initial), still }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs)) }
       })
       const result = await response
       if (!result.ok || result.cut || result.calls?.length || !result.text.trim() || /^---\r?\n/.test(result.text.trimStart()) || result.text.length > AGENT_LIMITS.answer)

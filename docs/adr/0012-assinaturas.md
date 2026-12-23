@@ -16,7 +16,15 @@ No Claude, a pessoa abre a página da Anthropic, autoriza e cola na tela o códi
 
 No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na página da OpenAI, e o Codex fica sabendo sozinho. A outra entrada do Codex volta para um endereço da própria máquina, que num servidor não é a da pessoa. A OpenAI recomenda a entrada por código nesses casos e a chama de beta. A pessoa precisa ligá-la nas configurações de segurança do ChatGPT, ou o administrador do workspace.
 
+A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta. Se a pessoa deixar de administrar a instalação entre o código e a gravação, a credencial já está na pasta. O servidor então sai da conta, apaga a pasta e registra: a conta volta a pedir entrada.
+
 A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
+
+**O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
+
+O Codex (0.172.0) não diz ao modelo nada da conta. O identificador dela e a credencial vão à OpenAI fora do texto, como em qualquer pedido da assinatura. A mesma instrução vai nas rodadas dele, e a mesma prova registra o que ele manda.
+
+O e-mail do Claude some com um token feito por `claude setup-token`. Não foi usado porque o PopOS teria de receber e guardar a credencial.
 
 ## O que dizem as regras da Anthropic
 
@@ -29,9 +37,9 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 | A entrada termina no fluxo da própria Anthropic | A página é dela, e quem troca o código pela credencial é o programa. O código passa pela tela do PopOS |
 | Ninguém guarda, coleta ou intermedeia a credencial | Fica na pasta da conta, escrita pelo programa |
 | Não se pode pagar, revender ou intermediar o uso de outra pessoa | Cada cliente entra com a própria conta. O PopOS não fornece assinatura |
-| Os limites dos planos supõem uso comum e individual | Não respondido para um agente que atende uma equipe |
+| Os limites dos planos supõem uso comum e individual | Um agente que atende uma equipe fica fora disso |
 
-**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não está previsto e, numa leitura estrita, não é permitido. A Anthropic pode bloquear a conta sem aviso. Por isso a conta [responde só à dona](#para-quem-cada-assinatura-responde) até ela decidir o contrário. A tela diz isso antes da entrada e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
+**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não é permitido por elas. A Anthropic pode bloquear a conta sem aviso. Por isso a conta [responde só à dona](#para-quem-cada-assinatura-responde) até ela decidir o contrário. A tela diz isso antes de cada entrada, também ao entrar de novo, e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
 
 ## O que dizem as regras da OpenAI
 
@@ -69,14 +77,18 @@ Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria
 - Escreve na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
 - Não lê `/state`, as outras contas, `/revocations`, `/proc` nem `/tmp`.
 
-O servidor testa isso antes da primeira chamada: um processo preso tem que conseguir ler um arquivo do sistema e ser recusado no `server.key`. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
+O Landlock não cobre a permissão dos arquivos: um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. Um filtro seccomp, também aplicado pelo `setpriv`, faz essas chamadas não terem efeito. O programa recebe sucesso, porque também ajusta a permissão dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
+
+O servidor testa isso antes da primeira chamada: um processo preso tem que conseguir ler um arquivo do sistema, ser recusado no `server.key` e não mudar a permissão de um arquivo do servidor. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
 
 Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
+- O programa não descreve ao modelo a máquina em que roda.
 - As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas.
-- O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada.
-- Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu.
+- O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
+- Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
+- A saída de cada programa é lida até 4 MB, como a resposta de uma API, mais o tamanho do que ele recebeu, porque o Codex repete a mensagem com as imagens. A leitura termina com o programa mesmo que outro processo segure a saída aberta.
 
 A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landlock.
 
@@ -85,6 +97,8 @@ A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landloc
 O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas ao Claude Code por um MCP local que só lista, e ao Codex na abertura da conversa. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
 
 Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada.
+
+Uma chamada pode esperar a vez, e na primeira vez espera o programa ser baixado. Nesse tempo a pessoa pode perder o acesso ao que ia junto, ou alguém pode apagar ou mudar o texto. Por isso o servidor refaz as conferências logo antes de entregar a conversa ao programa. Se algo mudou, nada sai. Isso vale para as respostas dos agentes, os resumos, as perguntas a documentos, a catalogação e as páginas da wiki.
 
 O custo é um processo por rodada. Manter um processo vivo durante a resposta seria mais rápido, mas ele teria de executar ferramentas através do servidor no meio de uma transação de acesso, e guardaria estado.
 
@@ -106,8 +120,8 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Limites aceitos
 
-- O Landlock desta forma cobre arquivos, não rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
-- Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo.
+- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
+- Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo nem impedir que suba de novo.
 - O limite de processos é o do contêiner, dividido com o servidor. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - Quem controla o processo do servidor alcança as credenciais. O isolamento protege o servidor do programa, não o contrário.
 
@@ -115,6 +129,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 - **Um contêiner ou programa separado para cada agente.** Isolaria melhor e daria ao operador outra peça para instalar e manter. Decisão do dono.
 - **Chamar a API com o token da assinatura.** As regras proíbem.
+- **Entrar com `claude setup-token`.** O PopOS receberia e guardaria a credencial.
 - **Levar o programa na imagem.** Pelo motivo acima.
 - **Rodar sem proteção quando o host não a tem.** O segredo da instalação inteira ficaria ao alcance de um programa que lê texto de fora.
 

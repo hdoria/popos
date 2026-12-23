@@ -12,7 +12,7 @@ import { aiServices, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import type { ReplyOutcome } from './openai-responses'
 import { Refusal } from './refusal'
-import { transaction } from './transaction'
+import { still, transaction } from './transaction'
 
 type Question = Params<'docAsk'>
 
@@ -89,7 +89,11 @@ export class DocumentQuestions {
         const response = service.reply({
           instructions: L('core.docsBrain.youAnswerQuestionsAboutA'),
           input: [{ role: 'user', text }],
-          maxOutputTokens: AGENT_LIMITS.outputTokens
+          maxOutputTokens: AGENT_LIMITS.outputTokens,
+          still: still(this.pool, async again => {
+            await authorize(again, person)
+            return await stillReadable(again, person, p, used, askedAt)
+          })
         }, AbortSignal.any([abort.signal, AbortSignal.timeout(AGENT_LIMITS.timeoutMs)])).catch(() => undefined)
         return { used, response }
       })

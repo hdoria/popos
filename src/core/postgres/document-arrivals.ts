@@ -26,21 +26,35 @@ const sameFile = (doc: Doc, w: World) => and(
   eq(documents.name, doc.name), eq(documents.version, doc.version), isNull(documents.trashedAt)
 )
 
-// The upload has already committed when analysis begins. The caller
-// releases the transaction before waiting, then checks the same file again.
-export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, services: AiServices, signal: AbortSignal, now: number) {
-  if (!(await permissionsIn(c, w.actor.id)).includes('talk_to_agents')) return
+// What goes of the file, while its uploader may send it.
+export async function catalogueMaterial(c: PoolClient, db: Tx, w: World, doc: Doc) {
+  if (!(await permissionsIn(c, w.actor.id)).includes('talk_to_agents')) {
+    return null
+  }
   const [current] = await db.select({ text: documents.body }).from(documents).where(sameFile(doc, w))
-  if (!current?.text) return
-  // Without an answer the file stays where it is, like one that got no suggestion.
-  const service = await services.resolve(db, null, [w.actor.id])
-  if (typeof service === 'string') {
-    return
+  if (!current?.text) {
+    return null
   }
   const visible = seen(w)
   const folders = w.folders.filter(f => isTeam(w, f.id) && may(w, f.id, 'edit')).slice(0, 40)
     .map(f => ({ id: f.id, path: folderPathWithin(w.folders, f.id, visible).join('/') }))
-  const response = catalogueDocument(service, { consent: true, name: doc.name, text: current.text, folders, now }, signal)
+  return { name: doc.name, text: current.text, folders }
+}
+type Material = Awaited<ReturnType<typeof catalogueMaterial>>
+
+// The upload has already committed when analysis begins. The caller
+// releases the transaction before waiting, then checks the same file again.
+export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, o: { services: AiServices; signal: AbortSignal; now: number; still: (sent: Material) => Promise<boolean> }) {
+  const sent = await catalogueMaterial(c, db, w, doc)
+  if (!sent) {
+    return
+  }
+  // Without an answer the file stays where it is, like one that got no suggestion.
+  const service = await o.services.resolve(db, null, [w.actor.id])
+  if (typeof service === 'string') {
+    return
+  }
+  const response = catalogueDocument(service, { consent: true, ...sent, now: o.now, still: async () => await o.still(sent) }, o.signal)
     .catch(() => undefined)
   return { response }
 }

@@ -102,7 +102,6 @@ export async function download(
     if (hash.digest("hex") !== release.sha256) {
       throw new Error("the program is not the one its release says");
     }
-    await chmod(part, 0o500);
     await rename(part, file);
   } finally {
     await rm(part, { force: true });
@@ -129,6 +128,7 @@ export function published(
     if (!existsSync(file) || (await hashOf(file)) !== release.sha256) {
       await download(release, file, AbortSignal.timeout(FETCH_MS));
     }
+    await chmod(file, 0o500);
     // Its versions before this one.
     const files = await readdir(dir);
     const others = files.filter(

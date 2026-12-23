@@ -11,7 +11,7 @@ import { codexAppArgs, codexQuota } from "./codex";
 import { SYSTEM_PATH } from "./confined";
 import { planNamed } from "./plan-program";
 import type { SignedIn, SignInPage } from "./plan-program";
-import { HOW, roundParts } from "./plan-round";
+import { roundParts, systemOf } from "./plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 
 type Message = Record<string, unknown>;
@@ -21,6 +21,8 @@ const SETTINGS: Readonly<Record<string, string | boolean>> = {
   check_for_update_on_startup: false,
   cli_auth_credentials_store: "file",
   "feedback.enabled": false,
+  // The server's date and time zone, which the model is not told.
+  include_environment_context: false,
   "otel.metrics_exporter": "none",
   "tools.experimental_request_user_input.enabled": false,
   "tools.update_plan.enabled": false,
@@ -88,14 +90,18 @@ export const catalog = (model: string): string =>
     ],
   });
 
+// Without these it repeats all it was given twice more, pictures too.
 export const HELLO = {
-  capabilities: { experimentalApi: true },
+  capabilities: {
+    experimentalApi: true,
+    optOutNotificationMethods: ["item/started", "item/completed"],
+  },
   clientInfo: { name: "popos", title: "PopOS", version: "1" },
 };
 
 export const threadOf = (round: PlanRound, home: string): Message => ({
   approvalPolicy: "never",
-  baseInstructions: `${round.system}\n\n${HOW}`,
+  baseInstructions: systemOf(round),
   config: { model_reasoning_effort: "low" },
   cwd: home,
   dynamicTools: round.tools.map((t) => ({
