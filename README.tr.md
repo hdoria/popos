@@ -1,4 +1,4 @@
-> **PopOS sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki indirmeler ve özellikler özgün Tucano sürümüne aittir.
+> **PopOS sürümü.** [PostgreSQL sunucusunu](docs/server.md) ve [masaüstü istemcisini](docs/desktop-client.md) bu depodan derleyin. Her iki istemci de sunucuya bağlanır. Eski SQLite verileri diskte kalır. Aşağıdaki özellikler ve ilk çalıştırma adımları özgün Tucano sürümüne aittir.
 
 <div align="center">
 
@@ -114,31 +114,17 @@ claude auth login
 
 Windows'ta PowerShell içinde: `irm https://claude.ai/install.ps1 | iex`, ardından `claude auth login`. Codex mi tercih edersiniz? `npm install -g @openai/codex`. Tucano içinden oturum açacaksınız.
 
-**2. Tucano'yu kurun.**
+**2. PopOS'u kurun.** Masaüstü uygulaması şirketinizin PopOS sunucusunu açar; bu yüzden sunucuyu yöneten kişiden bir giriş bağlantısı alın. **Henüz yayımlanmış bir yükleyici yok:** [sürümler sayfası](https://github.com/hdoria/popos/releases) boş; `install.sh` ve `install.ps1` oradan indirdiği için ilk sürüme kadar çalışmaz. Şimdilik uygulamayı, kullanılacağı bilgisayarda [bu deponun kodundan](#geliştirme), Node 24+ ile ve `npm install` sonrasında derleyin:
 
-- **Mac üzerinde:** [.dmg dosyasını indirin](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-arm64.dmg), açın ve Tucano'yu **Uygulamalar**'a sürükleyin. Intel Mac üzerinde bunun yerine [tucano-mac-x64.dmg](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-x64.dmg) dosyasını alın. Uygulama Apple tarafından imzalanmış ve noter onaylıdır, bu nedenle uyarı vermeden açılır.
-- **Ubuntu, Debian ve ailesi üzerinde** (Mint, Pop!_OS…): [.deb dosyasını indirin](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-amd64.deb) ve açın veya `sudo apt install ./tucano-linux-amd64.deb` çalıştırın.
-- **Diğer Linux dağıtımlarında:** [AppImage dosyasını indirin](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-x86_64.AppImage), çalıştırılabilir yapın (`chmod +x`) ve açın. Çoğu sistemde bulunan FUSE gerektirir. Ubuntu 24.04 ve sonrasında .deb'i tercih edin: Electron uygulamalarının orada ihtiyaç duyduğu AppArmor profilini kurar.
-- ARM64 Linux üzerinde sonu `-arm64` ile biten dosyaları alın (`tucano-linux-arm64.deb`, `tucano-linux-arm64.AppImage`).
-- **Windows üzerinde:** Bunu PowerShell'e yapıştırın. Tucano'yu yönetici hakları olmadan kullanıcınız için kurar ve açar:
+- **Mac üzerinde:** `npm run install-app`, `PopOS.app` uygulamasını derler ve **Uygulamalar**'a koyar.
+- **Linux üzerinde:** `npm run build && npx electron-builder --linux deb AppImage --publish never`, `popos-linux-*.deb` ve `popos-linux-*.AppImage` dosyalarını `dist/` içine bırakır. Ubuntu 24.04 ve sonrasında .deb'i tercih edin: Electron uygulamalarının orada ihtiyaç duyduğu AppArmor profilini kurar.
+- **Windows üzerinde:** `npm run dist:win`, yükleyiciyi `dist/popos-win-x64.exe` olarak bırakır. Kod imzalı değildir; Windows bilgisayarınızı koruduğunu söylerse **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın.
 
-  ```powershell
-  irm https://github.com/eduwxyz/tucano/releases/latest/download/install.ps1 | iex
-  ```
-
-  Veya [yükleyiciyi indirin](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-win-x64.exe) ve açın. Kod imzalı değildir, bu yüzden ilk seferde Windows bilgisayarınızı koruduğunu söyler: **Ek bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın. PowerShell komutu bu uyarıyı atlar, çünkü PowerShell'in indirdiği bir dosya internetten gelmiş olarak işaretlenmez.
-
-Veya Mac ya da Linux'ta Terminal'den:
-
-```bash
-curl -fsSL https://github.com/eduwxyz/tucano/releases/latest/download/install.sh | sh
-```
-
-En son sürümü indirir ve açar. Mac'te Tucano'yu **Uygulamalar**'a koyar; Linux'ta apt ile .deb'i kurar (parolanızı sorar) veya apt olmadan uygulamalar menüsünde bir girişle AppImage'ı `~/.local/bin` içine yerleştirir. Windows'ta (örneğin Git Bash'te) çalıştırıldığında sizi yukarıdaki PowerShell komutuna yönlendirir.
+PopOS ve Tucano ayrı uygulamalardır: her birinin kendi klasörü, verileri ve bağlantıları vardır ve ikisi aynı bilgisayara kurulabilir.
 
 **Bir sunucuda** (bilgisayarınız uyurken rutinlerin çalışmaya devam etmesi için bir VPS): Tucano pencere olmadan da çalışabilir ve bir tarayıcıdan kullanılabilir. Tucano Pro sunucularının çalıştırdığı bir Docker imajı (`ghcr.io/eduwxyz/tucano`) vardır. Bkz. [docs/server.md](docs/server.md).
 
-0.1.2 sürümünden itibaren Tucano kendini günceller: arka planda yeni bir sürüm indirir ve hazır olduğunda kenar çubuğunda **Yeniden Başlat** gösterir (veya bir sonraki çıkışınızda uygulanır). Daha eski sürümler aynı indirme veya komutla güncellenir. Linux'ta AppImage ve .deb de kendini günceller; .deb güncellemeyi uygulamak için parolanızı sorar. Windows'ta da uyarı vermeden güncellenir.
+PopOS henüz kendini güncellemiyor. Yeni sürümü derleyip eskisinin üzerine kurun: uygulama sunucularını korur.
 
 **3. İlk çalıştırma kurulumdur.** Tucano İngilizce, Portekizce ve Türkçe konuşur; ilk ekranda veya daha sonra **Ayarlar**'da birini seçin. Ardından birkaç adımda: adınız; ajanların hangi harness'ları kullanabileceği (her birinde gerçek bir soru gönderen **Şimdi test et** düğmesiyle); kanalları yönlendiren ve belleği tutan modeller; her ajanın sizin hakkınızda bilmesi gerekenler; araçlarınız (isteğe bağlı); becerileriniz (isteğe bağlı); ve bir şablondan veya sıfırdan ilk ajanınız. Ajanınız halihazırda çalışır durumda bir `#general` kanalında sonlanır.
 
@@ -184,19 +170,18 @@ flowchart LR
 
 ## Verileriniz
 
-Her şey `~/Library/Application Support/Tucano/` (Linux'ta `~/.config/Tucano/`; Windows'ta `%APPDATA%\Tucano`) içinde bulunur: veritabanı (`tucano.db`), `backups/` içinde günlük bir yedek, her ajanın bilgisayar klasörü ve ajanların size gösterdiği dosyalar. Bağlayıcı parolaları ve token'lar veritabanına ulaşmadan önce macOS Anahtar Zinciri'ndeki (Linux'ta sistem anahtarlığı; Windows'ta kullanıcı oturumunuzla korunan) bir anahtarla şifrelenir.
+Masaüstü uygulaması yalnızca sunucularınıza ulaşmak için gerekenleri `~/Library/Application Support/PopOS/` (Linux'ta `~/.config/PopOS/`; Windows'ta `%APPDATA%\PopOS`) içinde tutar: sunucuların listesi ve her biri için macOS Anahtar Zinciri'ndeki (Linux'ta sistem anahtarlığı; Windows'ta kullanıcı oturumunuzla korunan) bir anahtarla şifrelenmiş bir anahtar. Konuşmalar, dosyalar, bellek ve bağlayıcı parolaları, [kendi yedeği](docs/backup.md) olan sunucuda kalır.
 
 <details>
 <summary>Kaldırma</summary>
 
-1. Tucano'dan çıkın (⌘Q) ve `/Applications/Tucano.app` dosyasını silin.
-2. Verilerinizi de silmek için: `rm -rf ~/Library/Application\ Support/Tucano`.
-3. Linux bilgisayarını kullandıysanız Docker Desktop'taki `tucano-*` kapsayıcılarını silin.
-4. İsteğe bağlı olarak Anahtar Zinciri Erişimi'ndeki **Tucano Safe Storage** öğesini silin.
+1. PopOS'tan çıkın (⌘Q) ve `/Applications/PopOS.app` dosyasını silin.
+2. Sunucularını da unutması için: `rm -rf ~/Library/Application\ Support/PopOS`.
+3. İsteğe bağlı olarak Anahtar Zinciri Erişimi'ndeki **PopOS Safe Storage** öğesini silin.
 
-Linux'ta: tepsi simgesinden Tucano'dan çıkın, ardından `sudo apt remove tucano` çalıştırın (veya `~/.local/bin/Tucano.AppImage` ve `~/.local/share/applications/tucano.desktop` dosyalarını silin). Verileriniz `~/.config/Tucano` içindedir.
+Linux'ta: tepsi simgesinden PopOS'tan çıkın, ardından `sudo apt remove popos` çalıştırın (veya `~/.local/bin/PopOS.AppImage` ve `~/.local/share/applications/popos.desktop` dosyalarını silin). Verileri `~/.config/PopOS` içindedir.
 
-Windows'ta: saatin yanındaki simgesinden Tucano'dan çıkın, ardından **Ayarlar › Uygulamalar › Yüklü uygulamalar** bölümünden kaldırın. Verileriniz `%APPDATA%\Tucano` içinde kalır; onu da kaldırmak için bu klasörü silin.
+Windows'ta: saatin yanındaki simgesinden PopOS'tan çıkın, ardından **Ayarlar › Uygulamalar › Yüklü uygulamalar** bölümünden kaldırın. Verileri `%APPDATA%\PopOS` içinde kalır; onu da kaldırmak için bu klasörü silin.
 </details>
 
 <details>
@@ -236,13 +221,13 @@ Yükleyici kod imzalı değildir, bu nedenle SmartScreen henüz onu tanımaz. **
 ## Geliştirme
 
 ```bash
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/popos.git
+cd popos
 npm install
 npm run dev
 ```
 
-Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verilerini kurulu bir Tucano'dan ayrı olarak `~/Library/Application Support/Tucano Dev` (Linux'ta `~/.config/Tucano Dev`) içinde tutar. `TUCANO_FAKE_ENGINES=1` ile ajanlar hiç abonelik olmadan betikli bir motor ve örnek bir ekiple yanıt verir.
+Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verilerini kurulu bir PopOS'tan ayrı olarak `~/Library/Application Support/PopOS Dev` (Linux'ta `~/.config/PopOS Dev`) içinde tutar. `TUCANO_FAKE_ENGINES=1` ile ajanlar hiç abonelik olmadan betikli bir motor ve örnek bir ekiple yanıt verir.
 
 | Komut | Ne yapar |
 |---|---|
@@ -250,10 +235,10 @@ Node 24+ ve oturum açılmış bir harness gerekir. `npm run dev` kendi verileri
 | `npm run typecheck` | Her şeyin tür denetimini yapar |
 | `npm test` | Çekirdek testleri: kayıtlı çıktılarla CLI akış ayrıştırıcıları, bağlam, çalıştırmalar, sınırlar, yönetişim, rutinler, bellek |
 | `npm run build` | `out/` içine derler |
-| `npm run install-app` | `Tucano.app` derler ve `/Applications` içine kurar |
+| `npm run install-app` | `PopOS.app` derler ve `/Applications` içine kurar |
 | `npm run release` | `.dmg` ve `.zip` oluşturur ve `package.json` sürümünü GitHub sürümü olarak yayımlar (`-- --no-publish` yalnızca derler) |
 | `node scripts/screens.mjs server-chat` | `npm run build` sonrasında [yerel örnek sunucuyla](docs/desktop-client.md#capturing-the-chat) eşleşen Electron uygulamasındaki sohbetin ekran görüntüsünü alır. Linux'ta geçici bir anahtarlık kullanın. |
-| `npm run dist:win` | Windows'ta: `dist/tucano-win-x64.exe` yükleyicisini derler (kod imzalı değildir) |
+| `npm run dist:win` | Windows'ta: `dist/popos-win-x64.exe` yükleyicisini derler (kod imzalı değildir) |
 
 **Windows'ta mısınız?** Git for Windows ile geliştirme orada da çalışır. Neye ihtiyacınız olduğu, Mac'ten nasıl farklılaştığı ve bunun için yapılan her değişiklik için [docs/windows.md](docs/windows.md) dosyasına bakın.
 

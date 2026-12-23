@@ -5,7 +5,7 @@
 //   node scripts/whatsapp-link.mjs win x64
 //   node scripts/whatsapp-link.mjs linux x64|arm64
 //
-// Names are scripts/whisper.mjs's (electron-builder's ${os}). Pure Go (CGO_ENABLED=0), so any machine with
+// Names are electron-builder's ${os}. Pure Go (CGO_ENABLED=0), so any machine with
 // Go builds every target. The Go version comes from native/whatsapp/go.mod (GOTOOLCHAIN=auto
 // downloads it when the installed one is older).
 import { execFileSync } from 'node:child_process'

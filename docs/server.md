@@ -149,14 +149,20 @@ Open the link that `pair` prints in the owner's browser. Keep `owner.key` in a p
 The Tucano app for iPhone signs in with a one-time code. On the server, run:
 
 ```bash
-node out/main/server.js pair          # tucano://connect?url=…&code=…   and   https://…/?code=…
+node out/main/server.js pair          # popos://connect?…, https://…/?code=… and tucano://connect?…
 node out/main/server.js pair 1440     # good for a day instead of 10 minutes (up to a week: 10080)
 node out/main/server.js pair 1440 "Ana Souza"   # for another person, by name or id, such as after a restore
 ```
 
 The first line it prints says whose link it is. The minutes always come before a name: anything else in their place is refused, and no link is made.
 
-Open the `tucano://` line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The `https://` line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
+The three lines after it carry the same code, and the first one used spends it:
+
+- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too.
+- **`tucano://…`**, marked as the phone's, is for the phone's Camera. Show it as a QR code and point the Camera at it, or open it on the phone: the system hands it to the Tucano app. A QR code of the `https://` line, read by the Camera, opens the browser instead.
+- **`popos://…`** opens the PopOS app on a computer. The phone app doesn't read it.
+
+The app trades the code for a key of its own, and the code stops working. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
 Someone you invite can also open the invite link in the app: one page shows the team, who invited them and their name already filled in, and they're in.
 

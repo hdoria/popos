@@ -1,12 +1,17 @@
-// A Tucano on a server, opened from this app: the link that pairs it, and what belongs to it.
+// A server opened from this app: the link that pairs it, and what belongs to it.
 //
-//   tucano://connect?url=https://ana.example.com&token=…   (`server.js link` prints it)
-//   tucano://connect?url=https://ana.example.com&code=…    (a one-time code: `server.js pair`, for a phone, a browser or this app)
+//   popos://connect?url=https://ana.example.com&code=…     (a one-time code: `server.js pair`, for a browser or this app)
+//   popos://connect?url=https://ana.example.com&token=…    (a server's own key, from before people had theirs)
+//
+// The same links with the scheme this app had before (tucano://) still pair when pasted, and are the only ones the
+// phone apps read (mobile/).
 
 // origin: https://ana.example.com, nothing after it. A token (the server's own, `server.js link`)
 // signs in as it; a code (`server.js pair`, Settings › Pessoas › Conectar um celular) is traded,
 // once, for a key of this device's own (redeemCode, src/main/redeem.ts).
+import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
+import { PRODUCT } from './product'
 
 export type Pairing = { origin: string } & ({ token: string } | { code: string })
 
@@ -28,7 +33,7 @@ export function parsePairing(link: string): Pairing | null {
     const code = u.searchParams.get('code') ?? ''
     return CODE.test(code) ? { origin: u.origin, code } : null
   }
-  if (u.protocol !== 'tucano:' || u.hostname !== 'connect') return null
+  if ((u.protocol !== `${IDENTITY.scheme}:` && u.protocol !== `${TUCANO_SCHEME}:`) || u.hostname !== 'connect') return null
   const token = u.searchParams.get('token')
   const code = u.searchParams.get('code')
   if (token !== null ? !/^[A-Za-z0-9_-]{16,256}$/.test(token) : code === null || !CODE.test(code)) return null
@@ -44,10 +49,11 @@ export function parsePairing(link: string): Pairing | null {
   return token !== null ? { origin: server.origin, token } : { origin: server.origin, code: code! }
 }
 
-// A one-time code as a page shows it: the link a phone opens, and the browser's.
+// A one-time code as a page shows it: the link the desktop app opens, a phone's, and the browser's.
 export interface PairingLink {
   code: string
   link: string
+  phone: string
   browser: string
   expiresAt: number
 }
@@ -55,8 +61,8 @@ export interface PairingLink {
 // The link that pairs it: with the server's token (`server.js link`), or with a one-time code
 // (`server.js pair`, Settings › Pessoas › Conectar um celular) that the phone trades for a key of its own.
 // The old home network bridge used `fp` to pin its certificate. Server links omit it.
-export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string })): string =>
-  `tucano://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
+export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string }), scheme: string = IDENTITY.scheme): string =>
+  `${scheme}://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
 
 // Where a server's window may go: its own pages, and nothing else.
 export function onServer(url: string, origin: string): boolean {
@@ -171,5 +177,5 @@ export function unreachablePage(name: string, origin: string, url: string, secon
   const text = long
     ? L('shared.servers.checkTheInternetAndWhether', { seconds })
     : L('shared.servers.pageComesBackByItselfAsSoon')
-  return `<!doctype html><meta charset="utf-8"><title>Tucano</title><style>body{font:15px system-ui;margin:0;display:grid;place-items:center;height:100vh;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:440px;padding:24px}p{opacity:.75;line-height:1.5}a{color:inherit;font-weight:600}</style><main><h2>${esc(title)}</h2><p>${esc(text)}</p><p><a href="${esc(again)}">${esc(L('shared.servers.tryNow'))}</a></p>${long ? `<p><small>${esc(url)}</small></p>` : ''}</main>`
+  return `<!doctype html><meta charset="utf-8"><title>${esc(PRODUCT.displayName)}</title><style>body{font:15px system-ui;margin:0;display:grid;place-items:center;height:100vh;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:440px;padding:24px}p{opacity:.75;line-height:1.5}a{color:inherit;font-weight:600}</style><main><h2>${esc(title)}</h2><p>${esc(text)}</p><p><a href="${esc(again)}">${esc(L('shared.servers.tryNow'))}</a></p>${long ? `<p><small>${esc(url)}</small></p>` : ''}</main>`
 }

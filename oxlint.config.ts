@@ -14,8 +14,22 @@ export default defineConfig({
     "mobile/",
     "vendor/",
   ],
+  // The conventions in CONTRIBUTING.md that a linter can check.
+  jsPlugins: ["./scripts/standard/house-rules.ts"],
   options: { typeAware: true },
   overrides: [
+    {
+      files: ["src/**"],
+      rules: {
+        "house/no-direct-shell": "error",
+        "house/no-module-level-text": "error",
+      },
+    },
+    {
+      // Where each system's shell is chosen.
+      files: ["src/core/platform.ts"],
+      rules: { "house/no-direct-shell": "off" },
+    },
     {
       // Commands run in a terminal: what they print is their output.
       files: ["ops/**", "scripts/**"],

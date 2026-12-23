@@ -194,6 +194,19 @@ function DefaultAudience({ account: a }: { account: AiAccount }): ReactNode {
   );
 }
 
+// Only its person can sign in to a subscription again.
+function stoppedNote(
+  choice: AiChoice | null,
+  account: AiAccount | undefined
+): string {
+  if (choice?.account === undefined) {
+    return L("ui.aiProviders.defaultStopped");
+  }
+  return account?.mine === false
+    ? L("ui.aiAccounts.defaultStoppedOther", { person: account.owner })
+    : L("ui.aiAccounts.defaultStopped");
+}
+
 function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
   const hint = useId();
   const [busy, setBusy] = useState(false);
@@ -252,9 +265,7 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
       )}
       {stopped && (
         <p className="note note--error" role="alert">
-          {choice?.account === undefined
-            ? L("ui.aiProviders.defaultStopped")
-            : L("ui.aiAccounts.defaultStopped")}
+          {stoppedNote(choice, account)}
         </p>
       )}
       {!stopped && account !== undefined && (

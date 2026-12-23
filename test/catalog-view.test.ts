@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { inLang } from '../src/shared/lang'
 import { CATALOG, catalogInput, catalogView, ownAppGuide, slackAppLink } from '../src/shared/connector-catalog'
+
+const snowflakeAccount = (code: string) => inLang(code, () => catalogView()).find((v) => v.id === 'snowflake')?.fields?.find((f) => f.id === 'account')?.placeholder
 
 describe('catalogView', () => {
   const view = catalogView()
@@ -16,6 +19,11 @@ describe('catalogView', () => {
     expect(view.find((v) => v.id === 'gmail')).toMatchObject({ app: 'google', auth: 'oauth' })
     expect(view.find((v) => v.id === 'azure-devops')?.runs).toBe('npx -y @azure-devops/mcp')
     expect(view.find((v) => v.id === 'linear')).toEqual({ id: 'linear', name: 'Linear', category: 'dev', about: expect.any(String), auth: 'oauth' })
+  })
+
+  it('a field shows its example in the language of the moment, not the one at startup', () => {
+    expect(snowflakeAccount('pt')).toBe('minhaorg-minhaconta')
+    expect(snowflakeAccount('en')).toBe('myorg-myaccount')
   })
 
   it('an entry added from the phone becomes the same input as on the desktop', () => {
