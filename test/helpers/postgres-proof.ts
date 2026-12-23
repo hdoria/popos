@@ -361,20 +361,30 @@ export async function stopServer(installation: ProofInstallation): Promise<void>
 }
 
 // The application role reads and writes rows; it can't change the schema, the identity or the
-// record of migrations. Kept in step with the secrets on every run.
-export async function setUpRoles(admin: Pool, installation: ProofInstallation): Promise<void> {
+// record of migrations. Kept in step with the secrets on every run. Set up before the migrations,
+// as ops/installation.ts does, so what each of them creates gets its grants the way it does there
+// and one that takes a grant away shows (test/postgres-drizzle-schema.test.ts).
+async function setUpAppRole(admin: Pool, installation: ProofInstallation): Promise<void> {
   const { rows } = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [APP_ROLE])
   const password = installation.secrets.appPassword.replace(/'/g, "''")
   await admin.query(`${rows.length ? 'ALTER' : 'CREATE'} ROLE ${APP_ROLE} LOGIN PASSWORD '${password}'`)
   await admin.query(`
     REVOKE ALL ON DATABASE ${DATABASE} FROM PUBLIC;
     GRANT CONNECT ON DATABASE ${DATABASE} TO ${APP_ROLE};
-    GRANT USAGE ON SCHEMA public TO ${APP_ROLE};
-    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE};
-    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE};
+    CREATE SCHEMA IF NOT EXISTS meta;
+    GRANT USAGE ON SCHEMA public, meta TO ${APP_ROLE};
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE};
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${APP_ROLE};
-    GRANT USAGE ON SCHEMA meta TO ${APP_ROLE};
+    ALTER DEFAULT PRIVILEGES IN SCHEMA meta GRANT SELECT ON TABLES TO ${APP_ROLE};
+  `)
+}
+
+// The same role over tables that are already there: a restored copy.
+export async function setUpRoles(admin: Pool, installation: ProofInstallation): Promise<void> {
+  await setUpAppRole(admin, installation)
+  await admin.query(`
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE};
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE};
     GRANT SELECT ON ALL TABLES IN SCHEMA meta TO ${APP_ROLE};
   `)
 }
@@ -461,8 +471,8 @@ async function prepareInstallation(installation: ProofInstallation, revocations:
   const admin = new pg.Pool(connection(installation, 'admin'))
   admin.on('error', () => undefined)
   try {
+    await setUpAppRole(admin, installation)
     const applied = await migrate(admin, loadMigrations())
-    await setUpRoles(admin, installation)
     await claimIdentity(admin, installation.identity)
     await claimRegistry(admin, installation, revocations)
     await seed(admin, installation.name)
