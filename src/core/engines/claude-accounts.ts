@@ -4,6 +4,7 @@
 // at Anthropic's page, and the code it gives them goes straight to the
 // program that asked for it.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -82,6 +83,26 @@ const CODE = /^[\u0021-\u007E]{4,}$/u;
 
 const MISSING: PlanAnswer = { ok: false, reason: "missing" };
 const CANCELLED: PlanAnswer = { ok: false, reason: "unavailable" };
+
+// `asked`, or false once `signal` ends the wait for it.
+async function before(
+  signal: AbortSignal,
+  asked: () => Promise<boolean>
+): Promise<boolean> {
+  if (signal.aborted) {
+    return false;
+  }
+  const over = new AbortController();
+  const ended = async (): Promise<boolean> => {
+    await once(signal, "abort", { signal: over.signal });
+    return false;
+  };
+  try {
+    return await Promise.race([asked(), ended()]);
+  } finally {
+    over.abort();
+  }
+}
 
 // An empty folder for one run of the program, its home and where it works.
 async function within<T>(work: (home: string) => Promise<T>): Promise<T> {
@@ -199,7 +220,7 @@ export class ClaudeAccounts {
     let held: NodeJS.Timeout | undefined;
     o.signal.addEventListener("abort", stop, { once: true });
     try {
-      if (!(await round.still()) || o.signal.aborted) {
+      if (!(await before(o.signal, round.still)) || o.signal.aborted) {
         return CANCELLED;
       }
       child.end(roundInput(round));
@@ -340,12 +361,14 @@ export class ClaudeAccounts {
     return this.attempts.get(account)?.now;
   }
 
-  // The code of this very attempt, once. Undefined when it was not taken.
+  // The code of this very attempt, once. Undefined when it was not taken: what
+  // the account had is as it was. "unsure" when the program took it, or was
+  // ended before it said, and nothing tells which sign-in its folder has now.
   async code(
     account: string,
     attemptId: string,
     code: string
-  ): Promise<{ plan?: string } | undefined> {
+  ): Promise<{ plan?: string } | "unsure" | undefined> {
     const attempt = this.attempts.get(account);
     if (
       attempt?.child === undefined ||
@@ -372,7 +395,7 @@ export class ClaudeAccounts {
       }
     }
     attempt.fail("refused");
-    return undefined;
+    return left === 0 || left === null ? "unsure" : undefined;
   }
 
   cancel(account: string): void {
