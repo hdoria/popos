@@ -12,7 +12,7 @@ Two layers, read in this order:
 The brand only touches what people read. These stay the same whatever the product or the company is called, so a rename installs over the same app and opens the same workspace, signed in, with its paired devices:
 
 - the desktop app's id, folder, executable and link scheme (`popos://`), in `config/identity.json` ([what each one does](desktop-client.md#its-own-identity))
-- the server's data folder (`TUCANO_DATA`, `~/.tucano-server`), its `server.key` and `server-token`
+- the server's data folder (`TUCANO_DATA`, `~/.tucano-server`) and its `server.key`
 - the session cookie (`tucano`) and the update channel
 - the license and the credit to Tucano, which the About card always shows
 
