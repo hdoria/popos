@@ -8529,7 +8529,7 @@
   "ui.aiAccounts.limitedUntil": "The plan reached its limit. It renews on {when}.",
   "ui.aiAccounts.usedSession": "5-hour window: {used} used, renews {when}",
   "ui.aiAccounts.usedWeek": "Week: {used} used, renews {when}",
-  "ui.aiAccounts.signIn": "Sign in",
+  "ui.aiAccounts.signIn": "Sign in again",
   "ui.aiAccounts.remove": "Remove",
   "ui.aiAccounts.removeTitle": "Remove {name}?",
   "ui.aiAccounts.removeBody": "The server signs out of {name} and deletes its folder. Agents that use it stop answering until they get another model. No agent moves to another account on its own.",

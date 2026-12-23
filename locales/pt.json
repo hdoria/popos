@@ -8529,7 +8529,7 @@
   "ui.aiAccounts.limitedUntil": "O plano chegou ao limite. Ele renova em {when}.",
   "ui.aiAccounts.usedSession": "Janela de 5 horas: {used} usado, renova em {when}",
   "ui.aiAccounts.usedWeek": "Semana: {used} usado, renova em {when}",
-  "ui.aiAccounts.signIn": "Entrar",
+  "ui.aiAccounts.signIn": "Entrar de novo",
   "ui.aiAccounts.remove": "Remover",
   "ui.aiAccounts.removeTitle": "Remover {name}?",
   "ui.aiAccounts.removeBody": "O servidor sai da conta {name} e apaga a pasta dela. Os agentes que a usam param de responder até receberem outro modelo. Nenhum agente muda de conta sozinho.",

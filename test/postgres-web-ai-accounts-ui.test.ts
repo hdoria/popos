@@ -490,6 +490,12 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await paste(FIRST);
     await dialog.waitFor({ state: "detached" });
     await account(page, "Claude Ana").getByText("Pronta").waitFor();
+    // Ready, it asks for no sign-in.
+    await expect(
+      account(page, "Claude Ana")
+        .getByRole("button", { name: "Entrar" })
+        .count()
+    ).resolves.toBe(0);
 
     await connect("Claude Equipe");
     await page.keyboard.press("Enter");
@@ -697,7 +703,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     // Signed in to again, it answers.
     failing.delete(SECOND);
     await account(page, "Claude Equipe")
-      .getByRole("button", { name: "Entrar" })
+      .getByRole("button", { name: "Entrar de novo" })
       .click();
     await link.waitFor();
     // Signing in again says the rules too.

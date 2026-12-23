@@ -6660,7 +6660,7 @@
   "ui.aiAccounts.limitedUntil": "Plan sınırına ulaştı. Yenilenme zamanı: {when}.",
   "ui.aiAccounts.usedSession": "5 saatlik dilim: {used} kullanıldı, yenilenme: {when}",
   "ui.aiAccounts.usedWeek": "Hafta: {used} kullanıldı, yenilenme: {when}",
-  "ui.aiAccounts.signIn": "Oturum aç",
+  "ui.aiAccounts.signIn": "Yeniden oturum aç",
   "ui.aiAccounts.remove": "Kaldır",
   "ui.aiAccounts.removeTitle": "{name} kaldırılsın mı?",
   "ui.aiAccounts.removeBody": "Sunucu {name} hesabından çıkar ve klasörünü siler. Onu kullanan ajanlar başka bir model alana kadar yanıt vermez. Hiçbir ajan kendiliğinden başka bir hesaba geçmez.",

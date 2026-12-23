@@ -240,7 +240,7 @@ function Account({
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>
-        {a.mine && onSignIn !== undefined && (
+        {a.mine && onSignIn !== undefined && a.state === "signed-out" && (
           <button
             className="btn btn--sm"
             disabled={busy}
