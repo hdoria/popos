@@ -328,13 +328,13 @@ The client gives each send a `clientId`. The server records a receipt for that p
 
 ## Subscriptions
 
-An agent can answer through a [Claude subscription](postgres-agents.md#subscriptions). The server then runs Claude Code as a child process and holds it with Landlock, a protection of the Linux kernel. There is nothing to install in the Docker image.
+An agent can answer through a [Claude subscription](postgres-agents.md#subscriptions). The server then runs Claude Code as a child process and holds it with Landlock and a seccomp filter, protections of the Linux kernel. There is nothing to install in the Docker image.
 
 - **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
 - **Without it** the accounts don't answer, and signing in says that Claude Code couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
 - **Memory.** A call takes about 150 MB. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
 - **Disk and network.** The first sign-in fetches about 330 MB from `downloads.claude.ai` into the data directory. After that Claude Code talks to `claude.ai`, `platform.claude.com` and `api.anthropic.com`.
-- **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock: util-linux 2.41 or newer.
+- **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock and `--seccomp-filter`: util-linux 2.41 or newer.
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
 

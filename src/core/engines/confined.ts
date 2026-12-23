@@ -2,14 +2,16 @@
 // shares the server's container and user, so everything it may reach is said
 // here and enforced by the kernel (Landlock, through setpriv): the system's own
 // files, the program, and the two folders of its call. Not the server's key,
-// another account's folder, nor what any process was started with. Where the
-// kernel can't enforce that, nothing runs.
+// another account's folder, nor what any process was started with. A filter of
+// its calls (mode-filter.ts) keeps it from closing the server's files. Where
+// the kernel can't enforce that, nothing runs.
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { Socket } from "node:net";
+import path from "node:path";
 import type { Readable } from "node:stream";
 import {
   setImmediate as polled,
@@ -17,6 +19,7 @@ import {
 } from "node:timers/promises";
 
 import { killTree } from "../platform";
+import { modeFilter } from "./mode-filter";
 
 export interface Reach {
   // The program itself.
@@ -41,7 +44,11 @@ const WRITE = `${READ},write-file,truncate,refer,make-reg,make-dir,make-sym,make
 
 // `nice` and `choom` put the server first when the container runs short of
 // processor or memory.
-export function confined(reach: Reach, args: readonly string[]): Command {
+function confined(
+  reach: Reach,
+  args: readonly string[],
+  filter: string
+): Command {
   const rules = [
     [`${READ},execute`, "/usr"],
     [READ, "/etc"],
@@ -53,10 +60,12 @@ export function confined(reach: Reach, args: readonly string[]): Command {
     args: [
       ..."-n 10 choom -n 1000 --".split(" "),
       ..."setpriv --no-new-privs --landlock-access fs".split(" "),
-      ...rules.flatMap(([may, path]) => [
+      ...rules.flatMap(([may, at]) => [
         "--landlock-rule",
-        `path-beneath:${may}:${path}`,
+        `path-beneath:${may}:${at}`,
       ]),
+      "--seccomp-filter",
+      filter,
       "--",
       reach.bin,
       ...args,
@@ -78,27 +87,36 @@ const probe = async (command: Command): Promise<boolean> =>
   });
 
 // Holds only once seen: a confined `cat` opens a file of the system and is
-// refused `secret`, which this process can read. Asked again after a failure.
+// refused `secret`, which this process can read, and a confined `chmod` closes
+// nothing. Asked again after a failure. The filter is kept beside `secret`.
 export function landlock(secret: string): Confine {
-  const cat = "/usr/bin/cat";
+  const filter = path.join(path.dirname(secret), "program-calls.bpf");
   let holds: Promise<boolean> | undefined;
+  const run = async (bin: string, args: string[]): Promise<boolean> =>
+    await probe(confined({ bin, folders: [] }, args, filter));
   const check = async (): Promise<boolean> => {
+    const calls = modeFilter();
+    if (calls === undefined) {
+      return false;
+    }
     try {
       await readFile(secret);
+      await writeFile(filter, calls, { mode: 0o600 });
     } catch {
       return false;
     }
-    const reach = { bin: cat, folders: [] };
-    const [opens, leaks] = await Promise.all([
-      probe(confined(reach, ["/etc/passwd"])),
-      probe(confined(reach, [secret])),
+    const [opens, leaks, asked] = await Promise.all([
+      run("/usr/bin/cat", ["/etc/passwd"]),
+      run("/usr/bin/cat", [secret]),
+      run("/usr/bin/chmod", ["000", filter]),
     ]);
-    return opens && !leaks;
+    const { mode } = await stat(filter);
+    return opens && !leaks && asked && mode % 0o1000 === 0o600;
   };
   return async (reach, args) => {
     holds ??= process.platform === "linux" ? check() : Promise.resolve(false);
     if (await holds) {
-      return confined(reach, args);
+      return confined(reach, args, filter);
     }
     holds = undefined;
     return null;

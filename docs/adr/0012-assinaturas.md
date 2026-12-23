@@ -39,14 +39,17 @@ O programa divide contêiner e usuário com o servidor. Sem proteção, leria o 
 - Escreve na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
 - Não lê `/state`, as outras contas, `/revocations`, `/proc` nem `/tmp`.
 
-O servidor testa isso antes da primeira chamada: um processo preso tem que conseguir ler um arquivo do sistema e ser recusado no `server.key`. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
+O Landlock não cobre a permissão dos arquivos: um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. Um filtro seccomp, também aplicado pelo `setpriv`, faz essas chamadas não terem efeito. O programa recebe sucesso, porque também ajusta a permissão dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
+
+O servidor testa isso antes da primeira chamada: um processo preso tem que conseguir ler um arquivo do sistema, ser recusado no `server.key` e não mudar a permissão de um arquivo do servidor. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
 
 Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
 - As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
-- Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu.
+- Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
+- A saída é lida até 4 MB, como a resposta de uma API, e a leitura termina com o programa mesmo que outro processo segure a saída aberta.
 
 A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landlock.
 
@@ -75,8 +78,8 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Limites aceitos
 
-- O Landlock desta forma cobre arquivos, não rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
-- Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo.
+- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
+- Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo nem impedir que suba de novo.
 - O limite de processos é o do contêiner, dividido com o servidor. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - Quem controla o processo do servidor alcança as credenciais. O isolamento protege o servidor do programa, não o contrário.
 

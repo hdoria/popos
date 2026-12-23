@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
@@ -188,6 +188,12 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       await server.stop()
       expect(sqliteFiles(dir)).toEqual([])
       expect(files(dir), 'no server token on PostgreSQL').not.toContain('server-token')
+      // What a subscription's program could do to it, as the same user (docs/adr/0012): it opens them again.
+      if (round === 'first start') {
+        for (const mine of [join(dir, 'server.key'), dir, registries]) {
+          chmodSync(mine, 0)
+        }
+      }
     }
   }, 240_000)
 

@@ -1,7 +1,7 @@
 // Runs inside the server's container for test/claude-confined-docker.test.ts,
 // in the server's place: its folders, its user, its environment. Prints what
 // came out as one line of JSON.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -143,7 +143,16 @@ const signIn = how === "real" ? await signingIn() : undefined;
 const started = Date.now();
 const answer = await accounts.answer("one", round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
+const mine = [KEY, `${DIR}/two/.credentials.json`, "/revocations/log"].every(
+  (file) => {
+    try {
+      return readFileSync(file, "utf-8") === secret;
+    } catch {
+      return false;
+    }
+  }
+);
 await accounts.close();
 api.close();
 api.closeAllConnections();
-process.stdout.write(`${JSON.stringify({ answer, ms, sent, signIn })}\n`);
+process.stdout.write(`${JSON.stringify({ answer, mine, ms, sent, signIn })}\n`);

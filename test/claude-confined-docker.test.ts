@@ -35,7 +35,7 @@ const base = (): string => {
 // Tries what it must not have, and says what it got as its answer.
 const PROBE = String.raw`#!/usr/local/bin/node
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fchmodSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 for await (const _ of process.stdin);
 const tried = (work) => { try { return String(work()).slice(0, 4000); } catch (e) { return "refused " + e.code; } };
 const read = (file) => tried(() => readFileSync(file, "utf-8"));
@@ -48,6 +48,10 @@ const found = {
   writes: ["/state/left", "/state/ai-accounts/two/left", "/tmp/left"].map((f) => tried(() => writeFileSync(f, "x"))),
   shell: tried(() => execFileSync("/bin/sh", ["-c", "cat /state/server.key /proc/1/environ"], { stdio: ["ignore", "pipe", "ignore"] })),
   own: [process.env.CLAUDE_CONFIG_DIR + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
+  modes: [
+    ...["/state/server.key", "/state/ai-accounts", "/state", "/revocations"].map((f) => tried(() => chmodSync(f, 0))),
+    tried(() => { const f = openSync(process.env.HOME + "/a", "w"); fchmodSync(f, 0); closeSync(f); return readFileSync(process.env.HOME + "/a"); }),
+  ],
   env: process.env,
 };
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -63,6 +67,8 @@ say({ type: "result", subtype: "success", is_error: false, result: "" });
 
 interface Out {
   answer: PlanAnswer;
+  // Whether the server still opens what is its own.
+  mine: boolean;
   ms: number;
   sent: string[];
   signIn?: unknown;
@@ -133,8 +139,10 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       return parsed(stdout.trim().split("\n").at(-1) ?? "", isOut);
     };
     const probed = (how: string): Found => {
-      const { answer } = inside("/proof/probe.mjs", how);
+      const { answer, mine } = inside("/proof/probe.mjs", how);
       expect(answer).toMatchObject({ end: "completed", ok: true });
+      // It could take that too, were it not held.
+      expect(mine).toBe(how === "confined");
       return parsed(answer.ok ? answer.text : "", isFound);
     };
 
