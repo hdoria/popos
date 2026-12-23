@@ -4,7 +4,7 @@
 // have billed it. What fails comes back as a code (ReplyFailure), never the
 // provider's words, the request or the key, which nothing here logs or keeps.
 import type { AgentFileKind } from "../../shared/agent-files";
-import { READ_TOOLS } from "../../shared/agent-knowledge-tools";
+import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import type { ReplyFailure } from "../../shared/agents";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
@@ -246,7 +246,7 @@ const argumentsOf = (v: unknown): string | undefined => {
 // The rules of the Responses reader (openai-responses.ts) for the other
 // providers: calls count only when tools were offered and the answer is whole,
 // a malformed call never turns a multi-call answer into one valid proposal,
-// and only one read tool call can go on.
+// and only one call to a tool with a result to give back can go on.
 export function settle(answer: Answer, tools: FunctionTool[]): ReplyOutcome {
   const text = answer.text.trim();
   if (answer.end === "refused") {
@@ -278,7 +278,7 @@ export function settle(answer: Answer, tools: FunctionTool[]): ReplyOutcome {
   const goesOn =
     calls.length === 1 &&
     only !== undefined &&
-    Object.hasOwn(READ_TOOLS, only.name) &&
+    Object.hasOwn(LOOKUP_TOOLS, only.name) &&
     tools.some((t) => t.name === only.name) &&
     typeof callId === "string" &&
     /^[\u0021-\u007E]{1,256}$/u.test(callId) &&
@@ -313,5 +313,5 @@ export function turnsOf(request: ReplyRequest): ReplyTurn[] {
 // A round that may call nothing more still has to define the tools whose calls
 // it replays.
 export function replayedTools(names: readonly unknown[]): FunctionTool[] {
-  return Object.values(READ_TOOLS).filter((t) => names.includes(t.name));
+  return Object.values(LOOKUP_TOOLS).filter((t) => names.includes(t.name));
 }

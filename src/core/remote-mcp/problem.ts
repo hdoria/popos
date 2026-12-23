@@ -7,8 +7,9 @@ import { ReachError } from "./reach";
 import type { ReachProblem } from "./reach";
 
 // unauthorized: it wants a sign-in or refused this one. forbidden: this
-// sign-in may not. rejected: it answered that the request is wrong. failed:
-// it answered with an error of its own. protocol: what answers there does not
+// sign-in may not. rejected: it answered that the request is wrong, so it did
+// nothing. failed: it answered with an error of its own, which says nothing of
+// what it did before. protocol: what answers there does not
 // speak MCP. stranger: who it says signs people in says it is someone else.
 // unreachable: no answer, or the connection was lost.
 export type RemoteProblem =
@@ -30,6 +31,9 @@ export class RemoteError extends Error {
     this.problem = problem;
   }
 }
+
+// JSON-RPC's: invalid request, no such method, invalid params.
+const NOT_TAKEN = new Set([-32_600, -32_601, -32_602]);
 
 const statusProblem = (status: number): RemoteProblem => {
   if (status === 401) {
@@ -55,7 +59,7 @@ export function remoteProblem(error: unknown): RemoteProblem {
     return statusProblem(error.code ?? 0);
   }
   if (error instanceof McpError) {
-    return "failed";
+    return NOT_TAKEN.has(error.code) ? "rejected" : "failed";
   }
   if (error instanceof Error) {
     if (error.name === "TimeoutError" || error.name === "AbortError") {

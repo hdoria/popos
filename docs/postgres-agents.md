@@ -36,7 +36,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
@@ -135,7 +135,7 @@ Published answers remain in chat history and can become part of later conversati
 
 ## Tools and approvals
 
-An agent can propose one action, `create_channel`. The server creates the channel only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`, and migration `0009_tool_approvals.sql` stores the proposals.
+An agent can propose two actions: `create_channel`, described here, and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). For a channel, the server creates the channel only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`, and migration `0009_tool_approvals.sql` stores the proposals.
 
 - The request offers the tool only when that person holds `create_channels` at dispatch. It goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
 - The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call to an offered tool and only a `name` argument. The channel name must still be valid after normalization.
@@ -146,7 +146,7 @@ An agent can propose one action, `create_channel`. The server creates the channe
 Current limits:
 
 - `create_channel` is the only tool that changes the workspace. It takes no topic, agents or other people. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
-- The outcome of a channel proposal stays on the requester's card. Only knowledge reads return tool results to the model.
+- The outcome of a proposal stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - Expiry is checked on read and on decision. No job sweeps stale proposals.
 - The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
@@ -190,7 +190,7 @@ The service gets the usual conversation context through the original request, in
 
 ## Queue and restart
 
-One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. On restart the worker resumes pending replies and marks interrupted requests without sending them again. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
+One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. An answer that used a [connected service](postgres-connectors.md#in-an-answer) has 90 seconds in all, and each of its requests still has 45. On restart the worker resumes pending replies and marks interrupted requests without sending them again. An approved call to a service that was running ends as `unknown`. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
 
 If dispatch or saving the answer fails in the database, the worker checks access again before posting a short interruption notice. If even the notice fails, the worker updates just the status to release the person's slot. After an outage the next queue run or new request retries that status update. It never resends the request to the provider.
 

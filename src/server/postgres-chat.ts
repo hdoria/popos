@@ -40,6 +40,8 @@ import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
+import type { PostgresConnectors } from '../core/postgres/connectors'
+import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { readProfiles, type Opening } from '../core/postgres/opening'
 import type { Stopped } from '../core/postgres/person-suspension'
@@ -129,6 +131,7 @@ export class PostgresChatPages {
   readonly chat: PostgresChat
   readonly sessions: ChatSessions
   readonly replies: AgentReplies
+  readonly tools: ToolApprovals
   private readonly agentPages: PostgresAgentPages
   private stopping = false
   private readonly active = new Set<Promise<unknown>>()
@@ -152,7 +155,7 @@ export class PostgresChatPages {
     private readonly pool: Pool,
     revocations: RevocationLog,
     // agents: the AI service its agents answer through (unset: they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits> } }
+    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors } }
   ) {
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -166,7 +169,11 @@ export class PostgresChatPages {
       },
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
+      ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
       receiptFailed: (e) => this.log('reply-receipt', e),
+      actionFailed: (e) => {
+        this.log('service-action', e)
+      },
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
     })
     this.chat = built.chat
@@ -176,6 +183,7 @@ export class PostgresChatPages {
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
     this.replies = built.replies
+    this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
@@ -219,6 +227,7 @@ export class PostgresChatPages {
 
   async start(): Promise<void> {
     await expireQuestions(this.pool, Date.now())
+    await this.tools.start()
     await this.replies.start()
     if (this.replies.service() === 'available') this.clock.start()
     this.sweep = setInterval(() => {
@@ -247,7 +256,7 @@ export class PostgresChatPages {
     this.stopping = true
     clearInterval(this.sweep)
     for (const line of this.lines.values()) line.end()
-    await Promise.all([this.clock.stop(), this.replies.stop(), Promise.allSettled(this.active)])
+    await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
   }
 
   // The methods that answer, in a fixed order.

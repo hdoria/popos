@@ -6,7 +6,7 @@ import { L } from '../../shared/lang'
 import { drizzleOn, type Tx } from './drizzle'
 import {
   agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, unread
+  documentArrivals, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -48,10 +48,12 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
-  // In channels only the private direction for a retry goes. Published answers stay.
+  // In channels the private direction for a retry goes, and what they were asked to approve in a service, whose
+  // arguments only they could read. Published answers stay.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'service_propose')))
 
   // Documents reference their folders. A file moved to the team can still have private history.
   await db.delete(documents).where(eq(documents.owner, id))

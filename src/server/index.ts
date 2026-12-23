@@ -750,8 +750,6 @@ try {
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
   const service = new PostgresAiConnections(pool, { keys: aiKeys(key, database.installation.id), env: process.env })
   await service.load()
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service } })
-  serveAi(postgresChat, service)
   connectors = new PostgresConnectors(pool, {
     sealer: sealer(key, database.installation.id, 'connectors v1'),
     fetch: remoteFetch({ internal }),
@@ -760,6 +758,8 @@ try {
     name: product,
     changed: () => postgresChat?.connectionsChanged()
   })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service, connectors } })
+  serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
   serveChannels(postgresChat, pool)

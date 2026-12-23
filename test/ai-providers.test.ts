@@ -19,6 +19,7 @@ import type {
 } from "../src/core/ai/service";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { SERVICE_TOOLS, serviceCall } from "../src/shared/agent-service-tools";
 import {
   AI_CATALOG,
   AI_PROVIDERS,
@@ -28,6 +29,8 @@ import {
   modelOf,
 } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
+import { ok, says } from "./helpers/provider-answers";
+import type { Said } from "./helpers/provider-answers";
 
 const KEY = "test-key-that-opens-nothing-1234";
 const WIKI = READ_TOOLS.wiki_read;
@@ -83,133 +86,6 @@ function serving(
   return { ask, sent, service };
 }
 
-const ok = (body: unknown): HttpAnswer => ({
-  json: async () => body,
-  status: 200,
-});
-
-// One answer in each provider's own words: its text, its calls and how it
-// ended.
-interface Said {
-  text?: string;
-  calls?: { id: string; name: string; args: Record<string, unknown> }[];
-  end?: "done" | "cut" | "refused" | "odd";
-}
-
-const anthropicSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
-  content: [
-    { signature: "opaque", thinking: "", type: "thinking" },
-    ...(text === undefined ? [] : [{ text, type: "text" }]),
-    ...calls.map((c) => ({
-      id: c.id,
-      input: c.args,
-      name: c.name,
-      type: "tool_use",
-    })),
-  ],
-  stop_reason: {
-    cut: "max_tokens",
-    done: calls.length > 0 ? "tool_use" : "end_turn",
-    odd: "something_new",
-    refused: "refusal",
-  }[end],
-  usage: { cache_read_input_tokens: 5, input_tokens: 10, output_tokens: 7 },
-});
-
-const geminiSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
-  status: {
-    cut: "incomplete",
-    done: calls.length > 0 ? "requires_action" : "completed",
-    odd: "failed",
-    refused: "failed",
-  }[end],
-  steps: [
-    { signature: "opaque", type: "thought" },
-    ...(text === undefined
-      ? []
-      : [{ content: [{ text, type: "text" }], type: "model_output" }]),
-    ...calls.map((c) => ({
-      arguments: c.args,
-      id: c.id,
-      name: c.name,
-      type: "function_call",
-    })),
-  ],
-  usage: { total_tokens: 22 },
-});
-
-const chatSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
-  choices: [
-    {
-      finish_reason: {
-        cut: "length",
-        done: calls.length > 0 ? "tool_calls" : "stop",
-        odd: "something_new",
-        refused: "content_filter",
-      }[end],
-      message: {
-        content: text ?? null,
-        reasoning_content: "opaque",
-        role: "assistant",
-        ...(calls.length > 0
-          ? {
-              tool_calls: calls.map((c) => ({
-                function: { arguments: JSON.stringify(c.args), name: c.name },
-                id: c.id,
-                type: "function",
-              })),
-            }
-          : {}),
-      },
-    },
-  ],
-  usage: { total_tokens: 22 },
-});
-
-const openaiSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
-  ...(end === "cut"
-    ? { incomplete_details: { reason: "max_output_tokens" } }
-    : {}),
-  output: [
-    { encrypted_content: "opaque", id: "r1", summary: [], type: "reasoning" },
-    ...(text === undefined && end !== "refused"
-      ? []
-      : [
-          {
-            content: [
-              end === "refused"
-                ? { refusal: "no", type: "refusal" }
-                : { text, type: "output_text" },
-            ],
-            role: "assistant",
-            type: "message",
-          },
-        ]),
-    ...calls.map((c) => ({
-      arguments: JSON.stringify(c.args),
-      call_id: c.id,
-      name: c.name,
-      type: "function_call",
-    })),
-  ],
-  status: {
-    cut: "incomplete",
-    done: "completed",
-    odd: "failed",
-    refused: "completed",
-  }[end],
-  usage: { total_tokens: 22 },
-});
-
-const SAYS: Partial<Record<AiProvider, (said: Said) => unknown>> = {
-  anthropic: anthropicSays,
-  gemini: geminiSays,
-  openai: openaiSays,
-};
-
-const says = (provider: AiProvider, said: Said): HttpAnswer =>
-  ok((SAYS[provider] ?? chatSays)(said));
-
 const read = { args: { page: "Fruit" }, id: "call_1", name: WIKI.name };
 
 describe.each(AI_PROVIDERS)("%s", (provider) => {
@@ -254,6 +130,39 @@ describe.each(AI_PROVIDERS)("%s", (provider) => {
     for (const part of ["opaque", "call_1", "a pear"]) {
       expect(second).toContain(part);
     }
+  });
+
+  it("takes a connected service's tools in strict formats and goes on from them", async () => {
+    const args = {
+      arguments: '{"id":7}',
+      service: "Tracker",
+      tool: "read_issue",
+    };
+    const { ask, sent } = serving(provider, () =>
+      says(
+        provider,
+        sent.length === 1
+          ? { calls: [{ args, id: "call_9", name: "service_read" }] }
+          : { text: "Found" }
+      )
+    );
+    const tools = Object.values(SERVICE_TOOLS);
+    const first = await ask({ tools });
+    if (!first.ok || first.continuation === undefined) {
+      throw new Error("the reading did not go on");
+    }
+    expect(serviceCall(first.calls ?? [], ["service_read"])).toStrictEqual({
+      arguments: { id: 7 },
+      name: "service_read",
+      service: "Tracker",
+      tool: "read_issue",
+    });
+    const reads = [{ ...first.continuation, output: '{"said":"seven"}' }];
+    await expect(ask({ reads, tools })).resolves.toMatchObject({
+      ok: true,
+      text: "Found",
+    });
+    expect(JSON.stringify(sent[1]?.body)).toContain("seven");
   });
 
   it("never turns several calls into something that goes on", async () => {

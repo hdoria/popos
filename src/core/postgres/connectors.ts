@@ -9,7 +9,7 @@
 // module only to the service itself.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { AuditKind } from "../../shared/administration";
@@ -31,6 +31,8 @@ import { CATALOG, catalogInput } from "../../shared/connector-catalog";
 import type { CatalogEntry } from "../../shared/connector-catalog";
 import { L } from "../../shared/lang";
 import { isAdmin } from "../policy-people";
+import { cleaner } from "../remote-mcp/clean";
+import { fingerprintOf } from "../remote-mcp/fingerprint";
 import {
   beginSignIn,
   due,
@@ -57,7 +59,13 @@ import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 import { SaidRefusal } from "./said-refusal";
-import { agents, connectorAccess, connectors, connectorTools } from "./schema";
+import {
+  agents,
+  connectorAccess,
+  connectors,
+  connectorTools,
+  toolApprovals,
+} from "./schema";
 import type { Sealer } from "./sealing";
 import { transaction } from "./transaction";
 
@@ -69,6 +77,7 @@ const MAX_SIGN_INS = 100;
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 type Row = typeof connectors.$inferSelect;
+export type ConnectorRow = Row;
 
 // What the seal of a connector holds.
 type Secret = { url: string } & (
@@ -83,6 +92,15 @@ interface Held {
   row: Row;
   secret: Secret;
 }
+
+// What is done in one conversation with a service. used: the row it runs with,
+// whose seal a renewal changes. clean: takes what signs in to the service out of
+// its words, should it say them back.
+type Work<T> = (
+  session: RemoteSession,
+  used: Row,
+  clean: (text: string) => string
+) => Promise<T>;
 
 // Where a service is and how it is signed in to, as asked for.
 interface Wanted {
@@ -157,6 +175,12 @@ const tokenOf = (secret: Secret): { token?: string } => {
     token: secret.auth === "token" ? secret.token : secret.grant.tokens.access,
   };
 };
+
+const cleanerOf = (secret: Secret): ((text: string) => string) =>
+  cleaner({ ...tokenOf(secret), url: secret.url });
+
+const shapes = (tools: RemoteTools["tools"]): string =>
+  tools.map(fingerprintOf).toSorted().join(" ");
 
 const typedToken = (p: Record<string, unknown>): string =>
   credential(p.token ?? catalogValues(p.values).token) ??
@@ -271,6 +295,8 @@ export class PostgresConnectors {
   private readonly landed = new Map<string, { at: number; personId: string }>();
   // One renewal of a sign-in at a time: a refresh token works once.
   private readonly renewing = new Map<string, Promise<Held>>();
+  // Told whose request ended, and where, with nobody deciding it (agentChat).
+  requestEnded?: (personId: string, conversationId: string) => void;
 
   constructor(pool: Pool, o: ConnectorsOptions) {
     this.pool = pool;
@@ -318,11 +344,10 @@ export class PostgresConnectors {
 
   // `work` with a kept connector, its sign-in renewed when it is about to end
   // or the service says it did. Renewing starts `work` again: a service that
-  // answers 401 did nothing. `work` is told the row it runs with, whose seal a
-  // renewal changes.
-  private async withService<T>(
+  // answers 401 did nothing.
+  async withService<T>(
     row: Row,
-    work: (session: RemoteSession, used: Row) => Promise<T>,
+    work: Work<T>,
     signal?: AbortSignal
   ): Promise<T> {
     const secret = this.unseal(row);
@@ -337,7 +362,7 @@ export class PostgresConnectors {
         return await this.ask(
           secret,
           row.catalog,
-          async (session) => await work(session, row),
+          async (session) => await work(session, row, cleanerOf(secret)),
           signal
         );
       } catch (error) {
@@ -352,14 +377,14 @@ export class PostgresConnectors {
   // Refused with the best this server has: only a new sign-in helps.
   private async lastTry<T>(
     { row, secret }: Held,
-    work: (session: RemoteSession, used: Row) => Promise<T>,
+    work: Work<T>,
     signal?: AbortSignal
   ): Promise<T> {
     try {
       return await this.ask(
         secret,
         row.catalog,
-        async (session) => await work(session, row),
+        async (session) => await work(session, row, cleanerOf(secret)),
         signal
       );
     } catch (error) {
@@ -425,6 +450,38 @@ export class PostgresConnectors {
         await this.signedOut(row);
       }
       throw error;
+    }
+  }
+
+  // What a service was found to offer while it was being used, when that is not
+  // what is kept: the tools an agent is told of are the ones there now.
+  async learn(row: Row, found: RemoteTools): Promise<void> {
+    const learned = await transaction(this.pool, async (c) => {
+      const db = drizzleOn(c);
+      const [now] = await db
+        .select({ id: connectors.id })
+        .from(connectors)
+        .where(sameSeal(row))
+        .for("update");
+      if (now === undefined) {
+        return false;
+      }
+      const kept = await db
+        .select()
+        .from(connectorTools)
+        .where(eq(connectorTools.connectorId, row.id));
+      if (shapes(kept) === shapes(found.tools)) {
+        return false;
+      }
+      await db
+        .update(connectors)
+        .set({ checkedAt: Date.now(), leftOut: found.leftOut })
+        .where(eq(connectors.id, row.id));
+      await putTools(db, row.id, found);
+      return true;
+    });
+    if (learned) {
+      this.o.changed?.();
     }
   }
 
@@ -722,6 +779,7 @@ export class PostgresConnectors {
           name,
           origin: new URL(secret.url).origin,
           sealed: this.seal(id, secret),
+          signedInAt: now,
         });
         await putTools(db, id, found);
         await note(c, {
@@ -804,6 +862,7 @@ export class PostgresConnectors {
     id: string,
     secret: Secret
   ): Promise<void> {
+    let ended: { conversationId: string; personId: string }[] = [];
     const { catalog } = await this.read(actorId, id);
     const found = await this.inspect(secret, catalog);
     await this.change(
@@ -816,6 +875,7 @@ export class PostgresConnectors {
             checkedAt: now,
             leftOut: found.leftOut,
             sealed: this.seal(id, secret),
+            signedInAt: now,
             status: "ready",
           })
           .where(eq(connectors.id, id));
@@ -827,9 +887,27 @@ export class PostgresConnectors {
           kind: "connector.reconnected",
           target: id,
         });
+        // It may be another account now: what waits was asked of the one before.
+        ended = await db
+          .update(toolApprovals)
+          .set({ decidedAt: now, status: "reconnected" })
+          .where(
+            and(
+              eq(toolApprovals.status, "pending"),
+              gt(toolApprovals.expiresAt, now),
+              sql`${toolApprovals.args}->>'connectorId' = ${id}`
+            )
+          )
+          .returning({
+            conversationId: toolApprovals.conversationId,
+            personId: toolApprovals.requestedBy,
+          });
       },
       askedAt
     );
+    for (const { conversationId, personId } of ended) {
+      this.requestEnded?.(personId, conversationId);
+    }
   }
 
   // Asks the service for its tools again. After a restore, this is what lets

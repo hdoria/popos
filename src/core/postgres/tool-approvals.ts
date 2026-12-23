@@ -1,5 +1,6 @@
 // Tools an agent proposes on PostgreSQL and the decision of whoever asked (src/shared/tool-approvals.ts, migration
-// 0009). The first and only tool is create_channel: a closed channel with only that person in it.
+// 0009): create_channel, a closed channel with only that person in it, and service_propose, one call that changes
+// something in a connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
 //   (create_channels), read in the call's own transaction (AgentReplies.run).
@@ -15,13 +16,21 @@
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
 // channel they read: failed, and nothing is made. Past its time: expired.
+//
+// A service's call can't run inside the decision: the network is outside any transaction. The decision claims it as
+// running, so nobody approves it twice, and it runs once right after, everything checked again as it leaves. How it
+// ended is written when it does; one a stopped server left running ends as unknown at the next start, never sent again.
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
+import type { ServiceAction } from '../../shared/agent-service-tools'
 import { type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
 import { permissionsIn, shareAdministration } from './administration'
+import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import type { ActionOutcome, ConnectorUse } from './connector-use'
+import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import type { ChatDelivery } from './chat'
 import { drizzleOn } from './drizzle'
@@ -50,7 +59,10 @@ export async function proposalsOn(c: PoolClient, personId: string, conversationI
 
 type Row = typeof toolApprovals.$inferSelect
 
-export const proposalOfRow = (r: Row, now: number): ToolProposalView => proposalView({ id: r.id, tool: r.tool, args: r.args, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
+const proposalIn = ({ args }: Pick<Row, 'args'>): Proposal => ('connectorId' in args ? { tool: 'service_propose', args } : { tool: 'create_channel', args })
+
+export const proposalOfRow = (r: Row, now: number): ToolProposalView =>
+  proposalView({ ...proposalIn(r), id: r.id, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
 
 export interface ToolApprovalsOptions {
   // Where a committed change's events go (PostgresChat.announce).
@@ -58,16 +70,53 @@ export interface ToolApprovalsOptions {
   // Told once a decision committed: whose replies changed and where (as AgentRepliesOptions.changed).
   changed?: (personId: string, conversationId: string) => void
   limits?: Partial<ToolLimits>
+  // What runs a call to a connected service. Unset: none is ever proposed, and one left over is revoked.
+  services?: ConnectorUse
+  // A call ended and that could not be written: it reads as unknown from then on.
+  failed?: (error: unknown) => void
+}
+
+// Whoever asked and approved, as they are when the call leaves.
+async function stillMay(c: PoolClient, row: Row): Promise<Asked | undefined> {
+  await shareAdministration(c)
+  const db = drizzleOn(c)
+  const [now] = await db.select({ status: toolApprovals.status }).from(toolApprovals).where(eq(toolApprovals.id, row.id)).for('update')
+  const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
+  return now?.status === 'running' && reply
+    ? await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId })
+    : undefined
 }
 
 export class ToolApprovals {
   readonly limits: ToolLimits
+  // Calls to services running now.
+  private readonly jobs = new Set<Promise<void>>()
+  private stopping = new AbortController()
 
   constructor(
     private readonly pool: Pool,
     private readonly o: ToolApprovalsOptions
   ) {
     this.limits = { ...TOOL_LIMITS, ...o.limits }
+  }
+
+  // At a server's start: a call it left running may have happened, so it is not sent again.
+  async start(now = Date.now()): Promise<void> {
+    this.stopping = new AbortController()
+    const left = await transaction(this.pool, (c) => drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.status, 'running')))
+    await Promise.all(left.map(async (row) => {
+      await this.close(row, 'unknown', now)
+    }))
+  }
+
+  // Ends the calls in progress, each written as it ended.
+  async stop(): Promise<void> {
+    this.stopping.abort()
+    await this.idle()
+  }
+
+  async idle(): Promise<void> {
+    await Promise.all(this.jobs)
   }
 
   // Whoever asked approves or refuses their proposal `id`. Returns it as it ended. Someone else's, or one that isn't
@@ -88,16 +137,33 @@ export class ToolApprovals {
         return ended!
       }
       if (now >= row.expiresAt) return { row: await end('expired'), events: [] }
-      if (decision === 'refused') return { row: await end('refused', { decidedBy: actorId }), events: [] }
+      const proposal = proposalIn(row)
+      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected'): Promise<void> => {
+        if (proposal.tool === 'service_propose') {
+          await tellAction(c, { action: proposal.args, actor: actorId, agentId: row.agentId, at: now, outcome })
+        }
+      }
+      if (decision === 'refused') {
+        await told('refused')
+        return { row: await end('refused', { decidedBy: actorId }), events: [] }
+      }
       const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
       const asked = reply && (await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId }))
-      if (!asked || !(await offeredTools(c, actorId)).includes(row.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
+      if (proposal.tool === 'service_propose') {
+        const may = asked && this.o.services && !this.stopping.signal.aborted ? await mayAct(c, asked, proposal.args) : 'revoked'
+        if (may === 'yes') {
+          return { row: await end('running', { decidedBy: actorId }), events: [], action: proposal.args }
+        }
+        await told(may)
+        return { row: await end(may, { decidedBy: actorId }), events: [] }
+      }
+      if (!asked || !(await offeredTools(c, actorId)).includes(proposal.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
       // createChannel's rule, in this transaction: closed, with only whoever asked in it. A name it refuses (taken in
       // a channel they read) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: { id: string; events: ChatDelivery[] }
       try {
-        made = await makeChannel(c, { id: actorId }, { name: row.args.name, people: [] }, now)
+        made = await makeChannel(c, { id: actorId }, { name: proposal.args.name, people: [] }, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')
@@ -107,11 +173,54 @@ export class ToolApprovals {
       return { row: await end('done', { decidedBy: actorId, channelId: made.id }), events: made.events, channelId: made.id }
     })
     if (out.channelId) this.o.announce(out.events, out.channelId)
+    if (out.action) {
+      this.carryOut(out.row, out.action)
+    }
+    this.tell(out.row)
+    return proposalOfRow(out.row, now)
+  }
+
+  private tell(row: Row): void {
     try {
-      this.o.changed?.(out.row.requestedBy, out.row.conversationId)
+      this.o.changed?.(row.requestedBy, row.conversationId)
     } catch {
       // Committed: the decision stands whatever a listener does.
     }
-    return proposalOfRow(out.row, now)
+  }
+
+  private carryOut(row: Row, action: ServiceAction): void {
+    const run = async (): Promise<void> => {
+      try {
+        const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(this.limits.runMs)])
+        const outcome = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row), signal })) ?? 'revoked'
+        await this.close(row, outcome, Date.now())
+      } catch (error) {
+        this.o.failed?.(error)
+      }
+    }
+    const job = run()
+    this.jobs.add(job)
+    void job.finally(() => {
+      this.jobs.delete(job)
+    })
+  }
+
+  // How a call that was running ended, once.
+  private async close(row: Row, outcome: ActionOutcome, now: number): Promise<void> {
+    const closed = await transaction(this.pool, async (c) => {
+      const [ended] = await drizzleOn(c)
+        .update(toolApprovals)
+        .set({ status: outcome })
+        .where(and(eq(toolApprovals.id, row.id), eq(toolApprovals.status, 'running')))
+        .returning()
+      const proposal = ended && proposalIn(ended)
+      if (proposal?.tool === 'service_propose') {
+        await tellAction(c, { action: proposal.args, actor: row.requestedBy, agentId: row.agentId, at: now, outcome })
+      }
+      return ended
+    })
+    if (closed) {
+      this.tell(closed)
+    }
   }
 }

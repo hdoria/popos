@@ -12,7 +12,7 @@ import { IncomingMessage, request as httpRequest } from "node:http";
 import type { ClientRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { RequestOptions } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, Socket } from "node:net";
 import { Transform } from "node:stream";
 
 import { blockedAddress } from "../../shared/net";
@@ -26,9 +26,13 @@ export interface Address {
   family: number;
 }
 export type Resolve = (host: string) => Promise<Address[]>;
+// The last say before a request goes, asked once the connection is open. It
+// calls `go`, which hands the whole request to the connection before it
+// returns, or doesn't, and then nothing goes.
+export type Leave = (go: () => void) => Promise<void>;
 export type RemoteFetch = (
   url: string | URL,
-  init?: RequestInit
+  init?: RequestInit & { leave?: Leave }
 ) => Promise<Response>;
 
 // inside: the address belongs to the server's own network. insecure: not
@@ -151,12 +155,20 @@ async function closed(req: ClientRequest): Promise<never> {
   throw Object.assign(new Error("no answer"), { code: "ECONNRESET" });
 }
 
+async function connected(req: ClientRequest, secure: boolean): Promise<void> {
+  const said: unknown[] = await once(req, "socket");
+  const socket = said.at(0);
+  if (socket instanceof Socket) {
+    await once(socket, secure ? "secureConnect" : "connect");
+  }
+}
+
 // One request, straight to the checked address and never through a proxy, which
 // would look the name up again on its own.
 async function send(
   at: URL,
   to: Address,
-  init: RequestInit
+  init: NonNullable<Parameters<RemoteFetch>[1]>
 ): Promise<IncomingMessage> {
   const host = hostOf(at);
   const toChecked: NonNullable<RequestOptions["lookup"]> = (
@@ -182,14 +194,38 @@ async function send(
     ...(init.signal ? { signal: init.signal } : {}),
     ...(isIP(host) === 0 ? { servername: host } : {}),
   };
-  const make = at.protocol === "https:" ? httpsRequest : httpRequest;
-  const req = make(options);
+  const secure = at.protocol === "https:";
+  const body = bodyOf(init);
+  const req = (secure ? httpsRequest : httpRequest)(options);
   // Rejects with the request's error, a lookup's or an abort's included.
-  const answered = once(req, "response");
-  req.end(bodyOf(init));
+  const answered: Promise<unknown[]> = Promise.race([
+    once(req, "response"),
+    closed(req),
+  ]);
   // A connection that fails after its answer began is told by the answer.
   req.on("error", ignored);
-  const said: unknown[] = await Promise.race([answered, closed(req)]);
+  if (init.leave === undefined) {
+    req.end(body);
+  } else {
+    // It may also fail while nobody waits for the answer yet.
+    answered.catch(ignored);
+    await Promise.race([connected(req, secure), answered]);
+    let gone = false;
+    try {
+      await init.leave(() => {
+        if (req.destroyed) {
+          throw new Error("the connection closed");
+        }
+        gone = true;
+        req.end(body);
+      });
+    } finally {
+      if (!gone) {
+        req.destroy();
+      }
+    }
+  }
+  const said = await answered;
   const answer = said.at(0);
   if (!(answer instanceof IncomingMessage)) {
     throw new TypeError("no answer");

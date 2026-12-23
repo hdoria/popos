@@ -11,9 +11,10 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import { cleaner } from "./clean";
 import { RemoteError, remoteProblem } from "./problem";
 import type { RemoteProblem } from "./problem";
-import type { RemoteFetch } from "./reach";
+import type { Leave, RemoteFetch } from "./reach";
 import { readsOnly } from "./reads";
 
 export interface RemoteTarget {
@@ -39,9 +40,11 @@ export interface RemoteTools {
 
 export interface RemoteSession {
   tools: () => Promise<RemoteTools>;
+  // leave: the last say before the call goes (reach.ts).
   call: (
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    leave?: Leave
   ) => Promise<CallToolResult>;
 }
 
@@ -71,27 +74,63 @@ const GOODBYE_MS = 1000;
 // How long after a stream ends its last answer may take to be read.
 const LAST_WORD_MS = 100;
 
+const cleanIn = (v: unknown, clean: (text: string) => string): unknown => {
+  if (typeof v === "string") {
+    return clean(v);
+  }
+  if (Array.isArray(v)) {
+    return v.map((held) => cleanIn(held, clean));
+  }
+  return typeof v === "object" && v !== null
+    ? Object.fromEntries(
+        Object.entries(v).map(([key, held]) => [
+          clean(key),
+          cleanIn(held, clean),
+        ])
+      )
+    : v;
+};
+
+const isCall = (body: unknown): boolean => {
+  const said: unknown = typeof body === "string" ? JSON.parse(body) : undefined;
+  return (
+    typeof said === "object" &&
+    said !== null &&
+    "method" in said &&
+    said.method === "tools/call"
+  );
+};
+
 // One tool as offered, or nothing when it is malformed: one bad entry costs
-// itself, not the service.
+// itself, not the service. What signs in to the service is taken out of its
+// words before they are kept or cut.
 function kept(
   offered: unknown,
+  clean: (text: string) => string,
   known?: readonly string[]
 ): RemoteTool | undefined {
   const { data: tool } = ToolSchema.safeParse(offered);
   if (tool === undefined) {
     return undefined;
   }
-  const { inputSchema, name } = tool;
+  const { name } = tool;
+  const inputSchema = Object.fromEntries(
+    Object.entries(tool.inputSchema).map(([key, v]) => [
+      clean(key),
+      cleanIn(v, clean),
+    ])
+  );
   const schema = JSON.stringify(inputSchema);
   if (
     !TOOL_NAME.test(name) ||
+    clean(name) !== name ||
     Buffer.byteLength(schema) > TOOL_LIMITS.schemaBytes ||
     NOT_JSONB.test(schema)
   ) {
     return undefined;
   }
   return {
-    description: (tool.description ?? tool.title ?? "")
+    description: clean(tool.description ?? tool.title ?? "")
       .replaceAll("\0", "")
       .trim()
       .slice(0, TOOL_LIMITS.description)
@@ -145,10 +184,13 @@ class Session implements RemoteSession {
   private readonly over = new AbortController();
   private sent = 0;
   private sending = 0;
+  private leave: Leave | undefined;
+  private readonly clean: (text: string) => string;
 
   constructor(target: RemoteTarget, o: SessionOptions) {
     this.target = target;
     this.o = o;
+    this.clean = cleaner(target);
     this.client = new Client({ name: o.name, version: "1.0.0" });
     this.transport = new StreamableHTTPClientTransport(new URL(target.url), {
       fetch: async (url, init) => await this.send(url, init),
@@ -198,6 +240,9 @@ class Session implements RemoteSession {
         ...init,
         headers,
         signal: AbortSignal.any(stops),
+        ...(this.leave !== undefined && isCall(init?.body)
+          ? { leave: this.leave }
+          : {}),
       });
     } finally {
       this.sending -= 1;
@@ -286,7 +331,7 @@ class Session implements RemoteSession {
       }
       for (const tool of list.tools as unknown[]) {
         seen += 1;
-        const one = kept(tool, this.target.readTools);
+        const one = kept(tool, this.clean, this.target.readTools);
         // A name given twice says nothing certain of either.
         if (one !== undefined && found.has(one.name)) {
           found.set(one.name, { ...one, reads: false });
@@ -309,8 +354,10 @@ class Session implements RemoteSession {
 
   async call(
     name: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    leave?: Leave
   ): Promise<CallToolResult> {
+    this.leave = leave;
     return await this.ask(
       async (signal) =>
         await this.client.request(

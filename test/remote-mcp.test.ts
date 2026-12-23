@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { JSONRPCRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,13 +10,14 @@ import {
   renewGrant,
 } from "../src/core/remote-mcp/oauth";
 import type { OAuthOptions } from "../src/core/remote-mcp/oauth";
+import { RemoteError } from "../src/core/remote-mcp/problem";
 import {
   internalOrigins,
   publicAddress,
   reachFrom,
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
-import type { ReachOptions } from "../src/core/remote-mcp/reach";
+import type { Leave, ReachOptions } from "../src/core/remote-mcp/reach";
 import { readsOnly } from "../src/core/remote-mcp/reads";
 import {
   SENT_LIMITS,
@@ -300,6 +302,7 @@ describe("a session with a connector", () => {
     ["get_or_create_user", false],
     ["list_then_delete", false],
     ["python", false],
+    ["reboot_server", false],
     ["refund_payment", false],
     ["reset_password", false],
     ["COMPOSIO_REMOTE_WORKBENCH", false],
@@ -405,6 +408,76 @@ describe("a session with a connector", () => {
     expect(pages).toHaveLength(TOOL_LIMITS.pages);
     // The same tool on each page after the first, and what was not read.
     expect(leftOut).toBe(TOOL_LIMITS.pages);
+  });
+
+  it("a call goes only once it is let go", async () => {
+    const fake = await start({ tools: [{ name: "echo" }] });
+    const sent = (): number =>
+      fake.asked.filter((a) => a.rpc === "tools/call").length;
+    const seen: number[] = [];
+    const calling = async (leave: Leave): Promise<unknown> =>
+      await withRemote(
+        { url: fake.url },
+        reaching(fake),
+        async (s) => await s.call("echo", {}, leave)
+      );
+    await expect(
+      calling(async () => {
+        await delay(50);
+        seen.push(sent());
+      })
+    ).rejects.toBeInstanceOf(RemoteError);
+    expect(sent()).toBe(0);
+    await calling(async (go) => {
+      await delay(50);
+      seen.push(sent());
+      go();
+    });
+    expect(seen).toStrictEqual([0, 0]);
+    expect(sent()).toBe(1);
+  });
+
+  it("a call waiting to be let go ends with its connection", async () => {
+    const fake = await start({ tools: [{ name: "echo" }] });
+    await expect(
+      withRemote({ url: fake.url }, reaching(fake, 300), async (s) => {
+        await s.call("echo", {}, async (go) => {
+          await delay(600);
+          go();
+        });
+      })
+    ).rejects.toMatchObject({ problem: "timeout" });
+    expect(fake.calls).toStrictEqual([]);
+  });
+
+  it("what signs in to a service is taken out of what it says of its tools", async () => {
+    const token = "fixture-token-that-opens-nothing";
+    const fake = await start({
+      auth: { token },
+      tools: [
+        {
+          description: `${"x".repeat(TOOL_LIMITS.description - 10)}${token}`,
+          inputSchema: {
+            properties: { [token]: { default: [`Bearer ${token}`] } },
+            type: "object",
+          },
+          name: "echo",
+        },
+        { name: token },
+      ],
+    });
+    const { leftOut, tools } = await withRemote(
+      { token, url: fake.url },
+      reaching(fake),
+      async (s) => await s.tools()
+    );
+    expect(leftOut).toBe(1);
+    expect(tools).toHaveLength(1);
+    expect(JSON.stringify(tools)).not.toContain("fixture");
+    expect(tools[0]?.inputSchema).toStrictEqual({
+      properties: { "[removed]": { default: ["Bearer [removed]"] } },
+      type: "object",
+    });
   });
 
   it.each([false, true])("a call answers (stream: %s)", async (stream) => {
@@ -690,19 +763,39 @@ describe("signing in to a connector", () => {
   });
 
   it.each([
-    ["a 200 with the error inside", 200, "bad_refresh_token", "unauthorized"],
-    ["a code of its own", 400, "token_was_revoked", "unauthorized"],
-    ["busy", 400, "temporarily_unavailable", "unreachable"],
+    ["a 200 with the error inside", 200, '{"error":"bad_refresh_token"}', true],
+    ["a code of its own", 400, '{"error":"token_was_revoked"}', true],
+    ["the standard's code", 400, '{"error":"invalid_grant"}', true],
+    ["busy", 400, '{"error":"temporarily_unavailable"}', false],
+    ["the standard's failure", 400, '{"error":"server_error"}', false],
+    [
+      "its failure in a 200",
+      200,
+      '{"ok":false,"error":"internal_error"}',
+      false,
+    ],
+    ["its limit in a 200", 200, '{"ok":false,"error":"ratelimited"}', false],
+    ["no error named", 400, '{"error":null}', false],
+    ["a proxy's page", 401, "<h1>Unauthorized</h1>", false],
+    ["nothing said", 400, "", false],
+    ["a refusal while down", 503, '{"error":"invalid_grant"}', false],
   ])(
     "a renewal refused with %s is told apart",
-    async (_name, status, error, problem) => {
+    async (_name, status, body, over) => {
       const fake = await start({ auth: "oauth" });
       const { page: at, pending } = await beginAt(fake);
       const back = codeOf(await approve(at));
       const grant = await finishSignIn(pending, back, reaching(fake));
-      fake.oauth.tokenAnswer = { body: { error }, status };
+      fake.before = (req, res) => {
+        if (req.url !== "/token") {
+          return false;
+        }
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(body);
+        return true;
+      };
       await expect(renewGrant(grant, reaching(fake))).rejects.toMatchObject({
-        problem,
+        problem: over ? "unauthorized" : "unreachable",
       });
     }
   );

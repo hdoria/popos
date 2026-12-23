@@ -38,6 +38,8 @@ export const connectors = pgTable(
     name: text("name").notNull(),
     origin: text("origin").notNull(),
     sealed: text("sealed").notNull(),
+    // 0057: when a person last signed in to it. A renewal leaves it as it is.
+    signedInAt: time("signed_in_at").notNull().default(0),
     status: text("status", { enum: STATUSES }).notNull().default("ready"),
   },
   () => [

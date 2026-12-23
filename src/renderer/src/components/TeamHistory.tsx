@@ -29,7 +29,7 @@ function Status({ busy }: { busy: boolean }): ReactNode {
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
-function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; level: string; name: string; was: string }): string {
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
   switch (kind) {
     case 'connector.connected': {
       return L('ui.teamHistory.connectedService', { name })
@@ -45,6 +45,12 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
     }
     case 'connector.removed': {
       return L('ui.teamHistory.removedService', { name })
+    }
+    case 'connector.used': {
+      return L('ui.teamHistory.usedService', { agent: d.agent, name, tool: d.tool })
+    }
+    case 'connector.action': {
+      return L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
     }
     default: {
       return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })
@@ -150,8 +156,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.checked':
     case 'connector.renamed':
     case 'connector.removed':
-    case 'connector.access': {
-      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', level: text('level') ?? '', name, was: text('was') ?? '' })
+    case 'connector.access':
+    case 'connector.used':
+    case 'connector.action': {
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')
