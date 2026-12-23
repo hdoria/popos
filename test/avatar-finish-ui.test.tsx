@@ -25,7 +25,7 @@ vi.mock('open-bot-avatar/dom', () => ({
 vi.mock('open-bot-avatar/materials/fluffy', () => ({ fluffy: 'FUR' }))
 vi.mock('open-bot-avatar/materials/glass', () => ({ glass: 'GLASS' }))
 const { createRoot } = await import('react-dom/client')
-const { LookPicker } = await import('../src/renderer/src/components/Pages')
+const { LookPicker } = await import('../src/renderer/src/components/LookPicker')
 const { AgentAvatar } = await import('../src/renderer/src/components/ui')
 
 const cat = examples[0]!

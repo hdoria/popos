@@ -168,6 +168,10 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.waitFor()
     await editor.locator('input').first().fill('Lia')
     await editor.locator('.modal__input input').fill('lia')
+    await editor.getByLabel('Papel').fill('Atende fornecedores')
+    await editor.getByRole('button', { name: 'Mudar', exact: true }).click()
+    await editor.locator('.swatch.c-teal').click()
+    await editor.getByRole('button', { name: 'Feltro' }).click()
     await editor.locator('textarea').fill(SECRET)
     await shot(owner, 'owner-new-agent-1280')
     await editor.getByRole('button', { name: 'Criar agente' }).click()
@@ -186,6 +190,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.locator('.menu').innerText()).not.toContain('Editar')
     await member.keyboard.press('Escape')
     expect(await member.content()).not.toContain(SECRET)
+    // The look the owner chose, drawn on the member's screen too.
+    await member.locator('.agent-row', { hasText: 'Lia' }).locator('.felt').waitFor()
 
     // Their private conversation, from the sidebar, once it opened: the answer is written while they watch. No
     // way to edit the agent as a member. The DM's own settings are theirs.
