@@ -110,7 +110,7 @@ Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as 
 
 A pergunta sozinha não bastava. O Codex aplica a configuração ao baixá-la, antes de dizer que a recebeu. Com o programa oficial (0.172.0), um `chatgpt_base_url` mandado pelo workspace recebeu a credencial de acesso da conta na rodada e na entrada, embora a conta fosse recusada em seguida. Na entrada, um `openai_base_url` ou um provedor com catálogo próprio também recebeu, e um destino de telemetria recebeu registros.
 
-Por isso o Codex só sai por um proxy do próprio servidor (`outlet.ts`), que leva a `auth.openai.com`, a `chatgpt.com` e aos nomes abaixo de `chatgpt.com`, e recusa o resto. A OpenAI responde a alguns workspaces num desses nomes. A prova repete 18 configurações na rodada e na entrada, e nenhum outro endereço é procurado. O proxy é uma opção que o programa segue, e não uma regra do kernel. Basta aqui porque nenhum comando do workspace roda, e a conta é recusada antes de o modelo falar.
+Por isso o Codex só sai por um proxy do próprio servidor (`outlet.ts`), que leva a `auth.openai.com`, a `chatgpt.com` e aos nomes abaixo de `chatgpt.com`, e recusa o resto. A OpenAI pode responder a um workspace num desses nomes: é ela que diz qual. Das 18 configurações tentadas na rodada e na entrada, nenhuma fez o programa procurar outro endereço. As que mudam o endereço ficaram nos testes. O proxy é uma opção que o programa segue, e não uma regra do kernel. Basta aqui porque nenhum comando do workspace roda, e a conta é recusada antes de o modelo falar.
 
 ### No Claude
 
