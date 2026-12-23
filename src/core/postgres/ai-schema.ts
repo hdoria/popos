@@ -67,8 +67,8 @@ export const aiAccounts = pgTable(
       .default("signed-out"),
     usage: jsonb("usage").$type<Quota>(),
   },
-  (t) => [
-    uniqueIndex("ai_accounts_name").on(sql`lower(${t.name})`),
+  () => [
+    uniqueIndex("ai_accounts_name").on(sql.raw("lower(name)")),
     check(
       "ai_accounts_provider_check",
       sql.raw("(provider = 'anthropic'::text)")
