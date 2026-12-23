@@ -1,6 +1,6 @@
 /* Desktop adaptive layout, clean sidebar collapse, immersive focus mode, and reading density.
-   Follows the native Linear / Arc / Notion desktop pattern: single unified topbar, full-hide
-   sidebar collapse (0px) with generous macOS traffic-light clearance, and density in Appearance. */
+   Single unified topbar; collapsing hides the list and leaves the rail of icons (rail.css), focus
+   hides both, with macOS traffic-light clearance; density in Appearance. */
 
 .desk-shade,
 .desk-corner {
@@ -23,7 +23,7 @@
     position: relative;
   }
 
-  /* Quiet inline search + collapse controls integrated into the sidebar's workspace header. */
+  /* The quiet collapse control in the sidebar's workspace header. */
   .workspace__actions {
     display: flex;
     align-items: center;
@@ -54,25 +54,32 @@
     color: var(--accent);
   }
 
-  /* ---------- collapsed sidebar & immersive focus mode ---------- */
-  .app:is(.is-collapsed, .is-focused) {
+  /* ---------- collapsed list & immersive focus mode ---------- */
+  .app.is-collapsed {
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  }
+  .app.is-focused {
     grid-template-columns: 0px minmax(0, 1fr);
   }
   .app:is(.is-collapsed, .is-focused) .sidebar-resize {
     display: none;
   }
-  .app:is(.is-collapsed, .is-focused):not(.is-peeking) .sidebar {
+  .app.is-collapsed:not(.is-peeking) .sidebar__list,
+  .app.is-focused:not(.is-peeking) .sidebar {
     opacity: 0;
     pointer-events: none;
     visibility: hidden;
   }
-  .app:is(.is-collapsed, .is-focused) .main {
+  .app.is-focused .main {
     margin: 8px;
   }
-
-  /* On macOS, traffic lights sit at x: 16..68, y: 18..30 in the window (x: 8..60 inside .main).
-     Leave 28px of crisp breathing room before the topbar's sidebar toggle & title. */
-  :root[data-os='mac'] .app:is(.is-collapsed, .is-focused) .topbar {
+  /* On macOS, traffic lights sit at x: 16..68 in the window. Alone, the rail widens to hold them;
+     the icons stay centered under them. */
+  :root[data-os='mac'] .app.is-collapsed:not(.is-focused) {
+    --rail-w: 80px;
+  }
+  /* In focus they are over the page: 28px of breathing room before the topbar's toggle and title. */
+  :root[data-os='mac'] .app.is-focused .topbar {
     padding-left: 88px;
   }
 
@@ -81,8 +88,9 @@
     display: none;
   }
 
-  /* Subtle floating controls on non-conversation views (Settings, Hubs, Board, etc.) when sidebar is hidden. */
-  .app:is(.is-collapsed, .is-focused) .desk-corner {
+  /* Subtle floating controls on non-conversation views (Settings, Hubs, Board, etc.) in focus, where
+     the rail is hidden too. With only the list hidden, the rail has the button (Rail.tsx). */
+  .app.is-focused .desk-corner {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -96,22 +104,22 @@
     backdrop-filter: blur(10px);
     -webkit-app-region: no-drag;
   }
-  :root[data-os='mac'] .app:is(.is-collapsed, .is-focused) .desk-corner {
+  :root[data-os='mac'] .app.is-focused .desk-corner {
     top: 10px;
     left: 82px;
   }
-  .app:is(.is-collapsed, .is-focused) .desk-corner .icon-btn {
+  .app.is-focused .desk-corner .icon-btn {
     color: var(--text-3);
   }
-  .app:is(.is-collapsed, .is-focused) .desk-corner .icon-btn:hover {
+  .app.is-focused .desk-corner .icon-btn:hover {
     color: var(--text);
   }
-  .app:is(.is-collapsed, .is-focused) .desk-corner .icon-btn.is-active {
+  .app.is-focused .desk-corner .icon-btn.is-active {
     background: var(--accent-soft);
     color: var(--accent);
   }
   /* Ensure non-conversation page headers have clean breathing room below traffic lights & corner toggle on macOS. */
-  :root[data-os='mac'] .app:is(.is-collapsed, .is-focused) .hub__drag {
+  :root[data-os='mac'] .app.is-focused .hub__drag {
     height: 44px;
   }
 
@@ -129,7 +137,7 @@
   .app.is-peeking .sidebar {
     position: absolute;
     inset: 0 auto 0 0;
-    width: var(--sidebar-w, 248px);
+    width: calc(var(--rail-w) + var(--sidebar-w, 248px));
     z-index: 7;
     border-right: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
@@ -199,7 +207,7 @@
       padding-inline: 14px;
       gap: 8px;
     }
-    :root[data-os='mac'] .app:is(.is-collapsed, .is-focused) .topbar {
+    :root[data-os='mac'] .app.is-focused .topbar {
       padding-left: 88px;
     }
     .app .topbar__actions .btn {
@@ -263,6 +271,12 @@
 @media (prefers-reduced-motion: no-preference) {
   body:not(.is-resizing) .app {
     transition: grid-template-columns var(--dur-base) var(--ease-out);
+  }
+  /* Not on a phone, where the sidebar is a drawer with a slide of its own (styles.css). */
+  @media (min-width: 761px) {
+    body:not(.is-resizing) .sidebar {
+      transition: grid-template-columns var(--dur-base) var(--ease-out);
+    }
   }
   body:not(.is-resizing) .main {
     transition: margin var(--dur-base) var(--ease-out);
@@ -382,9 +396,6 @@
 }
 
 /* ---------- activity bell & inbox modal ---------- */
-.desk-bell {
-  position: relative;
-}
 .desk-bell i {
   position: absolute;
   top: 4px;
@@ -395,22 +406,6 @@
   background: var(--accent);
   box-shadow: 0 0 0 1.5px var(--sidebar);
   animation: fade-pulse var(--dur-loop) var(--ease-in-out) infinite;
-}
-.desk-bell b {
-  position: absolute;
-  top: -1px;
-  right: -2px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 99px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  box-shadow: 0 0 0 1.5px var(--sidebar);
 }
 .desk-activity {
   width: min(640px, 92vw);

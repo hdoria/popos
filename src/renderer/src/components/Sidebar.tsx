@@ -2,7 +2,7 @@ import { L } from '../../../shared/lang'
 import { usedShare } from '../../../shared/limits'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { isWaiting, mineIn, notWentUp, waitingIn, waitingTitle, type Waiting } from './waiting'
-import { memo, useCallback, useId, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
+import { memo, useCallback, useId, useMemo, useState, type HTMLAttributes, type ReactNode } from 'react'
 import {
   agentById,
   archiveAgent,
@@ -23,7 +23,6 @@ import {
   peoplePageServed,
   setTab,
   openDm,
-  pendingApprovals,
   pinMiniApp,
   shortcut,
   updateSettings,
@@ -31,8 +30,6 @@ import {
   amAdmin,
   amOwner,
   canEditChannel,
-  inboxCount,
-  docsWaitingCount,
   initials,
   personById,
   roleLabel,
@@ -48,13 +45,11 @@ import {
   type Invite,
   type Message,
   type Person,
-  type State,
-  type View
+  type State
 } from '../store'
-import type { SidebarPart } from '../../../shared/onboarding'
 import { addGroup, arrange, moveChannel, nudgeChannel, removeGroup, renameGroup, type ChannelLayout } from '../../../shared/channel-layout'
 import { moveBefore, nudge, ordered } from '../../../shared/list-order'
-import { useHoldReorder, type HoldReorder } from '../reorder'
+import { sortClass, useHoldReorder, type HoldReorder } from '../reorder'
 import { call } from '../rpc'
 import { SurveyLine } from './Feedback'
 import { ContextMenu, confirmDialog, type MenuItem, type MenuState } from './Dialogs'
@@ -64,40 +59,18 @@ import { UpdateNote } from './Update'
 import { message as errorText } from './Invite'
 import { SidebarFoot, WorkspaceMenu } from './Workspaces'
 import { useDesktopLayout } from './DesktopBar'
-import { ActivityButton } from './Activity'
+import { Rail } from './Rail'
 import { chatDrop } from './Conversation'
-import { Glyph, hubOf, hubTab, hubTitle, openHub, useHubTabs, type HubId } from './Hubs'
-import { AgentAvatar, Icon, MeAvatar, TucaMark, useJustEnded, type IconName } from './ui'
-import { setChannelHidden, setHidden, topLabel, useAvailable, useHidden, useHiddenChannels, useWaitingIn, type TopItem } from './sidebar-top'
+import { Glyph } from './Hubs'
+import { AgentAvatar, Icon, MeAvatar, TucaMark, useJustEnded } from './ui'
+import { setChannelHidden, setHidden, useAvailable, useHidden, useHiddenChannels } from './sidebar-top'
 import { TourOffer } from './Coach'
-import { markStoreSeen, storeSeen } from './store/seen'
 import { MiniAppMark } from './MiniApp'
 import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
 import { talkTo, useCanDeleteAgents } from './PostgresAgents'
-
-// The wiki stays lit on any of its pages, and the Loja on any of its own.
-const same = (a: View | null, b: View): boolean => (b.kind === 'wiki' || b.kind === 'store' ? a?.kind === b.kind : JSON.stringify(a) === JSON.stringify(b))
-
-// `fresh`: a mission just brought it (a new install's short sidebar): tagged until it's opened.
-function NavItem({ view, icon, label, badge, fresh }: { view: View; icon: IconName; label: string; badge?: number; fresh?: () => void }): ReactNode {
-  const active = useStore((s) => same(s.view, view))
-  return (
-    <button className={`nav-item ${active ? 'is-active' : ''} ${fresh ? 'is-fresh' : ''}`} onClick={() => (fresh?.(), navigate(view))}>
-      <Icon name={icon} />
-      <span className="nav-item__label">{label}</span>
-      {badge ? (
-        <span key={badge} className="badge">
-          {badge}
-        </span>
-      ) : fresh ? (
-        <span className="nav-item__new">{L('ui.sidebar.new')}</span>
-      ) : null}
-    </button>
-  )
-}
 
 // The Tuca is a screen, not one of the agents, but he sits first in their list: the one who passes
 // a request to whoever does it. Its role shows on hover, like theirs.
@@ -206,103 +179,40 @@ function waitingCount(s: State, conversationId: string): number {
 }
 const waitingTotal = (s: State, ids: string[]): number => ids.reduce((n, id) => n + (id ? waitingCount(s, id) : 0), 0)
 
-// The Loja's row: tagged new until this person opens the store once (store/seen.ts).
-function StoreNavItem({ label }: { label: string }): ReactNode {
-  const at = useStore((s) => s.view?.kind === 'store')
-  return <NavItem view={{ kind: 'store' }} icon="store" label={label} fresh={at || storeSeen() ? undefined : markStoreSeen} />
-}
-
-// A hub's row: Conhecimento or Operação. It shows while one of its tabs does, lit on any of them,
-// with what waits inside it, and opens where the person left it.
-function HubNavItem({ hub, icon }: { hub: HubId; icon: 'knowledge' | 'operations' }): ReactNode {
-  const tabs = useHubTabs(hub)
-  const active = useStore((s) => hubOf(hubTab(s.view)) === hub)
-  if (!tabs.length) return null
-  const badge = tabs.reduce((n, t) => n + t.badge, 0)
-  const fresh = tabs.some((t) => t.fresh) && !active
-  return (
-    <button className={`nav-item ${active ? 'is-active' : ''} ${fresh ? 'is-fresh' : ''}`} data-hub={hub} onClick={() => openHub(hub, tabs)}>
-      <Glyph name={icon} />
-      <span className="nav-item__label">{hubTitle(hub)}</span>
-      {badge ? (
-        <span key={badge} className="badge">
-          {badge}
-        </span>
-      ) : fresh ? (
-        <span className="nav-item__new">{L('ui.sidebar.new')}</span>
-      ) : null}
-    </button>
-  )
-}
-
-// One item at the top of the sidebar, with what it can do besides opening: a right click or its "•••"
-// opens a menu that takes it out of the sidebar (sidebar-top.ts). `back`: Aprovações, taken out, back
-// while something waits on the person, with a line that says so. `sort`: held, it moves among the others.
-function TopRow({ item, back, onMenu, sort, className = '', children }: { item: TopItem; back?: boolean; onMenu: (at: { x: number; y: number }, items: MenuItem[]) => void; sort?: HoldReorder; className?: string; children: ReactNode }): ReactNode {
-  const row = useRef<HTMLDivElement>(null)
-  const team = useStore(teamMode)
-  if (!serves('updateSettings')) return <div className={`top-row ${className}`}>{children}</div>
+// The Tuca's row, with what it can do besides opening: a right click or its "•••" opens a menu that
+// takes it out of the sidebar (sidebar-top.ts).
+function TucaRow({ onMenu }: { onMenu: (at: { x: number; y: number }, items: MenuItem[]) => void }): ReactNode {
+  const more = L('ui.sidebar.moreOptionsToplabel', { topLabel: 'Tuca' })
+  if (!serves('updateSettings')) return <div className="top-row tuca-row"><TucaItem /></div>
   const items = (): MenuItem[] => [
-    { label: L('ui.sidebar.open'), icon: 'expand', onClick: () => row.current?.querySelector<HTMLButtonElement>('.nav-item')?.click() },
-    { label: L('ui.sidebar.takeOutOfTheSidebar'), icon: 'hide', onClick: () => setHidden(item, true) }
+    { label: L('ui.sidebar.open'), icon: 'expand', onClick: openTuca },
+    { label: L('ui.sidebar.takeOutOfTheSidebar'), icon: 'hide', onClick: () => setHidden('tuca', true) }
   ]
   return (
     <div
-      ref={row}
-      className={`top-row ${className} ${back ? 'is-back' : ''}${sort ? sortClass(sort, item) : ''}`}
-      {...sort?.rowProps(item)}
+      className="top-row tuca-row"
       onContextMenu={(e) => {
         e.preventDefault()
         onMenu({ x: e.clientX, y: e.clientY }, items())
       }}
     >
-      {children}
-      {!back && (
-        <button
-          type="button"
-          className="icon-btn icon-btn--sm top-row__more"
-          title={L('ui.sidebar.moreOptionsToplabel', { topLabel: topLabel(item, team) })}
-          aria-label={L('ui.sidebar.moreOptionsToplabel', { topLabel: topLabel(item, team) })}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect()
-            onMenu({ x: r.left, y: r.bottom + 4 }, items())
-          }}
-        >
-          <Icon name="more" size={14} />
-        </button>
-      )}
-      {back && <p className="top-row__back">{L('ui.sidebar.youRemovedThisFromTheSidebar')}</p>}
-    </div>
-  )
-}
-
-// Under the top items, what the person took out of them: one quiet line ("2 escondidos") that opens
-// to those items, dimmed, each going back to its place on a click. Where they were, not in a menu.
-function Tucked({ items }: { items: TopItem[] }): ReactNode {
-  const [open, setOpen] = useState(false)
-  const team = useStore(teamMode)
-  const glyph = (i: TopItem): ReactNode =>
-    i === 'tuca' ? <TucaMark size={18} /> : i === 'approvals' ? <Icon name="shield" /> : i === 'board' ? <Icon name="board" /> : i === 'store' ? <Icon name="store" /> : <Glyph name={i} />
-  return (
-    <div className={`tucked ${open ? 'is-open' : ''}`}>
-      <button type="button" className="tucked__toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="chevron" size={11} />
-        {items.length === 1 ? L('ui.sidebar.n1Hidden') : L('ui.sidebar.itemscountHidden', { itemsCount: items.length })}
+      <TucaItem />
+      <button
+        type="button"
+        className="icon-btn icon-btn--sm top-row__more"
+        title={more}
+        aria-label={more}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          onMenu({ x: r.left, y: r.bottom + 4 }, items())
+        }}
+      >
+        <Icon name="more" size={14} />
       </button>
-      {open &&
-        items.map((i) => (
-          <button key={i} type="button" className="nav-item tucked__item" title={L('ui.sidebar.putItBackInTheSidebar')} onClick={() => setHidden(i, false)}>
-            {glyph(i)}
-            <span className="nav-item__label">{topLabel(i, team)}</span>
-            <span className="tucked__back">{L('ui.sidebar.putBack')}</span>
-          </button>
-        ))}
     </div>
   )
 }
 
-// A row being carried dims; the row it would land before shows an orange line above it.
-const sortClass = (sort: HoldReorder, id: string): string => `${sort.picked === id ? ' is-picked' : ''}${sort.over === id && sort.picked !== id ? ' is-over' : ''}`
 // A place that only takes a drop (a list's end): no room at rest, awake while a row of its list is carried.
 function DropZone({ sort, id, group, className }: { sort: HoldReorder; id: string; group?: string; className: string }): ReactNode {
   const live = sort.carrying(group)
@@ -348,8 +258,6 @@ export function Sidebar(): ReactNode {
   const me = youPerson({ people, you })
   // A new install's sidebar starts short and grows with the missions (Missions.tsx).
   const parts = useSidebarParts()
-  const fresh = (p: SidebarPart): (() => void) | undefined => (parts.fresh(p) ? () => parts.seen(p) : undefined)
-  const pending = useStore((s) => (teamMode(s) ? inboxCount(s) : pendingApprovals(s).length + docsWaitingCount(s)))
   const agentOf = (id: string): Agent | undefined => agents.find((a) => a.id === id)
   // A conversation between two people isn't a channel to list, and one set aside is out of the way.
   const channels = conversations.filter((c) => c.kind === 'channel' && !c.pair && !c.archived)
@@ -382,18 +290,9 @@ export function Sidebar(): ReactNode {
   const view = useStore((s) => s.view)
   const closeMenu = useCallback(() => setMenu(null), [])
   const menuAt = useCallback((at: { x: number; y: number }, items: MenuItem[]) => setMenu({ ...at, items }), [])
-  // The top of the sidebar: what this one has, less what the person took out (Aprovações back while something waits).
+  // The Tuca heads the agents unless the person took him out; the other items are the rail's (Rail.tsx).
   const hidden = useHidden()
-  const available = useAvailable()
-  const waitingIn = useWaitingIn()
-  const shows = (i: TopItem): boolean => available.includes(i) && !hidden.includes(i)
-  // Taken out, but something waits on the person in it: back, marked, until nothing does.
-  const back = (i: TopItem): boolean => available.includes(i) && hidden.includes(i) && (waitingIn[i] ?? 0) > 0
-  const tucked = available.filter((i) => hidden.includes(i) && !back(i))
-  // The items in the person's order (navOrder), the Tuca apart: he heads the agents. Only those that
-  // show are drawn; one taken out keeps its place for when it comes back.
-  const navItems = ordered(available.filter((i) => i !== 'tuca').map((id) => ({ id })), settings.navOrder)
-  const navShown = navItems.map((i) => i.id).filter((i) => shows(i) || back(i))
+  const showsTuca = useAvailable().includes('tuca') && !hidden.includes('tuca')
   const open = (e: React.MouseEvent, items: MenuItem[]): void => {
     e.preventDefault()
     setMenu(items.length ? { x: e.clientX, y: e.clientY, items } : null)
@@ -427,11 +326,6 @@ export function Sidebar(): ReactNode {
     saveLayout(moveChannel(channels, layout, id, { group: groupOf(before), before }))
   }
   const channelSort = useHoldReorder({ group: 'channels', onDrop: dropChannel, onNudge: (id, by) => saveLayout(nudgeChannel(channels, layout, id, by)) })
-  const navSort = useHoldReorder({
-    group: 'nav',
-    onDrop: (id, before) => updateSettings({ navOrder: moveBefore(navItems, settings.navOrder, id, before === 'end:nav' ? undefined : before) }),
-    onNudge: (id, by) => updateSettings({ navOrder: nudge(navItems, settings.navOrder, id, by, (i) => (navShown as string[]).includes(i)) })
-  })
   // The agents keep one order, as the list shows them, and a drop or a step stays in the row's sector.
   const agentList = groups ? groups.flatMap((g) => g.agents).filter((a, i, all) => all.findIndex((b) => b.id === a.id) === i) : teamShown
   const sectorOfRow = (agentId: string): string | undefined => groups?.find((g) => g.agents.some((a) => a.id === agentId))?.id
@@ -456,7 +350,7 @@ export function Sidebar(): ReactNode {
     if (c.kind === 'dm') return !onPostgres() || (c.owner ? c.owner === you : owner)
     return c.people ? canEditChannel({ people, you }, c) : admin
   }
-  // Its "•••", on hover like the top items': open it, or take it out of the sidebar (or put it back).
+  // Its "•••", on hover: open it, or take it out of the sidebar (or put it back).
   const channelShort = (c: (typeof channels)[number]): MenuItem[] => [
     { label: L('ui.sidebar.open'), icon: 'expand', onClick: () => navigate({ kind: 'conversation', id: c.id }) },
     channelHide(c)
@@ -594,20 +488,13 @@ export function Sidebar(): ReactNode {
   return (
     <aside className="sidebar">
       <div className="sidebar__drag" />
+      <Rail />
+      <div className="sidebar__list">
       {/* Back and forward are the keyboard's (⌘[ and ⌘], Alt+arrows) and the mouse's side buttons (App.tsx). */}
       <div className="workspace">
         <WorkspaceMenu />
         {desktop && (
           <div className="workspace__actions">
-            <ActivityButton />
-            <button
-              className="icon-btn icon-btn--sm"
-              aria-label={L('ui.dialogs.goTo')}
-              title={`${L('ui.dialogs.goTo')} · ${shortcut(platform, 'K')}`}
-              onClick={() => openDialog({ kind: 'search' })}
-            >
-              <Icon name="search" size={14} />
-            </button>
             <button
               className="icon-btn icon-btn--sm"
               aria-label={sidebarToggleLabel}
@@ -635,22 +522,6 @@ export function Sidebar(): ReactNode {
         </button>
       )}
       <nav className="sidebar__scroll">
-        {navShown.map((item) => (
-          <TopRow key={item} item={item} back={back(item)} onMenu={menuAt} sort={navSort}>
-            {item === 'approvals' ? (
-              <NavItem view={{ kind: 'approvals' }} icon="shield" label={topLabel('approvals', team)} badge={pending} />
-            ) : item === 'board' ? (
-              <NavItem view={{ kind: 'board' }} icon="board" label={topLabel('board', team)} fresh={fresh('board')} />
-            ) : item === 'store' ? (
-              <StoreNavItem label={topLabel('store', team)} />
-            ) : (
-              <HubNavItem hub={item === 'knowledge' ? 'knowledge' : 'operations'} icon={item === 'knowledge' ? 'knowledge' : 'operations'} />
-            )}
-          </TopRow>
-        ))}
-        <DropZone sort={navSort} id="end:nav" className="nav-drop" />
-        {tucked.length > 0 && <Tucked items={tucked} />}
-
         {/* Mini-apps I kept (components/MiniApp.tsx): one click opens each, with its data fetched again. */}
         {anyApps && (
           <Section
@@ -798,10 +669,8 @@ export function Sidebar(): ReactNode {
           }
         >
           {/* The Tuca heads the list, always there unless the person took him out (sidebar-top.ts). */}
-          {shows('tuca') && (
-            <TopRow item="tuca" onMenu={menuAt} className="tuca-row">
-              <TucaItem />
-            </TopRow>
+          {showsTuca && (
+            <TucaRow onMenu={menuAt} />
           )}
           <TourOffer />
           {groups ? (
@@ -842,6 +711,7 @@ export function Sidebar(): ReactNode {
       <div className="sidebar__foot">
         <UpdateNote />
         <SidebarFoot />
+      </div>
       </div>
     </aside>
   )

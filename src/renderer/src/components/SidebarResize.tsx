@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { clampPanelWidth, clampSidebarWidth, PANEL_MIN, readPanelWidth, readSidebarWidth, savePanelWidth, saveSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from '../sidebar-size'
+import { clampPanelWidth, clampSidebarWidth, PANEL_MIN, RAIL_WIDTH, readPanelWidth, readSidebarWidth, savePanelWidth, saveSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from '../sidebar-size'
 
 // A drag that listens on the window, so it goes on if the edge itself is redrawn in the middle (a
 // panel is, while a reply streams in), and over a page inside a panel (styles.css turns the
@@ -52,7 +52,7 @@ export function SidebarResize(): ReactNode {
   }
   const down = (e: PointerEvent<HTMLDivElement>): void => {
     setDragging(true)
-    drag(e, (x) => clampSidebarWidth(x, window.innerWidth), setWidth, (w) => (setDragging(false), keep(w)))
+    drag(e, (x) => clampSidebarWidth(x - RAIL_WIDTH, window.innerWidth), setWidth, (w) => (setDragging(false), keep(w)))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>): void => {
     const step = e.shiftKey ? 48 : 16
