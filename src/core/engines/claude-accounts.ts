@@ -31,6 +31,8 @@ const SIGN_IN_MS = 10 * 60_000;
 const CODE_MS = 60_000;
 const STATUS_MS = 20_000;
 const HELD_MS = 500;
+// How the program leaves when it doesn't take a code.
+const REFUSED = 1;
 
 export interface ClaudeAccountsOptions {
   // Where the accounts' folders are.
@@ -212,7 +214,10 @@ export class ClaudeAccounts {
       home: o.home,
     });
     if (child === null) {
-      return MISSING;
+      // Of an account removed meanwhile, whoever asked says what it was.
+      const removed =
+        this.gone.has(account) && !(await before(o.signal, round.still));
+      return removed ? CANCELLED : MISSING;
     }
     const stop = (): void => {
       void child.stop();
@@ -362,8 +367,8 @@ export class ClaudeAccounts {
   }
 
   // The code of this very attempt, once. Undefined when it was not taken: what
-  // the account had is as it was. "unsure" when the program took it, or was
-  // ended before it said, and nothing tells which sign-in its folder has now.
+  // the account had is as it was, which only the program's own refusal says.
+  // "unsure" when it was ended, or nothing tells which sign-in its folder has.
   async code(
     account: string,
     attemptId: string,
@@ -381,6 +386,8 @@ export class ClaudeAccounts {
       return undefined;
     }
     attempt.given = true;
+    // From here on it has the time of a code, not of a page.
+    clearTimeout(attempt.timer);
     attempt.child.end(`${code}\n`);
     const left = await Promise.race([
       attempt.child.exited,
@@ -388,14 +395,18 @@ export class ClaudeAccounts {
     ]);
     await attempt.child.stop();
     if (left === 0) {
-      const status = await this.status(account);
-      if (status !== undefined) {
-        this.cancel(account);
-        return status;
+      try {
+        const status = await this.status(account);
+        if (status !== undefined) {
+          this.cancel(account);
+          return status;
+        }
+      } catch {
+        // It could not be asked: as when it says nothing.
       }
     }
     attempt.fail("refused");
-    return left === 0 || left === null ? "unsure" : undefined;
+    return left === REFUSED ? undefined : "unsure";
   }
 
   cancel(account: string): void {

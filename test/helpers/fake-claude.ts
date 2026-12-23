@@ -48,7 +48,8 @@ export interface FakeAnswer {
 
 export const PAGE = "https://claude.ai/oauth/authorize?code=true&state=fixture";
 export const GOOD = "good-code-";
-// Taken, and then nothing says so: the program ends before it can.
+// Taken, and then nothing says so: the program is ended before it can, and
+// leaves as the real one does.
 export const LOST = `${GOOD}lost`;
 
 const SCRIPT = String.raw`
@@ -74,7 +75,7 @@ if (args[0] === "auth") {
     process.exit(1);
   }
   writeFileSync(file, input.trim(), { mode: 0o600 });
-  if (input.trim() === "LOST_CODE") process.kill(process.pid, "SIGKILL");
+  if (input.trim() === "LOST_CODE") process.exit(143);
   process.stdout.write("Login successful.\n");
   process.exit(0);
 }

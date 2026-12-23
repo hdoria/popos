@@ -613,6 +613,27 @@ describe.runIf(unix)("signing in", () => {
     expect(host.signInNow(ONE)).toMatchObject({ reason: "refused" });
   });
 
+  it("says so too when the program can't be asked what it took", async () => {
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("status")) {
+          throw new Error("no room left");
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    const { attempt } = host.signIn(ONE);
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "refused" });
+  });
+
   it("takes one code for each page, even two at once", async () => {
     const { attempt } = host.signIn(ONE);
     await vi.waitFor(

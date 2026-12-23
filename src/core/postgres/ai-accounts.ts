@@ -297,8 +297,9 @@ export class PostgresAiAccounts {
     const signed = await this.programs.code(p.id, p.attempt, p.code);
     if (signed === "unsure") {
       await this.undo(actorId, p.id);
+      throw new Refusal(L("core.ai.accountUnsure"));
     }
-    if (signed === undefined || signed === "unsure") {
+    if (signed === undefined) {
       throw new Refusal(L("core.ai.accountCode"));
     }
     try {
