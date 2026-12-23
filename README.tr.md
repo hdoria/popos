@@ -122,7 +122,7 @@ Windows'ta PowerShell içinde: `irm https://claude.ai/install.ps1 | iex`, ardın
 
 PopOS ve Tucano ayrı uygulamalardır: her birinin kendi klasörü, verileri ve bağlantıları vardır ve ikisi aynı bilgisayara kurulabilir.
 
-**Bir sunucuda** (bilgisayarınız uyurken rutinlerin çalışmaya devam etmesi için bir VPS): Tucano pencere olmadan da çalışabilir ve bir tarayıcıdan kullanılabilir. Tucano Pro sunucularının çalıştırdığı bir Docker imajı (`ghcr.io/eduwxyz/tucano`) vardır. Bkz. [docs/server.md](docs/server.md).
+**Bir sunucuda** (örneğin bir VPS): bu fork pencere olmadan çalışır; insanlar onu bir tarayıcıdan veya [masaüstü istemcisinden](docs/desktop-client.md) kullanır. Kendine ait bir PostgreSQL veritabanı gerekir. `TUCANO_DATABASE_URL` ve `TUCANO_INSTALLATION_ID` değerlerini ayarlayın, ardından bu depodaki imajı Docker Compose ile derleyip başlatın. Sunucunun `owner` komutu sahibi bir kez oluşturur, `pair` ise bir cihazda oturum açan tek kullanımlık bir bağlantı üretir. Bkz. [docs/server.md](docs/server.md).
 
 PopOS henüz kendini güncellemiyor. Yeni sürümü derleyip eskisinin üzerine kurun: uygulama sunucularını korur.
 
