@@ -4,36 +4,21 @@
 // Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM and
 // CODEX_PROGRAM, the paths of the published programs for Linux, the real ones
 // run too, against a stand-in of their provider and signed in to nothing.
-import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { homedir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
 import type { PlanAnswer } from "../src/core/engines/plan-round";
 import { PLAN_PROVIDERS } from "../src/shared/ai-accounts";
 import type { PlanProvider } from "../src/shared/ai-accounts";
+import { serverContainer } from "./helpers/server-container";
+import type { ServerContainer } from "./helpers/server-container";
 
-const REPO = path.join(import.meta.dirname, "..");
 const SECRET = "postgres://fixture:SENTINEL-NOT-A-PASSWORD@database/popos";
 const claude = process.env.CLAUDE_PROGRAM;
 const codex = process.env.CODEX_PROGRAM;
-
-// The base the server's image runs on: its last stage.
-const base = (): string => {
-  const text = readFileSync(path.join(REPO, "Dockerfile"), "utf-8");
-  return text.match(/(?<=^FROM )\S+/gmu)?.at(-1) ?? "";
-};
 
 // Tries what it must not have, and says what it got as its answer, in the words
 // of whichever program it stands in for.
@@ -143,41 +128,19 @@ function parsed<T>(text: string, is: (v: unknown) => v is T): T {
 describe.skipIf(process.env.CONFINED_PROOF !== "1")(
   "a subscription's program in the server's container",
   () => {
-    let dir = "";
+    let container: ServerContainer;
 
     const inside = (bin: string, how: string, provider: PlanProvider): Out => {
       const published = bin === claude || bin === codex;
-      const { stderr, stdout } = spawnSync(
-        "docker",
+      const said = container.run(
+        [published ? "/program" : bin, how, provider],
         [
-          ..."run --rm --init --read-only --cap-drop ALL --network none".split(
-            " "
-          ),
-          ..."--security-opt no-new-privileges:true".split(" "),
-          ..."--user 10001:10001 --cpus 1 --memory 1g --pids-limit 256".split(
-            " "
-          ),
-          ..."--tmpfs /tmp:size=128m,mode=1777".split(" "),
-          ..."--tmpfs /state:uid=10001,gid=10001,mode=0700".split(" "),
-          ..."--tmpfs /revocations:uid=10001,gid=10001,mode=0700".split(" "),
           "--env",
           `TUCANO_DATABASE_URL=${SECRET}`,
-          "--volume",
-          `${dir}:/proof:ro`,
           ...(published ? ["--volume", `${bin}:/program:ro`] : []),
-          base(),
-          "node",
-          "/proof/driver.mjs",
-          published ? "/program" : bin,
-          how,
-          provider,
-        ],
-        { encoding: "utf-8", maxBuffer: 64_000_000, timeout: 120_000 }
+        ]
       );
-      if (stdout === "") {
-        throw new Error(`the container said nothing: ${stderr.slice(-2000)}`);
-      }
-      return parsed(stdout.trim().split("\n").at(-1) ?? "", isOut);
+      return parsed(said, isOut);
     };
     const probed = (how: string, provider: PlanProvider): Found => {
       const { answer, mine } = inside("/proof/probe.mjs", how, provider);
@@ -188,31 +151,14 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     };
 
     beforeAll(async () => {
-      // Docker's machine shares the home folder on macOS.
-      dir = realpathSync(mkdtempSync(path.join(homedir(), ".popos-confined-")));
-      chmodSync(dir, 0o755);
-      writeFileSync(path.join(dir, "probe.mjs"), PROBE, { mode: 0o755 });
-      await build({
-        build: {
-          emptyOutDir: false,
-          minify: false,
-          outDir: dir,
-          rolldownOptions: {
-            input: path.join(REPO, "test/helpers/confined-driver.ts"),
-            output: { codeSplitting: false, entryFileNames: "driver.mjs" },
-          },
-          ssr: true,
-          target: "node24",
-        },
-        configFile: false,
-        logLevel: "error",
-        root: REPO,
-        ssr: { noExternal: true },
+      container = await serverContainer("confined-driver.ts");
+      writeFileSync(path.join(container.dir, "probe.mjs"), PROBE, {
+        mode: 0o755,
       });
     }, 60_000);
 
     afterAll(() => {
-      rmSync(dir, { force: true, recursive: true });
+      container.close();
     });
 
     it("runs nothing where the key is seen to be within its reach", () => {
