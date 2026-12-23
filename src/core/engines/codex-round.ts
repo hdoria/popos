@@ -54,15 +54,24 @@ export const roundArgs = (home: string): string[] => [
 
 export const SIGN_OUT = ["logout", ...flags(SETTINGS)];
 
+// The names it asks: for the sign-in, and for the model. Some workspaces have
+// OpenAI answer at a name of theirs under chatgpt.com.
+export const ITS_NAMES = ["auth.openai.com", "chatgpt.com", "*.chatgpt.com"];
+
 // All it is started with: nothing of the server's own environment. The image
-// has no certificate authorities of the system's, so it is given Node's.
+// has no certificate authorities of the system's, so it is given Node's. `out`:
+// its way to its names, and to no other (outlet.ts).
 export const codexEnvironment = (o: {
   account: string;
   home: string;
+  out: string;
 }): Record<string, string> => ({
+  ALL_PROXY: o.out,
   CODEX_CA_CERTIFICATE: path.join(o.home, AUTHORITIES),
   CODEX_HOME: o.account,
   HOME: o.home,
+  HTTPS_PROXY: o.out,
+  HTTP_PROXY: o.out,
   LANG: "C.UTF-8",
   PATH: SYSTEM_PATH,
   TMPDIR: o.home,

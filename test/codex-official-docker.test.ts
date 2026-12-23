@@ -47,13 +47,18 @@ describe.skipIf(proof !== "1" || codex === "")(
     });
 
     it("sends nothing through an account whose workspace sets how it runs", () => {
+      // Nor asks the addresses it names, of which each would be told the
+      // account's credential before Codex says that they were sent.
       const nothing = { ran: false, sent: 0, strangers: [] };
       expect(inside("workspace")).toStrictEqual({
+        address: { ...nothing, answer: "managed", bundle: true },
         business: { ...nothing, answer: "answered", bundle: true, sent: 1 },
         hook: { ...nothing, answer: "managed", bundle: true },
+        model: { ...nothing, answer: "managed", bundle: true },
         otel: { ...nothing, answer: "managed", bundle: true },
         // One person's own plan is sent none.
         plus: { ...nothing, answer: "answered", bundle: false, sent: 1 },
+        region: { answer: "answered", there: true },
         silent: { ...nothing, answer: "unavailable", bundle: true },
       });
     }, 180_000);
@@ -67,6 +72,7 @@ describe.skipIf(proof !== "1" || codex === "")(
         answer: "answered",
         business: { kept: 1, left: "done", revoked: 0 },
         managed: { kept: 0, left: "managed", revoked: 1 },
+        named: { kept: 0, left: "managed", revoked: 1, strangers: [] },
         plus: { kept: 1, left: "done", revoked: 0 },
       });
     }, 180_000);

@@ -102,6 +102,10 @@ Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as 
 - Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada.
 - A mesma pergunta é feita no fim da entrada. Uma conta dessas é recusada ali, e o servidor sai dela.
 
+A pergunta sozinha não bastava. O Codex aplica a configuração ao baixá-la, antes de dizer que a recebeu. Com o programa oficial (0.172.0), um `chatgpt_base_url` mandado pelo workspace recebeu a credencial de acesso da conta na rodada e na entrada, embora a conta fosse recusada em seguida. Na entrada, um `openai_base_url` ou um provedor com catálogo próprio também recebeu, e um destino de telemetria recebeu registros.
+
+Por isso o Codex só sai por um proxy do próprio servidor (`outlet.ts`), que leva a `auth.openai.com`, a `chatgpt.com` e aos nomes abaixo de `chatgpt.com`, e recusa o resto. A OpenAI responde a alguns workspaces num desses nomes. A prova repete 18 configurações na rodada e na entrada, e nenhum outro endereço é procurado. O proxy é uma opção que o programa segue, e não uma regra do kernel. Basta aqui porque nenhum comando do workspace roda, e a conta é recusada antes de o modelo falar.
+
 ### No Claude
 
 **Decisão do dono, em 23/12/2026: contas Team e Enterprise entram e respondem, sem recusa por plano nem por configuração.** Quem administra o Claude de uma empresa pode mandar configuração ao Claude Code ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)). O programa a baixa e a aplica mesmo com as opções do PopOS que dispensam arquivos de configuração e o tráfego não essencial. O PopOS não pergunta se ela existe: o `claude doctor`, que diria, aplica antes o `env` do workspace, e com um proxy ali entregou a credencial.
@@ -171,7 +175,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Limites aceitos
 
-- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele ([acima](#no-claude)).
+- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O Codex segue o proxy do servidor porque foi pedido, não porque o kernel obriga. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele ([acima](#no-claude)).
 - Quem administra o Claude de uma conta de empresa pode ver e desviar as conversas que passam por ela ([acima](#no-claude)).
 - O limite de processos é o do contêiner, dividido com o servidor. As threads do programa contam nele. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.

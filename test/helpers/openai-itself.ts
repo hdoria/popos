@@ -79,6 +79,8 @@ function answers(res: ServerResponse, text: string): void {
 
 export class FakeOpenAi extends ProviderItself {
   workspace: Workspace = {};
+  // Where it answers for the account's workspace.
+  backend = "https://chatgpt.com";
   // The plan of whoever allows the access at the page. Nobody, when unset.
   allows: string | undefined;
   // How it answers when asked for a code to sign in with.
@@ -162,7 +164,7 @@ export class FakeOpenAi extends ProviderItself {
               name: null,
               plan_type: "plus",
               structure: "personal",
-              workspace_backend_origin: "https://chatgpt.com",
+              workspace_backend_origin: this.backend,
             },
           ],
           default_account_id: id,

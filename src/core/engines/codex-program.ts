@@ -21,11 +21,13 @@ import {
   HELLO,
   inputOf,
   isManaged,
+  ITS_NAMES,
   roundArgs,
   SIGN_OUT,
   threadOf,
 } from "./codex-round";
 import type { Started } from "./confined";
+import { Outlet } from "./outlet";
 import { UNSURE } from "./plan-program";
 import type {
   NotSignedIn,
@@ -100,12 +102,30 @@ class Conversation {
   }
 }
 
-async function launch(run: Run, args: readonly string[]): Promise<Started> {
+type Launch = (run: Run, args: readonly string[]) => Promise<Started>;
+
+async function launchThrough(
+  outlet: Outlet,
+  run: Run,
+  args: readonly string[]
+): Promise<Started> {
   await writeFile(
     path.join(run.home, AUTHORITIES),
     rootCertificates.join("\n")
   );
-  return await run.launch(args, codexEnvironment(run));
+  return await run.launch(
+    args,
+    codexEnvironment({ ...run, out: await outlet.url() })
+  );
+}
+
+async function isSetElsewhere(
+  codex: Conversation
+): Promise<boolean | undefined> {
+  return isManaged(
+    await codex.ask("config/read", CONFIG_READ),
+    await codex.ask("configRequirements/read")
+  );
 }
 
 // How the account stands, before anything is asked of it: whether its folder
@@ -119,19 +139,18 @@ async function standing(
   if (signedIn === undefined) {
     return {};
   }
-  const setElsewhere = isManaged(
-    await codex.ask("config/read", CONFIG_READ),
-    await codex.ask("configRequirements/read")
-  );
+  const setElsewhere = await isSetElsewhere(codex);
   return { signedIn, ...(setElsewhere === undefined ? {} : { setElsewhere }) };
 }
 
 // The person signs in at the page, and it hears of it by itself. "declined"
-// when OpenAI gave no page to sign in at.
+// when OpenAI gave no page to sign in at. "managed" when its workspace has it go
+// where it has no way to, which ends the sign-in.
 async function signedInAtPage(
+  launch: Launch,
   run: Run,
   show: (page: SignInPage) => void
-): Promise<boolean | "declined"> {
+): Promise<boolean | "declined" | "managed"> {
   const child = await launch(run, codexArgs(run.home));
   const codex = await new Conversation(child).open();
   const asked = await codex.reply("account/login/start", {
@@ -147,16 +166,18 @@ async function signedInAtPage(
       ? isRecord(params) && params.success === true
       : undefined
   );
+  const managed = signedIn === false && (await isSetElsewhere(codex)) === true;
   await child.stop();
-  return signedIn === true;
+  return managed ? "managed" : signedIn === true;
 }
 
 async function signIn(
+  launch: Launch,
   run: Run,
   { page }: { page: (page: SignInPage) => void }
 ): Promise<SignedIn | NotSignedIn | undefined> {
-  const signed = await signedInAtPage(run, page);
-  if (signed === "declined") {
+  const signed = await signedInAtPage(launch, run, page);
+  if (typeof signed === "string") {
     return { failed: signed };
   }
   if (!signed) {
@@ -174,55 +195,69 @@ async function signIn(
     : UNSURE;
 }
 
-export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
-  // Two at once could each renew the same sign-in, and lose it.
-  alone: true,
-  answer: async (round, run) => {
-    await writeFile(path.join(run.home, CATALOG), catalog(round.model));
-    const child = await launch(run, roundArgs(run.home));
-    const codex = new Conversation(child);
-    const { setElsewhere, signedIn } = await run.whole(child, standing(codex));
-    // Ended before it said: that tells nothing of the account.
-    if (signedIn === undefined) {
-      return UNASKED;
-    }
-    // Before the sign-in itself, whose kind a workspace may set too.
-    if (setElsewhere === true) {
-      return { ok: false, reason: "managed" };
-    }
-    if (!signedIn) {
-      return { ok: false, reason: "signed-out" };
-    }
-    if (setElsewhere === undefined || !(await round.still())) {
-      return UNASKED;
-    }
-    const started = await codex.ask("thread/start", threadOf(round, run.home));
-    const thread = isRecord(started) ? started.thread : undefined;
-    if (!isRecord(thread)) {
-      return { ok: false, reason: "unavailable" };
-    }
-    codex.say("turn/start", { input: inputOf(round), threadId: thread.id });
-    const output = new CodexOutput(round.tools);
-    let held: NodeJS.Timeout | undefined;
-    const answer = await codex.until((message) => {
-      const found = output.message(message);
-      if (output.held !== undefined) {
-        held ??= setTimeout(() => {
-          void child.stop();
-        }, HELD_MS);
+export function codexProgram(bin: () => Promise<string>): PlanProgram {
+  const outlet = new Outlet(ITS_NAMES);
+  const launch: Launch = async (run, args) =>
+    await launchThrough(outlet, run, args);
+  return {
+    // Two at once could each renew the same sign-in, and lose it.
+    alone: true,
+    answer: async (round, run) => {
+      await writeFile(path.join(run.home, CATALOG), catalog(round.model));
+      const child = await launch(run, roundArgs(run.home));
+      const codex = new Conversation(child);
+      const { setElsewhere, signedIn } = await run.whole(
+        child,
+        standing(codex)
+      );
+      // Ended before it said: that tells nothing of the account.
+      if (signedIn === undefined) {
+        return UNASKED;
       }
-      return found;
-    });
-    clearTimeout(held);
-    return answer ?? output.ended();
-  },
-  bin,
-  credential: "auth.json",
-  // The other is a number it gives itself, and sends with each request.
-  keeps: ["auth.json", "installation_id"],
-  signIn,
-  signOut: async (run) => {
-    const child = await launch(run, SIGN_OUT);
-    await child.exited;
-  },
-});
+      // Before the sign-in itself, whose kind a workspace may set too.
+      if (setElsewhere === true) {
+        return { ok: false, reason: "managed" };
+      }
+      if (!signedIn) {
+        return { ok: false, reason: "signed-out" };
+      }
+      if (setElsewhere === undefined || !(await round.still())) {
+        return UNASKED;
+      }
+      const started = await codex.ask(
+        "thread/start",
+        threadOf(round, run.home)
+      );
+      const thread = isRecord(started) ? started.thread : undefined;
+      if (!isRecord(thread)) {
+        return { ok: false, reason: "unavailable" };
+      }
+      codex.say("turn/start", { input: inputOf(round), threadId: thread.id });
+      const output = new CodexOutput(round.tools);
+      let held: NodeJS.Timeout | undefined;
+      const answer = await codex.until((message) => {
+        const found = output.message(message);
+        if (output.held !== undefined) {
+          held ??= setTimeout(() => {
+            void child.stop();
+          }, HELD_MS);
+        }
+        return found;
+      });
+      clearTimeout(held);
+      return answer ?? output.ended();
+    },
+    bin,
+    close: async () => {
+      await outlet.close();
+    },
+    credential: "auth.json",
+    // The other is a number it gives itself, and sends with each request.
+    keeps: ["auth.json", "installation_id"],
+    signIn: async (run, o) => await signIn(launch, run, o),
+    signOut: async (run) => {
+      const child = await launch(run, SIGN_OUT);
+      await child.exited;
+    },
+  };
+}
