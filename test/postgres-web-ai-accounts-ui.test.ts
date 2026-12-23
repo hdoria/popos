@@ -874,6 +874,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const kept = cardOf(bia, "Suas assinaturas");
     await kept.waitFor();
     await expect(cardOf(bia, "Assinaturas").count()).resolves.toBe(0);
+    // Theirs alone: the card shows all it was sent, and Ana's two are not there.
+    await expect(kept.locator("[data-account]").count()).resolves.toBe(1);
     const own = account(bia, "Claude Bia");
     await own.getByText("Só para mim").waitFor();
     await expect(
