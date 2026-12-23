@@ -136,6 +136,7 @@ export interface Started {
 
 const GRACE_MS = 2000;
 const LAST_MS = 250;
+const CLOSE_MS = 2000;
 const MEMORY_MS = 1000;
 const SAID = 8000;
 
@@ -168,6 +169,15 @@ interface Running {
   ours: boolean;
 }
 
+// Nothing for one that keeps it to itself: whose child it is tells it still.
+function environmentOf(pid: string): string[] {
+  try {
+    return readFileSync(`/proc/${pid}/environ`, "utf-8").split("\0");
+  } catch {
+    return [];
+  }
+}
+
 function running(run: string): Running[] {
   return readdirSync("/proc")
     .filter((name) => /^\d+$/u.test(name))
@@ -177,17 +187,16 @@ function running(run: string): Running[] {
         const [, parent, group] = readFileSync(`/proc/${name}/stat`, "utf-8")
           .replace(/^.*\) /su, "")
           .split(" ");
-        const env = readFileSync(`/proc/${name}/environ`, "utf-8");
         return [
           {
             group: Number(group),
-            ours: env.split("\0").includes(`${RUN}=${run}`),
+            ours: environmentOf(name).includes(`${RUN}=${run}`),
             parent: Number(parent),
             pid: Number(name),
           },
         ];
       } catch {
-        // Gone meanwhile, or another user's.
+        // Gone meanwhile.
         return [];
       }
     });
@@ -303,15 +312,15 @@ export function start(
   stdin?.on("error", () => {
     // What it was asked fails by its exit.
   });
-  // Its last words are read as long as they come. Whatever else holds its
-  // output open keeps nobody waiting.
-  const close = async (read = -1): Promise<void> => {
+  // Its last words are read as long as they come, up to a limit. Whatever else
+  // holds its output open, or goes on writing to it, keeps nobody waiting.
+  const close = async (until: number, read = -1): Promise<void> => {
     const now = stdout instanceof Socket ? stdout.bytesRead : read;
-    if (now !== read) {
+    if (now !== read && Date.now() < until) {
       await delay(LAST_MS, undefined, { ref: false });
       // After what had arrived by then was read.
       await polled();
-      await close(now);
+      await close(until, now);
       return;
     }
     stdout?.destroy();
@@ -331,7 +340,7 @@ export function start(
         endAll(pid, run);
         alive.delete(pid);
       }
-      void close();
+      void close(Date.now() + CLOSE_MS);
       resolve(code);
     };
     child.once("exit", gone);

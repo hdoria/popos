@@ -40,6 +40,7 @@ import {
   fakeClaude,
   GOOD,
   listen,
+  LOST,
   PAGE,
   programs,
   unconfined,
@@ -274,6 +275,39 @@ describe.runIf(unix)("a call", () => {
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       text: "next",
     });
+  });
+
+  it("ends soon after the program does, whatever goes on writing to its output", async () => {
+    respond = () => ({ drips: true, leaves: true, quits: true });
+    const child = started("stray.pid");
+    const answer = host.answer(of(ONE), ROUND, never);
+    const pid = await child;
+    strays.push(pid);
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    // Nothing tells whose it was: what waits is over all the same.
+    expect(alive(pid)).toBeTruthy();
+  });
+
+  it("ends when it is cancelled, whatever the last check waits for", async () => {
+    const stop = new AbortController();
+    const asked = vi.fn<() => Promise<boolean>>(
+      // oxlint-disable-next-line promise/avoid-new -- one that never answers
+      async () => await new Promise<boolean>(() => {})
+    );
+    const answer = host.answer(
+      of(ONE),
+      { ...ROUND, still: asked },
+      stop.signal
+    );
+    await vi.waitFor(
+      () => {
+        expect(asked).toHaveBeenCalledOnce();
+      },
+      { timeout: 10_000 }
+    );
+    stop.abort();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    expect(fake.calls).toHaveLength(0);
   });
 
   it("ends in time, whatever still holds its output", async () => {
@@ -571,6 +605,18 @@ describe.runIf(unix)("signing in", () => {
     });
     // Its page is closed: not even the right code is taken now.
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
+  });
+
+  it("says when nothing tells whether a code was taken", async () => {
+    const { attempt } = host.signIn(of(ONE));
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, LOST)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "refused" });
   });
 
   it("takes one code for each page, even two at once", async () => {

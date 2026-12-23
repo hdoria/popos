@@ -90,7 +90,11 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
       }
       const left = await child.exited;
       clearTimeout(slow);
-      return left === 0 ? await status(run) : undefined;
+      if (left === 0) {
+        return (await status(run)) ?? "unsure";
+      }
+      // Ended before it said, or it said no.
+      return left === null ? "unsure" : undefined;
     },
     signOut: async (run) => {
       const child = await run.launch(

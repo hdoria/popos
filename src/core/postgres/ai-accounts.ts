@@ -107,6 +107,9 @@ export class PostgresAiAccounts {
   private readonly o: AiAccountsOptions;
   // Who started the last sign-in of each account. It is theirs until it ends.
   private readonly starters = new Map<string, string>();
+  // The accounts whose sign-in was made, or whose code was given, until what
+  // came of it is recorded.
+  private readonly finishing = new Map<string, Promise<unknown>>();
 
   constructor(pool: Pool, o: AiAccountsOptions) {
     this.pool = pool;
@@ -243,10 +246,11 @@ export class PostgresAiAccounts {
     const account = await this.look(actorId, id);
     const now = this.programs.signInNow(id);
     if (
-      now !== undefined &&
-      now.state !== "failed" &&
-      now.state !== "done" &&
-      this.starters.get(id) !== actorId
+      this.finishing.has(id) ||
+      (now !== undefined &&
+        now.state !== "failed" &&
+        now.state !== "done" &&
+        this.starters.get(id) !== actorId)
     ) {
       throw new Refusal(L("core.ai.accountBusy"));
     }
@@ -260,7 +264,10 @@ export class PostgresAiAccounts {
     this.starters.set(account.id, actorId);
     return this.programs.signIn(account, async (signed) => {
       if (signed !== undefined) {
-        await this.signed(actorId, account, { askedAt, signed });
+        await this.finishes(
+          account.id,
+          this.signed(actorId, account, { askedAt, signed })
+        );
       }
       this.o.changed?.();
     });
@@ -284,14 +291,37 @@ export class PostgresAiAccounts {
     const askedAt = Date.now();
     const account = await this.look(actorId, p.id);
     const code = p.code.trim();
-    if (code.length > SIGN_IN_CODE.max) {
+    if (code.length > SIGN_IN_CODE.max || this.finishing.has(p.id)) {
       throw new Refusal(L("core.ai.accountCode"));
     }
-    const signed = await this.programs.code(p.id, p.attempt, code);
-    if (signed === undefined) {
+    await this.finishes(
+      p.id,
+      this.give(actorId, account, { askedAt, attempt: p.attempt, code })
+    );
+  }
+
+  private async finishes(id: string, work: Promise<void>): Promise<void> {
+    this.finishing.set(id, Promise.allSettled([work]));
+    try {
+      await work;
+    } finally {
+      this.finishing.delete(id);
+    }
+  }
+
+  private async give(
+    actorId: string,
+    account: PlanAccount,
+    o: { askedAt: number; attempt: string; code: string }
+  ): Promise<void> {
+    const signed = await this.programs.code(account.id, o.attempt, o.code);
+    if (signed === "unsure") {
+      await this.undo(actorId, account);
+    }
+    if (signed === undefined || signed === "unsure") {
       throw new Refusal(L("core.ai.accountCode"));
     }
-    await this.signed(actorId, account, { askedAt, signed });
+    await this.signed(actorId, account, { askedAt: o.askedAt, signed });
   }
 
   private async signed(
@@ -347,8 +377,9 @@ export class PostgresAiAccounts {
   }
 
   // The sign-in was made and could not be recorded, as when whoever made it
-  // stopped running the installation meanwhile. What it left answers for nobody:
-  // the account asks for another sign-in, and the history says why.
+  // stopped running the installation meanwhile, or nothing says whether it was
+  // made. What it left answers for nobody: the account asks for another
+  // sign-in, and the history says why.
   private async undo(actorId: string, account: PlanAccount): Promise<void> {
     try {
       await this.programs.signOut(account);
@@ -375,9 +406,11 @@ export class PostgresAiAccounts {
   }
 
   // Ends a sign-in under way, when it is this one. An account that never had
-  // one goes with it.
+  // one goes with it. One whose code was given is past that: it ends as it
+  // would, and what it made is kept or undone.
   async cancel(actorId: string, { attempt, id }: AttemptOf): Promise<void> {
     const account = await this.look(actorId, id);
+    await this.finishing.get(id);
     const now = this.programs.signInNow(id);
     if (now !== undefined && now.attempt !== attempt) {
       return;

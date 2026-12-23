@@ -38,11 +38,12 @@ export interface PlanProgram {
   alone?: boolean;
   answer: (round: PlanRound, run: Run) => Promise<PlanAnswer>;
   // Shows the page, and waits: for the code it gives, or for the person to be
-  // done there. Undefined when nobody signed in.
+  // done there. Undefined when nobody signed in: what the folder had is as it
+  // was. "unsure" when nothing tells which sign-in it has now.
   signIn: (
     run: Run,
     o: { code: Promise<string>; page: (page: SignInPage) => void }
-  ) => Promise<SignedIn | undefined>;
+  ) => Promise<SignedIn | "unsure" | undefined>;
   signOut: (run: Run) => Promise<void>;
   close?: () => Promise<void>;
 }

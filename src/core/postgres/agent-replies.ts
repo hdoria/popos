@@ -90,7 +90,7 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
-import type { AiServices, AiSource } from './ai-services'
+import type { AiServices, AiSource, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
@@ -128,9 +128,13 @@ interface Reading {
   startedAt?: number
   // What was to go may no longer, seen while it waited for its turn.
   revoked?: boolean
+  // Or what the agent answers through is another now, or none: why it ends.
+  moved?: Unanswered | 'interrupted'
   // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
 }
+
+const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
 interface ReplyRow {
   id: string
@@ -584,7 +588,7 @@ export class AgentReplies implements ChatAgents {
         return service
       }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
-      const answers = `${service.provider} ${service.model} ${service.account}`
+      const answers = answersOf(service)
       if (state.answers !== undefined && state.answers !== answers) {
         return 'interrupted' as const
       }
@@ -650,6 +654,11 @@ export class AgentReplies implements ChatAgents {
         if (!a) {
           return false
         }
+        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
+        if (typeof service === 'string' || answersOf(service) !== state.answers) {
+          state.moved = typeof service === 'string' ? service : 'interrupted'
+          return false
+        }
         const notes = state.notes && await notesForReply(c, a.person.id, state.contextAt, state.notes)
         if (state.notes && !notes) {
           return false
@@ -663,7 +672,7 @@ export class AgentReplies implements ChatAgents {
           && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
           && await stillGranted(c, a, state.uses)
       })
-      state.revoked = !stands && !call.signal.aborted
+      state.revoked = !stands && state.moved === undefined && !call.signal.aborted
       return stands
     } catch {
       return false
@@ -764,6 +773,11 @@ export class AgentReplies implements ChatAgents {
       if (state.revoked === true) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.end(row, 'refused', 'revoked')
+        return
+      }
+      if (state.moved !== undefined) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await this.fail(row, state.moved)
         return
       }
       if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)

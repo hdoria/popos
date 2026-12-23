@@ -5,6 +5,7 @@
 // at the provider's page, and a code it gives them goes straight to the
 // program that asked for it.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,7 +70,7 @@ interface Attempt {
   // Hands it the code its page gave, once: what comes of it is told by `code`.
   give?: ((code: string) => void) | undefined;
   given: boolean;
-  signed: Promise<SignedIn | undefined>;
+  signed: Promise<SignedIn | "unsure" | undefined>;
 }
 
 // Hears what became of a sign-in that ended on its own: signed in with no code
@@ -83,6 +84,26 @@ const CODE = /^[\u0021-\u007E]{4,}$/u;
 
 // It can't be held to its reach here, or is not there to run.
 const MISSING = new Error("the program can't run on this server");
+
+// `asked`, or false once `signal` ends the wait for it.
+async function before(
+  signal: AbortSignal,
+  asked: () => Promise<boolean>
+): Promise<boolean> {
+  if (signal.aborted) {
+    return false;
+  }
+  const over = new AbortController();
+  const ended = async (): Promise<boolean> => {
+    await once(signal, "abort", { signal: over.signal });
+    return false;
+  };
+  try {
+    return (await Promise.race([asked(), ended()])) && !signal.aborted;
+  } finally {
+    over.abort();
+  }
+}
 
 export class PlanAccounts {
   private readonly o: PlanAccountsOptions;
@@ -155,7 +176,11 @@ export class PlanAccounts {
       return await this.run(
         of,
         signal,
-        async (run) => await program.answer(round, run)
+        async (run) =>
+          await program.answer(
+            { ...round, still: async () => await before(signal, round.still) },
+            run
+          )
       );
     } catch (error) {
       return error === MISSING ? { ok: false, reason: "missing" } : UNASKED;
@@ -242,12 +267,13 @@ export class PlanAccounts {
     attempt: Attempt,
     code: Promise<string>,
     ended: SignInEnded | undefined
-  ): Promise<SignedIn | undefined> {
+  ): Promise<SignedIn | "unsure" | undefined> {
     const tell = (now: SignInState): void => {
       attempt.now = { attempt: attempt.now.attempt, ...now };
     };
+    let signed: SignedIn | "unsure" | undefined;
     try {
-      const signed = await this.run(of, attempt.stop.signal, async (run) => {
+      signed = await this.run(of, attempt.stop.signal, async (run) => {
         // Fetching the program may take longer than either wait.
         await this.o.programs[of.provider].bin();
         const end = (): void => {
@@ -267,7 +293,7 @@ export class PlanAccounts {
         });
       });
       // Kept even when it was given up a moment before: it is in the folder.
-      if (signed !== undefined) {
+      if (signed !== undefined && signed !== "unsure") {
         if (!attempt.given) {
           await ended?.(signed);
           tell({ state: "done" });
@@ -286,7 +312,7 @@ export class PlanAccounts {
       tell({ reason: attempt.given ? "refused" : early, state: "failed" });
       await ended?.();
     }
-    return undefined;
+    return signed === "unsure" ? signed : undefined;
   }
 
   // What is done was seen by now, and goes. The rest ends where it is.
@@ -302,12 +328,14 @@ export class PlanAccounts {
     return this.attempts.get(account)?.now;
   }
 
-  // The code of this very attempt, once. Undefined when it was not taken.
+  // The code of this very attempt, once. Undefined when it was not taken: what
+  // the account had is as it was. "unsure" when nothing tells which sign-in its
+  // folder has now.
   async code(
     account: string,
     attemptId: string,
     code: string
-  ): Promise<SignedIn | undefined> {
+  ): Promise<SignedIn | "unsure" | undefined> {
     const attempt = this.attempts.get(account);
     if (
       attempt?.now.state !== "waiting" ||
