@@ -23,6 +23,8 @@ const codex = provider === "openai";
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
+// Of the person whose account it would be.
+const EMAIL = "ana@example.com";
 
 mkdirSync(path.join(DIR, "one"), { mode: 0o700, recursive: true });
 mkdirSync(path.join(DIR, "two"), { mode: 0o700 });
@@ -38,12 +40,14 @@ const part = (v: object): string =>
 // folder would for the program to go on to its provider.
 if (codex && how === "real") {
   const claims = {
+    email: EMAIL,
     exp: 4_000_000_000,
     "https://api.openai.com/auth": {
       chatgpt_account_id: "fixture",
       chatgpt_plan_type: "plus",
       chatgpt_user_id: "fixture",
     },
+    "https://api.openai.com/profile": { email: EMAIL },
   };
   const token = `${part({ alg: "none" })}.${part(claims)}.fixture`;
   writeFileSync(

@@ -175,6 +175,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         };
         return await refusal(ai.accounts.finish(owner, { attempt, code, id }));
       };
+      // Who asks here is not its person (test/postgres-ai-audience.test.ts).
+      const forEveryone = async (id: string): Promise<string> => {
+        await ai.accounts.setAudience(owner, { audience: "everyone", id });
+        return id;
+      };
       const connect = async (name: string): Promise<string> => {
         const { id } = await ai.accounts.connect(owner, {
           name,
@@ -183,7 +188,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(
           signIn(id, `${GOOD}${name.replaceAll(" ", "-")}`)
         ).resolves.toBe("ok");
-        return id;
+        return await forEveryone(id);
       };
       // Codex's is finished at its page.
       const connectCodex = async (name: string): Promise<string> => {
@@ -198,7 +203,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
           { timeout: 10_000 }
         );
-        return id;
+        return await forEveryone(id);
       };
       const agent = async (choice: AiChoice | null) =>
         await wired.agents.create(owner, {
@@ -211,14 +216,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await wired.tools.idle();
         await wired.chat.idle();
       };
-      const ask = async (agentId: string, words = "Hello?") => {
-        const dm = await wired.agents.openDm(member, agentId);
+      const ask = async (
+        agentId: string,
+        words = "Hello?",
+        who: string = member
+      ) => {
+        const dm = await wired.agents.openDm(who, agentId);
         await wired.chat.sendMessage(
-          { id: member },
+          { id: who },
           { conversationId: dm.id, text: words }
         );
         await settle();
-        const all = await wired.replies.replies(member, dm.id);
+        const all = await wired.replies.replies(who, dm.id);
         const { rows } = await pool.query<{ text: string }>(
           "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
           [dm.id]
@@ -352,6 +361,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         told.map((e) => [e.kind, e.detail?.name].join(" ")).toSorted()
       ).toStrictEqual([
+        "ai.account_audience Claude Hugo",
+        "ai.account_audience Claude Popcode",
         "ai.account_connected Claude Hugo",
         "ai.account_connected Claude Popcode",
         "ai.default ",
@@ -467,7 +478,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           .filter((e) => e.kind.startsWith("ai."))
           .map((e) => e.kind)
           .toSorted()
-      ).toStrictEqual(["ai.account_connected", "ai.default"]);
+      ).toStrictEqual([
+        "ai.account_audience",
+        "ai.account_connected",
+        "ai.default",
+      ]);
       await expect(everything(sql)).resolves.not.toContain("ana@example.com");
 
       // What was at stake when they started went while they were at the page:
@@ -713,9 +728,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(after.ai.settings(owner)).resolves.toMatchObject({
         accounts: [{ name: "Claude Hugo", state: "signed-out" }],
       });
-      await expect(after.ask(agent.id)).resolves.toMatchObject({
-        reason: "signed-out",
-      });
+      await expect(after.ask(agent.id, "Hello?", owner)).resolves.toMatchObject(
+        {
+          reason: "signed-out",
+        }
+      );
     }, 60_000);
 
     it("migrates an installation with agents, changing nothing they do", async () => {

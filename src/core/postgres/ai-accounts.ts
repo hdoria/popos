@@ -436,8 +436,7 @@ export class PostgresAiAccounts {
     await this.change(
       actorId,
       async (c, db) => {
-        const row = ownOrRefuse(await known(db, id), actorId);
-        const { name, provider, signedInAt } = row;
+        const { name, provider, signedInAt } = await known(db, id);
         await db
           .update(aiAccounts)
           .set({
