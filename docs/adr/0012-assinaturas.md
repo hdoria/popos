@@ -99,7 +99,7 @@ Em contas ChatGPT Business, Enterprise e Edu, o Codex baixa da OpenAI a configur
 Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as camadas, e `configRequirements/read`) antes de entregar cada conversa:
 
 - Se algo além das opções do servidor tem conteúdo, ou se o workspace impõe requisitos, nada é enviado. A pessoa lê que o workspace dessa conta define como o Codex roda e que ela não pode ser usada aqui.
-- Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada.
+- Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada, ou quando a resposta não traz as opções do servidor.
 - A mesma pergunta é feita no fim da entrada. Uma conta dessas é recusada ali, e o servidor sai dela.
 
 A pergunta sozinha não bastava. O Codex aplica a configuração ao baixá-la, antes de dizer que a recebeu. Com o programa oficial (0.172.0), um `chatgpt_base_url` mandado pelo workspace recebeu a credencial de acesso da conta na rodada e na entrada, embora a conta fosse recusada em seguida. Na entrada, um `openai_base_url` ou um provedor com catálogo próprio também recebeu, e um destino de telemetria recebeu registros.

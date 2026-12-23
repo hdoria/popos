@@ -371,15 +371,19 @@ export const hasPlan = (status: unknown): boolean | undefined =>
     ? status.authMethod === "chatgpt"
     : undefined;
 
-const isOurs = (layer: unknown): boolean =>
+// The options it is started with.
+const isGiven = (layer: unknown): boolean =>
+  isRecord(layer) && isRecord(layer.name) && layer.name.type === "sessionFlags";
+const isEmpty = (layer: unknown): boolean =>
   isRecord(layer) &&
-  ((isRecord(layer.name) && layer.name.type === "sessionFlags") ||
-    (isRecord(layer.config) && Object.keys(layer.config).length === 0));
+  isRecord(layer.config) &&
+  Object.keys(layer.config).length === 0;
 
 // How it runs is set by the options above, and by nobody else. Some workspaces
 // send their own, which count for more than those: commands to run, addresses
 // to report to, instructions. Asked for everything that set anything here, it
-// says whether someone else did. Undefined when it did not say.
+// says whether someone else did. Undefined when it did not say, as when those
+// options are not in what it says.
 export const CONFIG_READ = { includeLayers: true };
 export function isManaged(
   config: unknown,
@@ -394,7 +398,13 @@ export function isManaged(
     return undefined;
   }
   const layers: unknown[] = config.layers;
-  return required.requirements !== null || !layers.every(isOurs);
+  if (
+    required.requirements !== null ||
+    !layers.every((layer) => isGiven(layer) || isEmpty(layer))
+  ) {
+    return true;
+  }
+  return layers.some(isGiven) ? false : undefined;
 }
 
 // The plan, of what `account/read` says. Whose it is stays out.

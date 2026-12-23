@@ -58,6 +58,8 @@ export type FakeStatus = "said" | "quits" | "fails" | "renews";
 export interface FakeSettings {
   layers?: { config: object; type: string }[] | null;
   requirements?: object | "fails" | null;
+  // It leaves out the options it was started with.
+  given?: false;
   // How its folder reads when its provider is another.
   signedIn?: false;
 }
@@ -184,11 +186,11 @@ const answers = {
     return { authMethod: signedIn ? "chatgpt" : null, authToken: null };
   },
   "config/read": async ({ includeLayers }) => {
-    const { layers = [] } = (await ask("settings", {})) ?? { layers: null };
+    const { given, layers = [] } = (await ask("settings", {})) ?? { layers: null };
     if (layers === null) throw new Error("raw words of the program");
     const layer = ({ config, type }) => ({ name: { type }, version: "1", config, disabledReason: null });
     const own = [{ config: { web_search: "disabled" }, type: "sessionFlags" }, { config: {}, type: "user" }, { config: {}, type: "system" }];
-    return { config: {}, origins: {}, layers: includeLayers ? [...layers, ...own].map(layer) : null };
+    return { config: {}, origins: {}, layers: includeLayers ? (given === false ? layers : [...layers, ...own]).map(layer) : null };
   },
   "configRequirements/read": async () => {
     const { requirements = null } = (await ask("settings", {})) ?? {};

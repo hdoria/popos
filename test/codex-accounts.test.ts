@@ -603,6 +603,7 @@ describe.runIf(unix)("an account whose workspace", () => {
   it.each([
     ["the settings", { layers: null }],
     ["what is required", { requirements: "fails" }],
+    ["the server's own options", { given: false }],
   ] satisfies [string, FakeSettings][])(
     "can't tell %s is sent nothing, and nothing is said of it",
     async (_what, set) => {
