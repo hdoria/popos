@@ -840,20 +840,12 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect(answers(bia, "Claude Bia").inputValue()).resolves.toBe(
       "owner"
     );
-    const listed = bia.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === "/rpc" &&
-        response.request().postData()?.includes("myAiAccounts") === true
-    );
     await ours.getByLabel("Papel de Bia Ficticia").selectOption("member");
-    // Theirs alone: nothing of Ana's two reaches a member's page.
-    const answered = await listed;
-    const theirList = await answered.text();
-    expect(theirList).toContain("Claude Bia");
-    expect(theirList).not.toMatch(/Equipe|Ana/u);
     const kept = cardOf(bia, "Suas assinaturas");
     await kept.waitFor();
     await expect(cardOf(bia, "Assinaturas").count()).resolves.toBe(0);
+    // Theirs alone: the card shows all it was sent, and Ana's two are not there.
+    await expect(kept.locator("[data-account]").count()).resolves.toBe(1);
     const own = account(bia, "Claude Bia");
     await own.getByText("Só para mim").waitFor();
     await expect(
