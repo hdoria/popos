@@ -47,6 +47,16 @@ export interface FakeCodexAnswer {
 // left, or with an error.
 export type FakeStatus = "said" | "quits" | "fails";
 
+// What it says of the settings it runs with: the layers that are not the
+// server's own, and what its workspace requires. Null for an error in place of
+// an answer.
+export interface FakeSettings {
+  layers?: { config: object; type: string }[] | null;
+  requirements?: object | "fails" | null;
+  // How its folder reads when its provider is another.
+  signedIn?: false;
+}
+
 // What the person does at the page: an account's name, or null to refuse.
 export type FakeSignIn = (n: number) => Promise<string | null> | string | null;
 
@@ -154,11 +164,24 @@ const answers = {
     const how = await ask("status", {});
     if (how === "quits") process.exit(1);
     if (how === "fails") throw new Error("raw words of the program");
-    return { authMethod: existsSync(file) ? "chatgpt" : null, authToken: null };
+    const { signedIn = existsSync(file) } = (await ask("settings", {})) ?? {};
+    return { authMethod: signedIn ? "chatgpt" : null, authToken: null };
+  },
+  "config/read": async ({ includeLayers }) => {
+    const { layers = [] } = (await ask("settings", {})) ?? { layers: null };
+    if (layers === null) throw new Error("raw words of the program");
+    const layer = ({ config, type }) => ({ name: { type }, version: "1", config, disabledReason: null });
+    const own = [{ config: { web_search: "disabled" }, type: "sessionFlags" }, { config: {}, type: "user" }, { config: {}, type: "system" }];
+    return { config: {}, origins: {}, layers: includeLayers ? [...layers, ...own].map(layer) : null };
+  },
+  "configRequirements/read": async () => {
+    const { requirements = null } = (await ask("settings", {})) ?? {};
+    if (requirements === "fails") throw new Error("raw words of the program");
+    return { requirements, supportsIndependentSpeedModes: true };
   },
   initialize: ({ capabilities }) => { silent = capabilities.optOutNotificationMethods ?? []; return { userAgent: "stand-in" }; },
   "account/read": () => ({ requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null }),
-  "account/login/start": (params) => {
+  "account/login/start": async (params) => {
     if (params.type !== "chatgptDeviceCode") throw new Error("not the sign-in with a code");
     const wait = async () => {
       const name = await ask("login", {});
@@ -208,7 +231,8 @@ export async function fakeCodex(
     signIn: FakeSignIn;
     // Asked each time it is to say whether its folder is signed in.
     status?: () => FakeStatus | Promise<FakeStatus>;
-    page?: string;
+    // Asked each time it is to say what it runs with.
+    settings?: () => FakeSettings;
   }
 ): Promise<FakeCodex> {
   const calls: FakeCodexCall[] = [];
@@ -235,6 +259,9 @@ export async function fakeCodex(
       }
       case "/status": {
         return (await o.status?.()) ?? "said";
+      }
+      case "/settings": {
+        return o.settings?.() ?? {};
       }
       case "/answered": {
         fake.answered += 1;
@@ -264,7 +291,7 @@ export async function fakeCodex(
     fake.bin,
     `#!${process.execPath}\n${SCRIPT.replaceAll("BRAIN_URL", url)
       .replaceAll("RENEWS_AT", String(RENEWS))
-      .replace("PAGE_URL", o.page ?? DEVICE_PAGE)
+      .replace("PAGE_URL", DEVICE_PAGE)
       .replace("USER_CODE", USER_CODE)}`
   );
   chmodSync(fake.bin, 0o755);

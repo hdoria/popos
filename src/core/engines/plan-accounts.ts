@@ -13,13 +13,14 @@ import { SIGN_IN_CODE } from "../../shared/ai-accounts";
 import type {
   AiSignIn,
   PlanProvider,
+  SignInFailure,
   SignInState,
 } from "../../shared/ai-accounts";
 import { start } from "./confined";
 import type { Confine, Started } from "./confined";
 import { PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
-import type { PlanProgram, Run, SignedIn } from "./plan-program";
+import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
 import type { PlanAnswer, PlanRound } from "./plan-round";
 
@@ -64,9 +65,20 @@ export function processLimits(
   };
 }
 
-// What became of a sign-in: nothing when nobody signed in, or why the one that
-// was made could not be kept.
-type Outcome = { signed: SignedIn } | { lost: unknown } | undefined;
+// What became of a sign-in: nothing when nobody signed in, why its program
+// refused it, or why the one that was made could not be recorded.
+type Outcome =
+  | { signed: SignedIn }
+  | { lost: unknown }
+  | NotSignedIn
+  | undefined;
+
+interface Use {
+  folder: string;
+  // Of an account removed, its own end alone still runs.
+  leaving?: true;
+  signal: AbortSignal;
+}
 
 interface Attempt {
   now: AiSignIn;
@@ -118,6 +130,17 @@ async function before(
   } finally {
     over.abort();
   }
+}
+
+function whyNot(attempt: Attempt, outcome: Outcome): SignInFailure {
+  if (outcome !== undefined && "failed" in outcome) {
+    return outcome.failed;
+  }
+  if (attempt.given) {
+    return "refused";
+  }
+  // One that left before its page never ran as it should.
+  return attempt.now.state === "preparing" ? "missing" : "expired";
 }
 
 export class PlanAccounts {
@@ -289,14 +312,19 @@ export class PlanAccounts {
     const tell = (now: SignInState): void => {
       attempt.now = { attempt: attempt.now.attempt, ...now };
     };
-    const signed = await this.made(of, attempt, { code, tell });
+    const made = await this.made(of, attempt, { code, tell });
     clearTimeout(attempt.timer);
     let outcome: Outcome;
     // Given up, or out of time, just before it was made: nobody keeps it.
-    if (signed !== undefined && !attempt.stop.signal.aborted) {
+    if (
+      made !== undefined &&
+      "signed" in made &&
+      !attempt.stop.signal.aborted
+    ) {
       attempt.finishing = true;
-      outcome = await this.keep(of, attempt, { ends, signed });
+      outcome = await this.keep(of, attempt, { ends, ...made });
     } else {
+      outcome = made !== undefined && "failed" in made ? made : undefined;
       await this.discard(of, attempt.folder);
     }
     this.unsettled.delete(attempt);
@@ -304,10 +332,8 @@ export class PlanAccounts {
     if (this.attempts.get(of.id) !== attempt) {
       return outcome;
     }
-    if (outcome === undefined || "lost" in outcome) {
-      // One that left before its page never ran as it should.
-      const early = attempt.now.state === "preparing" ? "missing" : "expired";
-      tell({ reason: attempt.given ? "refused" : early, state: "failed" });
+    if (outcome === undefined || !("signed" in outcome)) {
+      tell({ reason: whyNot(attempt, outcome), state: "failed" });
       ends.ended?.();
     } else if (attempt.given) {
       this.cancel(of.id);
@@ -326,7 +352,7 @@ export class PlanAccounts {
     of: PlanAccount,
     attempt: Attempt,
     o: { code: Promise<string>; tell: (now: SignInState) => void }
-  ): Promise<SignedIn | undefined> {
+  ): Promise<{ signed: SignedIn } | NotSignedIn | undefined> {
     const program = this.o.programs[of.provider];
     const { folder } = attempt;
     const { signal } = attempt.stop;
@@ -338,7 +364,7 @@ export class PlanAccounts {
         // Fetching the program may take longer than either wait.
         await program.bin();
         this.timed(attempt, PAGE_MS, over);
-        return await program.signIn(run, {
+        const made = await program.signIn(run, {
           code: o.code,
           page: (page) => {
             if (attempt.now.state === "preparing") {
@@ -347,6 +373,7 @@ export class PlanAccounts {
             }
           },
         });
+        return made === undefined || "failed" in made ? made : { signed: made };
       });
     } catch {
       return undefined;
@@ -438,7 +465,9 @@ export class PlanAccounts {
     if (outcome !== undefined && "lost" in outcome) {
       throw outcome.lost;
     }
-    return outcome?.signed;
+    return outcome !== undefined && "signed" in outcome
+      ? outcome.signed
+      : undefined;
   }
 
   cancel(account: string): void {
@@ -480,8 +509,7 @@ export class PlanAccounts {
   // where it works. All it started ends with it, or with `signal`.
   private async run<T>(
     of: PlanAccount,
-    // Of an account removed, its own end alone still runs.
-    o: { folder: string; leaving?: true; signal: AbortSignal },
+    o: Use,
     work: (run: Run) => Promise<T>
   ): Promise<T> {
     return await this.folders.using(
@@ -492,7 +520,7 @@ export class PlanAccounts {
 
   private async ran<T>(
     of: PlanAccount,
-    o: { folder: string; leaving?: true; signal: AbortSignal },
+    o: Use,
     work: (run: Run) => Promise<T>
   ): Promise<T> {
     const { folder, signal } = o;
@@ -513,8 +541,8 @@ export class PlanAccounts {
             folder,
             home,
             over: () =>
-              this.closed ||
               signal.aborted ||
+              this.closed ||
               (this.gone.has(of.id) && o.leaving !== true),
           }),
       });

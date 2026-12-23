@@ -44,6 +44,7 @@ import { createInterface } from "node:readline";
 const codex = process.argv[2] === "app-server";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const results = {
+  "config/read": { layers: [] }, "configRequirements/read": { requirements: null },
   getAuthStatus: { authMethod: "chatgpt" }, initialize: {}, "thread/start": { thread: { id: "t" } }, "turn/start": {},
 };
 for await (const line of createInterface({ input: process.stdin })) {

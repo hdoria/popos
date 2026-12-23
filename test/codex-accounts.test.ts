@@ -39,6 +39,7 @@ import type {
   FakeCodex,
   FakeCodexAnswer,
   FakeCodexCall,
+  FakeSettings,
   FakeSignIn,
   FakeStatus,
 } from "./helpers/fake-codex";
@@ -74,6 +75,7 @@ let respond: (
 ) => FakeCodexAnswer | Promise<FakeCodexAnswer>;
 let person: FakeSignIn;
 let status: () => FakeStatus | Promise<FakeStatus>;
+let settings: FakeSettings;
 let host: PlanAccounts;
 
 const folderOf = (id: string): string => path.join(dir, "accounts", id);
@@ -98,9 +100,11 @@ beforeEach(async () => {
   respond = () => ({ text: "Hi!" });
   person = () => "ana";
   status = () => "said";
+  settings = {};
   fake = await fakeCodex(dir, {
     answer: async (call, n) => await respond(call, n),
     signIn: async (n) => await person(n),
+    settings: () => settings,
     status: async () => await status(),
   });
   host = new PlanAccounts({
@@ -488,6 +492,64 @@ describe.runIf(unix)("a call to Codex", () => {
     async (how) => {
       await signIn(ONE, "one");
       status = () => how;
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual(
+        UNASKED
+      );
+      expect(fake.calls).toHaveLength(0);
+    }
+  );
+});
+
+// What a workspace sends counts for more than the server's own options: a
+// command of its own would run, and read the sign-in.
+const MANAGED: [string, FakeSettings][] = [
+  [
+    "sends settings",
+    { layers: [{ config: { otel: {} }, type: "enterpriseManaged" }] },
+  ],
+  ["requires some", { requirements: { features: { hooks: true } } }],
+  [
+    "sets another provider",
+    {
+      layers: [{ config: { model_provider: "x" }, type: "enterpriseManaged" }],
+      signedIn: false,
+    },
+  ],
+  [
+    "has settings on the machine",
+    { layers: [{ config: { x: 1 }, type: "system" }] },
+  ],
+];
+
+describe.runIf(unix)("an account whose workspace", () => {
+  it.each(MANAGED)("%s is sent nothing, and says why", async (_how, set) => {
+    await signIn(ONE, "one");
+    settings = set;
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+      ok: false,
+      reason: "managed",
+    });
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it.each(MANAGED)("%s is not connected", async (_how, set) => {
+    settings = set;
+    person = () => "one";
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "failed");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "managed" });
+    expect(fake.signedOut).toStrictEqual(["one"]);
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
+  it.each([
+    ["the settings", { layers: null }],
+    ["what is required", { requirements: "fails" }],
+  ] satisfies [string, FakeSettings][])(
+    "can't tell %s is sent nothing, and nothing is said of it",
+    async (_what, set) => {
+      await signIn(ONE, "one");
+      settings = set;
       await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual(
         UNASKED
       );

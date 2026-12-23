@@ -55,7 +55,7 @@ import {
 } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
 import { fakeCodex, Person } from "./helpers/fake-codex";
-import type { FakeCodex, FakeSignIn } from "./helpers/fake-codex";
+import type { FakeCodex, FakeSettings, FakeSignIn } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import { Gate } from "./helpers/gate";
 import { apart, inForce, signIns } from "./helpers/plan-folders";
@@ -123,6 +123,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let person: FakeSignIn;
     // What Codex waits for before it says how its account is.
     let opens: () => Promise<void> | void;
+    // What Codex says it runs with.
+    let runsWith: FakeSettings;
     // What a round waits for before its program, as for a place of its own.
     let held: Promise<void> | undefined;
     let respond: (
@@ -321,6 +323,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       claude = await fakeClaude(dir, async (call, n) => await respond(call, n));
       person = () => "codex";
       opens = () => {};
+      runsWith = {};
       codex = await fakeCodex(dir, {
         answer: async ({ account }, n) =>
           await respond(
@@ -333,6 +336,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             },
             n
           ),
+        settings: () => runsWith,
         signIn: async (n) => await person(n),
         status: async () => {
           await opens();
@@ -1081,6 +1085,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     // Neither says anything of the account, which answers for everyone.
+    it("doesn't answer through an account whose workspace sets how Codex runs, and says so", async () => {
+      const s = await server();
+      const account = await s.connectCodex("Codex Popcode");
+      const agent = await s.agent({
+        account,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      runsWith = { requirements: { features: { hooks: true } } };
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "account-managed",
+        said: L("core.agentNotes.accountManaged"),
+        status: "failed",
+      });
+      expect(codex.calls).toHaveLength(0);
+      // Its sign-in is as good as it was: the workspace may stop doing it.
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      runsWith = {};
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        said: "from codex",
+      });
+    }, 60_000);
+
     it("keeps a ChatGPT account ready when a reply is stopped, or the server is, before Codex opens", async () => {
       const s = await server();
       const account = await s.connectCodex("Codex Popcode");

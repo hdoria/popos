@@ -1,6 +1,7 @@
 // What a subscription's program does for the server (docs/adr/0012), whichever
 // it is: answers one call, signs a person in, signs an account out. Where it
 // runs, for whom, how many at once and when it ends are plan-accounts.ts's.
+import type { SignInRefused } from "../../shared/ai-accounts";
 import type { Started } from "./confined";
 import type { PlanAnswer, PlanRound } from "./plan-round";
 
@@ -18,6 +19,11 @@ export interface Run {
 // The plan, as the program names it. Whose it is stays out.
 export interface SignedIn {
   plan?: string;
+}
+
+// Why nobody could sign in, or why the one that was made can't be used here.
+export interface NotSignedIn {
+  failed: SignInRefused;
 }
 
 export const planNamed = (plan: unknown): SignedIn =>
@@ -44,7 +50,7 @@ export interface PlanProgram {
   signIn: (
     run: Run,
     o: { code: Promise<string>; page: (page: SignInPage) => void }
-  ) => Promise<SignedIn | undefined>;
+  ) => Promise<SignedIn | NotSignedIn | undefined>;
   signOut: (run: Run) => Promise<void>;
   close?: () => Promise<void>;
 }
