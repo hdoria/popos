@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` opens the app with hot reload, on its own data folder (`~/Library/Application Support/Tucano Dev`, or `%APPDATA%\Tucano Dev` on Windows), so it never touches an installed Tucano.
+`npm run dev` opens the app with hot reload, on its own data folder (`~/Library/Application Support/PopOS Dev`, or `%APPDATA%\PopOS Dev` on Windows), so it never touches the installed app.
 
 Handy environment variables:
 
@@ -43,7 +43,7 @@ For UI changes, attach a screenshot of the affected screen to the pull request. 
 
 ## Coding standard
 
-New code follows the house standard, checked by tools: [oxlint](https://oxc.rs/docs/guide/usage/linter) and [oxfmt](https://oxc.rs/docs/guide/usage/formatter) with the [Ultracite](https://www.ultracite.ai/) presets for TypeScript, React and Vitest, including the rules that read types. The format is the preset with no option changed. The rules this project sets are in `oxlint.config.ts`, each with its reason.
+New code follows the house standard, checked by tools: [oxlint](https://oxc.rs/docs/guide/usage/linter) and [oxfmt](https://oxc.rs/docs/guide/usage/formatter) with the [Ultracite](https://www.ultracite.ai/) presets for TypeScript, React and Vitest, including the rules that read types. The format is the preset with no option changed. The rules this project sets are in `oxlint.config.ts`, each with its reason. Two of the conventions below are rules of the project's own, in `scripts/standard/house-rules.ts`: `house/no-module-level-text` and `house/no-direct-shell`, both checked in `src/`.
 
 ```bash
 npm run standard:check   # format, lint, baselines and types, as CI checks them
@@ -87,11 +87,11 @@ No agent work runs in the window or the main process: everything goes through th
 
 ## Conventions
 
-- **Language.** Code, comments, commit messages and pull requests are in English. The app's text lives in the catalogs in `locales/` (one JSON file per language, English the source, Portuguese and English always complete): write `L('ui.pages.save')` or `L('ui.board.askedByName', { name })` from `src/shared/lang.ts`, and add the id to `locales/en.json` and `locales/pt.json`. `locales/README.md` has the format and how to add a language; `npm run i18n:migrate` turns a branch's leftover `L('Português', 'English')` calls into catalog entries, and `npm run i18n:check` checks ids, values and both catalogs. Don't call `L()` in module-level constants (they're evaluated before the language is known): call it where the text is used.
+- **Language.** Code, comments, commit messages and pull requests are in English. The app's text lives in the catalogs in `locales/` (one JSON file per language, English the source, Portuguese and English always complete): write `L('ui.pages.save')` or `L('ui.board.askedByName', { name })` from `src/shared/lang.ts`, and add the id to `locales/en.json` and `locales/pt.json`. `locales/README.md` has the format and how to add a language; `npm run i18n:migrate` turns a branch's leftover `L('Português', 'English')` calls into catalog entries, and `npm run i18n:check` checks ids, values and both catalogs. Don't call `L()` in module-level constants (they're evaluated before the language is known): call it where the text is used (`house/no-module-level-text`).
 - **Text a model reads.** The same rule covers what an *agent* is given: tool descriptions and the arguments it is told to type, prompts, the curator's and the review's instructions, the guide index it carries on every message, the ids a link is built from. A model-facing string that exists in one language only is a leak, and it does not stay one: an agent in an English workspace quotes Portuguese labels into wiki pages, skills and replies. Write it through `L()`, or give it an id that has no language at all (`#abrir/connectors`, not `#abrir/conectores`; a Portuguese id stays as an alias so old messages keep working). `test/model-facing-language.test.ts` fails on a Portuguese-only string in the prompt, the guide index and the tool prose. Two things are deliberately still open and named in that test: the guide's page bodies are Portuguese (a page's title and summary are translated in `src/core/guide-i18n.ts`) and the tool argument names the agents emit are Portuguese.
 - **What every model call carries.** The system prompt, the live context and the app's own tools go to the model on every call of every reply, so a sentence added there is paid for many times over. `test/context-budget.test.ts` measures them from a real run, per language and per kind of agent, against the ceilings in `test/context-budget.json`: growing past one fails until the ceiling is raised in the same pull request (say why in its description), and shrinking well under one fails until it comes down, so a saving stays saved. `TUCANO_CONTEXT_BUDGET=update npx vitest run test/context-budget.test.ts` writes the new numbers.
 - **Comments** say why, not what, in plain sentences.
-- **macOS, Linux and Windows.** What differs between them lives in `src/core/platform.ts` (finding and spawning CLIs, the agents' shell, stopping process trees, terminals, Chrome); the window reads the system from `snapshot.platform`. Use `path.join`/`dirname` for file paths, never `'/'` string handling, and run commands through `spawnable`/`shellCommand` rather than spawning `/bin/bash` or a bare `.cmd`.
+- **macOS, Linux and Windows.** What differs between them lives in `src/core/platform.ts` (finding and spawning CLIs, the agents' shell, stopping process trees, terminals, Chrome); the window reads the system from `snapshot.platform`. Use `path.join`/`dirname` for file paths, never `'/'` string handling, and run commands through `spawnable`/`shellCommand` rather than spawning `/bin/bash` or a bare `.cmd` (`house/no-direct-shell`, which `platform.ts` itself is exempt from).
 - **Small and direct.** Prefer the simple version that works over infrastructure for cases that don't exist yet. New dependencies need a reason.
 - **Commits** are small and focused, with a [Conventional Commits](https://www.conventionalcommits.org/) message in the imperative: `fix(web): keep the draft`, up to 72 characters, with no full stop.
 

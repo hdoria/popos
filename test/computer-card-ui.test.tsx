@@ -165,16 +165,16 @@ describe('Onde trabalha on a server', () => {
     expect(lending).toHaveBeenCalled()
   })
 
-  it('in a browser: the words, and one click opens this server in the Tucano app', async () => {
+  it('in a browser: the words, and one click opens this server in the desktop app', async () => {
     await onServer(lia({ computer: false }))
     expect(text()).toContain('Deixar este servidor usar este computador')
     expect(text()).toContain('abra este servidor no app do Tucano nele')
     expect(text()).not.toContain('Emprestar este computador')
-    const link = 'tucano://connect?url=https%3A%2F%2Fana.example.com&code=abcdefghijklmnop'
+    const link = 'popos://connect?url=https%3A%2F%2Fana.example.com&code=abcdefghijklmnop'
     const fetched = vi.fn(async () => new Response(JSON.stringify({ code: 'abcdefghijklmnop', link, browser: '', expiresAt: Date.now() + 60_000 })))
     vi.stubGlobal('fetch', fetched)
     try {
-      const open = [...card().querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Abrir no app do Tucano')!
+      const open = [...card().querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Abrir no app PopOS')!
       await act(async () => void open.dispatchEvent(new window.Event('click', { bubbles: true })))
       await act(async () => new Promise((r) => setTimeout(r, 10)))
       expect(fetched).toHaveBeenCalledWith('./pair/new', { method: 'POST' })

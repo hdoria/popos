@@ -18,6 +18,7 @@ on:
       - package.json
       - package-lock.json
       - build/**
+      - config/**
       - install.ps1
       - .github/workflows/windows.yml
 
@@ -44,7 +45,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node scripts/whisper.mjs win x64 # dictation's whisper-cli, packed in the app
       - name: Build the installer
         run: npx electron-builder --win nsis --x64 --publish never --config.directories.output=dist-win
       - run: ls -la dist-win && cat dist-win/latest.yml
@@ -53,23 +53,23 @@ jobs:
       - name: Install with install.ps1
         shell: pwsh
         run: |
-          $env:TUCANO_EXE = (Resolve-Path dist-win/tucano-win-x64.exe).Path
+          $env:TUCANO_EXE = (Resolve-Path dist-win/popos-win-x64.exe).Path
           $out = ./install.ps1 *>&1 | Out-String
           $out
-          if ($out -notmatch 'Installed in (.+Tucano\.exe)') { throw 'install.ps1 failed' }
+          if ($out -notmatch 'Installed in (.+PopOS\.exe)') { throw 'install.ps1 failed' }
           if (-not (Test-Path $Matches[1].Trim())) { throw "No $($Matches[1])" }
       - name: The version is the release's
         if: env.TAG != ''
         run: test "v$(node -p "require('./package.json').version")" = "$TAG"
       - name: Attach to the release
         if: env.TAG != ''
-        run: gh release upload "$TAG" dist-win/tucano-win-x64.exe dist-win/tucano-win-x64.exe.blockmap dist-win/latest.yml --clobber
+        run: gh release upload "$TAG" dist-win/popos-win-x64.exe dist-win/popos-win-x64.exe.blockmap dist-win/latest.yml --clobber
       - name: Keep the files of a test build
         if: env.TAG == ''
         uses: actions/upload-artifact@v7
         with:
-          name: tucano-win-x64
+          name: popos-win-x64
           path: |
-            dist-win/tucano-win-x64.exe*
+            dist-win/popos-win-x64.exe*
             dist-win/latest.yml
           retention-days: 3

@@ -44,28 +44,28 @@
         platforms = [ system ];
       };
 
-      tucano = pkgs.buildNpmPackage (common // {
-        pname = "tucano";
+      popos = pkgs.buildNpmPackage (common // {
+        pname = "popos";
         installPhase = ''
           runHook preInstall
 
-          mkdir -p $out/lib/tucano/{out,build} $out/bin
-          cp package.json $out/lib/tucano/
-          cp -r out/main out/preload $out/lib/tucano/out/
-          rm $out/lib/tucano/out/main/{server,read-document}.js
-          cp -r build/icon.png build/tray.png build/sounds $out/lib/tucano/build/
+          mkdir -p $out/lib/popos/{out,build} $out/bin
+          cp package.json $out/lib/popos/
+          cp -r out/main out/preload $out/lib/popos/out/
+          rm $out/lib/popos/out/main/{server,read-document}.js
+          cp -r build/icon.png build/tray.png build/sounds $out/lib/popos/build/
           # package.json's file: dependencies (keytar and the absent Azure packages)
           # are relative symlinks from node_modules to this folder.
-          cp -r vendor $out/lib/tucano/
+          cp -r vendor $out/lib/popos/
 
           # Only the runtime dependencies belong in the closure. This runs offline:
           # the dependencies already are in node_modules and npm only removes the
           # development ones.
           npm prune --omit=dev --ignore-scripts --offline --no-audit --no-fund
-          cp -r node_modules $out/lib/tucano/node_modules
+          cp -r node_modules $out/lib/popos/node_modules
 
-          makeWrapper "${electron}/bin/electron" "$out/bin/tucano" \
-            --add-flags "$out/lib/tucano" \
+          makeWrapper "${electron}/bin/electron" "$out/bin/popos" \
+            --add-flags "$out/lib/popos" \
             --set-default ELECTRON_OVERRIDE_DIST_PATH "${electron}/bin" \
             --set-default ELECTRON_SKIP_BINARY_DOWNLOAD "1"
 
@@ -74,7 +74,7 @@
 
         meta = meta // {
           description = "${product} desktop client for paired servers";
-          mainProgram = "tucano";
+          mainProgram = "popos";
         };
       });
 
@@ -106,14 +106,14 @@
     in
     {
       packages.${system} = {
-        inherit tucano tucano-server;
-        default = tucano;
+        inherit popos tucano-server;
+        default = popos;
       };
 
       apps.${system}.default = {
         type = "app";
-        program = lib.getExe tucano;
-        meta.description = tucano.meta.description;
+        program = lib.getExe popos;
+        meta.description = popos.meta.description;
       };
 
       apps.${system}.tucano-server = {

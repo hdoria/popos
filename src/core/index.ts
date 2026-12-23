@@ -87,7 +87,7 @@ import { Vault } from './vault'
 import { COFRE, pageOrigin } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { downloadsFolder } from './downloads'
-import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, osOf, shellCommand, terminalCommand } from './platform'
+import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, openWindowsPowerShell, osOf, shellCommand, terminalCommand } from './platform'
 import { ChromeBrowsers, hasChrome } from './chrome'
 import { checkFolder, Computers, dockerMissing, folderName, lentWhereTheyAre, noDocker, type Shooter } from './computer'
 import { Memories } from './memory'
@@ -1153,7 +1153,7 @@ const chrome =
 const host: BrowserHost = chrome ? (lane, op, args) => chrome.run(lane, op, args) : electronHost
 
 const transcriber = new Transcriber()
-// Dictation's places: the whisper-cli inside the app, and the folder for the models it downloads. That
+// Dictation's places: the whisper-cli given by TUCANO_WHISPER, and the folder for the models it downloads. That
 // folder is the desktop's, for every workspace, so a new workspace doesn't download hundreds of MB again; a model a
 // workspace downloaded into its own folder before is still found there.
 const voicePlaces = { ...(process.env['TUCANO_WHISPER'] ? { bundled: process.env['TUCANO_WHISPER'] } : {}), models: join(installDir, 'voice'), own: join(dataDir, 'voice') }
@@ -4848,7 +4848,7 @@ function installer(command: string): { opened: boolean; command: string; needsNo
     // A PowerShell window running a small script: the install commands are PowerShell.
     const script = join(dataDir, 'install.ps1')
     writeFileSync(script, `${command}\r\n`)
-    spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/c', 'start', '"Tucano"', 'powershell.exe', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', `"${script}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+    openWindowsPowerShell(script)
     return { opened: true, command }
   }
   const term = terminalCommand(command, osOf(), onPath)

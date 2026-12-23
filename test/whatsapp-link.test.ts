@@ -334,7 +334,7 @@ describe('resolveLinkBinary', () => {
     writeFileSync(join(repo, 'build', 'whatsapp', 'linux-arm64', 'tucano-whatsapp'), '')
     expect(resolveLinkBinary({ env: {}, resourcesPath: join(dir, 'nowhere'), roots: [join(dir, 'x'), repo], platform: 'linux', arch: 'arm64' })).toBe(join(repo, 'build', 'whatsapp', 'linux-arm64', 'tucano-whatsapp'))
     expect(resolveLinkBinary({ env: {}, resourcesPath: join(dir, 'nowhere'), roots: [repo], platform: 'darwin', arch: 'arm64' })).toBeUndefined()
-    // A Mac's build sits under scripts/whisper.mjs's name for it, mac-<arch>.
+    // A Mac's build sits under electron-builder's name for it, mac-<arch>.
     mkdirSync(join(repo, 'build', 'whatsapp', 'mac-arm64'), { recursive: true })
     writeFileSync(join(repo, 'build', 'whatsapp', 'mac-arm64', 'tucano-whatsapp'), '')
     expect(resolveLinkBinary({ env: {}, resourcesPath: join(dir, 'nowhere'), roots: [repo], platform: 'darwin', arch: 'arm64' })).toBe(join(repo, 'build', 'whatsapp', 'mac-arm64', 'tucano-whatsapp'))

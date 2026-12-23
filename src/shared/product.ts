@@ -1,7 +1,8 @@
 // The product's own manifest (config/product.json): the name people see when no server says
 // otherwise, its icons and the project it builds on. Renaming the product is one edit there.
-// Nothing technical comes from here: the app's id, its data folders, the keychain service, the
-// cookie, the link scheme and the update channel stay as they are whatever the name says.
+// Nothing technical comes from here: the app's id, its data folder, its keychain entry and its link
+// scheme are config/identity.json's (identity.ts), and with the cookie and the update channel they
+// stay as they are whatever the name says.
 import manifest from '../../config/product.json' with { type: 'json' }
 
 export interface ProductManifest {

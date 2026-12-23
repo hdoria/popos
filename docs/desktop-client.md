@@ -1,6 +1,6 @@
 # The desktop app as a server client
 
-The Electron app is a client of Tucano servers. It runs no agents, no core, no database and no workspaces on the
+The Electron app, PopOS, is a client of PopOS servers. It runs no agents, no core, no database and no workspaces on the
 computer. Its window shows a connection page. A paired server's own page opens over that page, in a view with its own
 session.
 
@@ -8,7 +8,7 @@ session.
 
 `src/main/index.ts` is the whole entry. At launch it:
 
-1. Opens the window on `tucano://desktop/connect`. The page comes from `src/main/connect-page.ts`, is served by the
+1. Opens the window on `popos://desktop/connect`. The page comes from `src/main/connect-page.ts`, is served by the
    app's own protocol handler with a strict Content Security Policy, and gets only `src/preload/connect.ts`.
 2. Restores the paired servers from `servers.json` (`src/main/servers.ts`). The server that was on screen at the last
    quit comes back on screen. The others load off screen, so their notifications arrive.
@@ -18,6 +18,25 @@ It never opens or creates `tucano.db`, `workspaces.json` or a workspace folder. 
 phone link, writes no install file and lends the computer to no server. When the data folder still holds a
 `tucano.db` from an earlier local install, the page says that the data stays where it is. Nothing reads it.
 
+## Its own identity
+
+`config/identity.json` holds what the system tells the app apart by, and it does not change with the product's name
+([ADR 0003](adr/0003-marca-e-identidade.md)):
+
+| | PopOS | The original Tucano |
+|---|---|---|
+| App id | `br.com.popcode.popos.desktop` | `dev.tucano.app` |
+| Data folder (macOS: `~/Library/Application Support`, Linux: `~/.config`, Windows: `%APPDATA%`) | `PopOS` | `Tucano` |
+| Keychain entry | `PopOS Safe Storage` | `Tucano Safe Storage` |
+| Links the system hands over | `popos://` | `tucano://` |
+| Executable (Linux, packages) | `popos`, `/opt/PopOS` | `tucano`, `/opt/Tucano` |
+
+So both can be installed and open on the same computer. The lock that keeps one copy open goes by the data folder, so
+each app has its own. A new PopOS over an older one with the same id keeps its servers. On a Mac, the keychain also ties
+the entry to who signed the app: a build signed by someone else asks for permission the first time it reads it.
+
+From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn't take links from the system.
+
 ## Packages
 
 The macOS, Linux and Windows installers omit the [server-side WhatsApp connector](postgres-whatsapp.md).
@@ -26,7 +45,9 @@ The server keeps device sessions in PostgreSQL. A desktop never needs the sessio
 
 ## Pairing
 
-A pairing link is either `tucano://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
+A pairing link is either `popos://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
+A `tucano://connect` link, from an older server or a phone's QR code, still works when pasted. The system hands those to
+the Tucano app, never to this one.
 `parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
 connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
 
@@ -42,7 +63,7 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 - The connection page reaches main through five calls: `servers:list` (no tokens), `connect:pair`, `servers:open`,
   `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
-  `tucano://desktop/connect`.
+  `popos://desktop/connect`.
 - A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, and moving to
   another server. It never gets the connection page's bridge. Its session grants notifications, clipboard writes,
   audio-only microphone and full screen, and nothing else.

@@ -407,9 +407,13 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect((await session(server, `p_${'A'.repeat(43)}`)).status).toBe(401)
 
     // `pair` on the server: a one-time link that signs a new browser in as the owner person.
-    const pair = await run(dir, settingsOf(alpha), ['pair'])
+    const pair = await run(dir, { ...settingsOf(alpha), TUCANO_URL: 'https://ana.example.com' }, ['pair'])
     expect(pair.code).toBe(0)
     const code = /\?code=([\w-]+)/.exec(pair.out)?.[1] ?? ''
+    // The same code on every line: this app's link, the browser's, and the one the phones' app reads (Pairing.ts and
+    // Pairing.swift take `tucano`, `https` and loopback `http`, never this app's scheme).
+    const query = `url=https%3A%2F%2Fana.example.com&code=${code}`
+    expect(pair.out.trim().split('\n').slice(1)).toStrictEqual([`popos://connect?${query}`, `https://ana.example.com/?code=${code}`, `On a phone, in the Tucano app: tucano://connect?${query}`])
     const peek = await fetch(at(server, `/?code=${code}`))
     expect(peek.status).toBe(200)
     const pairing = await peek.text()
