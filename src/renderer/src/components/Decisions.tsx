@@ -375,7 +375,7 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
     question.kind === 'text' || writing ? L('ui.decisions.enterConfirmsShiftEnterFor') : steps ? L('ui.decisions.tickWith1ToOptionscountNothing', { optionsCount: options.length + 1 }) : ''
 
   // "Didn't get it": the agent is asked to explain again, with an example, before anyone picks an option.
-  const explain = (): void => onAnswer({ other: L('ui.decisions.explainBetterAnswer') })
+  const explain = (): void => onAnswer({ [question.kind === 'text' ? 'text' : 'other']: L('ui.decisions.explainBetterAnswer') })
 
   return (
     <div className="ask__body" ref={body} tabIndex={-1} onKeyDown={keys}>

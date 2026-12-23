@@ -8262,10 +8262,7 @@
   },
   "src/core/memory-search.ts": {
     "curly": {
-      "count": 6
-    },
-    "no-inline-comments": {
-      "count": 2
+      "count": 4
     },
     "no-plusplus": {
       "count": 1
@@ -16977,7 +16974,7 @@
       "count": 17
     },
     "import/consistent-type-specifier-style": {
-      "count": 25
+      "count": 24
     },
     "import/no-cycle": {
       "count": 12
@@ -17013,7 +17010,7 @@
       "count": 9
     },
     "no-unused-vars": {
-      "count": 3
+      "count": 1
     },
     "no-use-before-define": {
       "count": 80

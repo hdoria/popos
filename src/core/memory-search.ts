@@ -1,7 +1,9 @@
 import type { Memory } from '../shared/types'
 
-export const RECALL_MAX = 3 // older memories one message brings back on its own: each costs its text on that reply
-const RECALL_TERMS = 60 // of a long message, the first words that say something
+// Older memories one message brings back on its own: each costs its text on that reply.
+export const RECALL_MAX = 3
+// Of a long message, the first words that say something.
+const RECALL_TERMS = 60
 
 // Lowercase, no accents, words of letters and digits.
 const words = (text: string): string[] => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
@@ -39,9 +41,13 @@ const FILLER = new Set(
 // Which of the `older` memories a message is about, best first. Stricter than a search someone asked for:
 // a word many memories have says little (`others` count too), and one word in common with a long message is chance.
 export function recallMemories(older: Memory[], others: Memory[], message: string, limit = RECALL_MAX): Memory[] {
-  if (!older.length) return []
+  if (older.length === 0) {
+    return []
+  }
   const terms = [...new Set(words(message))].filter((t) => t.length > 1 && !FILLER.has(t)).slice(0, RECALL_TERMS)
-  if (!terms.length) return []
+  if (terms.length === 0) {
+    return []
+  }
   const all = [...older, ...others].map((m) => words(m.text))
   const common = Math.max(2, all.length / 10)
   const telling = terms.filter((t) => all.filter((ws) => ws.some((w) => matches(t, w))).length <= common)
