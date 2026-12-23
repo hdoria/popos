@@ -89,8 +89,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.
     await db.update(aiConnections).set({ status: 'review' })
-    // A subscription's sign-in is never in a copy (docs/adr/0012): someone signs in to it again.
-    await db.update(aiAccounts).set({ status: 'signed-out', limitedUntil: null, usage: null })
+    // A subscription's sign-in is never in a copy (docs/adr/0012): its person signs in to it again. They may have
+    // stopped answering everyone through it since the copy.
+    await db.update(aiAccounts).set({ status: 'signed-out', limitedUntil: null, usage: null, audience: 'owner' })
     // The same for a connector and its sign-in. Which agents use it is given again, like the other grants above.
     await db.update(connectors).set({ status: 'review' })
     await db.delete(connectorAccess)

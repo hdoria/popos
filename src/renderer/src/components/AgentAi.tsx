@@ -29,6 +29,23 @@ const nameWithAccount = (
     ...accounts.filter((a) => a.id === choice.account).map((a) => a.name),
   ].join(", ");
 
+// Why some or all of who talks to the agent gets no answer from its account.
+function warningOf(account: AiAccountOption): string | undefined {
+  const { answers, mine, name, state } = account;
+  if (answers === "nobody") {
+    return L("ui.agentAi.nobody", { name });
+  }
+  if (state === "signed-out") {
+    return L("ui.agentAi.signedOut", { name });
+  }
+  if (answers === "everyone") {
+    return undefined;
+  }
+  return mine
+    ? L("ui.agentAi.onlyYou", { name })
+    : L("ui.agentAi.onlyOne", { name });
+}
+
 export function AgentAiField({
   onChange,
   value,
@@ -78,11 +95,8 @@ export function AgentAiField({
   const gone = value !== null && isGone(value, options);
   const used = value ?? options.default;
   const account = options.accounts.find((a) => a.id === used?.account);
-  const signedOut = account?.state === "signed-out";
-  const warning =
-    (gone && L("ui.agentAi.gone")) ||
-    (signedOut && L("ui.agentAi.signedOut", { name: account.name }));
-  const note = warning === false ? used && takes(used) : warning;
+  const warning = gone ? L("ui.agentAi.gone") : account && warningOf(account);
+  const note = warning ?? (used && takes(used));
   return (
     <label className="field">
       <span className="field__label">{L("ui.agentAi.label")}</span>
@@ -101,7 +115,7 @@ export function AgentAiField({
         value={value}
       />
       <span
-        className={warning === false ? "hint" : "hint hint--warn"}
+        className={warning === undefined ? "hint" : "hint hint--warn"}
         id={hint}
       >
         {note}

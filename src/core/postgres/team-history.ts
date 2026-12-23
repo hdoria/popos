@@ -29,6 +29,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.account_signed_in': ['name'],
   'ai.account_sign_in_undone': ['name'],
   'ai.account_removed': ['name'],
+  'ai.account_audience': ['name', 'audience'],
   'connector.connected': ['name'],
   'connector.reconnected': ['name'],
   'connector.checked': ['name'],

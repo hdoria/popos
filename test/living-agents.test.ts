@@ -16,6 +16,7 @@ import { chimeSystem } from '../src/core/router'
 import { Runner } from '../src/core/runs'
 import { anyoneOf, askKind, MAX_CHAIN } from '../src/shared/org'
 import { parseQuestions, recommendedAnswers } from '../src/shared/questions'
+import { PRODUCT } from '../src/shared/product'
 
 const ready = { installed: true, loggedIn: true }
 const agent = (id: string, extra: Partial<Agent> = {}): Agent => ({ id, name: id[0]!.toUpperCase() + id.slice(1), handle: id, role: '', color: 'sky', instructions: '', modelId: 'sonnet', effort: 'low', limit: 10_000_000, used: 0, grants: {}, memory: 'read', computer: false, archived: false, ...extra })
@@ -160,7 +161,7 @@ describe('calling someone in', () => {
     await r.send('t', '@dev faz a landing')
     await r.idle()
     expect(whoSaid()).toEqual(['dev', 'rev'])
-    expect(system().map((m) => m.text)).toContain('**Rev** entrou: é da área dele')
+    expect(system().map((m) => m.text)).toContain(`O ${PRODUCT.displayName} chamou **Rev**: é da área dele`)
     expect(turns[1]!.prompt).toContain('Ninguém chamou você: você entrou porque há algo da sua área pra fazer agora (é da área dele), depois da resposta de Dev acima.')
     // The router was asked about the others in the channel, not about who replied nor whom I named.
     expect(chimes[0]!.prompt).toMatch(/Candidatos:\n- rev: [^\n]*\n- qa: [^\n]*\n- ops: [^\n]*\n- doc: /)
@@ -172,7 +173,7 @@ describe('calling someone in', () => {
     await r.send('t', '@dev faz a landing')
     await r.idle()
     expect(whoSaid()).toEqual(['dev', 'rev', 'qa', 'ops'])
-    expect(system().filter((m) => m.text.includes('entrou'))).toHaveLength(MAX_CHIMES)
+    expect(system().filter((m) => m.text.includes(`O ${PRODUCT.displayName} chamou`))).toHaveLength(MAX_CHIMES)
 
     const r2 = team({ dev: () => long('sozinho') })
     await r2.send('t', '@dev mais uma coisa')

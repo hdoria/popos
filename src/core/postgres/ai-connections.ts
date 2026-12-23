@@ -49,7 +49,7 @@ import {
   putDefault,
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
-import type { AiServices, Unanswered } from "./ai-services";
+import type { AiServices, AskedBy, Unanswered } from "./ai-services";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import {
@@ -177,7 +177,8 @@ export class PostgresAiConnections implements AiServices {
 
   async resolve(
     db: Tx,
-    choice: AiChoice | null
+    choice: AiChoice | null,
+    askedBy: AskedBy
   ): Promise<AgentService | Unanswered> {
     const use = choice ?? (await defaultIn(db));
     const { own } = this;
@@ -185,7 +186,11 @@ export class PostgresAiConnections implements AiServices {
       return "not-configured";
     }
     if (use?.account !== undefined) {
-      return await this.accounts.resolve(db, { ...use, account: use.account });
+      return await this.accounts.resolve(
+        db,
+        { ...use, account: use.account },
+        askedBy
+      );
     }
     const provider = use?.provider ?? "openai";
     const row = await connectionOf(db, provider);
@@ -257,7 +262,7 @@ export class PostgresAiConnections implements AiServices {
             : [{ ...of, source: "server", state: "ready" }];
         });
         return {
-          accounts: await this.accounts.list(db),
+          accounts: await this.accounts.list(db, actorId),
           connections,
           default: await defaultIn(db),
           ...(this.own ? { serverModel: this.own.model } : {}),
@@ -286,7 +291,7 @@ export class PostgresAiConnections implements AiServices {
           provider: "openai" as const,
         };
         return {
-          accounts: await this.accounts.options(db),
+          accounts: await this.accounts.options(db, actor.id),
           default: (await defaultIn(db)) ?? own ?? null,
           providers: AI_PROVIDERS.filter(
             (p) =>

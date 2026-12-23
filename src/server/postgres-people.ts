@@ -12,6 +12,7 @@
 // (myDevices, removeDevice: src/server/postgres-devices.ts), whose lines end when one is disconnected.
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
+import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
@@ -45,8 +46,14 @@ const REACTIVATION_MINUTES = 24 * 60
 type Answer<M extends Method> = (person: Person, params: Params<M>, now: number) => Promise<Result<M>>
 
 // `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
-// account can be opened again, so none is suspended.
-export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (personId: string, minutes: number, by: string) => PairingLink): void {
+// account can be opened again, so none is suspended. `subscriptions`: hear of every change to someone's access, with
+// the accounts that went with them (PostgresAiAccounts.follow).
+export function servePeople(
+  pages: PostgresChatPages,
+  pool: Pool,
+  pairing?: (personId: string, minutes: number, by: string) => PairingLink,
+  subscriptions?: Pick<PostgresAiAccounts, 'follow'>
+): void {
   const admin = new PostgresAdministration(pool)
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
@@ -74,6 +81,7 @@ export function servePeople(pages: PostgresChatPages, pool: Pool, pairing?: (per
     for (const id of effects.reopen ?? []) pages.reopenPerson(id)
     if (effects.stopped) for (const { id } of effects.notices) pages.suspendPerson(id, effects.stopped)
     else for (const notice of effects.notices) if (notice.type === 'person-removed') pages.closePerson(notice.id, leaving)
+    void subscriptions?.follow(effects.accounts)
     void pages.peopleChanged()
     for (const id of effects.changedChannels ?? []) {
       // The removal already committed. A failed refresh is recovered by the next opening.

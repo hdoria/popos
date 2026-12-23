@@ -163,6 +163,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'ai.account_removed': {
       return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.removedAiAccount', { name })
     }
+    case 'ai.account_audience': {
+      if (name === undefined) {
+        return L('ui.teamHistory.updated')
+      }
+      return text('audience') === 'everyone' ? L('ui.teamHistory.aiAccountForEveryone', { name }) : L('ui.teamHistory.aiAccountForOwner', { name })
+    }
     case 'connector.connected':
     case 'connector.reconnected':
     case 'connector.checked':

@@ -72,12 +72,16 @@ import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
 import { talkTo, useCanDeleteAgents } from './PostgresAgents'
 
+// Every face in the sidebar, the Tuca's and the people's too. Felt needs this much to show its eyes and its
+// fur; styles.css gives the icons of the other rows the same room.
+const FACE_SIZE = 24
+
 // The Tuca is a screen, not one of the agents, but he sits first in their list: the one who passes
 // a request to whoever does it. Its role shows on hover, like theirs.
 function TucaItem(): ReactNode {
   return (
     <button className="nav-item" data-coach="tuca" onClick={openTuca} title={L('ui.sidebar.askTucaHePassesItToWhoever')}>
-      <TucaMark size={18} />
+      <TucaMark size={FACE_SIZE} />
       <span className="nav-item__label">Tuca</span>
       <span className="nav-item__meta nav-item__role">{L('ui.sidebar.routesYourRequests')}</span>
     </button>
@@ -761,7 +765,7 @@ function PersonItem({ person, pair, fresh }: { person: { id: string; name: strin
   const unread = pair?.unread ?? 0
   return (
     <button className={`nav-item person-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''}`} disabled={!pair && !serves('openPair')} onClick={() => (pair ? navigate({ kind: 'conversation', id: pair.id }) : void openPair(person.id).catch((e: unknown) => toast(errorText(e))))}>
-      <MeAvatar initials={initials(person.name)} picture={person.picture} size={18} />
+      <MeAvatar initials={initials(person.name)} picture={person.picture} size={FACE_SIZE} />
       <span className="nav-item__label">{person.name}</span>
       {fresh ? <span className="person-item__new">{L('ui.sidebar.justJoined')}</span> : person.role !== 'member' && <span className="nav-item__meta person-item__role">{roleLabel(person.role)}</span>}
       {unread ? (
@@ -790,7 +794,7 @@ function InviteItem({ invite, mine, onMenu }: { invite: Invite; mine: boolean; o
     )
   return (
     <button className="nav-item invite-item" onClick={menu} onContextMenu={menu}>
-      <span className="avatar avatar--me invite-face" style={{ width: 18, height: 18, fontSize: 18 * 0.36 }} aria-hidden>
+      <span className="avatar avatar--me invite-face" style={{ width: FACE_SIZE, height: FACE_SIZE, fontSize: FACE_SIZE * 0.36 }} aria-hidden>
         {(who.slice(0, 1) || '?').toUpperCase()}
       </span>
       <span className="nav-item__label">{who || L('ui.invite.invite')}</span>
@@ -881,7 +885,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   return (
     <>
       <button {...(dm && !(pgAccess && agent.archived) && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={open}>
-        <AgentAvatar agent={agent} size={18} busy={working} />
+        <AgentAvatar agent={agent} size={FACE_SIZE} busy={working} asks={attention} />
         <span className="nav-item__label">{agent.name}</span>
         <RoleMeta role={agent.role} owner={owner} />
         {agent.specialty?.state === 'studying' && <span className="nav-item__studying">{L('ui.specialty.studying')}</span>}
