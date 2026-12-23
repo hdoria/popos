@@ -6,8 +6,15 @@
 // kernel can't enforce that, nothing runs.
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createInterface } from "node:readline";
+import { Socket } from "node:net";
+import type { Readable } from "node:stream";
+import {
+  setImmediate as polled,
+  setTimeout as delay,
+} from "node:timers/promises";
 
 import { killTree } from "../platform";
 
@@ -110,6 +117,7 @@ export interface Started {
 }
 
 const GRACE_MS = 2000;
+const LAST_MS = 250;
 const MEMORY_MS = 1000;
 const SAID = 8000;
 
@@ -131,15 +139,118 @@ async function endOver(pid: number | undefined, mb: number): Promise<void> {
   }
 }
 
+// What every process of one run is started with, so that one which left its
+// group is still known.
+const RUN = "POPOS_RUN";
+
+interface Running {
+  pid: number;
+  parent: number;
+  group: number;
+  ours: boolean;
+}
+
+function running(run: string): Running[] {
+  return readdirSync("/proc")
+    .filter((name) => /^\d+$/u.test(name))
+    .flatMap((name) => {
+      try {
+        // After the program's name, which may hold anything.
+        const [, parent, group] = readFileSync(`/proc/${name}/stat`, "utf-8")
+          .replace(/^.*\) /su, "")
+          .split(" ");
+        const env = readFileSync(`/proc/${name}/environ`, "utf-8");
+        return [
+          {
+            group: Number(group),
+            ours: env.split("\0").includes(`${RUN}=${run}`),
+            parent: Number(parent),
+            pid: Number(name),
+          },
+        ];
+      } catch {
+        // Gone meanwhile, or another user's.
+        return [];
+      }
+    });
+}
+
+// Ends what the program started and moved to a group of its own. While the
+// program is there this finds even one started with another environment.
+function endStrays(pid: number, run: string): void {
+  if (process.platform !== "linux") {
+    return;
+  }
+  const all = running(run);
+  const kin = new Set([pid]);
+  // A set goes on to what is added to it meanwhile.
+  for (const p of all.filter((q) => q.ours)) {
+    kin.add(p.pid);
+  }
+  for (const parent of kin) {
+    for (const p of all.filter((q) => q.parent === parent)) {
+      kin.add(p.pid);
+    }
+  }
+  for (const p of all.filter((q) => kin.has(q.pid) && q.group !== pid)) {
+    try {
+      process.kill(p.pid, "SIGKILL");
+    } catch {
+      // Gone meanwhile.
+    }
+  }
+}
+
+// Far above the longest answer asked for, as for a provider's own.
+const MAX_OUTPUT = 4 * 1024 * 1024;
+
+// Its output, a line at a time, until it ends or is closed. `over` when it
+// says more than any answer: it is not read further.
+async function* linesOf(
+  output: Readable,
+  over: () => void
+): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let size = 0;
+  let rest = "";
+  try {
+    // Left open when the reading ends first, so the program can finish.
+    const pieces: AsyncIterable<Buffer> = output.iterator({
+      destroyOnReturn: false,
+    });
+    for await (const piece of pieces) {
+      size += piece.length;
+      if (size > MAX_OUTPUT) {
+        over();
+        return;
+      }
+      const lines = `${rest}${decoder.decode(piece, { stream: true })}`.split(
+        /\r?\n/u
+      );
+      rest = lines.pop() ?? "";
+      yield* lines;
+    }
+  } catch {
+    // Closed with the program: there is no more of it.
+  }
+  if (rest !== "") {
+    yield rest;
+  }
+}
+
 async function* nothing(): AsyncGenerator<string> {
   // It never started.
 }
 
 // What is still running, ended with the server whatever ends it.
-const alive = new Set<number>();
+const alive = new Map<number, string>();
+function endAll(pid: number, run: string): void {
+  endStrays(pid, run);
+  killTree(pid, "SIGKILL");
+}
 process.once("exit", () => {
-  for (const pid of alive) {
-    killTree(pid, "SIGKILL");
+  for (const [pid, run] of alive) {
+    endAll(pid, run);
   }
 });
 
@@ -147,16 +258,17 @@ export function start(
   command: Command,
   o: { cwd: string; env: Record<string, string>; memoryMb: number }
 ): Started {
+  const run = randomUUID();
   const child: ChildProcess = spawn(command.file, command.args, {
     cwd: o.cwd,
     // A group of its own: ending it ends whatever it started.
     detached: true,
-    env: o.env,
+    env: { ...o.env, [RUN]: run },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const { pid, stderr, stdin, stdout } = child;
   if (pid !== undefined) {
-    alive.add(pid);
+    alive.set(pid, run);
   }
   let said = "";
   stderr?.setEncoding("utf-8").on("data", (piece: string) => {
@@ -166,6 +278,20 @@ export function start(
   stdin?.on("error", () => {
     // What it was asked fails by its exit.
   });
+  // Its last words are read as long as they come. Whatever else holds its
+  // output open keeps nobody waiting.
+  const close = async (read = -1): Promise<void> => {
+    const now = stdout instanceof Socket ? stdout.bytesRead : read;
+    if (now !== read) {
+      await delay(LAST_MS, undefined, { ref: false });
+      // After what had arrived by then was read.
+      await polled();
+      await close(now);
+      return;
+    }
+    stdout?.destroy();
+    stderr?.destroy();
+  };
   let kill: NodeJS.Timeout | undefined;
   const watch = setInterval(() => {
     void endOver(pid, o.memoryMb);
@@ -176,10 +302,11 @@ export function start(
       clearInterval(watch);
       clearTimeout(kill);
       if (pid !== undefined) {
-        // Whatever it left behind in its group.
-        killTree(pid, "SIGKILL");
+        // Whatever it left behind.
+        endAll(pid, run);
         alive.delete(pid);
       }
+      void close();
       resolve(code);
     };
     child.once("exit", gone);
@@ -187,24 +314,28 @@ export function start(
       gone(null);
     });
   });
+  const stop = async (): Promise<void> => {
+    if (pid !== undefined && alive.has(pid)) {
+      endStrays(pid, run);
+      killTree(pid);
+      kill ??= setTimeout(() => {
+        killTree(pid, "SIGKILL");
+      }, GRACE_MS);
+    }
+    await exited;
+  };
   return {
     end: (text) => {
       stdin?.end(text);
     },
     exited,
     lines: stdout
-      ? createInterface({ crlfDelay: Infinity, input: stdout })
+      ? linesOf(stdout, () => {
+          void stop();
+        })
       : nothing(),
     said: () => said,
-    stop: async () => {
-      if (pid !== undefined && alive.has(pid)) {
-        killTree(pid);
-        kill ??= setTimeout(() => {
-          killTree(pid, "SIGKILL");
-        }, GRACE_MS);
-      }
-      await exited;
-    },
+    stop,
     write: (text) => {
       stdin?.write(text);
     },

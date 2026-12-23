@@ -61,6 +61,8 @@ let dir = "";
 let fake: FakeClaude;
 let respond: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>;
 let host: ClaudeAccounts;
+// Processes a test left running on purpose.
+let strays: number[] = [];
 
 const make = (o: Partial<ClaudeAccountsOptions> = {}): ClaudeAccounts =>
   new ClaudeAccounts({
@@ -95,9 +97,13 @@ const alive = (pid: number): boolean => {
   }
 };
 
+// What left its group is found by /proc, which only Linux has.
+const foundAlive = (pid: number): boolean =>
+  process.platform === "linux" && alive(pid);
+
 // The process a call that hangs started, once it is there.
-async function started(): Promise<number> {
-  const pid = path.join(dir, "accounts", ONE, "child.pid");
+async function started(file = "child.pid"): Promise<number> {
+  const pid = path.join(dir, "accounts", ONE, file);
   await vi.waitFor(
     () => {
       expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
@@ -114,6 +120,10 @@ beforeEach(async () => {
   host = make();
 });
 afterEach(async () => {
+  for (const pid of strays.filter((p) => alive(p))) {
+    process.kill(pid, "SIGKILL");
+  }
+  strays = [];
   await host.close();
   fake.close();
   await rm(dir, { force: true, recursive: true });
@@ -149,7 +159,7 @@ describe.runIf(unix)("a call", () => {
     expect(
       Object.keys(env).filter(
         (k) =>
-          !/^(?:BROWSER|CLAUDE_|DISABLE_|ENABLE_|LANG$|PATH$|TMPDIR$|TUCANO_MCP_URL$|__CF)/u.test(
+          !/^(?:BROWSER|CLAUDE_|DISABLE_|ENABLE_|LANG$|PATH$|POPOS_RUN$|TMPDIR$|TUCANO_MCP_URL$|__CF)/u.test(
             k
           )
       )
@@ -229,6 +239,58 @@ describe.runIf(unix)("a call", () => {
     });
     expect(fake.calls).toHaveLength(1);
   });
+
+  it("ends when the program does, whatever still holds its output", async () => {
+    await host.close();
+    host = make({ processes: 1 });
+    respond = (_call, n) =>
+      n === 1 ? { leaves: true, quits: true } : { text: "next" };
+    const child = started("stray.pid");
+    await expect(host.answer(ONE, ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    strays.push(await child);
+    // Its room is free again.
+    await expect(host.answer(ONE, ROUND, never)).resolves.toMatchObject({
+      text: "next",
+    });
+  });
+
+  it("ends in time, whatever still holds its output", async () => {
+    respond = () => ({ hang: true, leaves: true });
+    const stop = new AbortController();
+    const answer = host.answer(ONE, ROUND, stop.signal);
+    const pid = await started("stray.pid");
+    strays.push(pid);
+    stop.abort();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    await vi.waitFor(() => {
+      expect(foundAlive(pid)).toBeFalsy();
+    });
+  });
+
+  it("ends one that says more than any answer, with no line's end", async () => {
+    respond = () => ({ floods: 5 });
+    await expect(host.answer(ONE, ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+  });
+
+  // Read from /proc, which only Linux has.
+  it.runIf(process.platform === "linux")(
+    "ends what left its group",
+    async () => {
+      respond = () => ({ leaves: true, quits: true });
+      const child = started("stray.pid");
+      await host.answer(ONE, ROUND, never);
+      const pid = await child;
+      await vi.waitFor(() => {
+        expect(alive(pid)).toBeFalsy();
+      });
+    }
+  );
 
   // Read from /proc, which only Linux has.
   it.runIf(process.platform === "linux")(
