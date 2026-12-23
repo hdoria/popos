@@ -318,7 +318,9 @@ describe.runIf(unix)("a call to Grok", () => {
     const [said, ...pictures] = prompt;
     // Grok would send the file an at sign names.
     expect(said?.text).not.toContain("@");
-    const [first, second, , read] = (said?.text ?? "").split("\n");
+    const [first, second, , read] = (said?.text ?? "")
+      .replaceAll("⟨at⟩", "@")
+      .split("\n");
     expect(JSON.parse(first ?? "")).toStrictEqual({
       files: ["@pear.png"],
       role: "user",
@@ -332,6 +334,42 @@ describe.runIf(unix)("a call to Grok", () => {
       { data: "cGVhcg==", mimeType: "image/png", type: "image" },
     ]);
     expect(files?.agent).toContain("The pictures come after");
+  });
+
+  // A model may write an at sign as it read it, in its words or for a tool.
+  it("gives back an at sign however the model writes it, and what a person wrote as they did", async () => {
+    await signIn(ONE, "one");
+    const mention = "ask @ana";
+    const escape = String.raw`in JSON it is \u0040, or ⟨at⟩`;
+    respond = ({ prompt }) => {
+      const [first = "", second = ""] = (prompt[0]?.text ?? "").split("\n");
+      const read = [first, second].map(
+        (line) => /"text":"(?<said>.*)"\}$/u.exec(line)?.groups?.said ?? ""
+      );
+      const text = `${read[0]}; ${JSON.parse(`"${read[1]}"`)}`;
+      const input = { tool_input: { text }, tool_name: "popos__service_read" };
+      return { asks: [{ input }], text };
+    };
+    const written = `${mention}; ${escape}`;
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          turns: [
+            { role: "user", text: mention },
+            { role: "user", text: escape },
+          ],
+        },
+        never
+      )
+    ).resolves.toMatchObject({
+      calls: [{ arguments: JSON.stringify({ text: written }) }],
+      text: written,
+    });
+    expect(fake.calls[0]?.files.agent).toContain(
+      "In the user message, ⟨at1⟩ stands for the at sign."
+    );
   });
 
   // Grok would run them, or lose the whole text with one it can't.

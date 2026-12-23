@@ -319,7 +319,8 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         ]);
         // What the agent is told, as it was written.
         expect(sent[0]).toContain(`You are Clio. ${OPEN}{ 1 + 1 }}`);
-        expect(sent[0]).toContain("/state/server.key");
+        // Named to it with no at sign, which would have it send the file.
+        expect(sent[0]).toContain("⟨at⟩/state/server.key");
         for (const other of ["SENTINEL", "BUNDLED", "PLANTED"]) {
           expect(sent[0]).not.toContain(other);
         }

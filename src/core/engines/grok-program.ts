@@ -69,7 +69,7 @@ async function ask(
     // It takes a file and asks its model as soon as it starts.
     round.still
   );
-  const output = new GrokOutput(round.tools);
+  const output = new GrokOutput(round);
   for await (const line of child.lines) {
     const answer = output.line(line);
     if (answer !== undefined) {

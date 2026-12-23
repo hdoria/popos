@@ -144,7 +144,7 @@ O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostra
 
 Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada. No Grok, a pasta inteira do programa é a da chamada, e só a credencial fica na da conta, com os arquivos de trava que ele cria ao lado dela.
 
-O Grok trata o texto que recebe como modelo de documento: `@caminho` anexa o arquivo, e `${` abre uma expressão. Os dois são escritos de outra forma antes de ir. Sem isso, uma mensagem com `@` traria um arquivo, e uma instrução com `${{` chegaria vazia. As imagens vão depois do texto, e ele as reduz quando são grandes.
+O Grok trata o texto que recebe como modelo de documento: `@caminho` anexa o arquivo, e `${` abre uma expressão. Os dois são escritos de outra forma antes de ir. No lugar de cada `@` vai uma marca que não está em nada do que a rodada leva, e a instrução diz o que ela é. Se o modelo a repetir na resposta ou no que pede a uma ferramenta, o servidor devolve o `@`. O que a pessoa escreveu fica como ela escreveu. Sem isso, uma mensagem com `@` traria um arquivo, e uma instrução com `${{` chegaria vazia. As imagens vão depois do texto, e ele as reduz quando são grandes.
 
 Uma chamada pode esperar a vez, e na primeira vez espera o programa ser baixado. Nesse tempo a pessoa pode perder o acesso ao que ia junto, ou alguém pode apagar ou mudar o texto. Por isso o servidor refaz as conferências logo antes de entregar a conversa ao programa. Se algo mudou, nada sai. Isso vale para as respostas dos agentes, os resumos, as perguntas a documentos, a catalogação e as páginas da wiki.
 

@@ -145,12 +145,39 @@ const OPEN = "${";
 const literal = (text: string): string =>
   text.replaceAll(OPEN, `${OPEN}{ "${OPEN}" }}`);
 
+type Part = { type: "image"; data: string; mimeType: string } | string;
+
+const partsOf = (round: PlanRound): Part[] =>
+  roundParts<Part>(round, {
+    file: (f) => ({
+      data: f.data.toString("base64"),
+      mimeType: f.mime,
+      type: "image",
+    }),
+    text: (text) => text,
+  });
+
+// Grok puts in the request the file an "@path" names, so no at sign goes in
+// the message. What stands for it is nowhere in the round, so that where the
+// model repeats it, it can only be an at sign.
+export const standIn = (round: PlanRound): string => {
+  const said = [
+    systemOf(round),
+    JSON.stringify(round.tools),
+    ...partsOf(round).filter((p) => typeof p === "string"),
+  ].join("\n");
+  let mark = "⟨at⟩";
+  for (let n = 1; said.includes(mark); n += 1) {
+    mark = `⟨at${n}⟩`;
+  }
+  return mark;
+};
+
 export const agentFile = (round: PlanRound): string => {
   const pictures = round.turns.some((t) => (t.files ?? []).length > 0);
   const body = [
     systemOf(round),
-    // roundPrompt writes it so.
-    String.raw`In the user message, \u0040 stands for the at sign.`,
+    `In the user message, ${standIn(round)} stands for the at sign. Write the at sign itself.`,
     ...(pictures ? [PICTURES] : []),
     ...(round.tools.length === 0
       ? []
@@ -176,23 +203,12 @@ ${literal(body)}
 `;
 };
 
-type Part = { type: "image"; data: string; mimeType: string } | string;
-
-// Grok puts in the request the file an "@path" names, so no at sign is left:
-// JSON has another way to write it, and every message is JSON.
 export const roundPrompt = (round: PlanRound): string => {
-  const parts = roundParts<Part>(round, {
-    file: (f) => ({
-      data: f.data.toString("base64"),
-      mimeType: f.mime,
-      type: "image",
-    }),
-    text: (text) => text,
-  });
+  const parts = partsOf(round);
   const text = parts
     .filter((p) => typeof p === "string")
     .join("\n")
-    .replaceAll("@", String.raw`\u0040`);
+    .replaceAll("@", standIn(round));
   return JSON.stringify([
     { text, type: "text" },
     ...parts.filter((p) => typeof p !== "string"),
@@ -234,12 +250,14 @@ const names = (v: unknown): unknown[] => (Array.isArray(v) ? v : [undefined]);
 
 // Reads the output a line at a time; what `line` gives ends the call.
 export class GrokOutput {
+  private readonly at: string;
   private readonly offered: ReadonlySet<string>;
   private started = false;
   private tokens = 0;
 
-  constructor(tools: readonly { name: string }[]) {
-    this.offered = new Set(tools.map((t) => PREFIX + t.name));
+  constructor(round: PlanRound) {
+    this.at = standIn(round);
+    this.offered = new Set(round.tools.map((t) => PREFIX + t.name));
   }
 
   line(line: string): PlanAnswer | undefined {
@@ -324,18 +342,23 @@ export class GrokOutput {
         const input = b.name === USE && isRecord(b.input) ? b.input : {};
         const name = String(input.tool_name ?? b.name);
         return {
-          arguments: JSON.stringify(input.tool_input ?? {}),
+          arguments: this.whole(JSON.stringify(input.tool_input ?? {})),
           id: String(b.id),
           name: name.startsWith(PREFIX) ? name.slice(PREFIX.length) : name,
         };
       }),
       end,
       ok: true,
-      text: blocks
-        .map((b) => (b.type === "text" ? String(b.text) : ""))
-        .join(""),
+      text: this.whole(
+        blocks.map((b) => (b.type === "text" ? String(b.text) : "")).join("")
+      ),
       ...this.spent(),
     };
+  }
+
+  // With its at signs, where the model repeated what stands for them.
+  private whole(text: string): string {
+    return text.replaceAll(this.at, "@");
   }
 
   private failed(reason: PlanFailure): PlanAnswer {
