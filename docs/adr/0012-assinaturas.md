@@ -20,7 +20,7 @@ A tentativa é de quem a começou. Outro administrador não vê a página dela, 
 
 Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
 
-O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143 e o Codex com 0, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
+O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
 
 A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 

@@ -138,7 +138,8 @@ const HOWS: Record<string, () => Promise<unknown>> = {
   // The person stops the reply while Codex renews the sign-in.
   renewal: async () => {
     openai.seed(await ready("one"), "plus", { expired: true });
-    openai.giving = 1500;
+    // Longer than a program that is ended has to leave.
+    openai.giving = 3000;
     const stop = new AbortController();
     const stopped = accounts.answer(of("one"), round, stop.signal);
     await until(() => openai.renewed > 0);

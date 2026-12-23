@@ -52,6 +52,15 @@ function token(plan: string, o: { expires: number; n: number }): string {
   return `${part({ alg: "none" })}.${part(claims)}.fixture`;
 }
 
+// Whether a request comes with a sign-in that is over.
+function isOver(authorization: string | undefined): boolean {
+  const claims: unknown = JSON.parse(
+    Buffer.from(authorization?.split(".")[1] ?? "", "base64url").toString() ||
+      "{}"
+  );
+  return !isRecord(claims) || Number(claims.exp ?? 0) < now();
+}
+
 const layers = (contents: string | undefined): object[] =>
   contents === undefined ? [] : [{ contents, id: "fixture", name: "Casa" }];
 
@@ -188,7 +197,11 @@ export class FakeOpenAi {
     const body = await bodyOf(req);
     const url = req.url ?? "";
     this.asked.push({ body, host: req.headers.host ?? "", url });
-    if (req.method === "POST" && /\/responses(?:\?|$)/u.test(url)) {
+    if (
+      req.method === "POST" &&
+      !isOver(req.headers.authorization) &&
+      /\/responses(?:\?|$)/u.test(url)
+    ) {
       answers(res, "Hi!");
       return;
     }
@@ -260,7 +273,9 @@ export class FakeOpenAi {
     if (url.endsWith("/oauth/revoke")) {
       return [200, {}];
     }
-    return [404, { detail: "Not Found" }];
+    return url.includes("/responses")
+      ? [401, { error: { code: "token_expired" } }]
+      : [404, { detail: "Not Found" }];
   }
 
   // Each is good once: the one it gives takes its place.

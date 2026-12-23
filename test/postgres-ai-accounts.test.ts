@@ -55,7 +55,12 @@ import {
 } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
 import { fakeCodex, Person } from "./helpers/fake-codex";
-import type { FakeCodex, FakeSettings, FakeSignIn } from "./helpers/fake-codex";
+import type {
+  FakeCodex,
+  FakeSettings,
+  FakeSignIn,
+  FakeStatus,
+} from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import { Gate } from "./helpers/gate";
 import { apart, inForce, signIns } from "./helpers/plan-folders";
@@ -122,7 +127,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // What the person does at Codex's page.
     let person: FakeSignIn;
     // What Codex waits for before it says how its account is.
-    let opens: () => Promise<void> | void;
+    let opens: () => FakeStatus | Promise<FakeStatus>;
     // What Codex says it runs with.
     let runsWith: FakeSettings;
     // What a round waits for before its program, as for a place of its own.
@@ -322,7 +327,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       claude = await fakeClaude(dir, async (call, n) => await respond(call, n));
       person = () => "codex";
-      opens = () => {};
+      opens = () => "said";
       runsWith = {};
       codex = await fakeCodex(dir, {
         answer: async ({ account }, n) =>
@@ -338,10 +343,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ),
         settings: () => runsWith,
         signIn: async (n) => await person(n),
-        status: async () => {
-          await opens();
-          return "said" as const;
-        },
+        status: async () => await opens(),
       });
     });
 
@@ -1115,7 +1117,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("keeps a ChatGPT account ready when a reply is stopped, or the server is, before Codex opens", async () => {
+    it("keeps a ChatGPT account ready when a reply, the server or Codex itself stops before Codex says how it is", async () => {
       const s = await server();
       const account = await s.connectCodex("Codex Popcode");
       const model = "gpt-6.2-sol";
@@ -1128,6 +1130,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         opens = async () => {
           reached.open();
           await gate.passed();
+          return "said" as const;
         };
         const { id } = await codexAgent();
         const asked = s.ask(id);
@@ -1136,7 +1139,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           asked,
           id,
           opened: () => {
-            opens = () => {};
+            opens = () => "said";
             gate.open();
           },
         };
@@ -1155,6 +1158,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         said: "from codex",
         status: "done",
       });
+
+      // As when it can't be opened, or runs out of time.
+      opens = () => "quits";
+      await expect(s.ask(other.id)).resolves.toMatchObject({
+        reason: "unavailable",
+      });
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
 
       const left = await waiting();
       const over = Promise.allSettled([left.asked]);
