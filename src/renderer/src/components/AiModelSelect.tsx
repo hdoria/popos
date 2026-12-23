@@ -2,32 +2,50 @@
 // (AiProviders.tsx) and an agent's own (AgentAi.tsx).
 import type { ReactNode } from "react";
 
+import type { AiAccountOption } from "../../../shared/ai-accounts";
 import { AI_CATALOG, aiChoice, modelOf } from "../../../shared/ai-providers";
-import type { AiChoice, AiProvider } from "../../../shared/ai-providers";
+import type {
+  AiChoice,
+  AiOptions,
+  AiProvider,
+} from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
 
-const valueOf = (c: AiChoice): string => `${c.provider} ${c.model}`;
+const valueOf = (c: AiChoice): string =>
+  [c.provider, c.model, ...(c.account === undefined ? [] : [c.account])].join(
+    " "
+  );
 
 function choiceOf(value: string): AiChoice | null {
-  const [provider, model] = value.split(" ");
-  return aiChoice({ model, provider }) ?? null;
+  const [provider, model, account] = value.split(" ");
+  return aiChoice({ account, model, provider }) ?? null;
 }
 
 // The model's name; a model only the server's settings name keeps its id.
 export const modelName = (c: { provider: AiProvider; model: string }): string =>
   modelOf(c)?.name ?? c.model;
 
+// Whether what a choice names is no longer connected here.
+export const isGone = (
+  c: AiChoice,
+  here: Pick<AiOptions, "accounts" | "providers">
+): boolean =>
+  c.account === undefined
+    ? !here.providers.includes(c.provider)
+    : !here.accounts.some((a) => a.id === c.account);
+
 export function AiModelSelect(p: {
+  accounts: AiAccountOption[];
   describedBy?: string;
   disabled?: boolean;
   // What no choice means. Undefined: a choice has to be made.
   none: string | undefined;
   onChange: (choice: AiChoice | null) => void;
-  providers: readonly AiProvider[];
+  providers: AiProvider[];
   value: AiChoice | null;
 }): ReactNode {
   const { value } = p;
-  const gone = value !== null && !p.providers.includes(value.provider);
+  const gone = value !== null && isGone(value, p);
   return (
     <select
       aria-describedby={p.describedBy}
@@ -43,13 +61,29 @@ export function AiModelSelect(p: {
       </option>
       {gone && (
         <optgroup
-          label={L("ui.aiProviders.notConnectedGroup", {
-            provider: AI_CATALOG[value.provider].name,
-          })}
+          label={
+            value.account === undefined
+              ? L("ui.aiProviders.notConnectedGroup", {
+                  provider: AI_CATALOG[value.provider].name,
+                })
+              : L("ui.aiAccounts.goneGroup")
+          }
         >
           <option value={valueOf(value)}>{modelName(value)}</option>
         </optgroup>
       )}
+      {p.accounts.map((a) => (
+        <optgroup key={a.id} label={L("ui.aiAccounts.group", { name: a.name })}>
+          {AI_CATALOG[a.provider].models.map((m) => {
+            const choice = { account: a.id, model: m.id, provider: a.provider };
+            return (
+              <option key={m.id} value={valueOf(choice)}>
+                {m.name}
+              </option>
+            );
+          })}
+        </optgroup>
+      ))}
       {p.providers.map((provider) => (
         <optgroup key={provider} label={AI_CATALOG[provider].name}>
           {AI_CATALOG[provider].models.map((m) => (

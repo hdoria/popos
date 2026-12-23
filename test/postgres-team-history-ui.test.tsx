@@ -178,8 +178,8 @@ it('requests only the sections the server offers, with an empty state for each',
 })
 
 it('keeps ids and arbitrary details out of the text, even for unknown events or missing names', async () => {
-  // A connector's name is what its entries are about: they have a test of their own.
-  const kinds = AUDIT_KINDS.filter((kind) => !kind.startsWith('connector.'))
+  // The name of a connector or a subscription is what its entries are about: they have a test of their own.
+  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|ai\.account)/u.test(kind))
   activity.mockResolvedValueOnce([...kinds, 'hidden.kind'].map((kind, i) => ({
     kind, id: String(i), at: 1, personId: 'hidden.actor', target: 'hidden.target', detail: { name: 'hidden.name', role: 'admin', to: 'member' }
   })))
@@ -216,7 +216,7 @@ it('says what happened to team documents and routines and offers their filters',
   }
 })
 
-test('says what happened to connectors, by the names they had', async () => {
+test('says what happened to connectors and subscriptions, by the names they had', async () => {
   const about = [
     ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
     ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
@@ -225,7 +225,10 @@ test('says what happened to connectors, by the names they had', async () => {
     ['connector.removed', { name: 'Issues' }, L('ui.teamHistory.removedService', { name: 'Issues' })],
     ['connector.access', { agent: 'Clio', level: 'read', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'read', name: 'Issues' })],
     ['connector.access', { agent: 'Clio', level: 'none', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'none', name: 'Issues' })],
-    ['connector.access', undefined, L('ui.teamHistory.updated')]
+    ['connector.access', undefined, L('ui.teamHistory.updated')],
+    ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
+    ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
+    ['ai.account_removed', { name: 'Claude Ira' }, L('ui.teamHistory.removedAiAccount', { name: 'Claude Ira' })]
   ] as const
   activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail, target: undefined })))
   await open()

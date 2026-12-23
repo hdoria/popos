@@ -19,6 +19,7 @@ import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
+import { AiAccountsCard } from "./AiAccounts";
 import { AiModelSelect } from "./AiModelSelect";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
@@ -188,16 +189,21 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
     (settings.serverModel === undefined ? undefined : "openai");
   const stopped =
     answers !== undefined &&
-    !settings.connections.some(
-      (c) => c.provider === answers && c.state === "ready"
-    );
+    (choice?.account === undefined
+      ? !settings.connections.some(
+          (c) => c.provider === answers && c.state === "ready"
+        )
+      : !settings.accounts.some(
+          (a) => a.id === choice.account && a.state !== "signed-out"
+        ));
   // The server's own key went away with no default chosen.
-  const missing = answers === undefined && settings.connections.length > 0;
+  const missing = answers === undefined;
   return (
     <div className="ai-providers__default">
       <label className="field">
         <span className="field__label">{L("ui.aiProviders.default")}</span>
         <AiModelSelect
+          accounts={settings.accounts.filter((a) => a.signedInAt !== undefined)}
           describedBy={hint}
           disabled={busy}
           none={
@@ -222,7 +228,9 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
       )}
       {stopped && (
         <p className="note note--error" role="alert">
-          {L("ui.aiProviders.defaultStopped")}
+          {choice?.account === undefined
+            ? L("ui.aiProviders.defaultStopped")
+            : L("ui.aiAccounts.defaultStopped")}
         </p>
       )}
     </div>
@@ -339,19 +347,22 @@ function KeyDialog({
   );
 }
 
-export function AiProvidersCard(): ReactNode {
+// The settings as the server has them now, whether they could not be read, and
+// how to ask again.
+function useAiSettings(): [AiSettings | null, boolean, () => void] {
   const rev = useStore((s) => s.aiRev);
   // How many agents chose each provider is in the list too.
   const chosen = useStore((s) =>
     s.agents
-      .map((a) => `${a.id} ${a.ai?.provider ?? ""} ${a.archived ?? false}`)
+      .map(
+        (a) =>
+          `${a.id} ${a.ai?.provider ?? ""} ${a.ai?.account ?? ""} ${a.archived ?? false}`
+      )
       .join(",")
   );
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [unread, setUnread] = useState(false);
   const [tries, setTries] = useState(0);
-  // The provider whose key is being typed; "new": still to be picked.
-  const [typing, setTyping] = useState<AiProvider | "new" | null>(null);
   useEffect(() => {
     let live = true;
     const read = async (): Promise<void> => {
@@ -373,73 +384,91 @@ export function AiProvidersCard(): ReactNode {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the list is old
   }, [rev, tries, chosen]);
+  return [
+    settings,
+    unread,
+    () => {
+      setTries((n) => n + 1);
+    },
+  ];
+}
+
+const NoKeys = ({ signedIn }: { signedIn: boolean }): ReactNode => (
+  <p className="muted small">
+    {signedIn ? L("ui.aiProviders.emptyKeys") : L("ui.aiProviders.empty")}
+  </p>
+);
+
+export function AiProvidersCard(): ReactNode {
+  const [settings, unread, retry] = useAiSettings();
+  // The provider whose key is being typed; "new": still to be picked.
+  const [typing, setTyping] = useState<AiProvider | "new" | null>(null);
 
   const connections = settings?.connections ?? [];
   const left = AI_PROVIDERS.filter(
     (p) => !connections.some((c) => c.provider === p)
   );
+  const signedIn =
+    settings?.accounts.some((a) => a.signedInAt !== undefined) ?? false;
   return (
-    <Card
-      action={
-        settings !== null && left.length > 0 ? (
-          <button
-            className="btn btn--primary btn--sm"
-            onClick={() => {
-              setTyping("new");
-            }}
-            type="button"
-          >
-            <Icon name="plus" size={14} /> {L("ui.aiProviders.connect")}
-          </button>
-        ) : undefined
-      }
-      lead={L("ui.aiProviders.lead")}
-      title={L("ui.aiProviders.title")}
-    >
-      {unread && (
-        <LoadFailed
-          retry={() => {
-            setTries((n) => n + 1);
-          }}
-        />
-      )}
-      {settings === null && !unread && (
-        <p className="muted small" role="status">
-          {L("ui.account.loading")}
-        </p>
-      )}
-      {settings !== null && connections.length === 0 && (
-        <p className="muted small">{L("ui.aiProviders.empty")}</p>
-      )}
-      {connections.length > 0 && (
-        <div className="table">
-          {connections.map((c) => (
-            <Connection
-              connection={c}
-              key={c.provider}
-              onType={() => {
-                setTyping(c.provider);
+    <>
+      {settings !== null && <AiAccountsCard accounts={settings.accounts} />}
+      <Card
+        action={
+          settings !== null && left.length > 0 ? (
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                setTyping("new");
               }}
-              serverHasKey={
-                c.provider === "openai" && settings?.serverModel !== undefined
-              }
-            />
-          ))}
-        </div>
-      )}
-      {settings !== null &&
-        (connections.length > 0 || settings.default !== null) && (
-          <DefaultModel settings={settings} />
+              type="button"
+            >
+              <Icon name="plus" size={14} /> {L("ui.aiProviders.connect")}
+            </button>
+          ) : undefined
+        }
+        lead={L("ui.aiProviders.lead")}
+        title={L("ui.aiProviders.title")}
+      >
+        {unread && <LoadFailed retry={retry} />}
+        {settings === null && !unread && (
+          <p className="muted small" role="status">
+            {L("ui.account.loading")}
+          </p>
         )}
-      {typing !== null && (
-        <KeyDialog
-          onClose={() => {
-            setTyping(null);
-          }}
-          provider={typing === "new" ? undefined : typing}
-          providers={left}
-        />
-      )}
-    </Card>
+        {settings !== null && connections.length === 0 && (
+          <NoKeys signedIn={signedIn} />
+        )}
+        {connections.length > 0 && (
+          <div className="table">
+            {connections.map((c) => (
+              <Connection
+                connection={c}
+                key={c.provider}
+                onType={() => {
+                  setTyping(c.provider);
+                }}
+                serverHasKey={
+                  c.provider === "openai" && settings?.serverModel !== undefined
+                }
+              />
+            ))}
+          </div>
+        )}
+        {settings !== null &&
+          (connections.length > 0 || signedIn || settings.default !== null) && (
+            <DefaultModel settings={settings} />
+          )}
+        {typing !== null && (
+          <KeyDialog
+            onClose={() => {
+              setTyping(null);
+            }}
+            provider={typing === "new" ? undefined : typing}
+            providers={left}
+          />
+        )}
+      </Card>
+    </>
   );
 }

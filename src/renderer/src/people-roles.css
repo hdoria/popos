@@ -210,6 +210,24 @@
   max-width: 100%;
 }
 
+/* Signing in to a subscription (components/AiAccountDialog.tsx). */
+.ai-accounts__rules {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+.ai-accounts__steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.ai-accounts__steps li + li {
+  margin-top: 4px;
+}
+.ai-accounts__dialog a.btn {
+  margin-bottom: 16px;
+}
+
 /* Connected services (components/Connections.tsx, ConnectService.tsx and ConnectionDialog.tsx). */
 .connections__own {
   width: 30px;
