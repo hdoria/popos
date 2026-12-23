@@ -1,16 +1,17 @@
-// A newer Tucano: a note at the foot of the sidebar once it's downloaded, the state in
+// A newer desktop app: a note at the foot of the sidebar once it's downloaded, the state in
 // Settings, and what's new once it's running. The main process looks and downloads (src/main/updates.ts).
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import changelog from '../../../../CHANGELOG.md?raw'
 import { L, lang, locale } from '../../../shared/lang'
+import { PRODUCT } from '../../../shared/product'
 import { newsPages, newsSince, shouldMarkSeen, type NewsPage } from '../../../shared/release-notes'
 import type { UpdateState } from '../../../shared/types'
 import { updateSettings, useStore, workingAgents } from '../store'
 import { Modal } from './Modal'
 import { ago, Icon } from './ui'
 
-export const RELEASES = 'https://github.com/eduwxyz/tucano/releases'
+export const RELEASES = 'https://github.com/hdoria/popos/releases'
 
 let current: UpdateState | null = null
 const listeners = new Set<() => void>()
@@ -53,7 +54,7 @@ export function UpdateNote(): ReactNode {
   return (
     <div className="update-note">
       <div className="update-note__text">
-        <strong>{L('ui.update.tucanoNextIsReady', { next: u.next })}</strong>
+        <strong>{L('ui.update.tucanoNextIsReady', { app: PRODUCT.displayName, next: u.next })}</strong>
         {working > 0 ? (
           <span className="muted small">{workingNote(working)}</span>
         ) : (
@@ -76,19 +77,19 @@ export function status(u: UpdateState): string {
     case 'checking':
       return L('ui.update.checkingForUpdates')
     case 'downloading':
-      return L('ui.update.downloadingTucanoNextPercent', { next: u.next, percent: u.percent ?? 0 })
+      return L('ui.update.downloadingTucanoNextPercent', { app: PRODUCT.displayName, next: u.next, percent: u.percent ?? 0 })
     case 'ready':
-      return L('ui.update.tucanoNextIsReadyRestart', { next: u.next })
+      return L('ui.update.tucanoNextIsReadyRestart', { app: PRODUCT.displayName, next: u.next })
     case 'error':
       return u.errorKind === 'other'
         ? L('ui.update.couldntUpdateOnItsOwnDownload')
         : u.errorKind === 'offline'
-          ? L('ui.update.noInternetConnectionTucano')
+          ? L('ui.update.noInternetConnectionTucano', { app: PRODUCT.displayName })
           : L('ui.update.couldntCheckForUpdatesTry')
     default:
       return u.checkedAt
         ? L('ui.update.itsTheLatestVersionChecked', { ago: ago(u.checkedAt) })
-        : L('ui.update.tucanoLooksForNewVersions')
+        : L('ui.update.tucanoLooksForNewVersions', { app: PRODUCT.displayName })
   }
 }
 
@@ -197,7 +198,7 @@ export function WhatsNew(): ReactNode {
   const at = Math.min(page, pages.length - 1)
   const last = at === pages.length - 1
   return (
-    <Modal title={L('ui.update.whatsNewInTucanoVersion', { version })} onClose={close} className="whats-new">
+    <Modal title={L('ui.update.whatsNewInTucanoVersion', { app: PRODUCT.displayName, version })} onClose={close} className="whats-new">
       <div className={`whats-new__body ${pages.length > 1 ? 'whats-new__body--paged' : ''}`}>
         <NewsPageView p={pages[at]!} titled={news.length > 1} />
       </div>

@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` opens the app with hot reload, on its own data folder (`~/Library/Application Support/Tucano Dev`, or `%APPDATA%\Tucano Dev` on Windows), so it never touches an installed Tucano.
+`npm run dev` opens the app with hot reload, on its own data folder (`~/Library/Application Support/PopOS Dev`, or `%APPDATA%\PopOS Dev` on Windows), so it never touches the installed app.
 
 Handy environment variables:
 

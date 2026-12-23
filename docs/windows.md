@@ -18,10 +18,10 @@ Status: **runs on Windows 10/11 (x64)**, in development (`npm run dev`) and as a
 ## Installing
 
 ```powershell
-irm https://github.com/eduwxyz/tucano/releases/latest/download/install.ps1 | iex
+irm https://github.com/hdoria/popos/releases/latest/download/install.ps1 | iex
 ```
 
-`install.ps1` downloads the release's `tucano-win-x64.exe` and runs it silently (`/S`): a one-click NSIS installer that puts Tucano in `%LOCALAPPDATA%\Programs\tucano`, for the current user, with no admin rights, and lists it in **Installed apps**. Then it opens the app. An open Tucano is asked to quit first (`Tucano.exe --quit`, which quits it the way its tray menu does); data in `%APPDATA%\Tucano` is never touched, and uninstalling leaves it too.
+`install.ps1` downloads the release's `popos-win-x64.exe` and runs it silently (`/S`): a one-click NSIS installer that puts PopOS in `%LOCALAPPDATA%\Programs\popos`, for the current user, with no admin rights, and lists it in **Installed apps**. Then it opens the app. An open PopOS is asked to quit first (`PopOS.exe --quit`, which quits it the way its tray menu does); data in `%APPDATA%\PopOS` is never touched, and uninstalling leaves it too. A Tucano on the same PC is another app and stays as it is.
 
 The installer isn't code-signed, and that's a choice for now. A file downloaded by a browser carries the "from the internet" mark (Mark of the Web), and SmartScreen warns before an unsigned one runs (**More info › Run anyway**), once per version. A file PowerShell downloads doesn't carry it, so the command above never shows the warning. Company PCs may block unsigned apps altogether, by policy.
 
@@ -29,11 +29,11 @@ The installer isn't code-signed, and that's a choice for now. A file downloaded 
 
 ### Updates
 
-Each release carries `latest.yml`, the Windows update feed, next to the installer and its `.blockmap`. The installed app reads it (`src/main/updates.ts`), downloads a new version in the background and shows **Restart**; restarting runs the installer silently and opens the new version (`quitAndInstall(true, true)`). Without a restart, it goes in the next time the app quits. electron-updater checks the installer's signature only when the app was signed (`publisherName`), so an unsigned build updates as a signed one would, and the download carries no Mark of the Web.
+The app looks for updates only at the address in `TUCANO_UPDATE_URL`, and nothing sets one yet: run `install.ps1` again to put a new version over the old one. Each release still carries `latest.yml`, the Windows update feed, next to the installer and its `.blockmap`, for when there is a channel.
 
 ### How a release gets the Windows files
 
-`scripts/release.sh` (on the Mac) creates the release with the Mac files, `install.sh` and `install.ps1`. Publishing it starts `.github/workflows/windows.yml` on `windows-latest`, which builds the installer, installs it with `install.ps1` as a check, and attaches `tucano-win-x64.exe`, its blockmap and `latest.yml` to the release, a few minutes after it's out. `workflow_dispatch` with a tag does the same for an existing release. A pull request that touches the packaging or `install.ps1` runs the build and the install check without publishing.
+`scripts/release.sh` (on the Mac) creates the release with the Mac files, `install.sh` and `install.ps1`. Publishing it starts `.github/workflows/windows.yml` on `windows-latest`, which builds the installer, installs it with `install.ps1` as a check, and attaches `popos-win-x64.exe`, its blockmap and `latest.yml` to the release, a few minutes after it's out. `workflow_dispatch` with a tag does the same for an existing release. A pull request that touches the packaging or `install.ps1` runs the build and the install check without publishing.
 
 ## Running it
 
@@ -45,7 +45,7 @@ npm run dev
 ```
 
 - **Electron's binary.** Electron 44 downloads its binary the first time it runs, not at `npm install`. If `npm run dev` stops on that (offline, proxy), run `node node_modules/electron/install.js` once.
-- **Data folder.** `npm run dev` keeps its data in `%APPDATA%\Tucano Dev`; the installed app uses `%APPDATA%\Tucano`. `TUCANO_DATA`, `TUCANO_FAKE_ENGINES=1` and `TUCANO_SEED` work as on the Mac (in PowerShell: `$env:TUCANO_FAKE_ENGINES = '1'; npm run dev`).
+- **Data folder.** `npm run dev` keeps its data in `%APPDATA%\PopOS Dev`; the installed app uses `%APPDATA%\PopOS`. `TUCANO_DATA`, `TUCANO_FAKE_ENGINES=1` and `TUCANO_SEED` work as on the Mac (in PowerShell: `$env:TUCANO_FAKE_ENGINES = '1'; npm run dev`).
 - **Checks:** `npm run typecheck` and `npm test`. The Docker tests run when Docker Desktop is running and `node:22-bookworm` is pulled; otherwise they are skipped.
 - **Chat screenshot.** Run `npm run build` and then `node scripts/screens.mjs server-chat`. A temporary Electron profile pairs with a [loopback server](desktop-client.md#capturing-the-chat) that serves fixed messages without a database.
 
@@ -55,9 +55,9 @@ npm run dev
 npm run dist:win
 ```
 
-This prepares Whisper for dictation and builds `dist\tucano-win-x64.exe`, the same one-click per-user installer the releases carry. `$env:TUCANO_EXE = 'dist\tucano-win-x64.exe'; .\install.ps1` installs a local build the way people will.
+This builds `dist\popos-win-x64.exe`, the same one-click per-user installer the releases carry. `$env:TUCANO_EXE = 'dist\popos-win-x64.exe'; .\install.ps1` installs a local build the way people will.
 
-To build just the unpacked app in `dist\win-unpacked\Tucano.exe`, run `npm run build`, `node scripts/whisper.mjs win x64` and then `npx electron-builder --win --dir --x64`. The app downloads the model when you turn on dictation.
+To build just the unpacked app in `dist\win-unpacked\PopOS.exe`, run `npm run build` and then `npx electron-builder --win --dir --x64`.
 
 `npm run dist`, `npm run install-app` and `npm run release` remain macOS-only (Apple signing, notarization, `/Applications`). Releases get the Windows files from GitHub Actions (above).
 
@@ -73,7 +73,7 @@ To build just the unpacked app in `dist\win-unpacked\Tucano.exe`, run `npm run b
 | Signing in to a harness | Opens Terminal.app via `osascript` | Opens a console window running a small `login.cmd` in the data folder |
 | `apiKeyHelper` (Claude Code on a gateway) | Runs in the login shell (`$SHELL -lc`) | Runs in Git Bash, or `cmd.exe` |
 | Sounds | `afplay` | PowerShell's `Media.SoundPlayer` |
-| Notifications | Native | Native toasts (needs the app id `dev.tucano.app`, set at start) |
+| Notifications | Native | Native toasts (needs the app id `br.com.popcode.popos.desktop`, set at start) |
 | Menu | App menu (About, Services, Hide, Quit), Edit, View, Window | File (About, Exit), Edit, View, Window |
 | Shortcuts | ⌘K, ⌘N, ⌘1…9, ⌘, | Ctrl+K, Ctrl+N, Ctrl+1…9, Ctrl+, (and the labels say so) |
 | Install hints for missing harnesses | `curl … \| bash` in Terminal | `irm … \| iex` / `npm install -g …` in PowerShell |
@@ -127,7 +127,7 @@ The Linux computer works unchanged, including lending a Windows folder (`-v C:\U
 
 | Change | Why |
 |---|---|
-| `app.setAppUserModelId('dev.tucano.app')` on Windows | Windows shows toast notifications only for an app with an id; it matches the installer's `appId` |
+| `app.setAppUserModelId(…)` on Windows, with the id in `config/identity.json` | Windows shows toast notifications only for an app with an id; it matches the installer's `appId` |
 | The agent-desk migration runs only on macOS | It calls `/usr/bin/security` and moves a macOS Keychain key; agent-desk never existed on Windows |
 | The sound `player` on Windows is PowerShell's `Media.SoundPlayer` | `afplay` is macOS-only; this needs nothing installed |
 
