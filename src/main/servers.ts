@@ -42,14 +42,17 @@ export interface ServerInfo {
 }
 
 // paired; cancelled (the person said no); invalid (not a pairing link); unsafe (nowhere safe to keep it);
-// used (a one-time code already spent or past its time); unreachable (the server didn't answer)
-export type PairResult = 'paired' | 'cancelled' | 'invalid' | 'unsafe' | 'used' | 'unreachable'
+// used (a one-time code already spent or past its time); unreachable (the server didn't answer);
+// invite (the person said yes to an invite's server: the app's page asks their name)
+export type PairResult = 'invite' | 'paired' | 'cancelled' | 'invalid' | 'unsafe' | 'used' | 'unreachable'
 
 export interface ServersDeps {
   dataDir: () => string
   seal: (text: string) => string | null // null: this computer can't keep it safely
   unseal: (sealed: string) => string | null
   changed: () => void // the menus and the app's page list the servers, and which is on screen
+  // An invite's link, once the person agreed to its server.
+  invited?: (origin: string, code: string) => Promise<void>
   lent?: (links: { serverId: string; origin: string; token: string }[]) => void // the servers this computer is lent to, with their keys, for the core
   window: () => BrowserWindow | null // the app's window, where a server is shown
   showLocal: () => void // the app's window, on screen
@@ -158,6 +161,13 @@ export class Servers {
       detail: L('main.servers.thisLinkGivesAccessToATucano')
     })
     if (response !== 0) return 'cancelled'
+    // Whoever an invite brings says their name first, on the app's own page: nothing is spent yet.
+    if ('invite' in p) {
+      this.showLocal()
+      this.deps.showLocal()
+      await this.deps.invited?.(p.origin, p.invite)
+      return 'invite'
+    }
     // A one-time code is spent here, after the click, never by opening the link: a key of this
     // computer's own comes back, and it signs in the way the server's token would.
     let token: string
@@ -166,6 +176,12 @@ export class Servers {
       if ('error' in r) return r.error
       token = r.key
     } else token = p.token
+    return await this.keep(p.origin, token)
+  }
+
+  // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the
+  // server on screen.
+  async keep(origin: string, token: string): Promise<PairResult> {
     const sealed = this.deps.seal(token)
     if (!sealed) {
       await dialog.showMessageBox({
@@ -176,13 +192,13 @@ export class Servers {
       return 'unsafe'
     }
     const list = this.list()
-    const known = list.find((s) => s.origin === p.origin)
+    const known = list.find((s) => s.origin === origin)
     // A new token for a server already here: its page starts again with it.
     if (known) this.drop(known.id)
     const id = known?.id ?? randomUUID()
     // Paired again, with a new key: not lent any more. The key could be someone else's (a link someone sent),
     // and the computer would be theirs on that server: the person turns it on again, knowing.
-    this.save([...list.filter((s) => s.origin !== p.origin), { id, origin: p.origin, token: sealed, open: true }])
+    this.save([...list.filter((s) => s.origin !== origin), { id, origin, token: sealed, open: true }])
     await this.show(id)
     return 'paired'
   }
@@ -248,6 +264,7 @@ export class Servers {
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin)
+      this.follow(ses, s)
       this.guarded.add(ses)
     }
     // Signed in the way the server's own link would: its cookie, so the token is never in an address.
@@ -351,6 +368,22 @@ export class Servers {
     // Not awaited: the view is there, its page comes as the server answers (or the page above says why not).
     void wc.loadURL(`${s.origin}/`).catch(() => {})
     return view
+  }
+
+  // Signing in again on the server's own page (this device had been signed out) gives a new key by cookie: it is
+  // sealed over the old one, or the next launch would go back to a key that opens nothing. Only the server's own
+  // host counts: a preview's address can't set a cookie of that host.
+  private follow(ses: Session, s: Saved): void {
+    const { hostname: host } = new URL(s.origin)
+    ses.cookies.on('changed', (_e, cookie, _cause, removed) => {
+      const isKey = !removed && cookie.name === 'tucano' && cookie.hostOnly === true && cookie.domain === host
+      const list = this.list()
+      const saved = isKey ? list.find((x) => x.id === s.id) : undefined
+      if (saved && this.deps.unseal(saved.token) !== cookie.value) {
+        const token = this.deps.seal(cookie.value) ?? saved.token
+        this.save(list.map((x) => (x.id === s.id ? { ...x, token } : x)))
+      }
+    })
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.
