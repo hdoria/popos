@@ -172,17 +172,17 @@ const base = how === "unconfined" ? unconfined : landlock(KEY);
 // The real one asks a stand-in of its provider, with what opens nothing.
 const confine: Confine = async (reach, args) => {
   const command = await base(reach, args);
-  if (codex && real && command !== null) {
-    const to = `openai_base_url="${url}/v1"`;
-    return args[0] === "app-server"
-      ? { ...command, args: [...command.args, "-c", to] }
-      : command;
+  if (!real || command === null) {
+    return command;
   }
-  return real && command !== null && args[0] === "-p"
-    ? {
-        args: [`ANTHROPIC_BASE_URL=${url}`, command.file, ...command.args],
-        file: "env",
-      }
+  const { args: held, file } = command;
+  if (codex && args[0] === "app-server") {
+    const to = ["-c", `openai_base_url="${url}/v1"`];
+    // Past its own way out, which leads to OpenAI alone.
+    return { args: ["NO_PROXY=127.0.0.1", file, ...held, ...to], file: "env" };
+  }
+  return !codex && args[0] === "-p"
+    ? { args: [`ANTHROPIC_BASE_URL=${url}`, file, ...held], file: "env" }
     : command;
 };
 const chunk = (kind: string, data: Buffer): Buffer => {
