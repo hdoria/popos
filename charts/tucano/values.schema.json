@@ -145,6 +145,14 @@
           "type": "string",
           "pattern": "^(https?://[^\\s,/]+(\\s*,\\s*https?://[^\\s,/]+)*)?$"
         },
+        "TUCANO_AI_PROCESSES": {
+          "type": "string",
+          "pattern": "^([1-9]|[12][0-9]|3[0-2])?$"
+        },
+        "TUCANO_AI_PROCESS_MEMORY": {
+          "type": "string",
+          "pattern": "^([1-9][0-9]{0,3})?$"
+        },
         "TZ": {
           "type": "string"
         }
