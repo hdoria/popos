@@ -1,3 +1,4 @@
+import { isBuiltin } from 'node:module'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -23,10 +24,31 @@ const productTitle = (): Plugin => ({
   transformIndexHtml: (html) => html.replace('%PRODUCT_NAME%', PRODUCT.displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`))
 })
 
+// The server's image has no node_modules (Dockerfile). A package its entries import at start and that stayed out
+// of their bundle keeps it from starting there, and nowhere else.
+const serverStandsAlone = (): Plugin => ({
+  name: 'tucano-server-stands-alone',
+  generateBundle(_options, bundle) {
+    const reached = new Set(Object.values(bundle).flatMap((f) => (f.type === 'chunk' && f.isEntry && f.name !== 'index' ? [f.fileName] : [])))
+    for (const file of reached) {
+      const chunk = bundle[file]
+      for (const from of chunk?.type === 'chunk' ? chunk.imports : []) {
+        if (bundle[from] !== undefined) {
+          reached.add(from)
+        } else if (!isBuiltin(from)) {
+          this.error(`The server would need ${from} from node_modules, which its image doesn't have (${file})`)
+        }
+      }
+    }
+  }
+})
+
 export default defineConfig({
   main: {
-    plugins: [catalogPart(['core', 'main', 'server', 'shared'])],
+    plugins: [catalogPart(['core', 'main', 'server', 'shared']), serverStandsAlone()],
     build: {
+      // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
+      externalizeDeps: { exclude: ['@modelcontextprotocol/sdk'] },
       rolldownOptions: {
         input: { index: 'src/main/index.ts', server: 'src/server/index.ts', 'read-document': 'src/server/read-document.ts' }
       }

@@ -1,7 +1,7 @@
 // Exercise the whole access check, including a demotion while a history page is still in flight.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS, type AccessView } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { Method, Params, Result } from '../src/shared/rpc'
@@ -178,11 +178,13 @@ it('requests only the sections the server offers, with an empty state for each',
 })
 
 it('keeps ids and arbitrary details out of the text, even for unknown events or missing names', async () => {
-  activity.mockResolvedValueOnce([...AUDIT_KINDS, 'hidden.kind'].map((kind, i) => ({
+  // A connector's name is what its entries are about: they have a test of their own.
+  const kinds = AUDIT_KINDS.filter((kind) => !kind.startsWith('connector.'))
+  activity.mockResolvedValueOnce([...kinds, 'hidden.kind'].map((kind, i) => ({
     kind, id: String(i), at: 1, personId: 'hidden.actor', target: 'hidden.target', detail: { name: 'hidden.name', role: 'admin', to: 'member' }
   })))
   await open()
-  expect(rows()).toHaveLength(AUDIT_KINDS.length + 1)
+  expect(rows()).toHaveLength(kinds.length + 1)
   expect(log()!.textContent).not.toMatch(/hidden|undefined|ui\.teamHistory/)
   expect(log()!.textContent).toContain(L('ui.people.someone2'))
   expect(log()!.textContent).toContain(L('ui.teamHistory.changedRoles', { who: L('ui.people.someone') }))
@@ -212,6 +214,26 @@ it('says what happened to team documents and routines and offers their filters',
     await filter(L('ui.people.kind'), kind)
     expect(activity).toHaveBeenLastCalledWith({ kind })
   }
+})
+
+test('says what happened to connectors, by the names they had', async () => {
+  const about = [
+    ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
+    ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
+    ['connector.checked', { name: 'Linear' }, L('ui.teamHistory.checkedService', { name: 'Linear' })],
+    ['connector.renamed', { name: 'Issues', was: 'Linear' }, L('ui.teamHistory.renamedService', { name: 'Issues', was: 'Linear' })],
+    ['connector.removed', { name: 'Issues' }, L('ui.teamHistory.removedService', { name: 'Issues' })],
+    ['connector.access', { agent: 'Clio', level: 'read', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'read', name: 'Issues' })],
+    ['connector.access', { agent: 'Clio', level: 'none', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'none', name: 'Issues' })],
+    ['connector.access', undefined, L('ui.teamHistory.updated')]
+  ] as const
+  activity.mockResolvedValueOnce(about.map(([kind, detail], i) => ({ ...entry, id: String(i), kind, detail, target: undefined })))
+  await open()
+  const said = about.map((line) => line[2])
+  for (const [i, words] of said.entries()) {
+    expect(rows()[i]?.textContent).toContain(`${reader.name} ${words}`)
+  }
+  expect(new Set(said).size).toBe(said.length)
 })
 
 it('says what happened to teams, and offers their filter only where teams exist', async () => {

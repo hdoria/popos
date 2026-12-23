@@ -77,6 +77,9 @@ config:
   TUCANO_TRUST_PROXY: ""
   # TUCANO_LOCALE is "pt" (the server's default) or "en".
   TUCANO_LOCALE: ""
+  # TUCANO_CONNECTOR_INTERNAL_ORIGINS lists the servers inside your network that connectors may
+  # reach: whole origins, separated by commas. Empty allows only public https addresses.
+  TUCANO_CONNECTOR_INTERNAL_ORIGINS: ""
   TZ: UTC
 
 # persistence is two volumes, never one: the data directory (/state: server.key, pairing

@@ -6,7 +6,9 @@ The server supports sign-in, invitations, roles, themes and chat. People can edi
 
 Someone in a closed channel can [leave it or hand it on](postgres-channels.md#leaving-a-closed-channel). Knowledge includes [personal and team folders with version history](postgres-documents.md), [personal notes](postgres-private-context.md) and a [wiki that everyone in the installation can read and edit](postgres-wiki.md). An agent can [ask a question in a DM](postgres-agents.md#questions-in-a-dm).
 
-Local agent tools, routines, connectors, workspace uploads, wiki curation and the vault are outside this build. So are WhatsApp, MCP and the original desktop backup flow. Unsupported HTTP routes return `503`.
+The owner and administrators [connect outside services](postgres-connectors.md) over remote MCP and set each agent's access.
+
+Local agent tools, routines, connectors that run as a program, workspace uploads, wiki curation and the vault are outside this build. So are WhatsApp, the local app's own MCP server and the original desktop backup flow. Unsupported HTTP routes return `503`.
 
 The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not start, and it never creates `tucano.db`. Keep the earlier server's directory separate. There is no automatic import.
 
@@ -44,6 +46,7 @@ TUCANO_INSTALLATION_ID=acme-1
 # TUCANO_INSTALLATION_NAME=Acme
 # TUCANO_OPENAI_API_KEY=...
 # TUCANO_OPENAI_MODEL=gpt-5.4-mini
+# TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal
 ```
 
 Then build, start, and activate the owner once:
@@ -88,7 +91,7 @@ Then, before it listens, the server does the following:
 
 The server does not start, and exits with code 1, when another server holds the installation's lock, when PostgreSQL cannot be reached, when the database has migrations this version does not have, when the database belongs to another installation or to another server key, or when the revocation registry is missing, damaged or another installation's. An installation made by [`new-client`](new-client.md) has [encrypted backups](backup.md). For any other, back up PostgreSQL yourself.
 
-Keep `server.key` with the data directory: the database accepts only the key it was set up with. The AI providers' keys in the database are encrypted under it, so nobody can read them without this file.
+Keep `server.key` with the data directory: the database accepts only the key it was set up with. The AI providers' keys and the connectors' sign-ins in the database are encrypted under it, so nobody can read them without this file.
 
 ## One server per installation
 
@@ -257,13 +260,15 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. |
-| Everything else | `503`: it needs the original local core (`/mcp`, a connector's authorization, a routine's or WhatsApp's address). |
+| `GET /connectors/callback` without a key | `401`, with a page that says to sign in to this server in the same browser. |
+| Everything else | `503`: it needs the original local core (`/mcp`, a routine's or WhatsApp's address). |
 
 | Signed in | |
 |---|---|
 | `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
+| `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
 | `GET /artifact/<id>/<name>` | A message attachment for a current reader of its message. Add `?download=1` to save it. |
 | `GET /doc/<id>/<name>` | The signed-in person’s own file. Add `?download=1` to save it. |
@@ -307,11 +312,12 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_DATA` | `~/.tucano-server` | The data directory: `server.key`, pairing codes, and `owner.key` until you delete it |
 | `TUCANO_HOST` | `127.0.0.1` | The address to listen on |
 | `TUCANO_PORT` | `7337` | |
-| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints |
+| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints, and where services send people back to |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
 | `TUCANO_LOCALE` | `pt` | The installation's language for what the server names itself, such as the first channel (`en`, `pt`, `tr`) |
 | `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
 | `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
+| `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | none | Servers inside the company's network that [connectors](postgres-connectors.md#the-servers-network) may reach: origins separated by commas |
 | `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
 | `TUCANO_TOKEN` | | Not supported: the server refuses to start with it |
 

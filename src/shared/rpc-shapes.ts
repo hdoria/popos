@@ -4,6 +4,7 @@
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
 import { AI_PROVIDERS } from './ai-providers'
+import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
@@ -342,6 +343,14 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   checkAiProvider: { provider: AI_PROVIDER },
   removeAiProvider: { provider: AI_PROVIDER },
   setAiDefault: { choice: 'o|null' },
+  connections: {},
+  connectService: { catalog: 's?', values: 'o?', url: 's?', name: 's?', auth: `[${CONNECTION_AUTH.join(',')}]?`, token: 's?', app: 'o?' },
+  reconnectService: { id: 's', token: 's?', app: 'o?' },
+  checkConnection: { id: 's' },
+  renameConnection: { id: 's', name: 's' },
+  removeConnection: { id: 's' },
+  connectionTools: { id: 's' },
+  setConnectionAccess: { id: 's', agentId: 's', level: '[none,read,write]' },
   setMyTheme: { theme: '[system,light,dark]' },
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
@@ -423,6 +432,13 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
   connectAiProvider: { key: 2000 },
+  connectService: { catalog: 100, url: CONNECTION_LIMITS.url, name: 200, token: CONNECTION_LIMITS.secret },
+  reconnectService: { id: 100, token: CONNECTION_LIMITS.secret },
+  checkConnection: { id: 100 },
+  renameConnection: { id: 100, name: 200 },
+  removeConnection: { id: 100 },
+  connectionTools: { id: 100 },
+  setConnectionAccess: { id: 100, agentId: 100 },
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },

@@ -28,6 +28,30 @@ function Status({ busy }: { busy: boolean }): ReactNode {
   return <p role="status" className="muted small">{busy ? L('ui.account.loading') : L('ui.people.nothingHereYet')}</p>
 }
 
+// Its name and the agent's are kept with the entry: either may be gone since.
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; level: string; name: string; was: string }): string {
+  switch (kind) {
+    case 'connector.connected': {
+      return L('ui.teamHistory.connectedService', { name })
+    }
+    case 'connector.reconnected': {
+      return L('ui.teamHistory.reconnectedService', { name })
+    }
+    case 'connector.checked': {
+      return L('ui.teamHistory.checkedService', { name })
+    }
+    case 'connector.renamed': {
+      return L('ui.teamHistory.renamedService', { name, was: d.was })
+    }
+    case 'connector.removed': {
+      return L('ui.teamHistory.removedService', { name })
+    }
+    default: {
+      return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })
+    }
+  }
+}
+
 function change(e: ActivityEntry, names: Map<string, string>): string {
   const who = (e.target && names.get(e.target)) || L('ui.people.someone')
   const base = e.kind === 'person.role' ? e.detail?.to : e.detail?.role
@@ -120,6 +144,14 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'ai.default': {
       return L('ui.teamHistory.changedDefaultAi')
+    }
+    case 'connector.connected':
+    case 'connector.reconnected':
+    case 'connector.checked':
+    case 'connector.renamed':
+    case 'connector.removed':
+    case 'connector.access': {
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', level: text('level') ?? '', name, was: text('was') ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')
@@ -283,6 +315,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           <option value="members">{L('ui.peopleRoles.memberDefaults')}</option>
           <option value="agent">{L('ui.people.agents')}</option>
           {serves('aiSettings') && <option value="ai">{L('ui.aiProviders.title')}</option>}
+          {serves('connections') && <option value="connector">{L('ui.connections.title')}</option>}
           <option value="document">{L('ui.people.documents')}</option>
           <option value="routine">{L('ui.people.routines')}</option>
         </select>

@@ -3,8 +3,8 @@
 import { innerActions, perCallTool, PROXY_EXECUTE, type InnerAction } from './composio'
 import type { GrantLevel, ToolClass } from './types'
 
-const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'query', 'describe', 'show', 'view', 'count', 'lookup', 'retrieve'])
-const SENSITIVE_WORDS = new Set(['delete', 'remove', 'merge', 'deploy', 'send', 'publish', 'transfer', 'pay', 'destroy', 'drop', 'revoke'])
+export const READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'query', 'describe', 'show', 'view', 'count', 'lookup', 'retrieve'])
+export const SENSITIVE_WORDS = new Set(['delete', 'remove', 'merge', 'deploy', 'send', 'publish', 'transfer', 'pay', 'destroy', 'drop', 'revoke'])
 // Verbs that put something in front of other people. Each is also a noun ("list_messages", "get_comment"),
 // so it counts only as the call's verb: the first verb in the name, with no read verb after it.
 const OUTBOUND = new Set(['reply', 'post', 'forward', 'invite', 'share', 'comment', 'email', 'message'])
@@ -96,9 +96,9 @@ export function floorOf(tool: { name: string; _meta?: Record<string, unknown> })
 export const saysHighRisk = (tool: { _meta?: Record<string, unknown> }): boolean => tool._meta?.[META_HIGH_RISK] === true
 
 // Words that run code or a workflow: inside a Composio call they're sensitive, like the runners themselves.
-const RUNS_CODE = new Set(['execute', 'exec', 'run', 'bash', 'shell', 'eval', 'script'])
+export const RUNS_CODE = new Set(['execute', 'exec', 'run', 'bash', 'shell', 'eval', 'script'])
 // Words in a request that change something, though it goes as a GET (RPC-style APIs: chat.postMessage).
-const CHANGE_WORDS = new Set(['post', 'create', 'update', 'set', 'add', 'edit', 'modify', 'write', 'put', 'patch', 'insert', 'upload', 'invite', 'kick', 'archive', 'move', 'rename', 'mark', 'star', 'pin', 'react', 'join', 'leave', 'close', 'open', 'reply', 'forward', 'share', 'approve', 'cancel', 'subscribe', 'unsubscribe', 'trash', 'restore', 'save', 'start', 'stop'])
+export const CHANGE_WORDS = new Set(['post', 'create', 'update', 'set', 'add', 'edit', 'modify', 'write', 'put', 'patch', 'insert', 'upload', 'invite', 'kick', 'archive', 'move', 'rename', 'mark', 'star', 'pin', 'react', 'join', 'leave', 'close', 'open', 'reply', 'forward', 'share', 'approve', 'cancel', 'subscribe', 'unsubscribe', 'trash', 'restore', 'save', 'start', 'stop'])
 // Query keys whose value is the operation itself (?action=create).
 const OPERATION_KEYS = new Set(['action', 'method', '_method', 'op', 'operation', 'do', 'cmd', 'command', 'mode', 'verb'])
 

@@ -912,7 +912,7 @@ function ConnectorSetup({ entry, personal = false, onClose, onAdded }: { entry: 
               placeholder={f.placeholder}
               onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
             />
-            {f.hint && <span className="hint">{f.hint()}</span>}
+            {f.hint && <span className="hint">{f.hint()}{f.reference && ` ${f.reference()}`}</span>}
           </label>
         ))}
         {error && <p className="note note--error">{error}</p>}

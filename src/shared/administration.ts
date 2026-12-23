@@ -168,7 +168,13 @@ export const AUDIT_KINDS = [
   'ai.replaced',
   'ai.checked',
   'ai.removed',
-  'ai.default'
+  'ai.default',
+  'connector.connected',
+  'connector.reconnected',
+  'connector.checked',
+  'connector.renamed',
+  'connector.removed',
+  'connector.access'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 
