@@ -334,7 +334,7 @@ export const agents = pgTable(
     name: text('name').notNull(),
     handle: text('handle'),
     instructions: text('instructions').notNull().default(''),
-    // 0060: what it is here, and how it looks; no look, the color made from its id.
+    // 0061: what it is here, and how it looks; no look, the color made from its id.
     role: text('role').notNull().default(''),
     look: jsonb('look').$type<AgentLook>(),
     createdBy: text('created_by').references(() => people.id),

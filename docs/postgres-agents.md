@@ -16,7 +16,7 @@ Whoever holds `manage_agents` sets these three. A new agent has none of them.
 - The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
 - The **instructions** hold up to 50,000 characters and 100,000 bytes. The limit in bytes keeps them within what Linux lets a subscription's program take as one argument.
 
-Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0060_agent_identity.sql` adds the columns.
+Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
 
 ## Archiving and restoring an agent
 

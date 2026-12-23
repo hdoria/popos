@@ -1,5 +1,5 @@
 // An agent's role, look and long instructions on PostgreSQL (src/core/postgres/agents.ts,
-// db/migrations/0060_agent_identity.sql). It starts real PostgreSQL servers in Docker, so it runs only with
+// db/migrations/0061_agent_identity.sql). It starts real PostgreSQL servers in Docker, so it runs only with
 // POSTGRES_PROOF=1, as the PostgreSQL proof workflow does.
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
