@@ -469,10 +469,17 @@ function useSignIn(
   return [current, setCurrent];
 }
 
-const Retry = ({ onClick }: { onClick: () => void }): ReactNode => (
+const Retry = ({
+  busy = false,
+  onClick,
+}: {
+  busy?: boolean;
+  onClick: () => void;
+}): ReactNode => (
   <button
     autoFocus
     className="btn btn--primary btn--sm"
+    disabled={busy}
     onClick={onClick}
     type="button"
   >
@@ -499,6 +506,7 @@ function PlanStep({
   foot,
   onCode,
   provider,
+  retrying,
   shownAs: name,
 }: {
   again: (id: string) => void;
@@ -507,6 +515,7 @@ function PlanStep({
   foot: (submit?: ReactNode) => ReactNode;
   onCode: (id: string, attempt: string, code: string) => void;
   provider: PlanProvider;
+  retrying: boolean;
   // The name a new account is made under.
   shownAs: string | undefined;
 }): ReactNode {
@@ -566,6 +575,7 @@ function PlanStep({
         </p>
         {foot(
           <Retry
+            busy={retrying}
             onClick={() => {
               again(current.id);
             }}
@@ -595,14 +605,15 @@ export function AiAccountDialog({
       : { kind: "plan", name: account.of.name, provider: account.of.provider }
   );
   const [finishing, setFinishing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [current, setCurrent] = useSignIn(
     account === undefined
       ? null
       : { id: account.of.id, signIn: account.signIn },
     finishing
   );
-  // Which making of an account the dialog still waits for: one it left, by
-  // going back or closing, goes as soon as it comes.
+  // Which making of an account, or new attempt at one, the dialog still waits
+  // for: one it left, by going back or closing, goes as soon as it comes.
   const making = useRef(0);
   const done = current?.signIn.state === "done";
   useEffect(() => {
@@ -676,7 +687,19 @@ export function AiAccountDialog({
     setFinishing(false);
   };
   const again = async (id: string): Promise<void> => {
-    setCurrent({ id, signIn: await call("signInAiAccount", { id }) });
+    const mine = making.current;
+    setRetrying(true);
+    try {
+      const signIn = await call("signInAiAccount", { id });
+      if (making.current === mine) {
+        setCurrent({ id, signIn });
+      } else {
+        await call("cancelAiAccount", { attempt: signIn.attempt, id });
+      }
+    } catch (error) {
+      failed(error);
+    }
+    setRetrying(false);
   };
   const onBack = account === undefined ? back : undefined;
   const foot = (submit?: ReactNode): ReactNode => (
@@ -689,7 +712,7 @@ export function AiAccountDialog({
       {step.kind === "choose" && (
         <Choose
           keys={keys !== undefined && keys.length > 0}
-          onClose={onClose}
+          onClose={leave}
           onPick={(picked) => {
             if (typeof picked === "string") {
               make(picked).catch(failed);
@@ -704,7 +727,7 @@ export function AiAccountDialog({
           onBack={() => {
             setStep({ kind: "choose" });
           }}
-          onClose={onClose}
+          onClose={leave}
           provider={undefined}
           providers={keys ?? []}
         />
@@ -721,6 +744,7 @@ export function AiAccountDialog({
             finish(id, attempt, code).catch(failed);
           }}
           provider={step.provider}
+          retrying={retrying}
           shownAs={account === undefined ? step.name : undefined}
         />
       )}

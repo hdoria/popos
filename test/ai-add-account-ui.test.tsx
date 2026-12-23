@@ -400,4 +400,31 @@ describe("AI accounts, added from one button", () => {
     ending.give(null);
     await settle();
   });
+
+  it("takes no second retry, and ends the one that comes after going back", async () => {
+    answers.connectAiAccount = () => ({
+      id: "acc-9",
+      signIn: { attempt: "try-1", reason: "expired", state: "failed" },
+    });
+    const retried = later<AiSignIn>();
+    answers.signInAiAccount = async () => await retried.answer;
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Começar de novo", dialog()));
+    expect(
+      button("Começar de novo", dialog())?.hasAttribute("disabled")
+    ).toBeTruthy();
+    await click(button("Voltar", dialog()));
+    retried.give({ ...waiting(), attempt: "try-2" });
+    await settle();
+    expect(asked("signInAiAccount")).toHaveLength(1);
+    expect(asked("cancelAiAccount")).toStrictEqual([
+      { attempt: "try-1", id: "acc-9" },
+      { attempt: "try-2", id: "acc-9" },
+    ]);
+    expect(dialog()?.getAttribute("aria-label")).toBe(
+      "Adicionar uma conta de IA"
+    );
+  });
 });
