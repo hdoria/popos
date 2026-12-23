@@ -9,7 +9,7 @@
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
@@ -37,7 +37,12 @@ import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
+import { accountIds } from '../core/postgres/ai-accounts'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
+import { ClaudeAccounts, processLimits } from '../core/engines/claude-accounts'
+import { ownAgain } from './own-again'
+import { claudeProgram } from '../core/engines/claude-release'
+import { landlock } from '../core/engines/confined'
 import { aiKeys } from '../core/postgres/ai-keys'
 import { serveAi } from './postgres-ai'
 import { PostgresConnectors } from '../core/postgres/connectors'
@@ -125,6 +130,12 @@ const internal = (() => {
   }
 })()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+// Before the server reads anything in them. The commands below run beside a server that may be answering, whose
+// files are its own to open.
+if (!['pair', 'owner', 'reconcile'].includes(process.argv[2] ?? '')) {
+  ownAgain(realpathSync(dataDir))
+  ownAgain(revocations)
+}
 
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {
@@ -748,7 +759,19 @@ try {
   const workspaceName = process.env['TUCANO_INSTALLATION_NAME']?.trim() || product
   // Agents answer through the AI providers connected in Settings, or the server's own (TUCANO_OPENAI_API_KEY); without
   // any, people talk and agents don't answer. What a stopped server left is taken back before anyone connects.
-  const service = new PostgresAiConnections(pool, { keys: aiKeys(key, database.installation.id), env: process.env })
+  const subscriptions = new ClaudeAccounts({
+    ...processLimits(process.env),
+    dir: join(dataDir, 'ai-accounts'),
+    program: claudeProgram(join(dataDir, 'cli')),
+    confine: landlock(join(dataDir, 'server.key'))
+  })
+  await subscriptions.open(await accountIds(pool))
+  const service = new PostgresAiConnections(pool, {
+    keys: aiKeys(key, database.installation.id),
+    env: process.env,
+    programs: subscriptions,
+    changed: () => postgresChat?.aiChanged()
+  })
   await service.load()
   connectors = new PostgresConnectors(pool, {
     sealer: sealer(key, database.installation.id, 'connectors v1'),
@@ -784,7 +807,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop()]).finally(() => whatsapp.stop())
+    void Promise.all([closed, postgresChat!.stop(), subscriptions.close()]).finally(() => whatsapp.stop())
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

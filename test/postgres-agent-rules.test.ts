@@ -67,7 +67,7 @@ describe('an agent as a page reads it', () => {
   })
 
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }
@@ -81,11 +81,11 @@ describe('an agent as a page reads it', () => {
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0055_ai_providers.sql`, 'utf8')
+    const sql = readFileSync(`${MIGRATIONS_DIR}0058_ai_accounts.sql`, 'utf8')
     const reasons = /CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
     expect(reasons).toEqual([...REPLY_FAILURES])
     const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')
-    const notesIn = (code: string): string[] => inLang(code, () => seen.map(failureNote))
+    const notesIn = (code: string): string[] => inLang(code, () => seen.map((r) => failureNote(r)))
     // One of its own for each, in every language, and nothing of the service.
     const all = LANGS.flatMap(notesIn)
     expect(new Set(all).size).toBe(seen.length * LANGS.length)

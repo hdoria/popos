@@ -85,6 +85,8 @@ ignored by the package; keep it out of version control if it names your hosts.
 | `config.TUCANO_TRUST_PROXY` | `TUCANO_TRUST_PROXY` | `"1"` behind the gateway or another proxy that sets `X-Forwarded-For` |
 | `config.TUCANO_LOCALE` | `TUCANO_LOCALE` | `pt` (default) or `en` |
 | `config.TUCANO_CONNECTOR_INTERNAL_ORIGINS` | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | Servers inside your network that [connectors](../../docs/postgres-connectors.md#the-servers-network) may reach, separated by commas |
+| `config.TUCANO_AI_PROCESSES` | `TUCANO_AI_PROCESSES` | Calls to [subscriptions](../../docs/server.md#subscriptions) at once, 2 when empty. The nodes need Linux 6.2 or newer |
+| `config.TUCANO_AI_PROCESS_MEMORY` | `TUCANO_AI_PROCESS_MEMORY` | The memory each may use, in MB, 384 when empty |
 | `config.TZ` | `TZ` | |
 
 The chart sets the rest itself: `TUCANO_HOST=0.0.0.0`, `TUCANO_PORT=7337`,

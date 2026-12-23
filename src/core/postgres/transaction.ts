@@ -19,3 +19,13 @@ export async function transaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<
     client.release(broken)
   }
 }
+
+// A check of what may go, made again in a transaction of its own (ReplyRequest.still, src/core/ai/service.ts). What
+// it refuses, or can't tell, is a no.
+export const still = (pool: Pool, check: (c: PoolClient) => Promise<boolean>) => async (): Promise<boolean> => {
+  try {
+    return await transaction(pool, check)
+  } catch {
+    return false
+  }
+}

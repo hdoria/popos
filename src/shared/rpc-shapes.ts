@@ -3,12 +3,14 @@
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
+import { PLAN_PROVIDERS } from './ai-accounts'
 import { AI_PROVIDERS } from './ai-providers'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
 
+const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
 const AI_PROVIDER = `[${AI_PROVIDERS.join(',')}]`
 
 export const SHAPES: Record<Method, Record<string, string>> = {
@@ -343,6 +345,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   checkAiProvider: { provider: AI_PROVIDER },
   removeAiProvider: { provider: AI_PROVIDER },
   setAiDefault: { choice: 'o|null' },
+  connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },
+  signInAiAccount: { id: 's' },
+  aiAccountSignIn: { id: 's', attempt: 's' },
+  finishAiAccount: { id: 's', attempt: 's', code: 's' },
+  cancelAiAccount: { id: 's', attempt: 's' },
+  removeAiAccount: { id: 's' },
   connections: {},
   connectService: { catalog: 's?', values: 'o?', url: 's?', name: 's?', auth: `[${CONNECTION_AUTH.join(',')}]?`, token: 's?', app: 'o?' },
   reconnectService: { id: 's', token: 's?', app: 'o?' },
@@ -432,6 +440,12 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },
   connectAiProvider: { key: 2000 },
+  connectAiAccount: { name: 200 },
+  signInAiAccount: { id: 100 },
+  aiAccountSignIn: { id: 100, attempt: 100 },
+  finishAiAccount: { id: 100, attempt: 100, code: 4000 },
+  cancelAiAccount: { id: 100, attempt: 100 },
+  removeAiAccount: { id: 100 },
   connectService: { catalog: 100, url: CONNECTION_LIMITS.url, name: 200, token: CONNECTION_LIMITS.secret },
   reconnectService: { id: 100, token: CONNECTION_LIMITS.secret },
   checkConnection: { id: 100 },

@@ -90,7 +90,7 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
-import type { AiServices, AiSource } from './ai-services'
+import type { AiServices, AiSource, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
@@ -126,9 +126,15 @@ interface Reading {
   // The connected services whose words are in the exchanges.
   uses: ServiceUse[]
   startedAt?: number
-  // The provider and model of the first round: only they can read back what they wrote.
+  // What was to go may no longer, seen while it waited for its turn.
+  revoked?: boolean
+  // Or what the agent answers through is another now, or none: why it ends.
+  moved?: Unanswered | 'interrupted'
+  // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
 }
+
+const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
 interface ReplyRow {
   id: string
@@ -582,7 +588,7 @@ export class AgentReplies implements ChatAgents {
         return service
       }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
-      const answers = `${service.provider} ${service.model}`
+      const answers = answersOf(service)
       if (state.answers !== undefined && state.answers !== answers) {
         return 'interrupted' as const
       }
@@ -634,9 +640,43 @@ export class AgentReplies implements ChatAgents {
       const remaining = this.remaining(state)
       if (remaining <= 0) return 'timeout' as const
       const input = personal ? [personal, ...request.input] : request.input
-      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}) }, call, remaining)
+      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, remaining)
       return { response, offered, asks, dm, reads, services: services.tools }
     })
+  }
+
+  // The checks of `dispatch`, made again on what it was about to send. A
+  // service that makes it wait asks this last (ReplyRequest.still).
+  private async still(row: ReplyRow, call: AbortController, state: Reading): Promise<boolean> {
+    try {
+      const stands = await transaction(this.pool, async (c) => {
+        const a = await this.permitted(c, row, call)
+        if (!a) {
+          return false
+        }
+        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
+        if (typeof service === 'string' || answersOf(service) !== state.answers) {
+          state.moved = typeof service === 'string' ? service : 'interrupted'
+          return false
+        }
+        const notes = state.notes && await notesForReply(c, a.person.id, state.contextAt, state.notes)
+        if (state.notes && !notes) {
+          return false
+        }
+        const built = await this.request(c, row, a, notes?.prompt)
+        if (!built) {
+          return false
+        }
+        const { sent: _sent, ...context } = built
+        return isDeepStrictEqual(state.initial, context)
+          && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
+          && await stillGranted(c, a, state.uses)
+      })
+      state.revoked = !stands && state.moved === undefined && !call.signal.aborted
+      return stands
+    } catch {
+      return false
+    }
   }
 
   // The whole answer's time, longer once a service took part. No single wait is longer than timeoutMs.
@@ -730,7 +770,17 @@ export class AgentReplies implements ChatAgents {
         }
       }
       if (this.stopped || this.cancelled.has(row.id)) return
-      if (!outcome.ok) return this.fail(row, outcome.reason)
+      if (state.revoked === true) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await this.end(row, 'refused', 'revoked')
+        return
+      }
+      if (state.moved !== undefined) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await this.fail(row, state.moved)
+        return
+      }
+      if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(SERVICE_TOOLS, t.name))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
@@ -779,8 +829,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The agent's note in place of an answer, or nothing where it may no longer go.
-  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now()): Promise<void> {
-    return this.answer(row, failureNote(reason), 'failed', reason, now)
+  private fail(row: ReplyRow, reason: Exclude<ReplyFailure, 'revoked'>, now = Date.now(), until?: number): Promise<void> {
+    return this.answer(row, failureNote(reason, until), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a

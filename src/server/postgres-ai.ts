@@ -1,6 +1,7 @@
 // The AI providers, as a signed-in page asks for them (docs/postgres-agents.md).
 // Each call goes to PostgresAiConnections with the id the sign-in found, which
-// decides who may do what. No answer, event or refusal carries a key.
+// decides who may do what. No answer, event or refusal carries a key or a
+// sign-in's code.
 import type { PostgresAiConnections } from "../core/postgres/ai-connections";
 import { Refusal } from "../core/postgres/refusal";
 import { AdministrationRefusal } from "../shared/administration";
@@ -48,6 +49,34 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
   });
   on("setAiDefault", async (actorId, p) => {
     await ai.setDefault(actorId, p.choice);
+    pages.aiChanged();
+  });
+
+  const { accounts } = ai;
+  on("connectAiAccount", async (actorId, p) => {
+    const made = await accounts.connect(actorId, p);
+    pages.aiChanged();
+    return made;
+  });
+  on("signInAiAccount", async (actorId, p) => {
+    const signIn = await accounts.signIn(actorId, p.id);
+    pages.aiChanged();
+    return signIn;
+  });
+  on(
+    "aiAccountSignIn",
+    async (actorId, p) => await accounts.signInNow(actorId, p)
+  );
+  on("finishAiAccount", async (actorId, p) => {
+    await accounts.finish(actorId, p);
+    pages.aiChanged();
+  });
+  on("cancelAiAccount", async (actorId, p) => {
+    await accounts.cancel(actorId, p);
+    pages.aiChanged();
+  });
+  on("removeAiAccount", async (actorId, p) => {
+    await accounts.remove(actorId, p.id);
     pages.aiChanged();
   });
 }

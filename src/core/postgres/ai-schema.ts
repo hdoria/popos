@@ -3,12 +3,15 @@ import {
   bigint,
   boolean,
   check,
+  jsonb,
   pgTable,
   text,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 import { AI_PROVIDERS } from "../../shared/ai-providers";
+import type { Quota } from "../../shared/types";
 
 const time = (name: string) => bigint(name, { mode: "number" });
 
@@ -46,10 +49,53 @@ export const aiConnections = pgTable(
   ]
 );
 
+// 0058: a subscription someone signed in to (docs/adr/0012). Its sign-in is in
+// the program's own folder, never here.
+export const aiAccounts = pgTable(
+  "ai_accounts",
+  {
+    createdAt: time("created_at").notNull(),
+    id: text("id").primaryKey(),
+    limitedUntil: time("limited_until"),
+    name: text("name").notNull(),
+    plan: text("plan"),
+    provider: text("provider", { enum: ["anthropic"] }).notNull(),
+    // Unset until its first sign-in is finished.
+    signedInAt: time("signed_in_at"),
+    status: text("status", { enum: ["ready", "limited", "signed-out"] })
+      .notNull()
+      .default("signed-out"),
+    usage: jsonb("usage").$type<Quota>(),
+  },
+  () => [
+    uniqueIndex("ai_accounts_name").on(sql.raw("lower(name)")),
+    check(
+      "ai_accounts_provider_check",
+      sql.raw("(provider = 'anthropic'::text)")
+    ),
+    check(
+      "ai_accounts_name_check",
+      sql.raw("((length(name) >= 1) AND (length(name) <= 40))")
+    ),
+    check(
+      "ai_accounts_status_check",
+      sql.raw(
+        "(status = ANY (ARRAY['ready'::text, 'limited'::text, 'signed-out'::text]))"
+      )
+    ),
+    check(
+      "ai_accounts_signed_in_check",
+      sql.raw("((status = 'signed-out'::text) OR (signed_in_at IS NOT NULL))")
+    ),
+  ]
+);
+
 // 0055: what answers for whoever has no choice of their own.
 export const aiDefault = pgTable(
   "ai_default",
   {
+    // 0058
+    account: text("account"),
     model: text("model").notNull(),
     provider: text("provider", { enum: AI_PROVIDERS }).notNull(),
     singleton: boolean("singleton").primaryKey().default(true),

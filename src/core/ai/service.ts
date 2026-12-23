@@ -45,6 +45,12 @@ export interface ReplyRequest {
   // The tools this call may propose, if any.
   tools?: FunctionTool[];
   reads?: ReadExchange[];
+  // Whom the answer is for, by the name they have here.
+  asker?: string;
+  // Whether all of this may still go, by the checks it was made under. A
+  // service that can't send it at once asks this last (plan-service.ts), and
+  // sends nothing without it.
+  still?: () => Promise<boolean>;
 }
 
 export type ServiceFailure = Exclude<
@@ -67,13 +73,16 @@ export type ReplyOutcome = { tokens?: number } & (
       calls?: ToolCall[];
       continuation?: ReadContinuation;
     }
-  | { ok: false; reason: ServiceFailure }
+  // `until`: when a plan's limit renews.
+  | { ok: false; reason: ServiceFailure; until?: number }
 );
 
 export interface AgentService {
   // Unset only by a test's own service.
   readonly provider?: AiProvider;
   readonly model: string;
+  // The subscription it answers through; unset for a provider's key.
+  readonly account?: string;
   // The files its model takes. Unset: every picture and PDF a message sends.
   readonly takes?: Pick<AiModel, "images" | "pdfs" | "pictures">;
   // Settles once, whatever the provider does; never rejects. `signal` ends the

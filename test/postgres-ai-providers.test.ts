@@ -46,6 +46,7 @@ import { AgentRefusal } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
+import { noPrograms } from "./helpers/fake-claude";
 import {
   cleanProof,
   connection,
@@ -224,6 +225,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         env: o.env ?? {},
         keys: aiKeys(serverKey, installation.identity.id),
         probe,
+        programs: noPrograms(),
         transport,
       });
       await ai.load();
@@ -403,6 +405,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(refusal(s.ai.options(member))).resolves.toBe("not-allowed");
       await expect(s.ai.options(manager)).resolves.toStrictEqual({
+        accounts: [],
         default: CLAUDE,
         providers: ["anthropic", "gemini"],
       });
@@ -480,6 +483,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const settings = await s.ai.settings(FIXTURE.owner);
       expect(settings.connections[0]?.checkedAt).toBeGreaterThan(0);
       expect(settings).toStrictEqual({
+        accounts: [],
         connections: [
           {
             agents: 0,
@@ -688,6 +692,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { model: "gpt-5.5", provider: "openai" },
       ]);
       await expect(s.ai.settings(FIXTURE.owner)).resolves.toStrictEqual({
+        accounts: [],
         connections: [
           { agents: 0, provider: "openai", source: "server", state: "ready" },
         ],
@@ -876,6 +881,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           alpha.identity.id
         ),
         probe: async () => ({ json: async () => ({}), status: 200 }),
+        programs: noPrograms(),
       });
 
       const older = ai.load();
@@ -920,6 +926,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           alpha.identity.id
         ),
         probe: async () => ({ json: async () => ({}), status: 200 }),
+        programs: noPrograms(),
       });
       await ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
       expect(taken).toBe(3);

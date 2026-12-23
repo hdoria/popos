@@ -80,6 +80,10 @@ config:
   # TUCANO_CONNECTOR_INTERNAL_ORIGINS lists the servers inside your network that connectors may
   # reach: whole origins, separated by commas. Empty allows only public https addresses.
   TUCANO_CONNECTOR_INTERNAL_ORIGINS: ""
+  # TUCANO_AI_PROCESSES is how many calls to subscriptions run at once (2), and
+  # TUCANO_AI_PROCESS_MEMORY the MB each may use (384). Raise resources.limits.memory with them.
+  TUCANO_AI_PROCESSES: ""
+  TUCANO_AI_PROCESS_MEMORY: ""
   TZ: UTC
 
 # persistence is two volumes, never one: the data directory (/state: server.key, pairing

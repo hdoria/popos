@@ -35,6 +35,7 @@ import { AdministrationRefusal } from "../src/shared/administration";
 import { CONNECTION_LIMITS } from "../src/shared/connections";
 import type { ConnectOutcome } from "../src/shared/connections";
 import { L } from "../src/shared/lang";
+import { noPrograms } from "./helpers/fake-claude";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
@@ -178,6 +179,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         service: new PostgresAiConnections(pool, {
           env: {},
           keys: aiKeys(key, installation.identity.id),
+          programs: noPrograms(),
         }),
       });
       return { admin, agents, changed, connectors, joins, pool };

@@ -9,7 +9,7 @@ import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiConnections, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -89,6 +89,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.
     await db.update(aiConnections).set({ status: 'review' })
+    // A subscription's sign-in is never in a copy (docs/adr/0012): someone signs in to it again.
+    await db.update(aiAccounts).set({ status: 'signed-out', limitedUntil: null, usage: null })
     // The same for a connector and its sign-in. Which agents use it is given again, like the other grants above.
     await db.update(connectors).set({ status: 'review' })
     await db.delete(connectorAccess)

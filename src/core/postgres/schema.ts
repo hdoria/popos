@@ -368,11 +368,13 @@ export const agents = pgTable(
     deletedAt: int8('deleted_at'),
     // 0055: the AI provider and model it uses; unset, the installation's default.
     aiProvider: text('ai_provider', { enum: AI_PROVIDERS }),
-    aiModel: text('ai_model')
+    aiModel: text('ai_model'),
+    aiAccount: text('ai_account')
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
     check('agents_ai_model_check', sql.raw(`(ai_model ~ ${AI_MODEL_CHECK})`)),
+    check('agents_ai_account_check', sql.raw('((ai_account IS NULL) OR (ai_provider IS NOT NULL))')),
     check('agents_ai_check', sql.raw('((ai_provider IS NULL) = (ai_model IS NULL))')),
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
@@ -384,7 +386,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -625,7 +627,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiConnections, aiDefault } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(

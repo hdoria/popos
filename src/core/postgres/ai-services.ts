@@ -11,8 +11,18 @@ import { Refusal } from "./refusal";
 
 // not-configured: nothing answers by default. provider-unavailable: what was
 // chosen is not connected, waits for a check, or has a key this server can't
-// read. Never another provider in its place.
-export type Unanswered = "not-configured" | "provider-unavailable";
+// read. signed-out: the subscription chosen has to be signed in to again.
+// Never another provider in its place.
+export type Unanswered =
+  | "not-configured"
+  | "provider-unavailable"
+  | "signed-out";
+
+const REFUSALS: Record<Unanswered, string> = {
+  "not-configured": "core.postgresTasks.offline",
+  "provider-unavailable": "core.ai.providerUnavailable",
+  "signed-out": "core.ai.accountSignedOut",
+};
 
 export interface AiServices {
   // Whether any AI service is set up here, without asking the database.
@@ -53,9 +63,5 @@ export async function serviceOrRefuse(
   if (typeof service !== "string") {
     return service;
   }
-  throw new Refusal(
-    service === "not-configured"
-      ? L("core.postgresTasks.offline")
-      : L("core.ai.providerUnavailable")
-  );
+  throw new Refusal(L(REFUSALS[service]));
 }

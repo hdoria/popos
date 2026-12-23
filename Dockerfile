@@ -1,6 +1,8 @@
-# The server runs the PostgreSQL chat and serves the renderer. It does not
-# start local agent tools, a browser or a desktop process on the host.
-FROM node:24-slim AS build
+# The server runs the PostgreSQL chat and serves the renderer. It starts no
+# local agent tools, browser or desktop process. Its only children are the
+# programs of the subscriptions agents answer through (docs/adr/0012): fetched
+# to /state on first use, never carried here, and held by Landlock.
+FROM node:24-trixie-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY vendor ./vendor
@@ -9,7 +11,8 @@ COPY . .
 RUN npm run build && rm out/main/index.js \
  && chmod a+r package.json && chmod -R a+rX out db/migrations config
 
-FROM node:24-slim
+# Trixie: its setpriv is the first that can set Landlock's rules.
+FROM node:24-trixie-slim
 WORKDIR /opt/tucano
 COPY --from=build /src/package.json ./
 # Server dependencies are bundled by electron-vite. Keep the desktop and build dependencies out.

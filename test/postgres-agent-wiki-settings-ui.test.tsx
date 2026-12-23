@@ -17,7 +17,7 @@ vi.mock('../src/renderer/src/rpc', async (original) => {
     call: async (method: string, params: unknown) => {
       // The models to pick from are read as the editor opens; these tests are about what it saves.
       if (method === 'aiOptions') {
-        return { providers: [], default: null }
+        return { accounts: [], providers: [], default: null }
       }
       calls.push({ method, params })
       if (failure) throw new Error(failure)

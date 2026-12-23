@@ -180,7 +180,10 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   network: 'ui.postgresAgents.failNetwork',
   interrupted: 'ui.postgresAgents.failInterrupted',
   'provider-unavailable': 'ui.postgresAgents.failProvider',
-  'files-unsupported': 'ui.postgresAgents.failFiles'
+  'files-unsupported': 'ui.postgresAgents.failFiles',
+  'signed-out': 'ui.postgresAgents.failSignedOut',
+  'plan-limit': 'ui.postgresAgents.failPlanLimit',
+  'program-missing': 'ui.postgresAgents.failProgram'
 }
 
 // What the line over the field says of one reply, and how it reads.

@@ -74,6 +74,8 @@ expect 'TUCANO_INSTALLATION_NAME: "Example"' "installation name"
 expect 'TUCANO_URL: "https://tucano.example.com"' "public URL"
 expect 'TUCANO_TRUST_PROXY: "1"' "trust proxy"
 expect 'TUCANO_CONNECTOR_INTERNAL_ORIGINS: "https://mcp.example.internal:8443"' "internal connectors"
+expect 'TUCANO_AI_PROCESSES: "4"' "calls to subscriptions"
+expect 'TUCANO_AI_PROCESS_MEMORY: "512"' "their memory"
 expect "kind: HTTPRoute" "HTTPRoute"
 expect 'storage: "2Gi"' "state size"
 expect 'storage: "512Mi"' "revocations size"
@@ -100,6 +102,7 @@ refuse "TUCANO_DATA in config" "${min[@]}" --set config.TUCANO_DATA=/data
 refuse "the SQLite chart's auth.token" "${min[@]}" --set auth.token=x
 refuse "the SQLite chart's otel" "${min[@]}" --set otel.endpoint=http://collector.example:4318
 refuse "a trust proxy that is not 0 or 1" "${min[@]}" --set-string config.TUCANO_TRUST_PROXY=yes
+refuse "too many calls to subscriptions" "${min[@]}" --set-string config.TUCANO_AI_PROCESSES=33
 refuse "an internal connector with a path" "${min[@]}" --set-string config.TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal/mcp
 refuse "a gateway without parentRefs" "${min[@]}" --set gateway.enabled=true
 
