@@ -8548,7 +8548,7 @@
   "ui.aiAccounts.expired": "The sign-in ended before it was finished. Start again.",
   "ui.aiAccounts.missing": "{program} couldn't be prepared on this server. Check the server's connection and try again. If it goes on, whoever runs the server can see what it needs in the documentation.",
   "ui.aiAccounts.plan": "Plan",
-  "ui.aiAccounts.rulesOpenai": "Sign in with your own subscription. OpenAI recommends an API key for automation, and its rules don't cover one subscription answering for several people. For a team, an API key is the safe choice.",
+  "ui.aiAccounts.rulesOpenai": "Sign in with your own subscription. OpenAI's terms don't let you make your account available to other people, and it recommends an API key for automation. For a team, an API key is the safe choice.",
   "ui.aiAccounts.stepType": "Enter this code there and allow the access.",
   "ui.aiAccounts.userCode": "Code to enter on the page",
   "ui.aiAccounts.deviceHint": "If the page doesn't take codes, turn on device code sign-in in ChatGPT's security settings. In a workspace, its administrator has to allow it.",

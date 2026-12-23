@@ -6681,7 +6681,7 @@
   "ui.aiAccounts.expired": "Oturum açma tamamlanmadan sona erdi. Baştan başla.",
   "ui.aiAccounts.missing": "{program} bu sunucuda hazırlanamadı. Sunucunun bağlantısını kontrol edip tekrar dene. Sürerse, sunucuyu yöneten kişi neye ihtiyaç olduğunu belgelerde görebilir.",
   "ui.aiAccounts.plan": "Plan",
-  "ui.aiAccounts.rulesOpenai": "Kendi aboneliğinle oturum aç. OpenAI otomasyon için API anahtarı önerir ve kuralları bir aboneliğin birden çok kişiye yanıt vermesini kapsamaz. Bir ekip için güvenli seçim API anahtarıdır.",
+  "ui.aiAccounts.rulesOpenai": "Kendi aboneliğinle oturum aç. OpenAI’nin koşulları hesabını başkalarının kullanımına sunmana izin vermez ve otomasyon için API anahtarı önerir. Bir ekip için güvenli seçim API anahtarıdır.",
   "ui.aiAccounts.stepType": "Orada bu kodu gir ve erişime izin ver.",
   "ui.aiAccounts.userCode": "Sayfaya girilecek kod",
   "ui.aiAccounts.deviceHint": "Sayfa kod kabul etmezse ChatGPT’nin güvenlik ayarlarından cihaz koduyla oturum açmayı aç. Bir çalışma alanında yöneticinin izin vermesi gerekir.",

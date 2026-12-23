@@ -87,22 +87,24 @@ Every provider follows the rules on this page: one tool call per answer, the sam
 
 ## Subscriptions
 
-The owner and administrators connect Claude subscriptions in **People and roles**, under **Subscriptions**, with no terminal and no API key. The [decision](adr/0012-assinaturas.md) explains the choices and what Anthropic's rules say. Read that part before a team uses one person's plan.
+The owner and administrators connect Claude and ChatGPT subscriptions in **People and roles**, under **Subscriptions**, with no terminal and no API key. The [decision](adr/0012-assinaturas.md) explains the choices and what Anthropic's and OpenAI's rules say. Read that part before a team uses one person's plan.
 
-1. Choose **Connect a subscription**, read the notice and name the account, such as "Claude Ana".
-2. Open the sign-in page, sign in at claude.ai and authorize. The first time, the server fetches Claude Code before it shows the page.
-3. Paste the code the page shows and finish.
+1. Choose **Connect a subscription**, then **Claude** or **ChatGPT**. Read the notice and name the account, such as "Claude Ana".
+2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code or Codex, before it shows the page.
+3. For Claude, paste the code the page shows and finish. For ChatGPT, type on the page the code the dialog shows. The dialog closes by itself.
 
-There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models.
+ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
-- **The credential** is written and read by Claude Code alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
-- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider.
+There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
+
+- **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
+- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it.
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
-- **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if Claude Code said so. Agents don't change accounts by themselves.
+- **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
-The code is in `src/core/engines/` (`confined.ts`, `claude-accounts.ts`, `claude-round.ts`, `claude-release.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table. The audit records who connected, signed in to and removed an account.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table and `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts. The audit records who connected, signed in to and removed an account.
 
 ## Files sent to an agent
 
@@ -264,10 +266,10 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with a stand-in for Claude Code. The second needs Docker on Linux with Landlock, and also runs the published program when `CLAUDE_PROGRAM` points at one for Linux. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM` and `CODEX_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
-npx vitest run test/claude-accounts.test.ts
+npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts
 CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```

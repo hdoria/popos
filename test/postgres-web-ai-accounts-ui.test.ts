@@ -466,7 +466,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     // ChatGPT's page takes the code instead, and the dialog ends by itself.
     await connect("ChatGPT Equipe");
     await dialog.getByRole("radio", { name: "ChatGPT" }).click();
-    await dialog.getByText("A OpenAI recomenda uma chave de API").waitFor();
+    await dialog.getByText("Os termos da OpenAI não deixam").waitFor();
     await both(page, "account-name-chatgpt");
     await dialog.getByRole("button", { name: "Continuar" }).click();
     await dialog.getByText(USER_CODE).waitFor();
