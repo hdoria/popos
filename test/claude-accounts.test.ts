@@ -43,6 +43,7 @@ import {
   listen,
   LOST,
   PAGE,
+  PERSONAL,
   programs,
   unconfined,
 } from "./helpers/fake-claude";
@@ -83,6 +84,8 @@ let dir = "";
 let fake: FakeClaude;
 let respond: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>;
 let host: PlanAccounts;
+// What it says of the settings of the account's workspace.
+let remote = PERSONAL;
 // Processes a test left running on purpose.
 let strays: number[] = [];
 
@@ -142,7 +145,12 @@ async function started(file = "child.pid"): Promise<number> {
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-claude-test-"));
   respond = () => ({ text: "Hi!" });
-  fake = await fakeClaude(dir, async (call, n) => await respond(call, n));
+  remote = PERSONAL;
+  fake = await fakeClaude(
+    dir,
+    async (call, n) => await respond(call, n),
+    () => remote
+  );
   host = make();
 });
 afterEach(async () => {
@@ -462,6 +470,56 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
+  // Its settings would run a hook, or send the conversation elsewhere, before
+  // the program says a word (docs/adr/0012).
+  it("sends nothing through an account whose workspace sets how it runs", async () => {
+    remote = "loaded";
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+      ok: false,
+      reason: "managed",
+    });
+    expect(fake.calls).toHaveLength(0);
+    // The workspace took them away.
+    remote = "none configured for this organization";
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  // Said by the published one (2.1.356).
+  it.each([
+    [
+      "unavailable",
+      "fetch failed \u2014 no policy applied (server error (500))",
+    ],
+    [
+      "unavailable",
+      "fetch failed \u2014 no policy applied (access denied (403))",
+    ],
+    [
+      "unavailable",
+      "fetch failed \u2014 using stale cache (server error (500)); none configured for this organization",
+    ],
+    ["unavailable", "checking\u2026 (fetch in progress; re-run in a moment)"],
+    ["unavailable", "not fetched \u2014 for a reason nobody knows yet"],
+    ["unavailable", ""],
+    [
+      "signed-out",
+      "fetch failed \u2014 no policy applied (authentication rejected (401))",
+    ],
+    [
+      "signed-out",
+      "not fetched \u2014 no usable credentials for the settings fetch",
+    ],
+  ])("sends nothing when nothing tells (%s): %s", async (reason, said) => {
+    remote = said;
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+      ok: false,
+      reason,
+    });
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("never runs where the program can't be held to its reach", async () => {
     await host.close();
     host = make({ confine: async () => await Promise.resolve(null) });
@@ -650,6 +708,26 @@ describe.runIf(unix)("signing in", () => {
     expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
     expect(signIns(folderOf(ONE))).toBe(0);
   });
+
+  it.each([
+    ["managed", "loaded"],
+    ["unsure", "fetch failed \u2014 no policy applied (server error (500))"],
+  ])(
+    "keeps no sign-in it could never answer with (%s)",
+    async (reason, said) => {
+      remote = said;
+      const { attempt } = host.signIn(of(ONE), taken());
+      await vi.waitFor(
+        () => {
+          expect(host.signInNow(ONE)?.state).toBe("waiting");
+        },
+        { timeout: 10_000 }
+      );
+      await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe(reason);
+      expect(host.signInNow(ONE)).toMatchObject({ reason, state: "failed" });
+      expect(signIns(folderOf(ONE))).toBe(0);
+    }
+  );
 
   it("says so too when the program can't be asked what it took", async () => {
     await host.close();

@@ -50,6 +50,7 @@ import {
   fakeClaude,
   GOOD,
   LOST,
+  PERSONAL,
   programs as standIns,
   unconfined,
 } from "./helpers/fake-claude";
@@ -129,6 +130,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // What Codex waits for before it says how its account is.
     let opens: () => FakeStatus | Promise<FakeStatus>;
     // What Codex says it runs with.
+    // What Claude Code says of the settings of the account's workspace.
+    let imposed = PERSONAL;
     let runsWith: FakeSettings;
     // What a round waits for before its program, as for a place of its own.
     let held: Promise<void> | undefined;
@@ -325,7 +328,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       respond = ({ account }) => ({
         text: `from ${account.slice(GOOD.length)}`,
       });
-      claude = await fakeClaude(dir, async (call, n) => await respond(call, n));
+      imposed = PERSONAL;
+      claude = await fakeClaude(
+        dir,
+        async (call, n) => await respond(call, n),
+        () => imposed
+      );
       person = () => "codex";
       opens = () => "said";
       runsWith = {};
@@ -1114,6 +1122,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       runsWith = {};
       await expect(s.ask(agent.id)).resolves.toMatchObject({
         said: "from codex",
+      });
+    }, 60_000);
+
+    it("doesn't answer through an account whose workspace sets how Claude Code runs, nor signs in to one, and says so", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Popcode");
+      const agent = await s.agent(through(id));
+      imposed = "loaded";
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "account-managed",
+        said: L("core.agentNotes.accountManaged"),
+        status: "failed",
+      });
+      expect(claude.calls).toHaveLength(0);
+      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe(
+        L("core.ai.accountManaged")
+      );
+      // The sign-in it had is as good as it was.
+      expect(signIns(path.join(dir, "ai-accounts", id))).toBe(1);
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      imposed = "none configured for this organization";
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        said: "from Claude-Popcode",
       });
     }, 60_000);
 

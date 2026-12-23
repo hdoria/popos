@@ -64,6 +64,11 @@ const args = process.argv.slice(2);
 const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 let input = "";
+if (args[0] === "doctor") {
+  const remote = await (await fetch("BRAIN_URL/doctor")).text();
+  process.stdout.write("Claude Code doctor\n\nRunning: native (2.1.356)\nManaged settings (remote): " + remote + "\nOrganization policy: Loaded from api.anthropic.com\n");
+  process.exit(0);
+}
 if (args[0] === "auth") {
   if (args[1] === "status") {
     const loggedIn = existsSync(file);
@@ -162,6 +167,10 @@ export interface FakeClaude {
   close: () => void;
 }
 
+// What it says of the settings of the account's workspace (2.1.356).
+export const PERSONAL =
+  "not fetched \u2014 requires an Enterprise or Team subscription";
+
 const isCall = (v: unknown): v is FakeCall =>
   isRecord(v) && Array.isArray(v.input) && Array.isArray(v.tools);
 
@@ -177,14 +186,20 @@ export async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-// Writes the program in `dir`. `answer` is asked for each call.
+// Writes the program in `dir`. `answer` is asked for each call, and `remote`
+// each time it is asked how the account stands.
 export async function fakeClaude(
   dir: string,
-  answer: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>
+  answer: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>,
+  remote: () => string = () => PERSONAL
 ): Promise<FakeClaude> {
   const calls: FakeCall[] = [];
   const server = createServer((req, res) => {
     const reply = async (): Promise<void> => {
+      if (req.url === "/doctor") {
+        res.end(remote());
+        return;
+      }
       let body = "";
       for await (const piece of req) {
         body += String(piece);
@@ -205,7 +220,7 @@ export async function fakeClaude(
     `#!${process.execPath}\n${SCRIPT.replace("PAGE_URL", PAGE)
       .replace("LOST_CODE", LOST)
       .replace("GOOD_CODE", GOOD)
-      .replace("BRAIN_URL", url)}`
+      .replaceAll("BRAIN_URL", url)}`
   );
   chmodSync(bin, 0o755);
   return {

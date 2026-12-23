@@ -176,4 +176,4 @@ jobs:
           export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/codex-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts
+          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts

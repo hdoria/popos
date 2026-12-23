@@ -6770,6 +6770,7 @@
   "core.ai.accountNameTaken": "{name} adında bir hesap zaten var. Başka bir ad seç.",
   "core.ai.accountCode": "Kod kabul edilmedi. Yeni bir kod almak için baştan başla.",
   "core.ai.accountBusy": "Bu hesapta zaten süren bir oturum açma var. Birkaç dakika sonra yeniden dene.",
+  "core.ai.accountManaged": "Bu hesabın çalışma alanı programa kendi ayarlarını dayatıyor, bu yüzden burada kullanılamaz. O çalışma alanının dışındaki bir hesapla oturum aç veya API anahtarı kullan.",
   "core.ai.accountUnsure": "Oturum açma doğrulanamadı ve hesap olduğu gibi kaldı. Baştan başla.",
   "core.remote.addressInvalid": "Bu bir sunucu adresi değil. https:// ile başlayan adresin tamamını yapıştır.",
   "core.remote.agentGone": "Bu ajan artık burada değil.",

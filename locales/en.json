@@ -1520,6 +1520,7 @@
   "core.ai.accountNameTaken": "There is already an account called {name}. Choose another name.",
   "core.ai.accountCode": "The code wasn't accepted. Start again to get a new one.",
   "core.ai.accountBusy": "A sign-in to this account is already under way. Try again in a few minutes.",
+  "core.ai.accountManaged": "This account's workspace imposes its own settings on the program, so it can't be used here. Sign in with an account outside that workspace, or use an API key.",
   "core.ai.accountUnsure": "The sign-in couldn't be confirmed, and the account is as it was. Start again.",
   "core.remote.addressInvalid": "That isn't a server address. Paste the whole address, starting with https://.",
   "core.remote.agentGone": "This agent isn't here anymore.",

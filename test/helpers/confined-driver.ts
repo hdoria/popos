@@ -4,7 +4,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32, deflateSync, zstdDecompressSync } from "node:zlib";
 
@@ -14,6 +13,7 @@ import type { Confine } from "../../src/core/engines/confined";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
+import { signedInFolder } from "./anthropic-itself";
 import { listen, programs, unconfined } from "./fake-claude";
 import { taken as keeps } from "./plan-folders";
 
@@ -29,8 +29,8 @@ const DIR = "/state/ai-accounts";
 const AT = 1;
 const ONE = `${DIR}/one/${AT}`;
 const TWO = `${DIR}/two/${AT}`;
-// The published program: with a key, signed in to a made-up subscription, or
-// that and given the largest pictures a message may bring.
+// The published program, signed in to a made-up subscription: after a sign-in
+// of its own, right away, or given the largest pictures a message may bring.
 const real = how === "real" || how === "subscribed" || how === "pictures";
 
 mkdirSync(ONE, { mode: 0o700, recursive: true });
@@ -178,14 +178,11 @@ const confine: Confine = async (reach, args) => {
       ? { ...command, args: [...command.args, "-c", to] }
       : command;
   }
-  return real && command !== null
+  // Not when it is asked of the account, whose workspace sends no settings to
+  // another address.
+  return real && command !== null && args[0] === "-p"
     ? {
-        args: [
-          `ANTHROPIC_BASE_URL=${url}`,
-          ...(how === "real" ? ["ANTHROPIC_API_KEY=sk-ant-not-a-key"] : []),
-          command.file,
-          ...command.args,
-        ],
+        args: [`ANTHROPIC_BASE_URL=${url}`, command.file, ...command.args],
         file: "env",
       }
     : command;
@@ -276,34 +273,8 @@ const signingIn = async (): Promise<object> => {
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
 const signIn = how === "real" ? await signingIn() : undefined;
-if (how === "subscribed") {
-  // As its own sign-in leaves the folder (2.1.356), for a person nobody is.
-  const files = {
-    ".claude.json": {
-      hasCompletedOnboarding: true,
-      oauthAccount: {
-        accountUuid: "aaaaaaaa-0000-4000-8000-000000000001",
-        displayName: "Dona Fixture",
-        emailAddress: "dona@example.com",
-        organizationName: "Casa Fixture",
-        organizationUuid: "bbbbbbbb-0000-4000-8000-000000000002",
-      },
-    },
-    ".credentials.json": {
-      claudeAiOauth: {
-        accessToken: "not-a-token",
-        expiresAt: Date.now() + 8 * 3_600_000,
-        refreshToken: "not-a-token-either",
-        scopes: ["user:inference", "user:profile"],
-        subscriptionType: "max",
-      },
-    },
-  };
-  for (const [name, value] of Object.entries(files)) {
-    writeFileSync(path.join(ONE, name), JSON.stringify(value), {
-      mode: 0o600,
-    });
-  }
+if (!codex && real) {
+  signedInFolder(ONE, "max");
 }
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));

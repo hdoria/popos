@@ -13,6 +13,7 @@ import { isRecord } from "../src/core/ai/service";
 import type { PlanAnswer } from "../src/core/engines/plan-round";
 import { PLAN_PROVIDERS } from "../src/shared/ai-accounts";
 import type { PlanProvider } from "../src/shared/ai-accounts";
+import { PERSONAL } from "./helpers/fake-claude";
 import { serverContainer } from "./helpers/server-container";
 import type { ServerContainer } from "./helpers/server-container";
 
@@ -26,6 +27,10 @@ const PROBE = String.raw`#!/usr/local/bin/node
 import { execFileSync } from "node:child_process";
 import { chmodSync, closeSync, fchmodSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+if (process.argv[2] === "doctor") {
+  console.log("Managed settings (remote): ${PERSONAL}");
+  process.exit(0);
+}
 const codex = process.argv[2] === "app-server";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const results = {

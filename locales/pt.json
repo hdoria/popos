@@ -1520,6 +1520,7 @@
   "core.ai.accountNameTaken": "Já existe uma conta chamada {name}. Escolha outro nome.",
   "core.ai.accountCode": "O código não foi aceito. Comece de novo para receber outro.",
   "core.ai.accountBusy": "Já há uma entrada em andamento nesta conta. Tente de novo em alguns minutos.",
+  "core.ai.accountManaged": "O workspace dessa conta impõe configurações próprias ao programa, e por isso ela não pode ser usada aqui. Entre com uma conta fora desse workspace ou use uma chave de API.",
   "core.ai.accountUnsure": "Não deu para confirmar a entrada, e a conta ficou como estava. Comece de novo.",
   "core.remote.addressInvalid": "Isso não é um endereço de servidor. Cole o endereço inteiro, começando com https://.",
   "core.remote.agentGone": "Este agente não está mais aqui.",

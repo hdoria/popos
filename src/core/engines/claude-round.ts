@@ -314,6 +314,27 @@ export function signedIn(json: string): SignedIn | undefined {
   return planNamed(status.subscriptionType);
 }
 
+// The settings an account's workspace sends, as `claude doctor` says them in
+// one line: that it sends none, that a personal plan has none, that they came,
+// or why they could not be asked for.
+const REMOTE = /(?<=^Managed settings \(remote\): ).+$/mu;
+const NONE =
+  /^(?:none configured for this organization|not fetched \S requires an Enterprise or Team subscription)$/u;
+const NOBODY = /credentials|\(401\)/u;
+
+// Why the account can't be used with what the program says of it. Undefined
+// only when it says that no workspace's settings apply.
+export function refusedBy(doctor: string): PlanFailure | undefined {
+  const said = REMOTE.exec(doctor)?.[0] ?? "";
+  if (NONE.test(said)) {
+    return undefined;
+  }
+  if (said.startsWith("loaded")) {
+    return "managed";
+  }
+  return NOBODY.test(said) ? "signed-out" : "unavailable";
+}
+
 // The page its sign-in prints, whole and at Anthropic's own address.
 export function signInPage(output: string): string | undefined {
   const found = /https:\/\/\S+(?=\s)/u.exec(output);

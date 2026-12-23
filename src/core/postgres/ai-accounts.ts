@@ -299,12 +299,14 @@ export class PostgresAiAccounts {
       code.length > SIGN_IN_CODE.max
         ? undefined
         : await this.programs.code(p.id, p.attempt, code);
-    if (signed === undefined || signed === "unsure") {
-      throw new Refusal(
-        signed === undefined
-          ? L("core.ai.accountCode")
-          : L("core.ai.accountUnsure")
-      );
+    if (signed === undefined || signed === "declined") {
+      throw new Refusal(L("core.ai.accountCode"));
+    }
+    if (signed === "managed") {
+      throw new Refusal(L("core.ai.accountManaged"));
+    }
+    if (signed === "unsure") {
+      throw new Refusal(L("core.ai.accountUnsure"));
     }
   }
 
