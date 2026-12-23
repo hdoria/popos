@@ -8,6 +8,16 @@ This module stores agents, private conversations and pending replies for one ins
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
 - In a team channel, mention an agent by handle. When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent. Both conditions must still hold at dispatch and publication. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 
+## Role, look and instructions
+
+Whoever holds `manage_agents` sets these three. A new agent has none of them.
+
+- The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
+- The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
+- The **instructions** hold up to 50,000 characters and 100,000 bytes. The limit in bytes keeps them within what Linux lets a subscription's program take as one argument.
+
+Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0060_agent_identity.sql` adds the columns.
+
 ## Archiving and restoring an agent
 
 Open the agent’s settings and choose **Archive**. To restore it, expand **Archived** in the sidebar, open its settings and choose **Reactivate**. Both actions ask for confirmation. An archived agent without a DM opens the confirmation directly from its row. Anyone who already has a DM can still read their own history, including threads and attachments. Sending a new message there or opening a new DM requires an active agent.
@@ -259,8 +269,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
-| `createAgent({ name, handle?, instructions?, wiki? })` | Makes an agent | `manage_agents` |
-| `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
+| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai? })` | Makes an agent | `manage_agents` |
+| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents` |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
@@ -283,7 +293,7 @@ The transport in these tests is local. The integration tests inspect what the pr
 
 ```sh
 npx vitest run test/agent-knowledge-*.test.ts test/postgres-agent-personal-docs-ui.test.tsx test/postgres-agent-wiki-settings-ui.test.tsx test/postgres-document-agent-access-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
 ```
 
 With Node.js 24, Docker and a disposable installation, run the following from the repository root.

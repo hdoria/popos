@@ -980,7 +980,7 @@ export class AgentReplies implements ChatAgents {
     const task = follow.length
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.instructions].filter(Boolean).join('\n\n')
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input, ...(background ? { background: { role: 'user', text: background.text } } : {}), sent: background?.sent ?? [] }
   }
 
