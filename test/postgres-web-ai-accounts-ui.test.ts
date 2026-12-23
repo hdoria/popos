@@ -779,9 +779,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await openPeople(bia);
     const theirs = account(bia, "Claude Equipe");
     await theirs.getByText("De Ana Ficticia").waitFor();
-    await expect(
-      answers(bia, "Claude Equipe").isDisabled()
-    ).resolves.toBeTruthy();
+    // Nothing to choose there: only its person widens it.
+    await theirs.getByText("Só para Ana Ficticia").waitFor();
+    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
     await expect(
       theirs.getByRole("button", { name: "Entrar" }).count()
     ).resolves.toBe(0);
@@ -819,9 +819,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     // Any administrator takes it back, and can't give it again.
     await openPeople(bia);
     await answers(bia, "Claude Equipe").selectOption("owner");
-    await expect
-      .poll(async () => await answers(bia, "Claude Equipe").isDisabled())
-      .toBeTruthy();
+    await theirs.getByText("Só para Ana Ficticia").waitFor();
+    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
 
     // ---------- suspending its person ends what runs ----------
     const third = `${GOOD}third-MM13`;
@@ -857,6 +856,34 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await both(ours, "audience-nobody", account(ours, "Claude Bia"));
     await openDmOn(ours, "Lia");
     await ours.getByText(refused).waitFor();
+
+    // ---------- back, and then a member: it answers them alone, and is theirs ----------
+    await openPeople(ours);
+    await ours.getByRole("button", { name: "Reativar Bia Ficticia" }).click();
+    await dialog.getByRole("button", { name: "Pronto" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await account(ours, "Claude Bia")
+      .getByText("Só para Bia Ficticia")
+      .waitFor();
+    await enter(bia, "Bia Ficticia");
+    await openPeople(bia);
+    await expect(answers(bia, "Claude Bia").inputValue()).resolves.toBe(
+      "owner"
+    );
+    await ours.getByLabel("Papel de Bia Ficticia").selectOption("member");
+    const kept = cardOf(bia, "Suas assinaturas");
+    await kept.waitFor();
+    await expect(cardOf(bia, "Assinaturas").count()).resolves.toBe(0);
+    const own = account(bia, "Claude Bia");
+    await own.getByText("Só para mim").waitFor();
+    await expect(
+      own.getByRole("button", { name: "Entrar" }).count()
+    ).resolves.toBe(0);
+    await both(bia, "audience-member", kept);
+    await own.getByRole("button", { name: "Remover" }).click();
+    await hers.getByRole("button", { name: "Remover" }).click();
+    await kept.waitFor({ state: "detached" });
+    await account(ours, "Claude Bia").waitFor({ state: "detached" });
     expect(errors).toStrictEqual([]);
   }, 300_000);
 });

@@ -4652,6 +4652,7 @@ const api: Handlers = {
   setAiDefault: postgresOnly,
   connectAiAccount: postgresOnly,
   signInAiAccount: postgresOnly,
+  myAiAccounts: postgresOnly,
   aiAccountSignIn: postgresOnly,
   finishAiAccount: postgresOnly,
   setAiAccountAudience: postgresOnly,

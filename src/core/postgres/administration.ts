@@ -46,7 +46,7 @@ import type { PersonAccess, Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
 import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
-import { removeAccountsOf } from './ai-account-owners'
+import { narrowAccountsOf, removeAccountsOf } from './ai-account-owners'
 import { drizzleOn } from './drizzle'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { pendingInvites } from './pending-invites'
@@ -612,6 +612,10 @@ export class PostgresAdministration {
       await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
       // Managing a team goes with the custom roles: made a member again, they manage one only if someone says so again.
       await c.query('UPDATE team_people SET manager = false WHERE person_id = $1 AND manager', [personId])
+      // So does lending their own subscription to everyone, which they could no longer take back.
+      if (role === 'member') {
+        await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
+      }
       const after = await holders(c)
       const invitesRevoked = await sweepInvites(c, actor.id, after, now)
       await audit(c, { actor: actor.id, kind: 'person.role', target: personId, detail: { from: target!.role, to: role }, at: now })
@@ -721,6 +725,7 @@ export class PostgresAdministration {
       // First, so a device being paired or signed out (they hold this row) finishes before its keys are read.
       await c.query('UPDATE people SET suspended_at = $2 WHERE id = $1', [personId, now])
       const stopped = await stopEverythingOf(c, personId, now)
+      await narrowAccountsOf(drizzleOn(c), personId, { at: now, by: actor.id })
       const invitesRevoked = await sweepInvites(c, actor.id, await holders(c), now)
       await audit(c, { actor: actor.id, kind: 'person.suspended', target: personId, at: now })
       return { notices: [{ type: 'person-removed', id: personId }], invitesRevoked, stopped, changedChannels: await closedChannelsOf(c, personId) }

@@ -2,8 +2,9 @@
 // keys (AiProviders.tsx): each account by the name it was given, whose it is,
 // whom it answers, how it stands, what is left of its plan, signing in again
 // and removing it. Only its own person signs in to it or lets it answer
-// everyone.
-import { useId, useState } from "react";
+// everyone, while they run the installation. After that they still see and
+// remove theirs.
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 
 import { PLANS } from "../../../shared/ai-accounts";
@@ -16,7 +17,7 @@ import type {
 import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
-import { toast } from "../store";
+import { toast, useStore } from "../store";
 import { AiAccountDialog } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
@@ -80,11 +81,14 @@ function usageOf(a: AiAccount, now = Date.now()): string[] {
   ];
 }
 
-function hintOf(a: AiAccount): string | undefined {
+function hintOf(a: AiAccount, runs: boolean): string | undefined {
   if (a.answers === "nobody") {
     return L("ui.aiAccounts.nobody", { person: a.owner });
   }
   if (a.state === "signed-out") {
+    if (!runs) {
+      return L("ui.aiAccounts.signedOutMember");
+    }
     return a.mine
       ? L("ui.aiAccounts.signedOutHint")
       : L("ui.aiAccounts.signedOutOther", { person: a.owner });
@@ -105,14 +109,16 @@ const everyoneRule = (provider: PlanProvider): string =>
   })[provider];
 
 // Whom it answers. An administrator can bring someone else's back to them
-// alone, never the other way.
+// alone, never the other way: then there is nothing to choose, only to read.
 function Audience({
   account: a,
   disabled,
   onPick,
+  runs,
 }: {
   account: AiAccount;
   disabled: boolean;
+  runs: boolean;
   onPick: (audience: AiAudience) => void;
 }): ReactNode {
   const id = useId();
@@ -122,6 +128,14 @@ function Audience({
   const alone = a.mine
     ? L("ui.aiAccounts.onlyMe")
     : L("ui.aiAccounts.onlyPerson", { person: a.owner });
+  if (a.answers === "owner" && !(a.mine && runs)) {
+    return (
+      <span className="ai-accounts__audience small">
+        <span className="muted">{L("ui.aiAccounts.answers")}</span>
+        <span>{alone}</span>
+      </span>
+    );
+  }
   return (
     <span className="ai-accounts__audience small">
       <label className="muted" htmlFor={id}>
@@ -130,7 +144,7 @@ function Audience({
       </label>
       <select
         className="truncate"
-        disabled={disabled || (!a.mine && a.answers === "owner")}
+        disabled={disabled}
         id={id}
         onChange={(e) => {
           onPick(e.target.value === "everyone" ? "everyone" : "owner");
@@ -144,12 +158,13 @@ function Audience({
   );
 }
 
+// `onSignIn`: left out for whoever no longer runs the installation.
 function Account({
   account: a,
   onSignIn,
 }: {
   account: AiAccount;
-  onSignIn: (signIn: AiSignIn) => void;
+  onSignIn?: (signIn: AiSignIn) => void;
 }): ReactNode {
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>): Promise<void> => {
@@ -193,7 +208,8 @@ function Account({
     }
   };
   const state = stateOf(a);
-  const hint = hintOf(a);
+  const runs = onSignIn !== undefined;
+  const hint = hintOf(a, runs);
   const details = [
     a.mine
       ? L("ui.aiAccounts.yours")
@@ -219,11 +235,12 @@ function Account({
           onPick={(audience) => {
             pick(audience).catch(failed);
           }}
+          runs={runs}
         />
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>
-        {a.mine && (
+        {a.mine && onSignIn !== undefined && (
           <button
             className="btn btn--sm"
             disabled={busy}
@@ -301,6 +318,43 @@ export function AiAccountsCard({
           }}
         />
       )}
+    </Card>
+  );
+}
+
+// For someone who connected one while they ran the installation, and no longer
+// does. Nothing where there is none.
+export function MyAiAccountsCard(): ReactNode {
+  const rev = useStore((s) => s.aiRev);
+  const [accounts, setAccounts] = useState<readonly AiAccount[]>([]);
+  useEffect(() => {
+    let live = true;
+    const read = async (): Promise<void> => {
+      try {
+        const found = await call("myAiAccounts");
+        if (live) {
+          setAccounts(found);
+        }
+      } catch {
+        // The last list stays until the next change.
+      }
+    };
+    read().catch(failed);
+    return () => {
+      live = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the list is old
+  }, [rev]);
+  return accounts.length === 0 ? null : (
+    <Card
+      lead={L("ui.aiAccounts.mineLead")}
+      title={L("ui.aiAccounts.mineTitle")}
+    >
+      <div className="table">
+        {accounts.map((a) => (
+          <Account account={a} key={a.id} />
+        ))}
+      </div>
     </Card>
   );
 }

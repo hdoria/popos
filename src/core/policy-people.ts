@@ -429,6 +429,7 @@ export const NEEDS: Record<Method, Need> = {
   setAiDefault: 'anyone',
   connectAiAccount: 'anyone',
   signInAiAccount: 'anyone',
+  myAiAccounts: 'anyone',
   aiAccountSignIn: 'anyone',
   finishAiAccount: 'anyone',
   setAiAccountAudience: 'anyone',

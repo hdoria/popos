@@ -1,5 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
-import type { AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
+import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
@@ -463,6 +463,8 @@ export interface Api {
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }
   // Signs in again to an account there is.
   signInAiAccount: (p: { id: string }) => AiSignIn
+  // The ones I signed in to, whatever my role is now: to see, restrict and remove them.
+  myAiAccounts: () => AiAccount[]
   // How this sign-in stands; null when it is no longer the account's. Only whoever started one knows its attempt.
   aiAccountSignIn: (p: { id: string; attempt: string }) => AiSignIn | null
   // The code the provider's page gave: it goes to the provider's own program and is not kept.

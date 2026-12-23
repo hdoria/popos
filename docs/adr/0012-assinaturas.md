@@ -77,15 +77,19 @@ Nenhum desses textos diz se a assinatura de uma pessoa pode responder a outras. 
 
 As regras da Anthropic e da OpenAI pedem que cada pessoa use a própria conta. Há também um motivo prático: com entrada por assinatura, o Claude Code põe o e-mail da conta no pedido ao modelo, em toda rodada, e nenhuma opção desliga isso. O Codex e o Grok não fazem isso: o teste com os programas publicados confere o que vai no pedido.
 
-Por isso a conta é de quem entrou nela e, de início, **responde só a essa pessoa**. Responder a todos é escolha dela, depois de um aviso. Administradores podem voltar para "Só para mim" ou remover, nunca ampliar a conta de outra pessoa nem entrar nela de novo.
+Por isso a conta é de quem entrou nela e, de início, **responde só a essa pessoa**. Responder a todos é escolha dela, depois de um aviso. Administradores podem voltar para "Só para mim" ou remover, nunca ampliar a conta de outra pessoa nem entrar nela de novo. A dona vê, restringe e remove a própria conta com qualquer papel. Conectar, entrar de novo e ampliar são só de quem administra a instalação.
 
 - **Decide quem pediu a resposta**, não quem escreveu o que está no contexto. A verificação fica no único lugar por onde o servidor escolhe quem responde, e quem chama tem de dizer por quem pede. Ela é refeita quando a chamada sai da fila, logo antes do envio. O Grok lê a pergunta de um arquivo e a envia assim que abre, então nele a última verificação é logo antes de abrir o programa. Uma mudança depois disso encerra o processo.
 - **Rotina** tem duas pessoas: quem escreveu o pedido e por quem ela roda. Uma conta "Só para mim" exige que as duas sejam a dona dela. Senão, um administrador usaria a conta de outro escrevendo uma rotina, ou rodando a dele.
 - **A recusa** não diz de quem é a conta, o nome, o plano nem se ela está funcionando.
 - **Suspender** a dona para a conta para todos, também no meio de uma resposta. **Remover** a pessoa apaga a conta: ninguém mais poderia entrar nela nem responder por ela. Quem deixa de ser administrador fica com a conta só para si.
+- **Voltar não reabre a conta para todos.** Suspender a dona, ou tirar dela a administração, grava "Só para mim" nas contas dela, na mesma transação e com uma linha no histórico. Reativada ou promovida de novo, ela escolhe outra vez, depois do aviso.
+- **Banco fora do ar** no meio de uma chamada também a para, porque ninguém sabe dizer quem ainda pode. O agente diz que o serviço está fora do ar, não que a conta é de outra pessoa.
 - **Contas que já existiam** ficam com quem entrou nelas por último, segundo o histórico, e passam a responder só a essa pessoa. A que não tem dona é apagada.
 
 Quem conecta a primeira conta a deixa como padrão da instalação. As outras pessoas recebem a recusa até a dona ampliar ou alguém escolher outro padrão. A tela avisa disso.
+
+**Risco aceito: quem reativa alguém pode entrar como essa pessoa.** [Reativar](../postgres-suspension.md) entrega a quem reativa um link que entra como a pessoa, e o `server.js pair` faz o mesmo para quem cuida do servidor. Com o link, daria para usar a assinatura dela, e ampliá-la se ela administrar a instalação. Só o dono e os administradores reativam, só o dono reativa um administrador, e o histórico guarda quem reativou e toda mudança de para quem a conta responde. Quem não quer correr esse risco remove a conta antes de suspender alguém, ou pede que a pessoa remova. Fechá-lo pediria que a conta exigisse nova entrada depois de cada reativação.
 
 ## O isolamento
 

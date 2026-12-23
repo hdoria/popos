@@ -10,7 +10,7 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type PostgresChat, conversationAt, conversationEvents } from './chat'
 import type { AiServices, AiSource } from './ai-services'
-import { aiServices, serviceOrRefuse } from './ai-services'
+import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import type { ReplyTurn } from './openai-responses'
 import { sees } from './opening'
@@ -77,6 +77,7 @@ export class DmSummaries {
         }
       })
       const result = await response
+      refuseUnanswered(result)
       if (!result.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(owner, id, result.text, version, askedAt)
     } finally {

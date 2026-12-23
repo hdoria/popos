@@ -12,7 +12,7 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import type { AiServices, AiSource } from './ai-services'
-import { aiServices, serviceOrRefuse } from './ai-services'
+import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
 import { database, storedMessage } from './message-store'
@@ -144,6 +144,7 @@ export class ThreadSummaries {
         return { draft, response }
       })
       const result = await response
+      refuseUnanswered(result)
       if (!result?.ok || result.calls?.length || !result.text.trim() || result.cut) throw new Refusal(L('core.dmSummary.failed'))
       await this.save(actorId, rootId, result.text, draft.root.version ?? 0, { draft, askedAt })
     } finally {
