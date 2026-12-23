@@ -152,24 +152,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       logged.push(args);
     };
 
-    const server = async () => {
+    const server = async (alone = true) => {
       const pool = await startInstallation(alpha);
       const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const run = standIns({
+        claude: async () => {
+          await held;
+          return claude.bin;
+        },
+        codex: async () => {
+          await held;
+          return codex.bin;
+        },
+      });
       const programs = new PlanAccounts({
         confine: unconfined,
         dir: path.join(dir, "ai-accounts"),
         memoryMb: 384,
         processes: 2,
-        programs: standIns({
-          claude: async () => {
-            await held;
-            return claude.bin;
-          },
-          codex: async () => {
-            await held;
-            return codex.bin;
-          },
-        }),
+        programs: { ...run, anthropic: { ...run.anthropic, alone } },
       });
       await programs.open(await planAccounts(pool));
       const news: string[] = [];
@@ -1016,8 +1017,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    // Two answers of one account can be recorded in any order. They overlap here
+    // because its program is let answer two at once.
     it("stays signed out whatever an answer that began before says", async () => {
-      const s = await server();
+      const s = await server(false);
       const id = await s.connect("Claude Hugo");
       const [one, two] = [
         await s.agent(through(id)),
