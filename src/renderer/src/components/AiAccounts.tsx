@@ -31,6 +31,9 @@ function stateOf(a: AiAccount): { label: string; tone: string } {
   if (a.signingIn) {
     return { label: L("ui.aiAccounts.signingIn"), tone: "tag" };
   }
+  if (a.answers === "nobody") {
+    return { label: L("ui.aiAccounts.paused"), tone: "tag" };
+  }
   return {
     limited: { label: L("ui.aiAccounts.limited"), tone: "tag tag--warn" },
     ready: { label: L("ui.aiAccounts.ready"), tone: "tag tag--ok" },

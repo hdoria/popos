@@ -6704,6 +6704,7 @@
   "ui.aiAccounts.onlyPerson": "Yalnızca {person}",
   "ui.aiAccounts.everyone": "Ajanla konuşan herkese",
   "ui.aiAccounts.nobody": "{person} adlı kişinin erişimi askıdayken kimseye yanıt vermez.",
+  "ui.aiAccounts.paused": "Duraklatıldı",
   "ui.aiAccounts.signedOutOther": "Yalnızca {person} yeniden oturum açabilir.",
   "ui.aiAccounts.startsYours": "Yalnızca sana yanıt verecek. Onu kullanan bir ajanla konuşan diğer kişiler, listede bunu değiştirene kadar reddedilir.",
   "ui.aiAccounts.everyoneTitle": "{name} herkese yanıt versin mi?",

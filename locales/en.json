@@ -8573,6 +8573,7 @@
   "ui.aiAccounts.onlyPerson": "Only {person}",
   "ui.aiAccounts.everyone": "Everyone who talks to the agent",
   "ui.aiAccounts.nobody": "It answers nobody while {person}'s access is suspended.",
+  "ui.aiAccounts.paused": "Paused",
   "ui.aiAccounts.signedOutOther": "Only {person} can sign in to it again.",
   "ui.aiAccounts.startsYours": "It will answer only you. Other people who talk to an agent that uses it are refused, until you choose otherwise in the list.",
   "ui.aiAccounts.everyoneTitle": "Let {name} answer everyone?",

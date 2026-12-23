@@ -31,7 +31,7 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 | Não se pode pagar, revender ou intermediar o uso de outra pessoa | Cada cliente entra com a própria conta. O PopOS não fornece assinatura |
 | Os limites dos planos supõem uso comum e individual | Não respondido para um agente que atende uma equipe |
 
-**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não está previsto e, numa leitura estrita, não é permitido. A Anthropic pode bloquear a conta sem aviso. A tela diz isso antes da entrada e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
+**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não está previsto e, numa leitura estrita, não é permitido. A Anthropic pode bloquear a conta sem aviso. Por isso a conta [responde só à dona](#para-quem-cada-assinatura-responde) até ela decidir o contrário. A tela diz isso antes da entrada e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
 
 ## O que dizem as regras da OpenAI
 
@@ -39,13 +39,27 @@ Lidas em 23/12/2026.
 
 | Regra | Aqui |
 | --- | --- |
-| A pessoa não pode compartilhar a credencial nem pôr a conta à disposição de outras ([termos de uso](https://openai.com/policies/terms-of-use/)). No plano de empresa, uma conta individual não serve a várias pessoas ([contrato de serviços](https://openai.com/policies/services-agreement/)) | Cada cliente entra com a própria conta. Um agente que atende a equipe pela conta de uma pessoa, numa leitura estrita, não é permitido |
+| A pessoa não pode compartilhar a credencial nem pôr a conta à disposição de outras ([termos de uso](https://openai.com/policies/terms-of-use/)). No plano de empresa, uma conta individual não serve a várias pessoas ([contrato de serviços](https://openai.com/policies/services-agreement/)) | Cada cliente entra com a própria conta. Um agente que atende a equipe pela conta de uma pessoa, numa leitura estrita, não é permitido, e só acontece se a dona escolher |
 | A chave de API é o padrão recomendado para automação ([autenticação](https://developers.openai.com/codex/auth)) | A tela diz isso antes da entrada |
 | O Codex não deve ser exposto em ambientes públicos ou não confiáveis (mesma página) | Só quem é da instalação fala com os agentes. O programa não executa nada e fica preso |
 | O mesmo arquivo de entrada não serve a trabalhos simultâneos (guia de integração contínua) | Uma conta ChatGPT responde a uma chamada por vez |
 | Um aplicativo pago ou hospedado que use o plano pela entrada própria da OpenAI pede um formulário de interesse ([uso do plano em aplicativos](https://developers.openai.com/siwc/token-sharing-open-source)) | O PopOS não usa essa entrada, e sim a do Codex. Não respondido se um PopOS hospedado e vendido cai na mesma exigência |
 
 Como no Claude, oferecer a função a clientes pede confirmação por escrito, aqui da OpenAI.
+
+## Para quem cada assinatura responde
+
+As regras das duas empresas pedem que cada pessoa use a própria conta. Há também um motivo prático: com entrada por assinatura, o Claude Code põe o e-mail da conta no pedido ao modelo, em toda rodada, e nenhuma opção desliga isso. O Codex não faz isso: o teste com o programa publicado confere que o e-mail da entrada não está no pedido.
+
+Por isso a conta é de quem entrou nela e, de início, **responde só a essa pessoa**. Responder a todos é escolha dela, depois de um aviso. Administradores podem voltar para "Só para mim" ou remover, nunca ampliar a conta de outra pessoa nem entrar nela de novo.
+
+- **Decide quem pediu a resposta**, não quem escreveu o que está no contexto. A verificação fica no único lugar por onde o servidor escolhe quem responde, e quem chama tem de dizer por quem pede.
+- **Rotina** tem duas pessoas: quem escreveu o pedido e por quem ela roda. Uma conta "Só para mim" exige que as duas sejam a dona dela. Senão, um administrador usaria a conta de outro escrevendo uma rotina, ou rodando a dele.
+- **A recusa** não diz de quem é a conta, o nome, o plano nem se ela está funcionando.
+- **Suspender** a dona para a conta para todos, também no meio de uma resposta. **Remover** a pessoa apaga a conta: ninguém mais poderia entrar nela nem responder por ela. Quem deixa de ser administrador fica com a conta só para si.
+- **Contas que já existiam** ficam com quem entrou nelas por último, segundo o histórico, e passam a responder só a essa pessoa. A que não tem dona é apagada.
+
+Quem conecta a primeira conta a deixa como padrão da instalação. As outras pessoas recebem a recusa até a dona ampliar ou alguém escolher outro padrão. A tela avisa disso.
 
 ## O isolamento
 
@@ -82,12 +96,13 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
+| Conta que não atende quem pediu | O agente recusa, sem dizer de quem ela é |
 
 O agente nunca troca de conta sozinho: isso gastaria o plano de outra pessoa. Uma conta reserva, escolhida por quem administra, pode vir depois. As palavras do programa não chegam à tela nem ao log.
 
 ## Depois de restaurar um backup
 
-As pastas das contas e o programa ficam fora da cópia. As contas voltam como "Precisa entrar de novo", com os nomes e as escolhas dos agentes.
+As pastas das contas e o programa ficam fora da cópia. As contas voltam como "Precisa entrar de novo", com os nomes e as escolhas dos agentes, e respondendo só à dona: ela pode ter restringido a conta depois da cópia.
 
 ## Limites aceitos
 

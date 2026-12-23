@@ -95,7 +95,7 @@ The owner and administrators connect Claude and ChatGPT subscriptions in **Peopl
 
 ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
-There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
+There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
 - **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it.
@@ -104,7 +104,39 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table and `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts. The audit records who connected, signed in to and removed an account.
+### Whom a subscription answers
+
+A subscription belongs to the person who signed in to it, and starts out answering only them. In **Subscriptions**, that person can choose **Everyone who talks to the agent**, after a notice about the plan, the provider's rules and, for Claude, the account's email, which Claude Code sends to the model with every answer.
+
+| | The account's person | Another administrator, or the owner |
+| --- | --- | --- |
+| Let it answer everyone | yes | no |
+| Make it answer only its person | yes | yes |
+| Sign in to it again, see the page or the code | yes | no |
+| Cancel a sign-in, remove the account | yes | yes |
+
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, before anything leaves. Other people's messages may be in the context.
+
+| What needs the model | Who asked |
+| --- | --- |
+| A message in a DM, an @ in a channel, a new try, a continuation | Whoever wrote the message or tried again |
+| Summaries, a wiki page, a question about documents | Whoever clicked |
+| Where to file a document that arrives | Whoever added it |
+| A [routine](postgres-routines.md) | Both the person it runs for and the last one to save it. An account that answers only its person needs both to be them |
+
+Approving an action calls no model.
+
+Anyone else gets a refusal. In a conversation the reply ends as `account-private`, with a note from the agent. It says neither whose account it is, nor its name, plan or state. Agents don't change accounts by themselves. The agent's editor and the installation's default warn when the account answers only one person.
+
+An account answers only while its person is here:
+
+- **Suspended**, it answers nobody. It goes on as before when they are [reactivated](postgres-suspension.md).
+- **No longer an administrator**, it answers only them, because they could no longer take back the choice to answer everyone.
+- **Removed, or gone by their own choice**, the account goes too: it is signed out of and its folder is deleted.
+
+Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers.
+
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, and who changed whom it answers.
 
 ## Files sent to an agent
 
@@ -271,7 +303,7 @@ Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts
 CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-ai-audience.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 
 For the web server and the browser, build first and run the PostgreSQL proofs. The browser test needs Chromium from the lockfile's Playwright.

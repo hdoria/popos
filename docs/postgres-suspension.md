@@ -30,6 +30,7 @@ Ninguém suspende o dono nem a si mesmo. São sensíveis `manage_members` e `man
 | `server.js pair` | Recusa e diz que a conta está suspensa |
 | Convites que a pessoa criou | Os que ninguém usou são cancelados, como na remoção |
 | Respostas de agentes em andamento | Canceladas. A chamada ao serviço de IA é interrompida e nada é gravado |
+| [Assinatura de IA](postgres-agents.md#whom-a-subscription-answers) que a pessoa conectou | Para de responder a todos, e as chamadas em andamento são interrompidas, também as de outras pessoas. Volta como estava na reativação |
 | Ações à espera de aprovação e perguntas de agentes | Expiram |
 | Leitura num [serviço conectado](postgres-connectors.md#in-an-answer) | O que o serviço responder é descartado, e a resposta não é publicada |
 | Ação num serviço, já aprovada | Não sai, se ainda não saiu. Uma que já saiu termina, e o resultado fica registrado |
