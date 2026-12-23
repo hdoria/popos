@@ -241,6 +241,11 @@ export class PlanAccounts {
             )
         );
       } catch (error) {
+        if (this.gone.has(of.id)) {
+          // Removed meanwhile: whoever asked looks at what became of it.
+          await before(signal, round.still);
+          return UNASKED;
+        }
         return error === MISSING ? { ok: false, reason: "missing" } : UNASKED;
       } finally {
         this.calls -= 1;
@@ -462,14 +467,14 @@ export class PlanAccounts {
     return attempt?.finishing === true ? attempt.outcome : undefined;
   }
 
-  // The code of this very attempt, once. Undefined when it was not taken, and
-  // rejects when what it made could not be recorded: either way the account is
-  // as it was.
+  // The code of this very attempt, once. Undefined when it was not taken,
+  // "unsure" when nothing tells, and rejects when what it made could not be
+  // recorded: in all of them the account is as it was.
   async code(
     account: string,
     attemptId: string,
     code: string
-  ): Promise<SignedIn | undefined> {
+  ): Promise<SignedIn | "unsure" | undefined> {
     const attempt = this.attempts.get(account);
     if (
       attempt?.now.state !== "waiting" ||
@@ -492,9 +497,10 @@ export class PlanAccounts {
     if (outcome !== undefined && "lost" in outcome) {
       throw outcome.lost;
     }
-    return outcome !== undefined && "signed" in outcome
-      ? outcome.signed
-      : undefined;
+    if (outcome !== undefined && "failed" in outcome) {
+      return outcome.failed === "unsure" ? "unsure" : undefined;
+    }
+    return outcome?.signed;
   }
 
   cancel(account: string): void {

@@ -351,6 +351,26 @@ describe.runIf(unix)("a call", () => {
     }
   );
 
+  // Linux keeps the environment of one nobody may read from everyone.
+  it.runIf(process.platform === "linux")(
+    "ends what left its group and hides what it was started with",
+    async () => {
+      respond = () => ({ hang: true, leaves: true, sealed: true });
+      const stop = new AbortController();
+      const answer = host.answer(of(ONE), ROUND, stop.signal);
+      const pid = await started("stray.pid");
+      strays.push(pid);
+      await vi.waitFor(() => {
+        expect(() => readFileSync(`/proc/${pid}/environ`)).toThrow("EACCES");
+      });
+      stop.abort();
+      await answer;
+      await vi.waitFor(() => {
+        expect(alive(pid)).toBeFalsy();
+      });
+    }
+  );
+
   // Read from /proc, which only Linux has.
   it.runIf(process.platform === "linux")(
     "ends one that takes more memory than it may, and leaves the others",
@@ -625,8 +645,30 @@ describe.runIf(unix)("signing in", () => {
       },
       { timeout: 10_000 }
     );
-    await expect(host.code(ONE, attempt, LOST)).resolves.toBeUndefined();
-    expect(host.signInNow(ONE)).toMatchObject({ reason: "refused" });
+    await expect(host.code(ONE, attempt, LOST)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
+  it("says so too when the program can't be asked what it took", async () => {
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("status")) {
+          throw new Error("no room left");
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    const { attempt } = host.signIn(of(ONE), taken());
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
     expect(signIns(folderOf(ONE))).toBe(0);
   });
 

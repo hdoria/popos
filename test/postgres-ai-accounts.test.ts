@@ -628,6 +628,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           L("core.ai.accountBusy")
         );
       });
+      // Nor by the same code given twice.
+      const twice = { attempt: signIn.attempt, code: `${GOOD}first`, id };
+      await expect(refusal(accounts.finish(owner, twice))).resolves.toBe(
+        L("core.ai.accountCode")
+      );
       await expect(refusal(accounts.signIn(owner, id))).resolves.toBe(
         L("core.ai.accountBusy")
       );
@@ -647,7 +652,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const s = await server();
       const id = await s.connect("Claude Hugo");
       const agent = await s.agent(through(id));
-      await expect(s.signIn(id, LOST)).resolves.toBe(L("core.ai.accountCode"));
+      await expect(s.signIn(id, LOST)).resolves.toBe(
+        L("core.ai.accountUnsure")
+      );
       expect(signIns(path.join(dir, "ai-accounts", id))).toBe(1);
       await expect(s.ai.settings(owner)).resolves.toMatchObject({
         accounts: [{ name: "Claude Hugo", state: "ready" }],
@@ -1167,7 +1174,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("sends nothing its person lost, or changed, while it waited", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");
-      const waiting = async (change?: string) => {
+      const waiting = async (change?: string | (() => Promise<void>)) => {
         const agent = await s.agent(through(id));
         let go: (() => void) | undefined;
         held = new Promise((resolve) => {
@@ -1179,9 +1186,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const [now] = await s.replies.replies(member, dm.id);
           expect(now?.status).toBe("running");
         });
-        if (change !== undefined) {
+        if (typeof change === "string") {
           await sql.query(change, [dm.id, agent.id]);
         }
+        await (typeof change === "function" ? change() : undefined);
         go?.();
         return await asked;
       };
@@ -1211,6 +1219,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           `UPDATE ai_accounts SET status = 'signed-out' WHERE id = '${id}' AND $1 <> $2`
         )
       ).resolves.toMatchObject({ reason: "signed-out", status: "failed" });
+      await sql.query("UPDATE ai_accounts SET status = 'ready'");
+      await expect(
+        waiting(async () => {
+          // It waits for the program to sign out with, which is held.
+          const gone = s.ai.accounts.remove(owner, id);
+          ends.push(async () => {
+            await gone;
+          });
+          await vi.waitFor(async () => {
+            await expect(names(s)).resolves.toStrictEqual(["Claude Popcode"]);
+          });
+        })
+      ).resolves.toMatchObject({
+        reason: "provider-unavailable",
+        status: "failed",
+      });
       expect(claude.calls).toHaveLength(1);
     }, 60_000);
 

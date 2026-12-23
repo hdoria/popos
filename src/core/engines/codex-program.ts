@@ -26,6 +26,7 @@ import {
   threadOf,
 } from "./codex-round";
 import type { Started } from "./confined";
+import { UNSURE } from "./plan-program";
 import type {
   NotSignedIn,
   PlanProgram,
@@ -170,7 +171,7 @@ async function signIn(
   }
   return signedIn === true
     ? codexPlan(await codex.ask("account/read", {}))
-    : undefined;
+    : UNSURE;
 }
 
 export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({

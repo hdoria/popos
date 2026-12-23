@@ -64,6 +64,7 @@ const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
     managed: L("ui.aiAccounts.managed"),
     missing: L("ui.aiAccounts.missing", { program: PLANS[provider].program }),
     refused: L("ui.aiAccounts.refused"),
+    unsure: L("ui.aiAccounts.unsure"),
   })[reason];
 
 function Foot({

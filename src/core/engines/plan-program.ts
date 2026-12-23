@@ -29,6 +29,8 @@ export interface NotSignedIn {
   failed: SignInRefused;
 }
 
+export const UNSURE: NotSignedIn = { failed: "unsure" };
+
 export const planNamed = (plan: unknown): SignedIn =>
   typeof plan === "string" && /^[a-z][a-z0-9 _-]{0,30}$/iu.test(plan)
     ? { plan }

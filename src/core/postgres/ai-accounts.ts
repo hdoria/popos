@@ -295,11 +295,16 @@ export class PostgresAiAccounts {
   ): Promise<void> {
     await this.look(actorId, p.id);
     const code = p.code.trim();
-    if (
-      code.length > SIGN_IN_CODE.max ||
-      (await this.programs.code(p.id, p.attempt, code)) === undefined
-    ) {
-      throw new Refusal(L("core.ai.accountCode"));
+    const signed =
+      code.length > SIGN_IN_CODE.max
+        ? undefined
+        : await this.programs.code(p.id, p.attempt, code);
+    if (signed === undefined || signed === "unsure") {
+      throw new Refusal(
+        signed === undefined
+          ? L("core.ai.accountCode")
+          : L("core.ai.accountUnsure")
+      );
     }
   }
 
