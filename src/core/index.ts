@@ -87,7 +87,7 @@ import { Vault } from './vault'
 import { COFRE, pageOrigin } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { downloadsFolder } from './downloads'
-import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, osOf, shellCommand, terminalCommand } from './platform'
+import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, openWindowsPowerShell, osOf, shellCommand, terminalCommand } from './platform'
 import { ChromeBrowsers, hasChrome } from './chrome'
 import { checkFolder, Computers, dockerMissing, folderName, lentWhereTheyAre, noDocker, type Shooter } from './computer'
 import { Memories } from './memory'
@@ -4848,7 +4848,7 @@ function installer(command: string): { opened: boolean; command: string; needsNo
     // A PowerShell window running a small script: the install commands are PowerShell.
     const script = join(dataDir, 'install.ps1')
     writeFileSync(script, `${command}\r\n`)
-    spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/c', 'start', '"Tucano"', 'powershell.exe', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', `"${script}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+    openWindowsPowerShell(script)
     return { opened: true, command }
   }
   const term = terminalCommand(command, osOf(), onPath)
