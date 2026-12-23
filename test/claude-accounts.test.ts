@@ -406,6 +406,41 @@ describe.runIf(unix)("signing in", () => {
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
   });
 
+  it("tells when a sign-in ends on its own, and why", async () => {
+    const failed = vi.fn<() => void>();
+    const ended = async (reason: string): Promise<void> => {
+      await vi.waitFor(
+        () => {
+          expect(host.signInNow(ONE)).toMatchObject({ reason });
+        },
+        { timeout: 10_000 }
+      );
+      expect(failed).toHaveBeenCalledOnce();
+      failed.mockClear();
+    };
+    host.signIn(ONE, failed);
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    const { attempt } = host.signInNow(ONE) ?? { attempt: "" };
+    await host.code(ONE, attempt, "wrong-code");
+    await ended("refused");
+    // Whoever gives up already knows.
+    host.signIn(ONE, failed);
+    host.cancel(ONE);
+    // One that leaves before its page can't run here.
+    await host.close();
+    host = make({
+      confine: async () =>
+        await Promise.resolve({ args: ["-e", ""], file: process.execPath }),
+    });
+    host.signIn(ONE, failed);
+    await ended("missing");
+  });
+
   it("only shows a page of the provider's own", () => {
     expect(signInPage(`visit:\n${PAGE}\n`)).toBe(PAGE);
     expect(signInPage(PAGE)).toBeUndefined();

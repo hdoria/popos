@@ -86,7 +86,8 @@ export async function offersAccount(
 
 interface AiAccountsOptions {
   programs: PlanPrograms;
-  // An account changed on its own: its plan's limit, or signed out.
+  // An account changed on its own: its plan's limit, signed out, or a sign-in
+  // that ended.
   changed?: (() => void) | undefined;
   // Whether the server's own settings answer by default: then no account takes
   // their place on its own.
@@ -226,14 +227,14 @@ export class PostgresAiAccounts {
         throw new Refusal(L("core.ai.accountNameTaken", { name }));
       }
     });
-    return { id, signIn: this.programs.signIn(id) };
+    return { id, signIn: this.programs.signIn(id, this.o.changed) };
   }
 
   // Another sign-in to an account there is. What it has goes on answering until
   // the new one is finished.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
     await this.look(actorId, id);
-    return this.programs.signIn(id);
+    return this.programs.signIn(id, this.o.changed);
   }
 
   async signInNow(actorId: string, id: string): Promise<AiSignIn | null> {

@@ -72,6 +72,7 @@ interface Attempt {
   // Its code was given: what comes of it is told by `code`.
   given: boolean;
   closed: boolean;
+  fail: (reason: "missing" | "refused" | "expired") => void;
 }
 
 // Ours, and a single name: it becomes a folder's.
@@ -252,21 +253,26 @@ export class ClaudeAccounts {
   // ---------- signing in ----------
 
   // Starts a sign-in, in place of one still open for this account. What the
-  // folder has stays until another sign-in is finished.
-  signIn(account: string): AiSignIn {
+  // folder has stays until another sign-in is finished. `failed` hears it end on
+  // its own.
+  signIn(account: string, failed?: () => void): AiSignIn {
     this.cancel(account);
     const attempt: Attempt = {
       closed: false,
+      fail: (reason) => {
+        if (attempt.closed || attempt.now.state === "failed") {
+          return;
+        }
+        attempt.now = { attempt: attempt.now.attempt, reason, state: "failed" };
+        failed?.();
+      },
       given: false,
       now: { attempt: randomUUID(), state: "preparing" },
       output: "",
     };
     this.attempts.set(account, attempt);
-    const fail = (reason: "missing" | "refused" | "expired"): void => {
-      attempt.now = { attempt: attempt.now.attempt, reason, state: "failed" };
-    };
     attempt.timer = setTimeout(() => {
-      fail("expired");
+      attempt.fail("expired");
       void attempt.child?.stop();
     }, SIGN_IN_MS + PAGE_MS);
     attempt.timer.unref();
@@ -275,11 +281,14 @@ export class ClaudeAccounts {
         await within(async (home) => {
           await this.page(account, attempt, home);
         });
-        if (!attempt.given && attempt.now.state !== "failed") {
-          fail("expired");
+        if (!attempt.given) {
+          // One that left before its page never ran as it should.
+          attempt.fail(
+            attempt.now.state === "preparing" ? "missing" : "expired"
+          );
         }
       } catch {
-        fail("missing");
+        attempt.fail("missing");
       }
     };
     void open();
@@ -360,7 +369,7 @@ export class ClaudeAccounts {
         return status;
       }
     }
-    attempt.now = { attempt: attemptId, reason: "refused", state: "failed" };
+    attempt.fail("refused");
     return undefined;
   }
 
