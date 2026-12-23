@@ -1,10 +1,12 @@
-// Signing in to a subscription (docs/adr/0012), with no terminal: whose plan
-// it is and a name for the account, then the provider's own page in another
-// tab. Claude's page gives a code to bring back here, which goes to the
-// provider's own program on the server and is kept nowhere else. ChatGPT's and
-// Grok's ask for the one shown here.
-import { useEffect, useId, useState } from "react";
-import type { ReactNode, SyntheticEvent } from "react";
+// Adding an account an agent answers through, from one button: first what kind,
+// a subscription (docs/adr/0012) or a provider's key (AiKeyDialog.tsx). A
+// subscription starts at once under a name made from the plan and the person,
+// and its sign-in is the provider's own page in another tab, with no terminal.
+// Claude's page gives a code to bring back here, which goes to the provider's
+// own program on the server and is kept nowhere else. ChatGPT's and Grok's ask
+// for the one shown here. Signing in again to an account goes the same way.
+import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import {
   ACCOUNT_NAME,
@@ -18,14 +20,19 @@ import type {
   PlanProvider,
 } from "../../../shared/ai-accounts";
 import { AI_CATALOG } from "../../../shared/ai-providers";
+import type { KeyProvider } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
+import { ENGINE_LOGOS } from "../engine-logos";
 import { call } from "../rpc";
-import { toast } from "../store";
+import { toast, useStore, youPerson } from "../store";
+import { KeyForm, keyTitle } from "./AiKeyDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
 import { Icon } from "./ui";
 
 const POLL_MS = 1500;
+// "Claude de Ana", then "Claude de Ana 2" up to this many.
+const NAME_TRIES = 9;
 
 interface Current {
   id: string;
@@ -33,6 +40,45 @@ interface Current {
   // Why the server didn't take the code, in its words.
   said?: string;
 }
+
+// What the dialog shows. plan: the account `name` is being made, or signed in
+// to once `current` (useSignIn) says how. refused: why it could not be made.
+type Step =
+  | { kind: "choose" }
+  | { kind: "key" }
+  | { kind: "plan"; provider: PlanProvider; name: string }
+  | { kind: "refused"; provider: PlanProvider; said: string };
+
+const LOOKS: Record<
+  PlanProvider,
+  {
+    logo: { hex: string; path: string } | undefined;
+    rule: () => string;
+    rules: () => string;
+    // What may be in the way at a page that takes a code.
+    pageHint: (() => string) | undefined;
+  }
+> = {
+  anthropic: {
+    logo: ENGINE_LOGOS.claude,
+    pageHint: undefined,
+    rule: () => L("ui.aiAccounts.rule"),
+    rules: () => L("ui.aiAccounts.rules"),
+  },
+  openai: {
+    logo: ENGINE_LOGOS.codex,
+    pageHint: () => L("ui.aiAccounts.deviceHint"),
+    rule: () => L("ui.aiAccounts.ruleOpenai"),
+    rules: () => L("ui.aiAccounts.rulesOpenai"),
+  },
+  // No mark of xAI's has a license we could confirm (engine-logos.ts).
+  xai: {
+    logo: undefined,
+    pageHint: () => L("ui.aiAccounts.deviceHintXai"),
+    rule: () => L("ui.aiAccounts.ruleXai"),
+    rules: () => L("ui.aiAccounts.rulesXai"),
+  },
+};
 
 const ended = (attempt: string): AiSignIn => ({
   attempt,
@@ -48,19 +94,6 @@ const connected = (): void => {
   toast(L("ui.aiAccounts.connected"), undefined, "ok");
 };
 
-const rulesOf = (provider: PlanProvider): string =>
-  ({
-    anthropic: L("ui.aiAccounts.rules"),
-    openai: L("ui.aiAccounts.rulesOpenai"),
-    xai: L("ui.aiAccounts.rulesXai"),
-  })[provider];
-
-// What may be in the way at a page that takes a code.
-const pageHintOf = (provider: PlanProvider): string =>
-  provider === "xai"
-    ? L("ui.aiAccounts.deviceHintXai")
-    : L("ui.aiAccounts.deviceHint");
-
 const reasonOf = (
   reason: "missing" | "refused" | "expired",
   provider: PlanProvider
@@ -71,15 +104,88 @@ const reasonOf = (
     refused: L("ui.aiAccounts.refused"),
   })[reason];
 
+// The names to try, in order. Names are the installation's, so someone else's
+// account may hold one this person can't see.
+function namesFor(
+  provider: PlanProvider,
+  person: string
+): [string, ...string[]] {
+  const first = person.trim().split(/\s+/u)[0]?.slice(0, 20) ?? "";
+  const plan = PLANS[provider].name;
+  const base = (
+    first === "" ? plan : L("ui.aiAccounts.autoName", { person: first, plan })
+  ).slice(0, ACCOUNT_NAME.max - 2);
+  return [
+    base,
+    ...Array.from(
+      { length: NAME_TRIES - 1 },
+      (_, i) => `${base} ${String(i + 2)}`
+    ),
+  ];
+}
+
+// The server says a name is taken with the name in it, in any language, and no
+// other refusal of a new account names it.
+const takenName = (error: unknown, name: string): boolean =>
+  message(error).includes(name);
+
+// A new account under the first of the names no one has.
+async function connectAs(
+  provider: PlanProvider,
+  [name, ...rest]: [string, ...string[]],
+  trying: (name: string) => void
+): Promise<Current> {
+  trying(name);
+  try {
+    return await call("connectAiAccount", { name, provider });
+  } catch (error) {
+    const [next, ...after] = rest;
+    if (next === undefined || !takenName(error, name)) {
+      throw error;
+    }
+    return await connectAs(provider, [next, ...after], trying);
+  }
+}
+
+function Mark({ provider }: { provider: PlanProvider }): ReactNode {
+  const { logo } = LOOKS[provider];
+  return (
+    <span
+      aria-hidden
+      className={`catalog__logo ${logo === undefined ? "ai-accounts__ink" : ""}`}
+      style={logo === undefined ? undefined : { background: `#${logo.hex}` }}
+    >
+      {logo === undefined ? (
+        <b>{PLANS[provider].name[0]}</b>
+      ) : (
+        <svg fill="currentColor" height={20} viewBox="0 0 24 24" width={20}>
+          <path d={logo.path} />
+        </svg>
+      )}
+    </span>
+  );
+}
+
 function Foot({
   children,
+  onBack,
   onClose,
 }: {
   children?: ReactNode;
+  onBack?: () => void;
   onClose: () => void;
 }): ReactNode {
   return (
     <footer className="modal__foot row--wrap">
+      {onBack !== undefined && (
+        <button
+          className="btn btn--ghost btn--sm"
+          onClick={onBack}
+          type="button"
+        >
+          <Icon name="back" size={14} /> {L("ui.connections.back")}
+        </button>
+      )}
       <span className="grow" />
       <button
         className="btn btn--ghost btn--sm"
@@ -93,207 +199,204 @@ function Foot({
   );
 }
 
-// Said before every sign-in, the first and the next ones.
-const Rules = ({ provider }: { provider: PlanProvider }): ReactNode => (
-  <p className="ai-accounts__rules small">{rulesOf(provider)}</p>
-);
-
-function NameStep({
-  onClose,
-  onProvider,
-  onStarted,
-  provider,
-}: {
-  onClose: () => void;
-  onProvider: (provider: PlanProvider) => void;
-  onStarted: (current: Current) => void;
-  provider: PlanProvider;
-}): ReactNode {
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const hint = useId();
-  const start = async (e: SyntheticEvent): Promise<void> => {
-    e.preventDefault();
-    if (name.trim() === "" || busy) {
-      return;
-    }
-    setBusy(true);
-    try {
-      onStarted(
-        await call("connectAiAccount", { name: name.trim(), provider })
-      );
-    } catch (error_) {
-      setError(message(error_));
-      setBusy(false);
-    }
-  };
+// Said before every sign-in, the first and the next ones: one line, and the
+// whole of it on asking.
+function Rules({ provider }: { provider: PlanProvider }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const whole = useId();
+  const look = LOOKS[provider];
   return (
-    <form
-      onSubmit={(e) => {
-        start(e).catch(failed);
-      }}
-    >
-      <div
-        aria-label={L("ui.aiAccounts.plan")}
-        className="segmented segmented--wide"
-        role="radiogroup"
-      >
-        {PLAN_PROVIDERS.map((p) => (
-          <button
-            aria-checked={p === provider}
-            className={p === provider ? "is-active" : ""}
-            disabled={busy}
-            key={p}
-            onClick={() => {
-              onProvider(p);
-            }}
-            role="radio"
-            type="button"
-          >
-            {PLANS[p].name}
-          </button>
-        ))}
-      </div>
-      <Rules provider={provider} />
-      <p className="small">{L("ui.aiAccounts.startsYours")}</p>
-      <label className="field">
-        <span className="field__label">{L("ui.aiAccounts.name")}</span>
-        <input
-          aria-describedby={hint}
-          autoComplete="off"
-          autoFocus
-          disabled={busy}
-          maxLength={ACCOUNT_NAME.max}
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-          placeholder={L("ui.aiAccounts.nameExample", {
-            plan: PLANS[provider].name,
-          })}
-          value={name}
-        />
-        <span className="hint" id={hint}>
-          {L("ui.aiAccounts.nameHint")}
-        </span>
-      </label>
-      {error !== null && (
-        <p className="field__error" role="alert">
-          {error}
-        </p>
-      )}
-      <Foot onClose={onClose}>
+    <div className="ai-accounts__rules small">
+      <p className="ai-accounts__rule">
+        <span>{look.rule()}</span>
         <button
-          className="btn btn--primary btn--sm"
-          disabled={busy || name.trim() === ""}
-          type="submit"
+          aria-controls={whole}
+          aria-expanded={open}
+          className="icon-btn icon-btn--sm"
+          onClick={() => {
+            setOpen(!open);
+          }}
+          title={L("ui.aiAccounts.rulesMore")}
+          type="button"
         >
-          {L("ui.aiAccounts.next")}
+          <Icon name="info" size={14} />
+          <span className="sr-only">{L("ui.aiAccounts.rulesMore")}</span>
         </button>
-      </Foot>
-    </form>
+      </p>
+      <p hidden={!open} id={whole}>
+        {look.rules()}
+      </p>
+    </div>
   );
 }
 
-function PreparingStep({
+function Choose({
+  keys,
   onClose,
-  provider,
+  onPick,
 }: {
+  keys: boolean;
   onClose: () => void;
-  provider: PlanProvider;
+  onPick: (step: { kind: "key" } | PlanProvider) => void;
 }): ReactNode {
   return (
     <>
-      <p role="status">
-        {L("ui.aiAccounts.preparing", { program: PLANS[provider].program })}
-      </p>
-      <p className="muted small">
-        {L("ui.aiAccounts.preparingHint", {
-          company: AI_CATALOG[provider].name,
-        })}
-      </p>
+      <ul className="ai-accounts__kinds">
+        {PLAN_PROVIDERS.map((p) => (
+          <li key={p}>
+            <button
+              className="ai-accounts__kind"
+              onClick={() => {
+                onPick(p);
+              }}
+              type="button"
+            >
+              <Mark provider={p} />
+              <span className="catalog__text">
+                <strong>{PLANS[p].name}</strong>
+                <span className="muted small">
+                  {L("ui.aiAccounts.kindPlan", {
+                    company: AI_CATALOG[p].name,
+                    program: PLANS[p].program,
+                  })}
+                </span>
+              </span>
+              <Icon name="chevron" size={14} />
+            </button>
+          </li>
+        ))}
+        {keys && (
+          <li>
+            <button
+              className="ai-accounts__kind"
+              onClick={() => {
+                onPick({ kind: "key" });
+              }}
+              type="button"
+            >
+              <span aria-hidden className="catalog__logo catalog__logo--own">
+                <Icon name="key" size={18} />
+              </span>
+              <span className="catalog__text">
+                <strong>{L("ui.aiProviders.key")}</strong>
+                <span className="muted small">
+                  {L("ui.aiAccounts.kindKey")}
+                </span>
+              </span>
+              <Icon name="chevron" size={14} />
+            </button>
+          </li>
+        )}
+      </ul>
       <Foot onClose={onClose} />
     </>
   );
 }
 
-function PageLink({ url }: { url: string }): ReactNode {
-  return (
-    <a
-      autoFocus
-      className="btn btn--sm"
-      href={url}
-      rel="noreferrer"
-      target="_blank"
-    >
-      {L("ui.aiAccounts.open")} <Icon name="link" size={12} />
-    </a>
-  );
-}
-
-// The page asks for this code, and the program on the server hears from it.
-function DeviceStep({
-  code,
-  onClose,
-  provider,
-  url,
-}: {
-  code: string;
-  onClose: () => void;
-  provider: PlanProvider;
-  url: string;
-}): ReactNode {
+function useCopy(text: string): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   const copy = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
       toast(L("ui.harnessKeys.couldntCopySelectTheText"));
     }
   };
+  return [
+    copied,
+    () => {
+      copy().catch(failed);
+    },
+  ];
+}
+
+// The provider's page, opened by the person's own click so no browser takes it
+// for a pop-up, or its address to open elsewhere.
+function Go({
+  provider,
+  url,
+}: {
+  provider: PlanProvider;
+  url: string;
+}): ReactNode {
+  const [copied, copy] = useCopy(url);
+  return (
+    <p className="ai-accounts__go">
+      <a
+        autoFocus
+        className="btn btn--primary btn--lg"
+        href={url}
+        rel="noreferrer"
+        target="_blank"
+      >
+        {L("ui.aiAccounts.signInWith", { plan: PLANS[provider].name })}{" "}
+        <Icon name="link" size={14} />
+      </a>
+      <button className="btn btn--lg" onClick={copy} type="button">
+        <Icon name={copied ? "check" : "copy"} size={14} />{" "}
+        {copied ? L("ui.aiAccounts.linkCopied") : L("ui.aiAccounts.copyLink")}
+      </button>
+    </p>
+  );
+}
+
+// The page asks for this code, and the program on the server hears from it.
+function DeviceCode({
+  code,
+  provider,
+}: {
+  code: string;
+  provider: PlanProvider;
+}): ReactNode {
+  const [copied, copy] = useCopy(code);
+  const hint = LOOKS[provider].pageHint;
   return (
     <>
-      <ol className="ai-accounts__steps small">
-        <li>{L("ui.aiAccounts.stepOpen", { host: new URL(url).host })}</li>
-        <li>{L("ui.aiAccounts.stepType")}</li>
-      </ol>
       <p className="ai-accounts__code">
         <code aria-label={L("ui.aiAccounts.userCode")}>{code}</code>
-        <button
-          className="btn btn--sm"
-          onClick={() => {
-            copy().catch(failed);
-          }}
-          type="button"
-        >
+        <button className="btn btn--sm" onClick={copy} type="button">
           <Icon name={copied ? "check" : "copy"} size={14} />{" "}
           {copied ? L("ui.harnessKeys.copied") : L("ui.harnessKeys.copy")}
         </button>
       </p>
-      <PageLink url={url} />
-      <p className="hint">{pageHintOf(provider)}</p>
+      {hint !== undefined && <p className="hint">{hint()}</p>}
       <p className="muted small" role="status">
         {L("ui.aiAccounts.waiting")}
       </p>
-      <Foot onClose={onClose} />
     </>
   );
 }
 
-function CodeStep({
+function Waiting({
   busy,
-  onClose,
+  foot,
   onCode,
+  provider,
+  shownAs,
   url,
+  userCode,
 }: {
   busy: boolean;
-  onClose: () => void;
+  foot: (submit?: ReactNode) => ReactNode;
   onCode: (code: string) => void;
+  provider: PlanProvider;
+  shownAs: ReactNode;
   url: string;
+  userCode: string | undefined;
 }): ReactNode {
   const [code, setCode] = useState("");
+  if (userCode !== undefined) {
+    return (
+      <>
+        <p>{L("ui.aiAccounts.deviceLead")}</p>
+        <Go provider={provider} url={url} />
+        <DeviceCode code={userCode} provider={provider} />
+        {shownAs}
+        {foot()}
+      </>
+    );
+  }
   return (
     <form
       onSubmit={(e) => {
@@ -303,12 +406,8 @@ function CodeStep({
         }
       }}
     >
-      <ol className="ai-accounts__steps small">
-        <li>{L("ui.aiAccounts.stepOpen", { host: new URL(url).host })}</li>
-        <li>{L("ui.aiAccounts.stepAllow")}</li>
-        <li>{L("ui.aiAccounts.stepPaste")}</li>
-      </ol>
-      <PageLink url={url} />
+      <p>{L("ui.aiAccounts.codeLead")}</p>
+      <Go provider={provider} url={url} />
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.code")}</span>
         <input
@@ -319,11 +418,12 @@ function CodeStep({
             setCode(e.target.value);
           }}
           spellCheck={false}
-          type="password"
+          type="text"
           value={code}
         />
       </label>
-      <Foot onClose={onClose}>
+      {shownAs}
+      {foot(
         <button
           className="btn btn--primary btn--sm"
           disabled={busy || code.trim() === ""}
@@ -331,31 +431,10 @@ function CodeStep({
         >
           {busy ? L("ui.aiAccounts.finishing") : L("ui.aiAccounts.finish")}
         </button>
-      </Foot>
+      )}
     </form>
   );
 }
-
-const WaitingStep = ({
-  onClose,
-  provider,
-  url,
-  userCode,
-  ...rest
-}: Parameters<typeof CodeStep>[0] & {
-  provider: PlanProvider;
-  userCode: string | undefined;
-}): ReactNode =>
-  userCode === undefined ? (
-    <CodeStep {...rest} onClose={onClose} url={url} />
-  ) : (
-    <DeviceStep
-      code={userCode}
-      onClose={onClose}
-      provider={provider}
-      url={url}
-    />
-  );
 
 // Where the sign-in stands, read again while it can change on its own.
 function useSignIn(
@@ -390,16 +469,130 @@ function useSignIn(
   return [current, setCurrent];
 }
 
+const Retry = ({ onClick }: { onClick: () => void }): ReactNode => (
+  <button
+    autoFocus
+    className="btn btn--primary btn--sm"
+    onClick={onClick}
+    type="button"
+  >
+    {L("ui.aiAccounts.retry")}
+  </button>
+);
+
+const titleOf = (step: Step, again: AiAccount | undefined): string => {
+  if (again !== undefined) {
+    return L("ui.aiAccounts.againTitle", { name: again.name });
+  }
+  if (step.kind === "plan" || step.kind === "refused") {
+    return L("ui.aiAccounts.connectTitle", { plan: PLANS[step.provider].name });
+  }
+  return step.kind === "key"
+    ? keyTitle(undefined)
+    : L("ui.aiAccounts.addTitle");
+};
+
+function PlanStep({
+  again,
+  current,
+  finishing,
+  foot,
+  onCode,
+  provider,
+  shownAs: name,
+}: {
+  again: (id: string) => void;
+  current: Current | null;
+  finishing: boolean;
+  foot: (submit?: ReactNode) => ReactNode;
+  onCode: (id: string, attempt: string, code: string) => void;
+  provider: PlanProvider;
+  // The name a new account is made under.
+  shownAs: string | undefined;
+}): ReactNode {
+  const signIn = current?.signIn;
+  const shownAs =
+    name === undefined ? null : (
+      <p className="muted small">
+        {L("ui.aiAccounts.shownAs", { name })} {L("ui.aiAccounts.startsYours")}
+      </p>
+    );
+  if (
+    current === null ||
+    signIn === undefined ||
+    signIn.state === "preparing"
+  ) {
+    return (
+      <>
+        <Rules provider={provider} />
+        <p role="status">
+          {L("ui.aiAccounts.preparing", { program: PLANS[provider].program })}
+        </p>
+        <p className="muted small">
+          {L("ui.aiAccounts.preparingHint", {
+            company: AI_CATALOG[provider].name,
+          })}
+        </p>
+        {shownAs}
+        {foot()}
+      </>
+    );
+  }
+  if (signIn.state === "waiting") {
+    return (
+      <>
+        <Rules provider={provider} />
+        <Waiting
+          busy={finishing}
+          foot={foot}
+          key={signIn.attempt}
+          onCode={(code) => {
+            onCode(current.id, signIn.attempt, code);
+          }}
+          provider={provider}
+          shownAs={shownAs}
+          url={signIn.url}
+          userCode={signIn.userCode}
+        />
+      </>
+    );
+  }
+  if (signIn.state === "failed") {
+    return (
+      <>
+        <Rules provider={provider} />
+        <p className="note note--error" role="alert">
+          {current.said ?? reasonOf(signIn.reason, provider)}
+        </p>
+        {foot(
+          <Retry
+            onClick={() => {
+              again(current.id);
+            }}
+          />
+        )}
+      </>
+    );
+  }
+  return null;
+}
+
 export function AiAccountDialog({
   account,
+  keys,
   onClose,
 }: {
   // Signing in again to this one, already started. Unset: a new account.
   account?: { of: AiAccount; signIn: AiSignIn };
+  // The providers a key may still be added for, by whoever may add one.
+  keys?: readonly KeyProvider[];
   onClose: () => void;
 }): ReactNode {
-  const [provider, setProvider] = useState<PlanProvider>(
-    account?.of.provider ?? "anthropic"
+  const person = useStore((s) => youPerson(s)?.name ?? s.me.name);
+  const [step, setStep] = useState<Step>(
+    account === undefined
+      ? { kind: "choose" }
+      : { kind: "plan", name: account.of.name, provider: account.of.provider }
   );
   const [finishing, setFinishing] = useState(false);
   const [current, setCurrent] = useSignIn(
@@ -408,6 +601,9 @@ export function AiAccountDialog({
       : { id: account.of.id, signIn: account.signIn },
     finishing
   );
+  // Which making of an account the dialog still waits for: one it left, by
+  // going back or closing, goes as soon as it comes.
+  const making = useRef(0);
   const done = current?.signIn.state === "done";
   useEffect(() => {
     if (done) {
@@ -415,6 +611,50 @@ export function AiAccountDialog({
       onClose();
     }
   }, [done, onClose]);
+  const cancel = async (): Promise<void> => {
+    making.current += 1;
+    if (current !== null) {
+      const { attempt } = current.signIn;
+      await call("cancelAiAccount", { attempt, id: current.id });
+    }
+  };
+  const leave = (): void => {
+    cancel().catch(failed);
+    onClose();
+  };
+  // A new account no one signed in to goes with its attempt (the server's
+  // cancel), and its name with it.
+  const back = async (): Promise<void> => {
+    await cancel();
+    setCurrent(null);
+    setStep({ kind: "choose" });
+  };
+  const make = async (provider: PlanProvider): Promise<void> => {
+    making.current += 1;
+    const mine = making.current;
+    const still = (): boolean => making.current === mine;
+    try {
+      const made = await connectAs(
+        provider,
+        namesFor(provider, person),
+        (name) => {
+          if (still()) {
+            setStep({ kind: "plan", name, provider });
+          }
+        }
+      );
+      if (still()) {
+        setCurrent(made);
+      } else {
+        const { attempt } = made.signIn;
+        await call("cancelAiAccount", { attempt, id: made.id });
+      }
+    } catch (error) {
+      if (still()) {
+        setStep({ kind: "refused", provider, said: message(error) });
+      }
+    }
+  };
   const finish = async (
     id: string,
     attempt: string,
@@ -433,66 +673,70 @@ export function AiAccountDialog({
   const again = async (id: string): Promise<void> => {
     setCurrent({ id, signIn: await call("signInAiAccount", { id }) });
   };
-  const leave = (): void => {
-    if (current !== null) {
-      const { attempt } = current.signIn;
-      call("cancelAiAccount", { attempt, id: current.id }).catch(failed);
-    }
-    onClose();
-  };
-  const signIn = current?.signIn;
+  const onBack =
+    account === undefined
+      ? () => {
+          back().catch(failed);
+        }
+      : undefined;
+  const foot = (submit?: ReactNode): ReactNode => (
+    <Foot onBack={onBack} onClose={leave}>
+      {submit}
+    </Foot>
+  );
   return (
-    <Modal
-      className="ai-accounts__dialog"
-      onClose={leave}
-      title={
-        account === undefined
-          ? L("ui.aiAccounts.connectTitle", { plan: PLANS[provider].name })
-          : L("ui.aiAccounts.againTitle", { name: account.of.name })
-      }
-    >
-      {account !== undefined && <Rules provider={provider} />}
-      {current === null && (
-        <NameStep
+    <Modal onClose={leave} title={titleOf(step, account?.of)}>
+      {step.kind === "choose" && (
+        <Choose
+          keys={keys !== undefined && keys.length > 0}
           onClose={onClose}
-          onProvider={setProvider}
-          onStarted={setCurrent}
-          provider={provider}
-        />
-      )}
-      {signIn?.state === "preparing" && (
-        <PreparingStep onClose={leave} provider={provider} />
-      )}
-      {current !== null && signIn?.state === "waiting" && (
-        <WaitingStep
-          busy={finishing}
-          key={signIn.attempt}
-          onClose={leave}
-          onCode={(code) => {
-            finish(current.id, signIn.attempt, code).catch(failed);
+          onPick={(picked) => {
+            if (typeof picked === "string") {
+              make(picked).catch(failed);
+            } else {
+              setStep(picked);
+            }
           }}
-          provider={provider}
-          url={signIn.url}
-          userCode={signIn.userCode}
         />
       )}
-      {current !== null && signIn?.state === "failed" && (
+      {step.kind === "key" && (
+        <KeyForm
+          onBack={() => {
+            setStep({ kind: "choose" });
+          }}
+          onClose={onClose}
+          provider={undefined}
+          providers={keys ?? []}
+        />
+      )}
+      {step.kind === "plan" && (
+        <PlanStep
+          again={(id) => {
+            again(id).catch(failed);
+          }}
+          current={current}
+          finishing={finishing}
+          foot={foot}
+          onCode={(id, attempt, code) => {
+            finish(id, attempt, code).catch(failed);
+          }}
+          provider={step.provider}
+          shownAs={account === undefined ? step.name : undefined}
+        />
+      )}
+      {step.kind === "refused" && (
         <>
+          <Rules provider={step.provider} />
           <p className="note note--error" role="alert">
-            {current.said ?? reasonOf(signIn.reason, provider)}
+            {step.said}
           </p>
-          <Foot onClose={leave}>
-            <button
-              autoFocus
-              className="btn btn--primary btn--sm"
+          {foot(
+            <Retry
               onClick={() => {
-                again(current.id).catch(failed);
+                make(step.provider).catch(failed);
               }}
-              type="button"
-            >
-              {L("ui.aiAccounts.retry")}
-            </button>
-          </Foot>
+            />
+          )}
         </>
       )}
     </Modal>

@@ -1,11 +1,12 @@
-// The AI providers of an installation on PostgreSQL (docs/postgres-agents.md),
-// in People and roles, for the owner and administrators: connecting one with
-// its key, checking, replacing and removing the key, and the model that
-// answers by default. A key is typed here and never comes back: the server
+// The AI accounts of an installation on PostgreSQL (docs/postgres-agents.md),
+// in People and roles, for the owner and administrators: one card with its
+// subscriptions (AiAccounts.tsx), its providers' keys and the model that
+// answers by default, and one button that adds either (AiAccountDialog.tsx).
+// A key is checked, replaced and removed here and never comes back: the server
 // says its last characters. The list is read again on every 'ai' event and when
 // an agent changes provider.
 import { useEffect, useId, useState } from "react";
-import type { SyntheticEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import type { AiAccount } from "../../../shared/ai-accounts";
 import { AI_CATALOG, KEY_PROVIDERS } from "../../../shared/ai-providers";
@@ -20,11 +21,12 @@ import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
-import { AiAccountsCard } from "./AiAccounts";
+import { AiAccountDialog } from "./AiAccountDialog";
+import { AiAccountList } from "./AiAccounts";
+import { KeyDialog } from "./AiKeyDialog";
 import { AiModelSelect } from "./AiModelSelect";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
-import { Modal } from "./Modal";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
 
@@ -264,116 +266,6 @@ function DefaultModel({ settings }: { settings: AiSettings }): ReactNode {
   );
 }
 
-function KeyDialog({
-  onClose,
-  provider: fixed,
-  providers,
-}: {
-  onClose: () => void;
-  provider: KeyProvider | undefined;
-  providers: readonly KeyProvider[];
-}): ReactNode {
-  const [picked, setPicked] = useState(fixed ?? providers[0]);
-  const [key, setKey] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const hint = useId();
-  const save = async (e: SyntheticEvent): Promise<void> => {
-    e.preventDefault();
-    if (picked === undefined || key.trim() === "" || busy) {
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await call("connectAiProvider", { key: key.trim(), provider: picked });
-      onClose();
-    } catch (error_) {
-      setError(message(error_));
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      onClose={onClose}
-      title={
-        fixed === undefined
-          ? L("ui.aiProviders.connectTitle")
-          : L("ui.aiProviders.replaceTitle", {
-              provider: AI_CATALOG[fixed].name,
-            })
-      }
-    >
-      <form
-        onSubmit={(e) => {
-          save(e).catch(failed);
-        }}
-      >
-        {fixed === undefined && (
-          <label className="field">
-            <span className="field__label">{L("ui.aiProviders.provider")}</span>
-            <select
-              disabled={busy}
-              onChange={(e) => {
-                setPicked(providers.find((p) => p === e.target.value));
-                setError(null);
-              }}
-              value={picked}
-            >
-              {providers.map((p) => (
-                <option key={p} value={p}>
-                  {AI_CATALOG[p].name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="field">
-          <span className="field__label">{L("ui.aiProviders.key")}</span>
-          <input
-            aria-describedby={hint}
-            autoComplete="off"
-            autoFocus
-            disabled={busy}
-            onChange={(e) => {
-              setKey(e.target.value);
-              setError(null);
-            }}
-            spellCheck={false}
-            type="password"
-            value={key}
-          />
-          <span className="hint" id={hint}>
-            {L("ui.aiProviders.keyHint")}
-          </span>
-        </label>
-        {error !== null && (
-          <p className="field__error" role="alert">
-            {error}
-          </p>
-        )}
-        <footer className="modal__foot row--wrap">
-          <span className="grow" />
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={onClose}
-            type="button"
-          >
-            {L("ui.dialogs.cancel")}
-          </button>
-          <button
-            className="btn btn--primary btn--sm"
-            disabled={busy || key.trim() === ""}
-            type="submit"
-          >
-            {busy ? L("ui.aiProviders.checking") : L("ui.aiProviders.save")}
-          </button>
-        </footer>
-      </form>
-    </Modal>
-  );
-}
-
 // The settings as the server has them now, whether they could not be read, and
 // how to ask again.
 function useAiSettings(): [AiSettings | null, boolean, () => void] {
@@ -420,53 +312,58 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
   ];
 }
 
-const NoKeys = ({ signedIn }: { signedIn: boolean }): ReactNode => (
-  <p className="muted small">
-    {signedIn ? L("ui.aiProviders.emptyKeys") : L("ui.aiProviders.empty")}
-  </p>
-);
-
+// Every account agents answer through, added from one button: subscriptions,
+// then providers' keys, then the model that answers by default.
 export function AiProvidersCard(): ReactNode {
   const [settings, unread, retry] = useAiSettings();
-  // The provider whose key is being typed; "new": still to be picked.
-  const [typing, setTyping] = useState<KeyProvider | "new" | null>(null);
+  const [adding, setAdding] = useState(false);
+  // The provider whose key is being replaced.
+  const [typing, setTyping] = useState<KeyProvider | null>(null);
 
   const connections = settings?.connections ?? [];
+  const accounts = settings?.accounts ?? [];
   const left = KEY_PROVIDERS.filter(
     (p) => !connections.some((c) => c.provider === p)
   );
-  const signedIn =
-    settings?.accounts.some((a) => a.signedInAt !== undefined) ?? false;
+  const signedIn = accounts.some((a) => a.signedInAt !== undefined);
   return (
-    <>
-      {settings !== null && <AiAccountsCard accounts={settings.accounts} />}
-      <Card
-        action={
-          settings !== null && left.length > 0 ? (
-            <button
-              className="btn btn--primary btn--sm"
-              onClick={() => {
-                setTyping("new");
-              }}
-              type="button"
-            >
-              <Icon name="plus" size={14} /> {L("ui.aiProviders.connect")}
-            </button>
-          ) : undefined
-        }
-        lead={L("ui.aiProviders.lead")}
-        title={L("ui.aiProviders.title")}
-      >
-        {unread && <LoadFailed retry={retry} />}
-        {settings === null && !unread && (
-          <p className="muted small" role="status">
-            {L("ui.account.loading")}
-          </p>
+    <Card
+      action={
+        settings === null ? undefined : (
+          <button
+            className="btn btn--primary btn--sm"
+            onClick={() => {
+              setAdding(true);
+            }}
+            type="button"
+          >
+            <Icon name="plus" size={14} /> {L("ui.aiProviders.add")}
+          </button>
+        )
+      }
+      lead={L("ui.aiProviders.lead")}
+      title={L("ui.aiProviders.title")}
+    >
+      {unread && <LoadFailed retry={retry} />}
+      {settings === null && !unread && (
+        <p className="muted small" role="status">
+          {L("ui.account.loading")}
+        </p>
+      )}
+      {settings !== null &&
+        accounts.length === 0 &&
+        connections.length === 0 && (
+          <p className="muted small">{L("ui.aiProviders.empty")}</p>
         )}
-        {settings !== null && connections.length === 0 && (
-          <NoKeys signedIn={signedIn} />
-        )}
-        {connections.length > 0 && (
+      {accounts.length > 0 && (
+        <section className="ai-providers__part">
+          <h3>{L("ui.aiAccounts.title")}</h3>
+          <AiAccountList accounts={accounts} />
+        </section>
+      )}
+      {connections.length > 0 && (
+        <section className="ai-providers__part">
+          <h3>{L("ui.aiProviders.keys")}</h3>
           <div className="table">
             {connections.map((c) => (
               <Connection
@@ -481,21 +378,28 @@ export function AiProvidersCard(): ReactNode {
               />
             ))}
           </div>
+        </section>
+      )}
+      {settings !== null &&
+        (connections.length > 0 || signedIn || settings.default !== null) && (
+          <DefaultModel settings={settings} />
         )}
-        {settings !== null &&
-          (connections.length > 0 || signedIn || settings.default !== null) && (
-            <DefaultModel settings={settings} />
-          )}
-        {typing !== null && (
-          <KeyDialog
-            onClose={() => {
-              setTyping(null);
-            }}
-            provider={typing === "new" ? undefined : typing}
-            providers={left}
-          />
-        )}
-      </Card>
-    </>
+      {adding && (
+        <AiAccountDialog
+          keys={left}
+          onClose={() => {
+            setAdding(false);
+          }}
+        />
+      )}
+      {typing !== null && (
+        <KeyDialog
+          onClose={() => {
+            setTyping(null);
+          }}
+          provider={typing}
+        />
+      )}
+    </Card>
   );
 }

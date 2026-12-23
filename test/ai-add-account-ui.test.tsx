@@ -1,0 +1,356 @@
+// Every AI account in one card, added from one button (AiProviders.tsx,
+// AiAccountDialog.tsx): first what kind, then a subscription starts at once
+// under a name of its own, with the provider's page one click away, or a key is
+// typed. The rules read in one line, whole on asking, and an account asks to be
+// signed in to only once its sign-in is gone.
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { State } from "../src/renderer/src/store";
+import type { AiAccount, AiSignIn } from "../src/shared/ai-accounts";
+import type { AiSettings } from "../src/shared/ai-providers";
+import type { Method, Params, Result } from "../src/shared/rpc";
+import type { Person } from "../src/shared/types";
+
+const { window, document } = parseHTML(
+  '<!doctype html><html><body><div id="root"></div></body></html>'
+);
+Object.assign(globalThis, {
+  document,
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  window,
+});
+
+let fake: State;
+vi.mock(import("../src/renderer/src/store"), async (original) => {
+  const real = await original<typeof import("../src/renderer/src/store")>();
+  return {
+    ...real,
+    useStore: <T,>(select: (s: State) => T): T => select(fake),
+  };
+});
+// The server, as the page reaches it: what each method answers, and every call.
+type Answers = { [M in Method]?: (p: unknown) => Result<M> };
+let answers: Answers = {};
+const calls: { method: Method; p: unknown }[] = [];
+async function fakeCall<M extends Method>(
+  method: M,
+  ...[p]: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> {
+  calls.push({ method, p });
+  const answer: Answers[M] = answers[method];
+  if (answer === undefined) {
+    throw new Error(`nothing answers ${method}`);
+  }
+  return answer(p);
+}
+vi.mock(import("../src/renderer/src/rpc"), () => ({ call: fakeCall }));
+vi.mock(import("../src/renderer/src/components/Modal"), () => ({
+  Modal: ({ title, children }: { title: string; children: ReactNode }) => (
+    <div aria-label={title} role="dialog">
+      {children}
+    </div>
+  ),
+}));
+const { getState } = await import("../src/renderer/src/store");
+const { createRoot } = await import("react-dom/client");
+const { AiProvidersCard } =
+  await import("../src/renderer/src/components/AiProviders");
+
+const renata: Person = {
+  about: "",
+  id: "renata",
+  name: "Renata Costa",
+  role: "owner",
+};
+
+const account = (over: Partial<AiAccount>): AiAccount => ({
+  agents: 0,
+  answers: "owner",
+  id: "acc-1",
+  mine: true,
+  name: "Claude de Renata",
+  owner: "Renata Costa",
+  provider: "anthropic",
+  signedInAt: 1,
+  signingIn: false,
+  state: "ready",
+  ...over,
+});
+
+const waiting = (userCode?: string): AiSignIn => ({
+  attempt: "try-1",
+  state: "waiting",
+  url: "https://sign-in.example/page",
+  ...(userCode === undefined ? {} : { userCode }),
+});
+
+let root: Root;
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  });
+};
+const show = async (settings: Partial<AiSettings>): Promise<void> => {
+  answers.aiSettings = () => ({
+    accounts: [],
+    connections: [],
+    default: null,
+    ...settings,
+  });
+  fake = { ...getState(), people: [renata], ready: true, you: "renata" };
+  await act(async () => {
+    root.render(<AiProvidersCard />);
+  });
+  await settle();
+};
+const text = (el: Element | null = document.body): string =>
+  el?.textContent ?? "";
+const dialog = (): Element | null => document.querySelector('[role="dialog"]');
+const button = (
+  label: string,
+  within: Element | null = document.body
+): HTMLElement | undefined =>
+  [...(within?.querySelectorAll("button") ?? [])].find((b) =>
+    b.textContent?.trim().startsWith(label)
+  );
+const click = async (el: Element | undefined): Promise<void> => {
+  expect(el).toBeDefined();
+  await act(async () => {
+    el?.dispatchEvent(new window.Event("click", { bubbles: true }));
+  });
+  await settle();
+};
+const row = (name: string): Element | null =>
+  document.querySelector(`[data-account="${name}"]`);
+const asked = (method: string): unknown[] =>
+  calls.filter((c) => c.method === method).map((c) => c.p);
+
+beforeEach(() => {
+  const at = document.querySelector("#root");
+  if (at === null) {
+    throw new Error("no root");
+  }
+  root = createRoot(at);
+  answers = {
+    cancelAiAccount: () => {
+      // Taken back, with nothing to say.
+    },
+  };
+  calls.length = 0;
+});
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+describe("AI accounts, added from one button", () => {
+  it("lists subscriptions and keys in one card, under one button", async () => {
+    await show({
+      accounts: [account({})],
+      connections: [
+        {
+          agents: 0,
+          last4: "AB12",
+          provider: "openai",
+          source: "settings",
+          state: "ready",
+        },
+      ],
+    });
+    const card = document.querySelector(".card");
+    expect(text(card?.querySelector("h2") ?? null)).toBe("Contas de IA");
+    expect(
+      [...(card?.querySelectorAll(".ai-providers__part h3") ?? [])].map(
+        (h) => h.textContent
+      )
+    ).toStrictEqual(["Assinaturas", "Chaves de API"]);
+    expect(button("Adicionar conta")).toBeDefined();
+    expect(button("Conectar assinatura")).toBeUndefined();
+    expect(button("Conectar provedor")).toBeUndefined();
+  });
+
+  it("says once when there is no account at all", async () => {
+    await show({});
+    expect(text()).toContain(
+      "Nenhuma conta de IA está conectada ainda, então os agentes não respondem."
+    );
+    expect(document.querySelector(".ai-providers__part")).toBeNull();
+  });
+
+  it("asks first what kind, and the key goes to the key's own form and back", async () => {
+    await show({});
+    await click(button("Adicionar conta"));
+    const kinds = [
+      ...document.querySelectorAll(".ai-accounts__kind strong"),
+    ].map((s) => s.textContent);
+    expect(kinds).toStrictEqual(["Claude", "ChatGPT", "Grok", "Chave de API"]);
+    await click(button("Chave de API", dialog()));
+    expect(dialog()?.getAttribute("aria-label")).toBe(
+      "Conectar um provedor de IA"
+    );
+    expect(dialog()?.querySelector('input[type="password"]')).not.toBeNull();
+    await click(button("Voltar", dialog()));
+    expect(dialog()?.getAttribute("aria-label")).toBe(
+      "Adicionar uma conta de IA"
+    );
+    expect(asked("connectAiAccount")).toStrictEqual([]);
+  });
+
+  it("offers no key once every provider has one", async () => {
+    const providers = [
+      "openai",
+      "anthropic",
+      "gemini",
+      "openrouter",
+      "deepseek",
+      "moonshot",
+      "zai",
+      "minimax",
+    ] as const;
+    await show({
+      connections: providers.map((provider) => ({
+        agents: 0,
+        last4: "AB12",
+        provider,
+        source: "settings" as const,
+        state: "ready" as const,
+      })),
+    });
+    await click(button("Adicionar conta"));
+    expect(button("Claude", dialog())).toBeDefined();
+    expect(button("Chave de API", dialog())).toBeUndefined();
+  });
+
+  it("starts Claude at once under a name of its own, with the page a click away and the code in plain sight", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    expect(asked("connectAiAccount")).toStrictEqual([
+      { name: "Claude de Renata", provider: "anthropic" },
+    ]);
+    const box = dialog();
+    expect(box?.querySelector('input[type="password"]')).toBeNull();
+    const link = box?.querySelector("a.btn--primary");
+    expect(link?.textContent?.trim()).toBe("Entrar com Claude");
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("href")).toBe("https://sign-in.example/page");
+    expect(button("Copiar link", box)).toBeDefined();
+    expect(box?.querySelector('.field input[type="text"]')).not.toBeNull();
+    expect(text(box)).toContain("Vai aparecer como Claude de Renata.");
+    expect(text(box)).not.toContain("Nome desta conta");
+  });
+
+  it("takes the next name when the server says one is taken", async () => {
+    answers.connectAiAccount = (p) => {
+      const name =
+        typeof p === "object" && p !== null && "name" in p
+          ? String(p.name)
+          : "";
+      if (name === "Claude de Renata") {
+        throw new Error(
+          `Já existe uma conta chamada ${name}. Escolha outro nome.`
+        );
+      }
+      return { id: "acc-9", signIn: waiting() };
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    expect(asked("connectAiAccount")).toStrictEqual([
+      { name: "Claude de Renata", provider: "anthropic" },
+      { name: "Claude de Renata 2", provider: "anthropic" },
+    ]);
+    expect(text(dialog())).toContain("Vai aparecer como Claude de Renata 2.");
+  });
+
+  it("says any other refusal, and tries no other name", async () => {
+    answers.connectAiAccount = () => {
+      throw new Error(
+        "Só quem administra a instalação conecta uma assinatura."
+      );
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    expect(asked("connectAiAccount")).toHaveLength(1);
+    expect(text(dialog()?.querySelector('[role="alert"]') ?? null)).toBe(
+      "Só quem administra a instalação conecta uma assinatura."
+    );
+  });
+
+  it("shows ChatGPT's code to type, in the same place", async () => {
+    answers.connectAiAccount = () => ({
+      id: "acc-9",
+      signIn: waiting("ABCD-1234"),
+    });
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("ChatGPT", dialog()));
+    const box = dialog();
+    expect(box?.querySelector("a.btn--primary")?.textContent?.trim()).toBe(
+      "Entrar com ChatGPT"
+    );
+    expect(box?.querySelector("code")?.textContent).toBe("ABCD-1234");
+    expect(button("Copiar", box)).toBeDefined();
+    expect(box?.querySelector(".field input")).toBeNull();
+  });
+
+  it("says the rules in one line, and all of them on asking", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    const more = dialog()?.querySelector(".ai-accounts__rule button");
+    const whole = dialog()?.querySelector(".ai-accounts__rules p[id]");
+    expect(
+      text(dialog()?.querySelector(".ai-accounts__rule") ?? null)
+    ).toContain("Use só a sua própria assinatura.");
+    expect(more?.getAttribute("aria-expanded")).toBe("false");
+    expect(whole?.hasAttribute("hidden")).toBeTruthy();
+    await click(more ?? undefined);
+    expect(more?.getAttribute("aria-expanded")).toBe("true");
+    expect(whole?.hasAttribute("hidden")).toBeFalsy();
+    expect(text(whole ?? null)).toContain("O e-mail da conta chega ao modelo");
+  });
+
+  it("going back ends the sign-in it started", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Voltar", dialog()));
+    expect(asked("cancelAiAccount")).toStrictEqual([
+      { attempt: "try-1", id: "acc-9" },
+    ]);
+    expect(dialog()?.getAttribute("aria-label")).toBe(
+      "Adicionar uma conta de IA"
+    );
+  });
+
+  it("asks to sign in again only to an account whose sign-in is gone", async () => {
+    await show({
+      accounts: [
+        account({ id: "a", name: "Claude de Renata" }),
+        account({
+          id: "b",
+          name: "ChatGPT de Renata",
+          provider: "openai",
+          state: "signed-out",
+        }),
+      ],
+    });
+    expect(button("Entrar", row("Claude de Renata"))).toBeUndefined();
+    expect(button("Entrar de novo", row("ChatGPT de Renata"))).toBeDefined();
+    expect(button("Remover", row("Claude de Renata"))).toBeDefined();
+  });
+});
