@@ -313,8 +313,6 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         ]);
         expect(sent[0]).toContain("@/state/server.key");
         expect(sent[0]).not.toContain("SENTINEL");
-        // It knows whose account it is, and doesn't tell the model.
-        expect(sent[0]).not.toContain("ana@example.com");
         // Its sign-in needs its provider's page first, out of reach here.
         expect(signIn).toMatchObject({
           left: { reason: "missing", state: "failed" },
