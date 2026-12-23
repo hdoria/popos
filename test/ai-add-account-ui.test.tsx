@@ -336,6 +336,10 @@ describe("AI accounts, added from one button", () => {
       "Entrar com ChatGPT"
     );
     expect(box?.querySelector("code")?.textContent).toBe("ABCD-1234");
+    expect(text(box?.querySelector(".ai-accounts__code") ?? null)).toContain(
+      "Código para digitar na página"
+    );
+    expect(box?.querySelector("code")?.hasAttribute("aria-label")).toBeFalsy();
     expect(button("Copiar", box)).toBeDefined();
     expect(box?.querySelector(".field input")).toBeNull();
   });
@@ -463,5 +467,42 @@ describe("AI accounts, added from one button", () => {
     expect(button("Voltar", dialog())?.hasAttribute("disabled")).toBeTruthy();
     checked.give(null);
     await settle();
+  });
+
+  it("puts the focus on each screen it shows", async () => {
+    const focused: Element[] = [];
+    vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(
+      function record(this: HTMLElement) {
+        focused.push(this);
+      }
+    );
+    const made = later<{ id: string; signIn: AiSignIn }>();
+    answers.connectAiAccount = async () => await made.answer;
+    await show({});
+    await click(button("Adicionar conta"));
+    expect(focused.at(-1)).toBe(button("Claude", dialog()));
+    await click(button("Claude", dialog()));
+    expect(focused.at(-1)).toBe(
+      dialog()?.querySelector(".ai-accounts__rule button")
+    );
+    await click(button("Voltar", dialog()));
+    expect(focused.at(-1)).toBe(button("Claude", dialog()));
+    made.give({
+      id: "acc-9",
+      signIn: { attempt: "try-1", reason: "expired", state: "failed" },
+    });
+    await settle();
+    answers.connectAiAccount = () => ({
+      id: "acc-9",
+      signIn: { attempt: "try-1", reason: "expired", state: "failed" },
+    });
+    answers.signInAiAccount = () => ({ attempt: "try-2", state: "preparing" });
+    await click(button("Claude", dialog()));
+    focused.length = 0;
+    await click(button("Começar de novo", dialog()));
+    expect(focused.at(-1)).toBe(
+      dialog()?.querySelector(".ai-accounts__rule button")
+    );
+    vi.restoreAllMocks();
   });
 });

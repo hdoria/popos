@@ -31,6 +31,8 @@ import { Modal } from "./Modal";
 import { Icon } from "./ui";
 
 const POLL_MS = 1500;
+// How long a status waits before its words show, so they are heard.
+const SPEAK_MS = 100;
 // "Claude de Ana", then "Claude de Ana 2" up to this many.
 const NAME_TRIES = 9;
 
@@ -203,12 +205,52 @@ function Foot({
   );
 }
 
+// A live region is heard when its words change, not when it comes with them
+// already in, so they show a moment after it does.
+function Status({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}): ReactNode {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShown(true);
+    }, SPEAK_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <p className={className} role="status">
+      <span style={shown ? undefined : { visibility: "hidden" }}>
+        {children}
+      </span>
+    </p>
+  );
+}
+
 // Said before every sign-in, the first and the next ones: one line, and the
-// whole of it on asking.
-function Rules({ provider }: { provider: PlanProvider }): ReactNode {
+// whole of it on asking. `focus`: the screen has no other control to take the
+// focus, so its first one does, here.
+function Rules({
+  focus = false,
+  provider,
+}: {
+  focus?: boolean;
+  provider: PlanProvider;
+}): ReactNode {
   const [open, setOpen] = useState(false);
   const whole = useId();
+  const more = useRef<HTMLButtonElement>(null);
   const look = LOOKS[provider];
+  useEffect(() => {
+    if (focus) {
+      more.current?.focus();
+    }
+  }, [focus]);
   return (
     <div className="ai-accounts__rules small">
       <p className="ai-accounts__rule">
@@ -220,6 +262,7 @@ function Rules({ provider }: { provider: PlanProvider }): ReactNode {
           onClick={() => {
             setOpen(!open);
           }}
+          ref={more}
           title={L("ui.aiAccounts.rulesMore")}
           type="button"
         >
@@ -246,9 +289,10 @@ function Choose({
   return (
     <>
       <ul className="ai-accounts__kinds">
-        {PLAN_PROVIDERS.map((p) => (
+        {PLAN_PROVIDERS.map((p, i) => (
           <li key={p}>
             <button
+              autoFocus={i === 0}
               className="ai-accounts__kind"
               onClick={() => {
                 onPick(p);
@@ -358,16 +402,15 @@ function DeviceCode({
   return (
     <>
       <p className="ai-accounts__code">
-        <code aria-label={L("ui.aiAccounts.userCode")}>{code}</code>
+        <span className="field__label">{L("ui.aiAccounts.userCode")}</span>
+        <code>{code}</code>
         <button className="btn btn--sm" onClick={copy} type="button">
           <Icon name={copied ? "check" : "copy"} size={14} />{" "}
           {copied ? L("ui.harnessKeys.copied") : L("ui.harnessKeys.copy")}
         </button>
       </p>
       {hint !== undefined && <p className="hint">{hint()}</p>}
-      <p className="muted small" role="status">
-        {L("ui.aiAccounts.waiting")}
-      </p>
+      <Status className="muted small">{L("ui.aiAccounts.waiting")}</Status>
     </>
   );
 }
@@ -537,10 +580,10 @@ function PlanStep({
   ) {
     return (
       <>
-        <Rules provider={provider} />
-        <p role="status">
+        <Rules focus provider={provider} />
+        <Status>
           {L("ui.aiAccounts.preparing", { program: PLANS[provider].program })}
-        </p>
+        </Status>
         <p className="muted small">
           {L("ui.aiAccounts.preparingHint", {
             company: AI_CATALOG[provider].name,
