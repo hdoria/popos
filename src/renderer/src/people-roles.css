@@ -217,6 +217,17 @@
   border-radius: var(--radius);
   background: var(--warn-soft);
 }
+.ai-accounts__audience {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+.ai-accounts__audience select {
+  width: auto;
+  max-width: 100%;
+}
 .ai-accounts__steps {
   margin: 0 0 12px;
   padding-left: 20px;

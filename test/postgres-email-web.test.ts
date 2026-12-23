@@ -79,11 +79,14 @@ async function newPage(width = 1280): Promise<Page> {
 
 async function shoot(page: Page, name: string): Promise<void> {
   await page.evaluate(async () => {
-    // Long ones only decorate, and never settle.
+    // Long ones only decorate, and never settle. One that is cancelled rejects,
+    // and is over all the same.
     const moving = document
       .getAnimations()
       .filter((a) => Number(a.effect?.getComputedTiming().endTime) < 1000);
-    await Promise.all(moving.map(async ({ finished }) => await finished));
+    await Promise.allSettled(
+      moving.map(async ({ finished }) => await finished)
+    );
   });
   const fits = await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth + 1

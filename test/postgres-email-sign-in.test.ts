@@ -245,6 +245,24 @@ const besides = async (email: string): Promise<string> => {
   return id;
 };
 
+// A subscription this person signed in to and lets answer everyone.
+const lends = async (person: Person): Promise<string> => {
+  const id = randomUUID();
+  await pool.query(
+    `INSERT INTO ai_accounts (id, provider, name, signed_in_at, created_at, owner, audience)
+     VALUES ($1, 'anthropic', $2, 1, 1, $3, 'everyone')`,
+    [id, `Claude ${id.slice(0, 8)}`, person.id]
+  );
+  return id;
+};
+const lentTo = async (account: string): Promise<string | undefined> => {
+  const { rows } = await pool.query<{ audience: string }>(
+    "SELECT audience FROM ai_accounts WHERE id = $1",
+    [account]
+  );
+  return rows[0]?.audience;
+};
+
 // Why invites were taken back, as the team's history has it.
 const revokedFor = async (id: string): Promise<unknown[]> => {
   const { rows } = await pool.query<{ detail: unknown; person_id: string }>(
@@ -816,6 +834,86 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           [id]
         );
         expect(rows).toStrictEqual([{ email: null }]);
+      },
+      LATE
+    );
+  });
+
+  // Whose subscription answers whom is docs/adr/0012. Here, that an address and
+  // a subscription of one person each follow their own rule in the same change.
+  describe("someone with an address and a subscription", () => {
+    it(
+      "keeps signing in once demoted, and lends the subscription no more",
+      async () => {
+        const { email, person } = await resident();
+        await admin.setBaseRole(FIXTURE.owner, person.id, "admin");
+        const account = await lends(person);
+        const { known } = await browserOf(email, person);
+        await admin.setBaseRole(FIXTURE.owner, person.id, "member");
+        await expect(lentTo(account)).resolves.toBe("owner");
+        await expect(countsApart(email, known)).resolves.toBeTruthy();
+        const back = await browserOf(email, person);
+        expect(back.device).not.toBe("");
+      },
+      LATE
+    );
+
+    it(
+      "keeps both to themselves while suspended, and signs in again after",
+      async () => {
+        const { email, person } = await resident();
+        const account = await lends(person);
+        const { known } = await browserOf(email, person);
+        await admin.suspendPerson(FIXTURE.owner, person.id);
+        await expect(lentTo(account)).resolves.toBe("owner");
+        await expect(invited(email)).rejects.toMatchObject({
+          code: "email-taken",
+        });
+        await admin.reactivatePerson(FIXTURE.owner, person.id);
+        await expect(countsApart(email, known)).resolves.toBeFalsy();
+        await browserOf(email, person);
+        await expect(lentTo(account)).resolves.toBe("owner");
+      },
+      LATE
+    );
+
+    it.each([
+      ["is removed", false],
+      ["leaves", true],
+    ])(
+      "who %s loses both, and an invite to that address brings neither back",
+      async (_how, leaves) => {
+        const { email, person } = await resident();
+        const account = await lends(person);
+        const id = await besides(email);
+        const effects = await (leaves
+          ? admin.leave(person.id)
+          : admin.removePerson(FIXTURE.owner, person.id));
+        // The server signs out of one, and the pages drop the other.
+        expect(effects).toMatchObject({
+          accounts: [{ id: account, provider: "anthropic" }],
+          invitesRevoked: [id],
+        });
+        await expect(lentTo(account)).resolves.toBeUndefined();
+        await ask(email);
+        expect(mailsTo(email)).toHaveLength(0);
+
+        await invited(email);
+        const flow = await ask(email, Date.now() + 1000);
+        const used = await signIn.use(flow, lastCode(email), "x");
+        count += 1;
+        const joined = await signIn.join(
+          used.status === "join" ? used.flow : undefined,
+          `Pessoa Ficticia ${count}`,
+          { label: "x", lang: "en" }
+        );
+        const now = "person" in joined ? joined.person.id : person.id;
+        expect(now).not.toBe(person.id);
+        const { rowCount } = await pool.query(
+          "SELECT 1 FROM ai_accounts WHERE owner = ANY($1)",
+          [[person.id, now]]
+        );
+        expect(rowCount).toBe(0);
       },
       LATE
     );

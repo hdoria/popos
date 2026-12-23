@@ -78,7 +78,7 @@ O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa
 
 ## Consequências
 
-- A migração 60 impede a volta a uma imagem anterior sem restaurar uma cópia.
+- A migração 61 impede a volta a uma imagem anterior sem restaurar uma cópia.
 - Quem controla a caixa de e-mail entra como a pessoa. É o preço de não ter senha, e vale também para o domínio inteiro da empresa.
 - Quem controla o servidor SMTP lê os códigos. Por isso o TLS é obrigatório fora da própria máquina, e uma restauração não traz a configuração de SMTP da cópia: ela nomeia as variáveis para o administrador pôr de volta.
 - Atrás de um proxy, o servidor precisa de `TUCANO_TRUST_PROXY=1`. Sem isso, todos contam como uma rede só. O `new-client` já configura.

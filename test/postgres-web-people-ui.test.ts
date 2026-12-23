@@ -25,6 +25,9 @@ const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
 const SERVED = ['snapshot', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'connections']
+// The one call only a member's page makes: the subscriptions they connected while they ran the installation. It
+// answers with the caller's own alone (test/postgres-ai-audience.test.ts, test/postgres-web-ai-accounts-ui.test.ts).
+const MEMBER_ONLY = ['myAiAccounts']
 
 interface Watch {
   methods: Set<string>
@@ -547,8 +550,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(memberWatch.methods.has('setWorkspacePicture')).toBe(false)
 
     // Only what the server answers, and no error, before anyone is removed.
-    for (const [who, w] of [['owner', ownerWatch], ['owner tab', tabWatch], ['member', memberWatch], ['member tab', secondWatch], ['admin', adminWatch], ['phone', phoneWatch]] as const) {
-      expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual([])
+    for (const [who, w, more] of [['owner', ownerWatch, []], ['owner tab', tabWatch, []], ['member', memberWatch, MEMBER_ONLY], ['member tab', secondWatch, []], ['admin', adminWatch, []], ['phone', phoneWatch, []]] as const) {
+      expect([...w.methods].filter((m) => !SERVED.includes(m)), who).toEqual(more)
       expect(w.errors, who).toEqual([])
       expect(w.failed.filter((f) => !/^(502|503) /.test(f)), who).toEqual([])
     }

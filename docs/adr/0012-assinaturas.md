@@ -16,7 +16,7 @@ No Claude, a pessoa abre a página da Anthropic, autoriza e cola na tela o códi
 
 No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na página da OpenAI, e o Codex fica sabendo sozinho. A outra entrada do Codex volta para um endereço da própria máquina, que num servidor não é a da pessoa. A OpenAI recomenda a entrada por código nesses casos e a chama de beta. A pessoa precisa ligá-la nas configurações de segurança do ChatGPT, ou o administrador do workspace.
 
-A tentativa é de quem a começou. Outro administrador não vê a página dela, não a assume nem a cancela.
+A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta.
 
 Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
 
@@ -43,7 +43,7 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 | Não se pode pagar, revender ou intermediar o uso de outra pessoa | Cada cliente entra com a própria conta. O PopOS não fornece assinatura |
 | Os limites dos planos supõem uso comum e individual | Um agente que atende uma equipe fica fora disso |
 
-**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não é permitido por elas. A Anthropic pode bloquear a conta sem aviso. A tela diz isso antes de cada entrada, também ao entrar de novo, e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
+**O que fica em aberto.** As regras pedem que cada pessoa use a própria conta, e proíbem encaminhar pedidos por um plano em nome de outras pessoas. Um agente que atende a equipe inteira pela assinatura de uma pessoa não é permitido por elas. A Anthropic pode bloquear a conta sem aviso. Por isso a conta [responde só à dona](#para-quem-cada-assinatura-responde) até ela decidir o contrário. A tela diz isso antes de cada entrada, também ao entrar de novo, e aponta a chave de API como a escolha segura para uma equipe. Oferecer a função a clientes pede confirmação por escrito da Anthropic. Também fica em aberto se a passagem do código pela tela conta como intermediar a entrada.
 
 ## O que dizem as regras da OpenAI
 
@@ -51,13 +51,31 @@ Lidas em 23/12/2026.
 
 | Regra | Aqui |
 | --- | --- |
-| A pessoa não pode compartilhar a credencial nem pôr a conta à disposição de outras ([termos de uso](https://openai.com/policies/terms-of-use/)). No plano de empresa, uma conta individual não serve a várias pessoas ([contrato de serviços](https://openai.com/policies/services-agreement/)) | Cada cliente entra com a própria conta. Um agente que atende a equipe pela conta de uma pessoa, numa leitura estrita, não é permitido. A OpenAI pode suspender ou encerrar a conta de quem viola os termos (mesma página), e a tela diz isso antes de cada entrada |
+| A pessoa não pode compartilhar a credencial nem pôr a conta à disposição de outras ([termos de uso](https://openai.com/policies/terms-of-use/)). No plano de empresa, uma conta individual não serve a várias pessoas ([contrato de serviços](https://openai.com/policies/services-agreement/)) | Cada cliente entra com a própria conta. Um agente que atende a equipe pela conta de uma pessoa, numa leitura estrita, não é permitido, e só acontece se a dona escolher. A OpenAI pode suspender ou encerrar a conta de quem viola os termos (mesma página), e a tela diz isso antes de cada entrada |
 | A chave de API é o padrão recomendado para automação ([autenticação](https://developers.openai.com/codex/auth)) | A tela diz isso antes da entrada |
 | O Codex não deve ser exposto em ambientes públicos ou não confiáveis (mesma página) | Só quem é da instalação fala com os agentes. O programa fica preso às próprias pastas. As ferramentas dele ficam desligadas, e uma conta cujo workspace manda configuração, que poderia ligá-las, não é usada |
 | O mesmo arquivo de entrada não serve a trabalhos simultâneos (guia de integração contínua) | Uma conta ChatGPT responde a uma chamada por vez |
 | Um aplicativo pago ou hospedado que use o plano pela entrada própria da OpenAI pede um formulário de interesse ([uso do plano em aplicativos](https://developers.openai.com/siwc/token-sharing-open-source)) | O PopOS não usa essa entrada, e sim a do Codex. Não respondido se um PopOS hospedado e vendido cai na mesma exigência |
 
 Como no Claude, oferecer a função a clientes pede confirmação por escrito, aqui da OpenAI.
+
+## Para quem cada assinatura responde
+
+As regras das duas empresas pedem que cada pessoa use a própria conta. Há também um motivo prático: com entrada por assinatura, o Claude Code põe o e-mail da conta no pedido ao modelo, em toda rodada, e nenhuma opção desliga isso. O Codex não faz isso: o teste com o programa publicado confere que o e-mail da entrada não está no pedido.
+
+Por isso a conta é de quem entrou nela e, de início, **responde só a essa pessoa**. Responder a todos é escolha dela, depois de um aviso. Administradores podem voltar para "Só para mim" ou remover, nunca ampliar a conta de outra pessoa nem entrar nela de novo. A dona vê, restringe e remove a própria conta com qualquer papel. Conectar, entrar de novo e ampliar são só de quem administra a instalação.
+
+- **Decide quem pediu a resposta**, não quem escreveu o que está no contexto. A verificação fica no único lugar por onde o servidor escolhe quem responde, e quem chama tem de dizer por quem pede. Ela é refeita quando a chamada sai da fila, logo antes do envio.
+- **Rotina** tem duas pessoas: quem escreveu o pedido e por quem ela roda. Uma conta "Só para mim" exige que as duas sejam a dona dela. Senão, um administrador usaria a conta de outro escrevendo uma rotina, ou rodando a dele.
+- **A recusa** não diz de quem é a conta, o nome, o plano nem se ela está funcionando.
+- **Suspender** a dona para a conta para todos, também no meio de uma resposta. **Remover** a pessoa apaga a conta: ninguém mais poderia entrar nela nem responder por ela. Quem deixa de ser administrador fica com a conta só para si.
+- **Voltar não reabre a conta para todos.** Suspender a dona, ou tirar dela a administração, grava "Só para mim" nas contas dela, na mesma transação e com uma linha no histórico. Reativada ou promovida de novo, ela escolhe outra vez, depois do aviso.
+- **Banco fora do ar** no meio de uma chamada também a para, porque ninguém sabe dizer quem ainda pode. O agente diz que o serviço está fora do ar, não que a conta é de outra pessoa.
+- **Contas que já existiam** ficam com quem entrou nelas por último, segundo o histórico, e passam a responder só a essa pessoa. A que não tem dona é apagada.
+
+Quem conecta a primeira conta a deixa como padrão da instalação. As outras pessoas recebem a recusa até a dona ampliar ou alguém escolher outro padrão. A tela avisa disso.
+
+**Risco aceito: quem reativa alguém pode entrar como essa pessoa.** [Reativar](../postgres-suspension.md) entrega a quem reativa um link que entra como a pessoa, e o `server.js pair` faz o mesmo para quem cuida do servidor. Com o link, daria para usar a assinatura dela, e ampliá-la se ela administrar a instalação. Só o dono e os administradores reativam, só o dono reativa um administrador, e o histórico guarda quem reativou e toda mudança de para quem a conta responde. Quem não quer correr esse risco remove a conta antes de suspender alguém, ou pede que a pessoa remova. Fechá-lo pediria que a conta exigisse nova entrada depois de cada reativação.
 
 ## O isolamento
 
@@ -118,12 +136,13 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
+| Conta que não atende quem pediu | O agente recusa, sem dizer de quem ela é |
 
 O agente nunca troca de conta sozinho: isso gastaria o plano de outra pessoa. Uma conta reserva, escolhida por quem administra, pode vir depois. As palavras do programa não chegam à tela nem ao log.
 
 ## Depois de restaurar um backup
 
-As pastas das contas e o programa ficam fora da cópia. As contas voltam como "Precisa entrar de novo", com os nomes e as escolhas dos agentes.
+As pastas das contas e o programa ficam fora da cópia. As contas voltam como "Precisa entrar de novo", com os nomes e as escolhas dos agentes, e respondendo só à dona: ela pode ter restringido a conta depois da cópia.
 
 ## Limites aceitos
 

@@ -156,7 +156,7 @@ const both = async (
   for (const width of [390, 1280]) {
     await page.setViewportSize({ height: 860, width });
     await show?.evaluate((e) => {
-      e.scrollIntoView({ block: "end" });
+      e.scrollIntoView({ block: "center" });
     });
     await expect(fits(page)).resolves.toBeTruthy();
     await shot(page, `${name}-${width}`);
@@ -165,6 +165,19 @@ const both = async (
 const openPeople = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "Pessoas e papéis" }).click();
   await page.getByRole("heading", { name: "Seu acesso" }).waitFor();
+};
+const openDmOn = async (page: Page, name: string): Promise<void> => {
+  await page
+    .locator(".agent-row", { hasText: name })
+    .locator(".nav-item")
+    .first()
+    .click();
+  await page.waitForFunction(() => location.hash.startsWith("#/c/"));
+};
+const sayOn = async (page: Page, words: string): Promise<void> => {
+  const field = page.locator(FIELD).first();
+  await field.fill(words);
+  await field.press("Enter");
 };
 const account = (page: Page, name: string): Locator =>
   page.locator(`[data-account="${name}"]`);
@@ -324,6 +337,36 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     return page;
   };
 
+  const calls = (): number => claude.calls.length;
+  const folders = (): string[] =>
+    docker("exec", container, "ls", "/state/ai-accounts")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .toSorted();
+
+  // Signs a page in as the owner, or as the person named.
+  const its = (...args: string[]): string =>
+    docker("exec", container, ...args).trim();
+
+  const enter = async (page: Page, name?: string): Promise<void> => {
+    const said = docker(
+      "exec",
+      container,
+      "node",
+      "/proof/app/out/main/server.js",
+      "pair",
+      ...(name === undefined ? [] : ["60", name])
+    );
+    const code = /\?code=(?<code>[\w-]+)/u.exec(said)?.groups?.code ?? "";
+    await page.goto(`${url()}/?code=${code}`);
+    await Promise.all([
+      page.waitForURL(`${url()}/`),
+      page.locator('form[action="./pair"] button').click(),
+    ]);
+    await page.locator(FIELD).waitFor();
+  };
+
   beforeAll(async () => {
     service = await fakeRemote({ auth: { token: TOKEN }, tools: TOOLS });
     root = path.join(mkdtempSync(path.join(tmpdir(), "pg-plans-ui-")), "proof");
@@ -395,26 +438,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const page = await open(1280);
     // A command beside the server leaves its files as they are: the program it
     // is running from, above all.
-    const its = (...args: string[]): string =>
-      docker("exec", container, ...args).trim();
     its("sh", "-c", "echo > /state/program && chmod 500 /state/program");
-    const code =
-      /\?code=(?<code>[\w-]+)/u.exec(
-        docker(
-          "exec",
-          container,
-          "node",
-          "/proof/app/out/main/server.js",
-          "pair"
-        )
-      )?.groups?.code ?? "";
+    await enter(page);
     expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
-    await page.goto(`${url()}/?code=${code}`);
-    await Promise.all([
-      page.waitForURL(`${url()}/`),
-      page.locator('form[action="./pair"] button').click(),
-    ]);
-    await page.locator(FIELD).waitFor();
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
     for (const name of ["Lia", "Theo", "Caio"]) {
@@ -567,17 +593,10 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // ---------- answers ----------
     const openDm = async (name: string): Promise<void> => {
-      await page
-        .locator(".agent-row", { hasText: name })
-        .locator(".nav-item")
-        .first()
-        .click();
-      await page.waitForFunction(() => location.hash.startsWith("#/c/"));
+      await openDmOn(page, name);
     };
     const say = async (words: string): Promise<void> => {
-      const field = page.locator(FIELD).first();
-      await field.fill(words);
-      await field.press("Enter");
+      await sayOn(page, words);
     };
     const wrote = (): number =>
       service.calls.filter((c) => c.name === "create_issue").length;
@@ -679,12 +698,6 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await account(page, "Claude Equipe").getByText("Pronta").waitFor();
 
     // ---------- removing ----------
-    const folders = (): string[] =>
-      docker("exec", container, "ls", "/state/ai-accounts")
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .toSorted();
     expect(folders()).toStrictEqual(ids.rows.map((r) => r.id).toSorted());
     await account(page, "Claude Ana")
       .getByRole("button", { name: "Remover" })
@@ -719,6 +732,150 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       }
       expect(place).not.toContain("raw words of the program");
     }
+    expect(errors).toStrictEqual([]);
+  }, 300_000);
+
+  // Goes on where the one above ended: Theo answers through Claude Equipe, of
+  // the owner.
+  it("answers its person alone until they say so, and nobody once they are suspended", async () => {
+    await admin.query(
+      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia Ficticia', 'admin', 1)"
+    );
+    const ours = await open(1280);
+    await enter(ours);
+    const bia = await open(1280);
+    await enter(bia, "Bia Ficticia");
+    const refused = "a assinatura escolhida para mim não atende todo mundo";
+    const answers = (page: Page, name: string): Locator =>
+      account(page, name).getByLabel("Responde");
+    const before = calls();
+
+    // ---------- what each of them reads ----------
+    await openPeople(ours);
+    await account(ours, "Claude Equipe").getByText("Sua ·").waitFor();
+    await expect(answers(ours, "Claude Equipe").inputValue()).resolves.toBe(
+      "owner"
+    );
+    await both(ours, "audience-mine", account(ours, "Claude Equipe"));
+    const theo = ours.locator(".agent-row", { hasText: "Theo" });
+    await theo.hover();
+    await theo.locator(".agent-row__gear").click();
+    const editor = ours.locator(".agent-editor");
+    const warning = editor.getByText("Claude Equipe responde só a você.");
+    await warning.waitFor();
+    await both(ours, "audience-agent", warning);
+    await ours.keyboard.press("Escape");
+    await editor.waitFor({ state: "detached" });
+    await openPeople(bia);
+    const theirs = account(bia, "Claude Equipe");
+    await theirs.getByText("De Ana Ficticia").waitFor();
+    // Nothing to choose there: only its person widens it.
+    await theirs.getByText("Só para Ana Ficticia").waitFor();
+    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
+    await expect(
+      theirs.getByRole("button", { name: "Entrar" }).count()
+    ).resolves.toBe(0);
+    await both(bia, "audience-theirs", theirs);
+
+    // ---------- refused, with no word of whose it is ----------
+    await openDmOn(bia, "Theo");
+    await sayOn(bia, "Bom dia");
+    const note = bia.getByText(refused);
+    await note.waitFor();
+    await expect(note.textContent()).resolves.not.toMatch(/Ana|Claude|max/u);
+    await both(bia, "audience-refused");
+    expect(calls()).toBe(before);
+
+    // ---------- widened by its person, who reads what it means first ----------
+    const dialog = ours.getByRole("dialog");
+    await answers(ours, "Claude Equipe").selectOption("everyone");
+    await dialog.getByText("envia o e-mail da sua conta ao modelo").waitFor();
+    await both(ours, "audience-confirm");
+    await dialog.getByRole("button", { name: "Cancelar" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await expect(answers(ours, "Claude Equipe").inputValue()).resolves.toBe(
+      "owner"
+    );
+    await answers(ours, "Claude Equipe").selectOption("everyone");
+    await dialog.getByRole("button", { name: "Responder a todos" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await expect
+      .poll(async () => await answers(ours, "Claude Equipe").inputValue())
+      .toBe("everyone");
+    await both(ours, "audience-everyone", account(ours, "Claude Equipe"));
+    await sayOn(bia, "E agora?");
+    await bia.getByText("Respondo por second.").waitFor();
+
+    // Any administrator takes it back, and can't give it again.
+    await openPeople(bia);
+    await answers(bia, "Claude Equipe").selectOption("owner");
+    await theirs.getByText("Só para Ana Ficticia").waitFor();
+    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
+
+    // ---------- suspending its person ends what runs ----------
+    const third = `${GOOD}third-MM13`;
+    await cardOf(bia, "Assinaturas")
+      .getByRole("button", { name: "Conectar assinatura" })
+      .click();
+    const hers = bia.getByRole("dialog");
+    await hers.getByLabel("Nome desta conta").fill("Claude Bia");
+    await bia.keyboard.press("Enter");
+    await hers.getByLabel("Código da página").fill(third);
+    await bia.keyboard.press("Enter");
+    await hers.waitFor({ state: "detached" });
+    await answers(bia, "Claude Bia").selectOption("everyone");
+    await hers.getByRole("button", { name: "Responder a todos" }).click();
+    await hers.waitFor({ state: "detached" });
+    await admin.query(
+      "UPDATE agents SET ai_provider = 'anthropic', ai_model = 'claude-sonnet-5-6', ai_account = (SELECT id FROM ai_accounts WHERE name = 'Claude Bia') WHERE name = 'Lia'"
+    );
+    failing.set(third, { hang: true });
+    const running = calls();
+    await openDmOn(ours, "Lia");
+    await sayOn(ours, "Bom dia");
+    await expect.poll(calls).toBe(running + 1);
+    await openPeople(ours);
+    await ours.getByRole("button", { name: /^Suspender/u }).click();
+    await dialog.getByRole("button", { name: "Suspender conta" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await account(ours, "Claude Bia")
+      .getByText("Não responde a ninguém enquanto o acesso de Bia")
+      .waitFor();
+    await account(ours, "Claude Bia").getByText("Parada").waitFor();
+    await ours.locator(".toast__close").click();
+    await both(ours, "audience-nobody", account(ours, "Claude Bia"));
+    await openDmOn(ours, "Lia");
+    await ours.getByText(refused).waitFor();
+
+    // ---------- back, and then a member: it answers them alone, and is theirs ----------
+    await openPeople(ours);
+    await ours.getByRole("button", { name: "Reativar Bia Ficticia" }).click();
+    await dialog.getByRole("button", { name: "Pronto" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await account(ours, "Claude Bia")
+      .getByText("Só para Bia Ficticia")
+      .waitFor();
+    await enter(bia, "Bia Ficticia");
+    await openPeople(bia);
+    await expect(answers(bia, "Claude Bia").inputValue()).resolves.toBe(
+      "owner"
+    );
+    await ours.getByLabel("Papel de Bia Ficticia").selectOption("member");
+    const kept = cardOf(bia, "Suas assinaturas");
+    await kept.waitFor();
+    await expect(cardOf(bia, "Assinaturas").count()).resolves.toBe(0);
+    // Theirs alone: the card shows all it was sent, and Ana's two are not there.
+    await expect(kept.locator("[data-account]").count()).resolves.toBe(1);
+    const own = account(bia, "Claude Bia");
+    await own.getByText("Só para mim").waitFor();
+    await expect(
+      own.getByRole("button", { name: "Entrar" }).count()
+    ).resolves.toBe(0);
+    await both(bia, "audience-member", kept);
+    await own.getByRole("button", { name: "Remover" }).click();
+    await hers.getByRole("button", { name: "Remover" }).click();
+    await kept.waitFor({ state: "detached" });
+    await account(ours, "Claude Bia").waitFor({ state: "detached" });
     expect(errors).toStrictEqual([]);
   }, 300_000);
 });

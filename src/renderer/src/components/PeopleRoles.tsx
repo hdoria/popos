@@ -16,6 +16,7 @@ import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme,
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
+import { MyAiAccountsCard } from './AiAccounts'
 import { AiProvidersCard } from './AiProviders'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
@@ -120,6 +121,7 @@ export function PeopleRolesPage(): ReactNode {
           </Card>
         )}
         {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
+        {me?.role === 'member' && !down && onPostgres() && serves('myAiAccounts') && <MyAiAccountsCard key={`my-ai-${me.id}`} />}
         {connects && !down && onPostgres() && serves('connections') && <ConnectionsCard key={`connections-${me?.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (

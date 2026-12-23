@@ -829,7 +829,7 @@ try {
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
-  servePeople(postgresChat, pool, pairing)
+  servePeople(postgresChat, pool, pairing, service.accounts)
   if (mail) {
     emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })
     serveMyEmail(postgresChat, emails.mine, product)

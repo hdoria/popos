@@ -90,7 +90,7 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
-import type { AiServices, AiSource, Unanswered } from './ai-services'
+import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
@@ -133,6 +133,9 @@ interface Reading {
   // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
 }
+
+// What a routine asks was written by whoever saved it last, not by whoever runs it.
+const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
 
 const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
@@ -251,7 +254,7 @@ export class AgentReplies implements ChatAgents {
       if (!s.message.text) refuseAgentFiles('needs-text')
       const files = agentFiles(s.message.attachments ?? [])
       if (!files.ok) return refuseAgentFiles(files.reason)
-      const service = await this.services.resolve(drizzleOn(c), agents[0]?.ai ?? null)
+      const service = await this.services.resolve(drizzleOn(c), agents[0]?.ai ?? null, [s.person.id])
       if (typeof service !== 'string') {
         refuseUntaken(service, files.files, agents[0]?.name ?? '')
       }
@@ -583,7 +586,7 @@ export class AgentReplies implements ChatAgents {
       if (!a) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
-      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
+      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
       if (typeof service === 'string') {
         return service
       }
@@ -654,7 +657,7 @@ export class AgentReplies implements ChatAgents {
         if (!a) {
           return false
         }
-        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null)
+        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
         if (typeof service === 'string' || answersOf(service) !== state.answers) {
           state.moved = typeof service === 'string' ? service : 'interrupted'
           return false

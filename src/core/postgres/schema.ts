@@ -14,6 +14,7 @@ import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
 import type { Proposal } from '../../shared/tool-approvals'
 import { AI_MODEL_CHECK, oneOfProviders } from './ai-schema'
 import { connectors } from './connectors-schema'
+import { people } from './people-schema'
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, doublePrecision, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
@@ -67,33 +68,7 @@ export const workspacePicture = pgTable(
   ]
 )
 
-export const people = pgTable(
-  'people',
-  {
-    id: text('id').primaryKey(),
-    name: text('name').notNull(),
-    role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull(),
-    about: text('about').notNull().default(''),
-    picture: text('picture'),
-    prefs: jsonb('prefs').$type<Record<string, unknown>>().notNull().default({}),
-    access: jsonb('access'),
-    createdAt: int8('created_at').notNull(),
-    removedAt: int8('removed_at'),
-    purgedAt: int8('purged_at'),
-    suspendedAt: int8('suspended_at'),
-    reactivatedAt: int8('reactivated_at'),
-    // Neither removed nor suspended: what every check of who may do something reads (0054).
-    active: boolean('active').notNull().generatedAlwaysAs(sql.raw('((removed_at IS NULL) AND (suspended_at IS NULL))'))
-  },
-  (t) => [
-    check('people_owner_never_suspended', sql.raw(`((suspended_at IS NULL) OR (role <> 'owner'::text))`)),
-    check('people_suspended_or_removed', sql.raw('((suspended_at IS NULL) OR (removed_at IS NULL))')),
-    check('people_picture_check', sql.raw('((length(picture) >= 1) AND (length(picture) <= 40000))')),
-    check('people_purge_requires_removal', sql.raw('((purged_at IS NULL) OR (removed_at IS NOT NULL))')),
-    check('people_role_check', sql.raw(`(role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))`)),
-    uniqueIndex('people_one_owner').on(t.role).where(sql.raw(`(role = 'owner'::text)`))
-  ]
-)
+export { people } from './people-schema'
 
 // A person's access keys, by the hash of the key.
 export const personKeys = pgTable(
@@ -390,7 +365,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -653,7 +628,7 @@ export const connectorAccess = pgTable(
   ]
 )
 
-// ---------- 0060: signing in with a code sent by email (docs/adr/0013) ----------
+// ---------- 0061: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
 const EMAIL_KINDS = ['sign-in', 'confirm', 'changed'] as const

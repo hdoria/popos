@@ -180,6 +180,7 @@ export const AUDIT_KINDS = [
   'ai.account_signed_in',
   'ai.account_sign_in_undone',
   'ai.account_removed',
+  'ai.account_audience',
   'connector.connected',
   'connector.reconnected',
   'connector.checked',
