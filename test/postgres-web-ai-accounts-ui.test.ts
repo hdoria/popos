@@ -11,7 +11,6 @@
 /* oxlint-disable no-await-in-loop -- one page, one step after the other */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
@@ -33,7 +32,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isRecord } from "../src/core/ai/service";
 import { fakeClaude, GOOD, PAGE } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
-import { DEVICE_PAGE, fakeCodex, USER_CODE } from "./helpers/fake-codex";
+import {
+  DEVICE_PAGE,
+  fakeCodex,
+  Person,
+  USER_CODE,
+} from "./helpers/fake-codex";
 import type { FakeCodex } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
@@ -179,13 +183,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   let service: FakeRemote;
   let claude: FakeClaude;
   let codex: FakeCodex;
-  // ChatGPT's page, where the person allows the access or doesn't.
-  const devicePage = new EventTarget();
-  let allowed = false;
-  const decide = (allow: boolean): void => {
-    allowed = allow;
-    devicePage.dispatchEvent(new Event("decided"));
-  };
+  // Whoever is at ChatGPT's page, for one sign-in.
+  let ana = new Person();
   let port = 0;
   // What the next calls of an account end in, when not an answer.
   const failing = new Map<string, FakeAnswer>();
@@ -363,10 +362,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     claude = await fakeClaude(files, brain);
     codex = await fakeCodex(files, {
       answer: () => ({ text: "Respondo pelo ChatGPT.", used: [30, 12] }),
-      signIn: async () => {
-        await once(devicePage, "decided");
-        return allowed ? CHATGPT : null;
-      },
+      signIn: async () => await ana.signIn(),
     });
     asPublished(claude.bin);
     asPublished(codex.bin);
@@ -475,13 +471,14 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       0
     );
     await both(page, "account-device");
-    decide(false);
+    ana.acts(null);
     await dialog
       .getByText("A entrada terminou antes de ser concluída.")
       .waitFor();
+    ana = new Person();
     await dialog.getByRole("button", { name: "Começar de novo" }).click();
     await dialog.getByText(USER_CODE).waitFor();
-    decide(true);
+    ana.acts(CHATGPT);
     await dialog.waitFor({ state: "detached" });
     await account(page, "ChatGPT Equipe").getByText("Pronta").waitFor();
 

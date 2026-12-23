@@ -7,7 +7,6 @@
 // Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
-import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -47,7 +46,7 @@ import {
   unconfined,
 } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
-import { fakeCodex } from "./helpers/fake-codex";
+import { fakeCodex, Person } from "./helpers/fake-codex";
 import type { FakeCodex, FakeSignIn } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import {
@@ -471,32 +470,51 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).toStrictEqual(["ai.account_connected", "ai.default"]);
       await expect(everything(sql)).resolves.not.toContain("ana@example.com");
 
-      // The account went while the person was at the page: nothing is kept.
-      const gate = new EventTarget();
-      person = async () => {
-        await once(gate, "typed");
-        return "late";
+      // What was at stake when they started went while they were at the page:
+      // the account, or their own right to connect one. Nothing is kept.
+      const admin = member;
+      const role = async (is: "admin" | "member"): Promise<void> => {
+        await sql.query("UPDATE people SET role = $1 WHERE id = $2", [
+          is,
+          admin,
+        ]);
       };
-      const late = await s.ai.accounts.connect(owner, {
-        name: "Late",
-        provider: "openai",
-      });
-      await vi.waitFor(
-        async () => {
-          const now = await s.ai.accounts.signInNow(owner, late.id);
-          expect(now?.state).toBe("waiting");
+      const goes = {
+        "The account": async (gone: string) => {
+          await sql.query("DELETE FROM ai_accounts WHERE id = $1", [gone]);
         },
-        { timeout: 10_000 }
-      );
-      await sql.query("DELETE FROM ai_accounts WHERE id = $1", [late.id]);
-      gate.dispatchEvent(new Event("typed"));
-      await vi.waitFor(
-        () => {
-          expect(s.programs.signInNow(late.id)?.state).toBe("failed");
+        "The right": async () => {
+          await role("member");
         },
-        { timeout: 10_000 }
+      };
+      for (const [name, go] of Object.entries(goes)) {
+        const ana = new Person();
+        person = ana.signIn;
+        await role("admin");
+        const { id: late } = await s.ai.accounts.connect(admin, {
+          name,
+          provider: "openai",
+        });
+        await vi.waitFor(
+          () => {
+            expect(s.programs.signInNow(late)?.state).toBe("waiting");
+          },
+          { timeout: 10_000 }
+        );
+        await go(late);
+        ana.acts("late");
+        await vi.waitFor(
+          () => {
+            expect(s.programs.signInNow(late)?.state).toBe("failed");
+          },
+          { timeout: 10_000 }
+        );
+      }
+      await role("member");
+      const { rows } = await sql.query(
+        "SELECT name FROM ai_accounts WHERE signed_in_at IS NOT NULL"
       );
-      await expect(names(s)).resolves.toStrictEqual(["Codex Popcode"]);
+      expect(rows).toStrictEqual([{ name: "Codex Popcode" }]);
     }, 60_000);
 
     it.each([

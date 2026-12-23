@@ -21,6 +21,7 @@ import { published } from "../src/core/engines/releases";
 import { AI_CATALOG, aiChoice, modelsOf } from "../src/shared/ai-providers";
 import { listen, programs, unconfined } from "./helpers/fake-claude";
 import {
+  Person,
   DEVICE_PAGE,
   fakeCodex,
   RENEWS,
@@ -369,11 +370,8 @@ const pageOf = (verificationUrl: unknown, userCode: unknown = USER_CODE) =>
 
 describe.runIf(unix)("signing in to Codex", () => {
   it("shows the page and the code to type there, and is done on its own", async () => {
-    const page = new EventTarget();
-    person = async () => {
-      await once(page, "typed");
-      return "one";
-    };
+    const ana = new Person();
+    person = ana.signIn;
     const ended = vi.fn<SignInEnded>();
     host.signIn(of(ONE), ended);
     await stateOf(ONE, "waiting");
@@ -384,7 +382,7 @@ describe.runIf(unix)("signing in to Codex", () => {
       host.code(ONE, now?.attempt ?? "", "some-code")
     ).resolves.toBeUndefined();
     expect(ended).not.toHaveBeenCalled();
-    page.dispatchEvent(new Event("typed"));
+    ana.acts("one");
     await stateOf(ONE, "done");
     expect(ended).toHaveBeenCalledExactlyOnceWith({ plan: "plus" });
     expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
@@ -409,16 +407,13 @@ describe.runIf(unix)("signing in to Codex", () => {
   });
 
   it("is ended by whoever gives up, and hears nothing more", async () => {
-    const page = new EventTarget();
-    person = async () => {
-      await once(page, "typed");
-      return "one";
-    };
+    const ana = new Person();
+    person = ana.signIn;
     const ended = vi.fn<SignInEnded>();
     host.signIn(of(ONE), ended);
     await stateOf(ONE, "waiting");
     host.cancel(ONE);
-    page.dispatchEvent(new Event("typed"));
+    ana.acts("one");
     await delay(300);
     expect(host.signInNow(ONE)).toBeUndefined();
     expect(ended).not.toHaveBeenCalled();

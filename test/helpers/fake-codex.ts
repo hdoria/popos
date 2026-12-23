@@ -1,3 +1,4 @@
+import { once } from "node:events";
 // A stand-in for Codex's app-server: a program that speaks its JSON-RPC as the
 // real one did (0.172.0), with the same order of messages. What it answers
 // comes from `brain`, in the test's own process. No account is ever signed in
@@ -38,6 +39,25 @@ export interface FakeCodexAnswer {
 
 // What the person does at the page: an account's name, or null to refuse.
 export type FakeSignIn = (n: number) => Promise<string | null> | string | null;
+
+// The person at the page, who acts when the test says: before the program asks
+// what they did counts too.
+export class Person {
+  private readonly acted = new AbortController();
+  private name: string | null = null;
+
+  readonly signIn = async (): Promise<string | null> => {
+    if (!this.acted.signal.aborted) {
+      await once(this.acted.signal, "abort");
+    }
+    return this.name;
+  };
+
+  acts(name: string | null): void {
+    this.name = name;
+    this.acted.abort();
+  }
+}
 
 export const DEVICE_PAGE = "https://auth.openai.com/codex/device";
 export const USER_CODE = "ABCD-12345";
