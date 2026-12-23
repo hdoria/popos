@@ -9,12 +9,14 @@ import type { Quota } from "./types";
 export const PLAN_PROVIDERS = [
   "anthropic",
   "openai",
+  "xai",
 ] as const satisfies readonly AiProvider[];
 export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
 
 export const PLANS: Record<PlanProvider, { name: string; program: string }> = {
   anthropic: { name: "Claude", program: "Claude Code" },
   openai: { name: "ChatGPT", program: "Codex" },
+  xai: { name: "Grok", program: "Grok Build" },
 };
 
 export const isPlanProvider = (v: unknown): v is PlanProvider =>

@@ -12,6 +12,7 @@ import { isRecord } from "../../src/core/ai/service";
 import { claudeProgram } from "../../src/core/engines/claude-program";
 import { codexProgram } from "../../src/core/engines/codex-program";
 import type { Confine } from "../../src/core/engines/confined";
+import { grokProgram } from "../../src/core/engines/grok-program";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../../src/core/engines/plan-accounts";
 
@@ -192,10 +193,15 @@ const at = (of?: () => string) => async (): Promise<string> =>
 
 // The programs a test has a stand-in of, by its path.
 export const programs = (
-  bins: { claude?: () => string; codex?: () => string } = {}
+  bins: {
+    claude?: () => string;
+    codex?: () => string;
+    grok?: () => string;
+  } = {}
 ): PlanAccountsOptions["programs"] => ({
   anthropic: claudeProgram(at(bins.claude)),
   openai: codexProgram(at(bins.codex)),
+  xai: grokProgram(at(bins.grok)),
 });
 
 // Where a test has no subscription: none can run.

@@ -101,6 +101,7 @@ const everyoneRule = (provider: PlanProvider): string =>
   ({
     anthropic: L("ui.aiAccounts.everyoneRule"),
     openai: L("ui.aiAccounts.everyoneRuleOpenai"),
+    xai: L("ui.aiAccounts.everyoneRuleXai"),
   })[provider];
 
 // Whom it answers. An administrator can bring someone else's back to them

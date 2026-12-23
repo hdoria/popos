@@ -42,7 +42,7 @@ import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import { SERVICE_LIMITS } from "../src/shared/agent-service-tools";
 import type { AgentLimits } from "../src/shared/agents";
-import { AI_CATALOG, AI_PROVIDERS } from "../src/shared/ai-providers";
+import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import type { ToolLimits } from "../src/shared/tool-approvals";
@@ -433,7 +433,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 120_000);
 
-    it.each(AI_PROVIDERS)(
+    it.each(KEY_PROVIDERS)(
       "reads, then asks for a change that runs once, exactly as shown, with %s",
       async (provider) => {
         const fake = await service({ auth: { token: TOKEN } });

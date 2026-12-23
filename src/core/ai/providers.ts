@@ -1,8 +1,8 @@
 // The providers an installation can connect: which module answers for each,
 // and how a key is checked. Every address is fixed here or in those modules:
 // nothing a page sends picks one.
-import { modelOf } from "../../shared/ai-providers";
-import type { AiChoice, AiModel, AiProvider } from "../../shared/ai-providers";
+import { isKeyProvider, modelOf } from "../../shared/ai-providers";
+import type { AiChoice, AiModel, KeyProvider } from "../../shared/ai-providers";
 import { responsesService } from "../postgres/openai-responses";
 import { anthropicHeaders, anthropicService } from "./anthropic";
 import { chatService } from "./chat-completions";
@@ -18,7 +18,7 @@ const chat =
   (key, model, transport) =>
     chatService(provider, key, model, transport);
 
-const SERVICES: Record<AiProvider, Make> = {
+const SERVICES: Record<KeyProvider, Make> = {
   anthropic: anthropicService,
   deepseek: chat("deepseek"),
   gemini: geminiService,
@@ -31,14 +31,17 @@ const SERVICES: Record<AiProvider, Make> = {
 };
 
 // The service a choice names, with this key; undefined for a model no longer
-// on the list.
+// on the list, or a provider that takes no key.
 export function serviceFor(
   choice: AiChoice,
   key: string,
   transport: Transport
 ): AgentService | undefined {
+  const { provider } = choice;
   const model = modelOf(choice);
-  return model && SERVICES[choice.provider](key, model, transport);
+  return model && isKeyProvider(provider)
+    ? SERVICES[provider](key, model, transport)
+    : undefined;
 }
 
 const bearer = (key: string): Record<string, string> => ({
@@ -72,7 +75,7 @@ const insideMiniMax = (body: unknown): KeyCheck => {
 };
 
 // A request each provider documents that needs the key and generates nothing.
-const CHECKS: Record<AiProvider, Check> = {
+const CHECKS: Record<KeyProvider, Check> = {
   anthropic: {
     headers: anthropicHeaders,
     url: "https://api.anthropic.com/v1/models",
@@ -108,7 +111,7 @@ const OUTDATED = new Set([400, 404, 405, 410, 422]);
 // Whether the provider takes this key. Its body is read only where it may say
 // what the status doesn't.
 export async function checkKey(
-  provider: AiProvider,
+  provider: KeyProvider,
   key: string,
   signal: AbortSignal,
   probe: Probe

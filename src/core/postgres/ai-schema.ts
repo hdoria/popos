@@ -11,16 +11,21 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { AI_AUDIENCES, PLAN_PROVIDERS } from "../../shared/ai-accounts";
-import { AI_PROVIDERS } from "../../shared/ai-providers";
+import { AI_PROVIDERS, KEY_PROVIDERS } from "../../shared/ai-providers";
 import type { Quota } from "../../shared/types";
 import { people } from "./people-schema";
 
 const time = (name: string) => bigint(name, { mode: "number" });
 
-const PROVIDERS = `ARRAY[${AI_PROVIDERS.map((p) => `'${p}'::text`).join(", ")}]`;
 export const AI_MODEL_CHECK = `'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'::text`;
-export const oneOfProviders = (column: string) =>
-  sql.raw(`(${column} = ANY (${PROVIDERS}))`);
+// 0061: xai, through a subscription alone.
+export const oneOfProviders = (
+  column: string,
+  providers: readonly string[] = AI_PROVIDERS
+) =>
+  sql.raw(
+    `(${column} = ANY (ARRAY[${providers.map((p) => `'${p}'::text`).join(", ")}]))`
+  );
 
 // 0055: a provider's key, sealed under the server's own (ai-keys.ts).
 export const aiConnections = pgTable(
@@ -30,7 +35,7 @@ export const aiConnections = pgTable(
     createdAt: time("created_at").notNull(),
     id: text("id").primaryKey(),
     last4: text("last4").notNull(),
-    provider: text("provider", { enum: AI_PROVIDERS }).notNull(),
+    provider: text("provider", { enum: KEY_PROVIDERS }).notNull(),
     sealedKey: text("sealed_key").notNull(),
     status: text("status", { enum: ["ready", "review"] })
       .notNull()
@@ -38,7 +43,10 @@ export const aiConnections = pgTable(
   },
   (t) => [
     unique("ai_connections_provider_key").on(t.provider),
-    check("ai_connections_provider_check", oneOfProviders("provider")),
+    check(
+      "ai_connections_provider_check",
+      oneOfProviders("provider", KEY_PROVIDERS)
+    ),
     check(
       "ai_connections_sealed_key_check",
       sql.raw("((length(sealed_key) >= 1) AND (length(sealed_key) <= 1024))")
@@ -80,8 +88,8 @@ export const aiAccounts = pgTable(
     uniqueIndex("ai_accounts_name").on(sql.raw("lower(name)")),
     check(
       "ai_accounts_provider_check",
-      // 0059
-      sql.raw("(provider = ANY (ARRAY['anthropic'::text, 'openai'::text]))")
+      // 0061
+      oneOfProviders("provider", PLAN_PROVIDERS)
     ),
     check(
       "ai_accounts_audience_check",

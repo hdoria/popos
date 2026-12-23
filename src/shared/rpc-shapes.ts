@@ -4,7 +4,7 @@
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
-import { AI_PROVIDERS } from './ai-providers'
+import { KEY_PROVIDERS } from './ai-providers'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
@@ -12,7 +12,7 @@ import type { Method } from './rpc'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
-const AI_PROVIDER = `[${AI_PROVIDERS.join(',')}]`
+const KEY_PROVIDER = `[${KEY_PROVIDERS.join(',')}]`
 
 export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
@@ -342,9 +342,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   effectiveAccess: { personId: 's' },
   aiSettings: {},
   aiOptions: {},
-  connectAiProvider: { provider: AI_PROVIDER, key: 's' },
-  checkAiProvider: { provider: AI_PROVIDER },
-  removeAiProvider: { provider: AI_PROVIDER },
+  connectAiProvider: { provider: KEY_PROVIDER, key: 's' },
+  checkAiProvider: { provider: KEY_PROVIDER },
+  removeAiProvider: { provider: KEY_PROVIDER },
   setAiDefault: { choice: 'o|null' },
   connectAiAccount: { provider: PLAN_PROVIDER, name: 's' },
   signInAiAccount: { id: 's' },

@@ -6,7 +6,8 @@
 
 import type { AiAccount, AiAccountOption } from "./ai-accounts";
 
-export const AI_PROVIDERS = [
+// The ones that answer through a key saved in the installation.
+export const KEY_PROVIDERS = [
   "openai",
   "anthropic",
   "gemini",
@@ -16,6 +17,13 @@ export const AI_PROVIDERS = [
   "zai",
   "minimax",
 ] as const;
+export type KeyProvider = (typeof KEY_PROVIDERS)[number];
+
+export const isKeyProvider = (v: unknown): v is KeyProvider =>
+  (KEY_PROVIDERS as readonly unknown[]).includes(v);
+
+// xAI answers through a subscription alone (ai-accounts.ts).
+export const AI_PROVIDERS = [...KEY_PROVIDERS, "xai"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 export const isAiProvider = (v: unknown): v is AiProvider =>
@@ -136,6 +144,15 @@ export const AI_CATALOG: Record<
     ],
     name: "OpenRouter",
   },
+  xai: {
+    // The ones Grok Build itself carries, in the version the server fetches
+    // (releases.ts).
+    models: [
+      model("grok-4.6", "Grok 4.6", "images", { pictures: XAI }),
+      model("grok-4.5", "Grok 4.5", "images", { pictures: XAI }),
+    ],
+    name: "xAI",
+  },
   zai: {
     models: [
       model("glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
@@ -226,7 +243,9 @@ export function aiChoice(v: unknown): AiChoice | undefined {
     return undefined;
   }
   if (account === undefined) {
-    return modelOf({ model: id, provider }) && { model: id, provider };
+    return isKeyProvider(provider) && modelOf({ model: id, provider })
+      ? { model: id, provider }
+      : undefined;
   }
   if (typeof account !== "string" || !/^[0-9a-f-]{36}$/u.test(account)) {
     return undefined;
@@ -255,7 +274,7 @@ export type AiConnectionState = "ready" | "review" | "unreadable";
 // A connected provider as the owner and administrators read it. `server`: the
 // key comes from the server's own settings and is not changed here.
 export interface AiConnection {
-  provider: AiProvider;
+  provider: KeyProvider;
   source: "settings" | "server";
   state: AiConnectionState;
   // The key's last characters, for a key saved here.
@@ -276,7 +295,7 @@ export interface AiSettings {
 
 // What whoever manages agents picks from. Nothing of the keys.
 export interface AiOptions {
-  providers: AiProvider[];
+  providers: KeyProvider[];
   accounts: AiAccountOption[];
   // What an agent with no choice of its own uses now; null when nothing does.
   default: AiChoice | null;

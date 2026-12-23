@@ -13,6 +13,7 @@ import type {
   AiChoice,
   AiOptions,
   AiProvider,
+  KeyProvider,
 } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
 
@@ -36,7 +37,7 @@ export const isGone = (
   here: Pick<AiOptions, "accounts" | "providers">
 ): boolean =>
   c.account === undefined
-    ? !here.providers.includes(c.provider)
+    ? !here.providers.some((p) => p === c.provider)
     : !here.accounts.some((a) => a.id === c.account);
 
 // A subscription's group, saying when it answers one person alone.
@@ -56,7 +57,7 @@ export function AiModelSelect(p: {
   // What no choice means. Undefined: a choice has to be made.
   none: string | undefined;
   onChange: (choice: AiChoice | null) => void;
-  providers: AiProvider[];
+  providers: KeyProvider[];
   value: AiChoice | null;
 }): ReactNode {
   const { value } = p;

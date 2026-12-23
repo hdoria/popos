@@ -8,12 +8,12 @@ import { useEffect, useId, useState } from "react";
 import type { SyntheticEvent, ReactNode } from "react";
 
 import type { AiAccount } from "../../../shared/ai-accounts";
-import { AI_CATALOG, AI_PROVIDERS } from "../../../shared/ai-providers";
+import { AI_CATALOG, KEY_PROVIDERS } from "../../../shared/ai-providers";
 import type {
   AiChoice,
   AiConnection,
   AiConnectionState,
-  AiProvider,
+  KeyProvider,
   AiSettings,
 } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
@@ -270,8 +270,8 @@ function KeyDialog({
   providers,
 }: {
   onClose: () => void;
-  provider: AiProvider | undefined;
-  providers: readonly AiProvider[];
+  provider: KeyProvider | undefined;
+  providers: readonly KeyProvider[];
 }): ReactNode {
   const [picked, setPicked] = useState(fixed ?? providers[0]);
   const [key, setKey] = useState("");
@@ -429,10 +429,10 @@ const NoKeys = ({ signedIn }: { signedIn: boolean }): ReactNode => (
 export function AiProvidersCard(): ReactNode {
   const [settings, unread, retry] = useAiSettings();
   // The provider whose key is being typed; "new": still to be picked.
-  const [typing, setTyping] = useState<AiProvider | "new" | null>(null);
+  const [typing, setTyping] = useState<KeyProvider | "new" | null>(null);
 
   const connections = settings?.connections ?? [];
-  const left = AI_PROVIDERS.filter(
+  const left = KEY_PROVIDERS.filter(
     (p) => !connections.some((c) => c.provider === p)
   );
   const signedIn =

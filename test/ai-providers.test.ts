@@ -22,13 +22,13 @@ import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { SERVICE_TOOLS, serviceCall } from "../src/shared/agent-service-tools";
 import {
   AI_CATALOG,
-  AI_PROVIDERS,
+  KEY_PROVIDERS,
   aiChoice,
   aiKey,
   filesRefusal,
   modelOf,
 } from "../src/shared/ai-providers";
-import type { AiProvider } from "../src/shared/ai-providers";
+import type { KeyProvider } from "../src/shared/ai-providers";
 import { ok, says } from "./helpers/provider-answers";
 import type { Said } from "./helpers/provider-answers";
 
@@ -48,11 +48,11 @@ const bodyOf = (text: string): Record<string, unknown> => {
   return isRecord(body) ? body : {};
 };
 
-const firstModel = (provider: AiProvider): string =>
+const firstModel = (provider: KeyProvider): string =>
   AI_CATALOG[provider].models[0].id;
 
 function serving(
-  provider: AiProvider,
+  provider: KeyProvider,
   answer: (sent: Sent) => HttpAnswer | Promise<HttpAnswer>,
   model = firstModel(provider)
 ) {
@@ -88,7 +88,7 @@ function serving(
 
 const read = { args: { page: "Fruit" }, id: "call_1", name: WIKI.name };
 
-describe.each(AI_PROVIDERS)("%s", (provider) => {
+describe.each(KEY_PROVIDERS)("%s", (provider) => {
   it("sends the key only in a header, over HTTPS, and the model asked for", async () => {
     const { ask, sent, service } = serving(provider, () =>
       says(provider, { text: "Hi" })
@@ -430,7 +430,7 @@ const picture = (mime: string, size = 1000) => ({
   size,
 });
 const refusalOf = (
-  provider: AiProvider,
+  provider: KeyProvider,
   model: string,
   ...files: Parameters<typeof filesRefusal>[1][number][]
 ) => filesRefusal(modelOf({ model, provider }), files);
@@ -617,7 +617,10 @@ const answering =
   (status: number, body: unknown): Probe =>
   async () => ({ json: async () => body, status });
 
-const checked = async (provider: AiProvider, probe: Probe): Promise<KeyCheck> =>
+const checked = async (
+  provider: KeyProvider,
+  probe: Probe
+): Promise<KeyCheck> =>
   await checkKey(provider, KEY, AbortSignal.timeout(5000), probe);
 
 describe("a key", () => {
@@ -654,7 +657,7 @@ describe("a key", () => {
       [429, "unreachable"],
       [500, "unreachable"],
     ];
-    for (const provider of AI_PROVIDERS) {
+    for (const provider of KEY_PROVIDERS) {
       for (const [status, found] of answers) {
         const urls: string[] = [];
         const probe: Probe = async (url, init) => {
@@ -676,7 +679,7 @@ describe("a key", () => {
   });
 
   it("is told apart from a check its provider no longer takes", async () => {
-    for (const provider of AI_PROVIDERS) {
+    for (const provider of KEY_PROVIDERS) {
       // Google answers a bad key with 400. For Z.ai it is a model or an API
       // that is gone (1211, 1221).
       await expect(
