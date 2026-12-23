@@ -184,7 +184,7 @@ const INVITE_STYLE =
   ':root{--bg:#f3f0ea;--card:#fffefb;--ink:#1d1a16;--ink2:#4a443c;--ink3:#6b655c;--line:#e8e3da;--field:#d9d2c6;--go:#d9581a;--go-ink:#b5430f;--bad:#b3261e;--panel:#1d1a16;--panel-ink:#f7f3ec;--panel-ink2:#b9b2a7;--panel-kick:#a39b8f;--panel-glow:#7a3512}' +
   '@media(prefers-color-scheme:dark){:root{--bg:#141312;--card:#22201e;--ink:#f3efe8;--ink2:#cfc8bd;--ink3:#a39b8f;--line:#34312d;--field:#4a463f;--go:#e0621f;--go-ink:#f08a52;--bad:#ff8a80;--panel:#2a2724}}' +
   "*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
-  'a{color:var(--go-ink)}.wrap{min-height:100vh;display:flex;gap:56px;padding:28px}' +
+  'a{color:var(--go-ink)}.app{margin:20px 0 0;color:var(--ink3);font-size:14px}@media(hover:none){.app{display:none}}.wrap{min-height:100vh;display:flex;gap:56px;padding:28px}' +
   '.team{position:relative;overflow:hidden;flex:none;width:min(520px,42%);background:var(--panel);color:var(--panel-ink);border-radius:26px;padding:44px;display:flex;flex-direction:column;gap:30px}' +
   '.team::before{content:"";position:absolute;right:-90px;top:-90px;width:300px;height:300px;border-radius:50%;background:var(--panel-glow)}.team>*{position:relative}' +
   '.top{display:flex;align-items:center;gap:14px}.mark{width:52px;height:52px;border-radius:14px;background:#1f4e8c;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;object-fit:cover}' +
@@ -229,7 +229,7 @@ const RULE_ICONS = [
 // dead-invite page, with nothing about the team. `name`/`about`: what was typed, when the page comes back
 // with an error. The code goes back in a hidden field: opening the page never spends it.
 // `brand`: this server's (src/server/brand.ts), the product's when unset.
-export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string; brand?: PageBrand }): string {
+export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string; brand?: PageBrand; appLink?: string | undefined }): string {
   const i = o.info
   const b = o.brand ?? DEFAULT_PAGE_BRAND
   const product = b.name
@@ -250,15 +250,17 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     .join('')
   const left =
     `<section class="team"><div class="top">${mark}<div class="by">` +
-    (live && by ? `<span class="face" aria-hidden="true">${esc(markOf(by).charAt(0))}</span>${esc(L('server.people.byInvitedYou', { by }))}` : esc(L('server.people.youWereInvited', { product }))) +
+    (live && by ? `<span class="face" aria-hidden="true">${esc(markOf(by).charAt(0))}</span>${esc(L('shared.invite.byInvitedYou', { by }))}` : esc(L('shared.invite.youWereInvited', { product }))) +
     `</div></div><h1>${esc(team || product)}</h1>` +
     (live && people ? `<div class="list"><span class="kick">${esc(L('server.people.alreadyHere'))}</span>${people}</div>` : '') +
     (live && agents ? `<div class="list"><span class="kick">${esc(L('server.people.theAgents', { leve }))}</span>${agents}</div>` : '') +
     '</section>'
+  // Someone on a computer may have the app: its link opens there, and the app asks before it connects.
+  const app = o.appLink === undefined ? '' : `<p class="app">${esc(L('server.people.haveApp', { product }))} <a href="${esc(o.appLink)}">${esc(L('server.people.openInApp'))}</a></p>`
   const err = o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''
   let right: string
   if (!live) {
-    right = `<div class="body dead"><h2>${esc(L('server.people.deadTitle'))}</h2>${err}<p>${esc(L('server.people.deadText'))}</p><p><a href="/">${esc(L('server.people.deadOpen', { product }))}</a></p></div>`
+    right = `<div class="body dead"><h2>${esc(L('shared.invite.deadTitle'))}</h2>${err}<p>${esc(L('shared.invite.deadText'))}</p><p><a href="/">${esc(L('server.people.deadOpen', { product }))}</a></p></div>`
   } else {
     const name = o.name ?? i.name ?? ''
     const about = o.about ?? i.about ?? ''
@@ -267,15 +269,15 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
       .map((r, n) => `<div class="rule"><span class="dot d${n + 1}">${RULE_ICONS[n]}</span><span>${esc(r)}</span></div>`)
       .join('')
     const roleLine = i.role === 'admin' ? L('server.people.roleLineAdmin', { leve, product }) : i.access === 'picked' ? L('server.people.roleLinePicked', { leve, by, hasBy: !!by }) : L('server.people.roleLineAll', { leve })
-    const hint = i.about && by ? L('server.people.aboutHintBy', { by }) : L('server.people.aboutHintOptional')
+    const hint = i.about && by ? L('server.people.aboutHintBy', { by }) : L('shared.invite.aboutHintOptional')
     const hi = i.name ? L('server.people.hiName', { name: i.name }) : L('server.people.hi')
     right =
       `<div class="body"><h2>${esc(hi)}</h2>${err}<form method="post" action="./join">` +
       `<input type="hidden" name="code" value="${esc(o.code)}"><input type="hidden" name="lang" value="${esc(o.lang)}">` +
-      `<div class="field"><label for="name">${esc(L('server.people.yourName'))}</label><input id="name" name="name" autocomplete="name" maxlength="60" required autofocus value="${esc(name)}"></div>` +
-      `<div class="field"><label for="about">${esc(L('server.people.whatYouDo'))} <span>${esc(hint)}</span></label><input id="about" name="about" maxlength="200" value="${esc(about)}"></div>` +
+      `<div class="field"><label for="name">${esc(L('shared.invite.yourName'))}</label><input id="name" name="name" autocomplete="name" maxlength="60" required autofocus value="${esc(name)}"></div>` +
+      `<div class="field"><label for="about">${esc(L('shared.invite.whatYouDo'))} <span>${esc(hint)}</span></label><input id="about" name="about" maxlength="200" value="${esc(about)}"></div>` +
       `<div class="how"><strong>${esc(L('server.people.howItWorksHere'))}</strong>${rules}</div>` +
-      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('server.people.joinTheTeam'))}</button><span>${esc(roleLine)}</span></div></form></div>`
+      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('shared.invite.joinTheTeam'))}</button><span>${esc(roleLine)}</span></div></form>${app}</div>`
   }
   return (
     `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta property="og:title" content="${esc(title)}">` +

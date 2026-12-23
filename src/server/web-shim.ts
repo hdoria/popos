@@ -74,7 +74,11 @@ export const ACCESS_SHIM = `const access = (() => {
     const why = document.createElement('p')
     why.style.cssText = 'opacity:.8;margin:0'
     why.textContent = pt ? 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.' : 'To sign in again, get a code on another connected device or ask for a new invite.'
-    main.append(title, why)
+    const back = document.createElement('a')
+    back.href = './'
+    back.style.cssText = 'display:inline-block;margin:16px 0 0;padding:8px 0;color:inherit;font-weight:600'
+    back.textContent = pt ? 'Entrar de novo' : 'Sign in again'
+    main.append(title, why, back)
     document.body.replaceChildren(main)
     document.title = name
   }

@@ -1,0 +1,487 @@
+// Signing in by email at the door (docs/adr/0013): the page a browser reads
+// when it isn't signed in, POST /sign-in from its forms, and the same in JSON
+// for the desktop app.
+//
+// A browser holds the secret of its request in a cookie another site can
+// neither send nor plant, and its forms count only from this origin, so nobody
+// signs someone else's browser in as themselves. Every request gets a new
+// secret, and so does an address once proved: one planted before opens nothing.
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import type { Wrong } from "../core/postgres/email-codes";
+import type { EmailSignIn, Flow } from "../core/postgres/email-sign-in";
+import { inLang, isLang, L } from "../shared/lang";
+import type { Lang } from "../shared/lang";
+import { signInEmail } from "../shared/sign-in-email";
+import type { InviteInfo } from "../shared/types";
+import type { PageBrand } from "./brand";
+import { BASE_HEADERS, body, sameOrigin } from "./guard";
+import { browserName, deviceLabel } from "./pair-codes";
+import { cookieFor, htmlPage } from "./pair-http";
+import { askedFrom } from "./sign-in-email";
+import { signInPage } from "./sign-in-page";
+import type { SignInStep } from "./sign-in-page";
+
+export interface SignInDoor {
+  brand: PageBrand;
+  // Unset on a server with no SMTP server: nobody signs in by email there.
+  emails?: EmailSignIn | undefined;
+  langOf: (req: IncomingMessage, picked: unknown) => Lang;
+}
+
+export interface Visit {
+  door: SignInDoor;
+  ip: string;
+  req: IncomingMessage;
+  res: ServerResponse;
+}
+
+type Fields = Partial<
+  Record<
+    | "about"
+    | "code"
+    | "do"
+    | "email"
+    | "flow"
+    | "lang"
+    | "name"
+    | "person"
+    | "platform",
+    string
+  >
+>;
+const FIELDS = [
+  "about",
+  "code",
+  "do",
+  "email",
+  "flow",
+  "lang",
+  "name",
+  "person",
+  "platform",
+] as const;
+
+const MAX_BODY = 8 * 1024;
+const LONGEST = 1000;
+const FLOW_SECONDS = 40 * 60;
+const KNOWN_SECONDS = 365 * 24 * 60 * 60;
+
+// The path answers a program before anyone signs in: whose server this is, and
+// whether it takes emails.
+export interface ServerHello {
+  email: boolean;
+  name: string;
+  server: "popos";
+}
+
+// ---------- cookies ----------
+
+const secure = (req: IncomingMessage): boolean =>
+  req.headers["x-forwarded-proto"] === "https";
+const cookieName = (req: IncomingMessage, name: string): string =>
+  secure(req) ? `__Host-popos-${name}` : `popos-${name}`;
+
+function cookie(req: IncomingMessage, name: string): string | undefined {
+  const prefix = `${cookieName(req, name)}=`;
+  return (req.headers.cookie ?? "")
+    .split(";")
+    .map((pair) => pair.trim())
+    .find((pair) => pair.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+
+const setCookie = (
+  req: IncomingMessage,
+  name: string,
+  value: string,
+  seconds: number
+): string =>
+  `${cookieName(req, name)}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secure(req) ? "; Secure" : ""}`;
+
+// ---------- answers ----------
+
+const json = (res: ServerResponse, status: number, value: unknown): void => {
+  res
+    .writeHead(status, {
+      ...BASE_HEADERS,
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+    })
+    .end(JSON.stringify(value));
+};
+
+const empty = (res: ServerResponse, status: number): void => {
+  res.writeHead(status, BASE_HEADERS).end();
+};
+
+function back(
+  res: ServerResponse,
+  to: string,
+  cookies: readonly string[] = []
+): void {
+  res
+    .writeHead(303, {
+      ...BASE_HEADERS,
+      "cache-control": "no-store",
+      location: to,
+      ...(cookies.length > 0 ? { "set-cookie": [...cookies] } : {}),
+    })
+    .end();
+}
+
+const seconds = (until: number): number =>
+  Math.max(0, Math.ceil((until - Date.now()) / 1000));
+
+const limitedText = (retryAt: number): string =>
+  L("shared.signIn.limited", { minutes: Math.ceil(seconds(retryAt) / 60) });
+
+const wrongText = ({ left }: Wrong): string =>
+  left > 0
+    ? L("shared.signIn.wrongCode", { left })
+    : L("shared.signIn.noTriesLeft");
+
+// ---------- the page ----------
+
+async function stepOf(
+  door: SignInDoor,
+  secret: string | undefined,
+  flow: Flow | undefined
+): Promise<SignInStep> {
+  if (!door.emails) {
+    return { step: "no-email" };
+  }
+  if (!flow) {
+    return { step: "email" };
+  }
+  return flow.proven
+    ? { info: await door.emails.invite(secret), step: "join" }
+    : { email: flow.email, resendIn: seconds(flow.resendAt), step: "code" };
+}
+
+function show(
+  v: Visit,
+  lang: Lang,
+  step: SignInStep,
+  o: { error?: string; removed?: boolean; status: number }
+): void {
+  const html = inLang(lang, () =>
+    signInPage(
+      { brand: v.door.brand, error: o.error, lang, removed: o.removed },
+      step
+    )
+  );
+  htmlPage(v.res, html, o.status);
+}
+
+// GET / with no one signed in, for a browser. It is refused all the same: what
+// asks as a program reads the 401 it always did (src/server/index.ts).
+export async function signInDoorPage(
+  v: Visit,
+  picked: string | null,
+  removed: boolean
+): Promise<void> {
+  const secret = cookie(v.req, "signin");
+  const flow = await v.door.emails?.flow(secret);
+  const lang =
+    flow && !isLang(picked) ? flow.lang : v.door.langOf(v.req, picked);
+  show(v, lang, await stepOf(v.door, secret, flow), { removed, status: 401 });
+}
+
+// ---------- what was posted ----------
+
+async function fieldsOf(
+  v: Visit,
+  isForm: boolean
+): Promise<Fields | undefined> {
+  let sent: Record<string, unknown> = {};
+  try {
+    const text = await body(v.req, MAX_BODY);
+    const parsed: unknown = isForm
+      ? Object.fromEntries(new URLSearchParams(text))
+      : JSON.parse(text);
+    if (typeof parsed === "object" && parsed !== null) {
+      sent = { ...parsed };
+    }
+  } catch {
+    return undefined;
+  }
+  return Object.fromEntries(
+    FIELDS.flatMap((name) => {
+      const value = sent[name];
+      return typeof value === "string" ? [[name, value.slice(0, LONGEST)]] : [];
+    })
+  );
+}
+
+interface Posted extends Visit {
+  emails: EmailSignIn;
+  fields: Fields;
+  lang: Lang;
+}
+
+// ---------- a browser's forms ----------
+
+function atEmail(p: Posted, email: string, error: string, status = 400): void {
+  show(p, p.lang, { email, step: "email" }, { error, status });
+}
+
+async function atSameStep(p: Posted, error: string, status = 400) {
+  const secret = cookie(p.req, "signin");
+  const flow = await p.emails.flow(secret);
+  show(p, p.lang, await stepOf(p.door, secret, flow), { error, status });
+}
+
+async function formAsk(p: Posted, typed: string): Promise<void> {
+  const email = signInEmail(typed);
+  if (email === undefined) {
+    atEmail(
+      p,
+      typed,
+      inLang(p.lang, () => L("shared.signIn.badEmail"))
+    );
+    return;
+  }
+  const secret = cookie(p.req, "signin");
+  const browser = p.emails.browserKnows(cookie(p.req, "known"), email);
+  const asked = await p.emails.ask(
+    {
+      asker: { browser, ip: p.ip },
+      device: askedFrom.browser(p.req.headers["user-agent"]),
+      email,
+      lang: p.lang,
+    },
+    secret
+  );
+  if (asked.status === "limited") {
+    const error = inLang(p.lang, () => limitedText(asked.retryAt));
+    if (p.fields.do === "resend") {
+      await atSameStep(p, error, 429);
+    } else {
+      atEmail(p, typed, error, 429);
+    }
+    return;
+  }
+  back(
+    p.res,
+    `./?lang=${p.lang}`,
+    asked.status === "sent"
+      ? [setCookie(p.req, "signin", asked.flow, FLOW_SECONDS)]
+      : []
+  );
+}
+
+// In: this browser's own key, and the proof that this email signed in here.
+function formIn(p: Posted, key: string, email: string): void {
+  back(p.res, "./", [
+    cookieFor(p.req, key),
+    setCookie(p.req, "signin", "", 0),
+    setCookie(p.req, "known", p.emails.knownBrowser(email), KNOWN_SECONDS),
+  ]);
+}
+
+const browserLabel = (p: Posted): string =>
+  deviceLabel(browserName(p.req.headers["user-agent"] ?? ""), "browser");
+
+async function formCode(p: Posted): Promise<void> {
+  const secret = cookie(p.req, "signin");
+  const flow = await p.emails.flow(secret);
+  const used = await p.emails.use(secret, p.fields.code, browserLabel(p));
+  if (used.status === "in") {
+    formIn(p, used.key, used.email);
+  } else if (used.status === "join") {
+    back(
+      p.res,
+      `./?lang=${p.lang}`,
+      used.flow === undefined
+        ? []
+        : [setCookie(p.req, "signin", used.flow, FLOW_SECONDS)]
+    );
+  } else if (used.status === "wrong") {
+    const error = inLang(p.lang, () => wrongText(used));
+    if (used.left > 0) {
+      await atSameStep(p, error);
+    } else {
+      atEmail(p, flow?.email ?? "", error);
+    }
+  } else {
+    const error = inLang(p.lang, () => L("shared.signIn.late"));
+    atEmail(p, "", error);
+  }
+}
+
+async function formJoin(p: Posted): Promise<void> {
+  const secret = cookie(p.req, "signin");
+  const flow = await p.emails.flow(secret);
+  const { about, name = "" } = p.fields;
+  const joined = await p.emails.join(secret, name, {
+    about,
+    label: browserLabel(p),
+    lang: p.lang,
+  });
+  if ("key" in joined) {
+    formIn(p, joined.key, flow?.email ?? "");
+    return;
+  }
+  const step = await stepOf(p.door, secret, flow);
+  show(
+    p,
+    p.lang,
+    step.step === "join"
+      ? { ...step, name, ...(about === undefined ? {} : { about }) }
+      : step,
+    { error: joined.error, status: 400 }
+  );
+}
+
+async function formChange(p: Posted): Promise<void> {
+  await p.emails.forget(cookie(p.req, "signin"));
+  back(p.res, `./?lang=${p.lang}`, [setCookie(p.req, "signin", "", 0)]);
+}
+
+async function formEmail(p: Posted): Promise<void> {
+  await formAsk(p, p.fields.email ?? "");
+}
+
+async function formResend(p: Posted): Promise<void> {
+  const flow = await p.emails.flow(cookie(p.req, "signin"));
+  if (flow) {
+    await formAsk(p, flow.email);
+    return;
+  }
+  const error = inLang(p.lang, () => L("shared.signIn.late"));
+  atEmail(p, "", error);
+}
+
+const FORMS = new Map<string | undefined, (p: Posted) => Promise<void>>([
+  ["change", formChange],
+  ["code", formCode],
+  ["email", formEmail],
+  ["join", formJoin],
+  ["resend", formResend],
+]);
+
+// ---------- the desktop app's JSON ----------
+
+// What the app shows of an invite before the name: never who else is there.
+const inviteWords = ({ about, by, name, role }: InviteInfo) => ({
+  ...(about === undefined ? {} : { about }),
+  ...(by === undefined ? {} : { by }),
+  ...(name === undefined ? {} : { name }),
+  role,
+});
+
+async function jsonAsk(p: Posted): Promise<void> {
+  const email = signInEmail(p.fields.email);
+  if (email === undefined) {
+    json(p.res, 400, { error: "email" });
+    return;
+  }
+  const asked = await p.emails.ask(
+    {
+      asker: { ip: p.ip },
+      device: askedFrom.app(p.fields.platform, p.door.brand.name),
+      email,
+      lang: p.lang,
+    },
+    p.fields.flow
+  );
+  if (asked.status === "limited") {
+    json(p.res, 429, { error: "limited", retryIn: seconds(asked.retryAt) });
+    return;
+  }
+  json(p.res, 200, {
+    email: asked.email,
+    expiresIn: seconds(asked.expiresAt),
+    resendIn: seconds(asked.resendAt),
+    ...(asked.status === "sent" ? { flow: asked.flow } : {}),
+  });
+}
+
+async function jsonCode(p: Posted): Promise<void> {
+  const { code, flow, name, platform } = p.fields;
+  const used = await p.emails.use(flow, code, deviceLabel(name, platform));
+  if (used.status === "in") {
+    json(p.res, 200, { key: used.key });
+  } else if (used.status === "join") {
+    const info = await p.emails.invite(used.flow ?? flow);
+    if (info.role === undefined) {
+      json(p.res, 410, { error: "gone" });
+    } else {
+      json(p.res, 200, { flow: used.flow, join: inviteWords(info) });
+    }
+  } else if (used.status === "wrong") {
+    json(p.res, 400, { error: "code", left: used.left });
+  } else {
+    json(p.res, 410, { error: "gone" });
+  }
+}
+
+async function jsonJoin(p: Posted): Promise<void> {
+  const { about, flow, name, person, platform } = p.fields;
+  const label = deviceLabel(name, platform);
+  const more = { about, label, lang: p.lang };
+  const joined = await p.emails.join(flow, person, more);
+  if ("key" in joined) {
+    json(p.res, 200, { key: joined.key });
+  } else {
+    json(p.res, 400, { error: "join", message: joined.error });
+  }
+}
+
+const PROGRAMS = new Map<string | undefined, (p: Posted) => Promise<void>>([
+  ["code", jsonCode],
+  ["email", jsonAsk],
+  ["join", jsonJoin],
+]);
+
+// ---------- the door ----------
+
+// GET /sign-in: a program learns whose server this is; a browser goes to the page.
+export function signInHello(v: Visit): void {
+  if (/application\/json/u.test(v.req.headers.accept ?? "")) {
+    const { name } = v.door.brand;
+    json(v.res, 200, {
+      email: v.door.emails !== undefined,
+      name,
+      server: "popos",
+    } satisfies ServerHello);
+    return;
+  }
+  back(v.res, "./");
+}
+
+export async function signInPost(v: Visit): Promise<void> {
+  const type = v.req.headers["content-type"] ?? "";
+  const isForm = type.startsWith("application/x-www-form-urlencoded");
+  if (!isForm && !type.startsWith("application/json")) {
+    empty(v.res, 415);
+    return;
+  }
+  // A browser says where every form comes from: one that doesn't is refused.
+  if (!sameOrigin(v.req) || (isForm && v.req.headers.origin === undefined)) {
+    empty(v.res, 403);
+    return;
+  }
+  const fields = await fieldsOf(v, isForm);
+  if (!fields) {
+    empty(v.res, 400);
+    return;
+  }
+  const lang = v.door.langOf(v.req, fields.lang);
+  const { emails } = v.door;
+  if (!emails) {
+    if (isForm) {
+      show(v, lang, { step: "no-email" }, { status: 503 });
+    } else {
+      json(v.res, 503, { error: "no-email" });
+    }
+    return;
+  }
+  const answer = (isForm ? FORMS : PROGRAMS).get(fields.do);
+  if (!answer) {
+    empty(v.res, 400);
+    return;
+  }
+  await answer({ ...v, emails, fields, lang });
+}

@@ -15,6 +15,7 @@ import {
   caddyfile, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity,
   privateDir, proxyAt, published, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
+import { mailSaid } from './mail-settings'
 
 export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
 export const WAIT_SECONDS = '180'
@@ -305,6 +306,7 @@ export async function install(options: Options, root: string, { docker: run, say
   const domain = checkDomain(givenDomain)
   const brand = checkBrand(givenBrand, REPO)
   envPath(brand.dir)
+  const mail = mailSaid(join(layout.dir, 'server.env'))
   const taken = domainTaken(layout.root, slug, domain)
   if (taken) throw new Error(`${domain} already belongs to installation ${taken}`)
   const asked: Tls = options.tls ?? (settings['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
@@ -342,6 +344,7 @@ export async function install(options: Options, root: string, { docker: run, say
   say(`Installation ${slug} (${found.identity ? `${found.installed ? 'installed' : 'interrupted'}, id ${found.identity.id}` : 'new'})`)
   say(`  address     ${url}${settings['POPOS_URL'] && settings['POPOS_URL'] !== url ? `, was ${settings['POPOS_URL']}` : ''}`)
   say(`  brand       ${brand.name}, from ${brand.dir}`)
+  say(`  email       ${mail}`)
   say(`  files       ${layout.dir}`)
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.some((s) => s.project === project) ? `. It leaves ${proxyName}, which it shared` : ''}`)
