@@ -4,7 +4,7 @@ O navegador e o desktop usam [um servidor por instalação](../adr/0005-nucleo-u
 
 ## Como conferir o que falta
 
-O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [contrato do Tucano em 35d257e0](https://github.com/eduwxyz/tucano/blob/35d257e03ec592c79be965b26eb8c79ea53ac144/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
+O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [contrato do Tucano em 587b1556](https://github.com/eduwxyz/tucano/blob/587b15564cfe69d8c0ee253e0510ef044bd641a9/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
 
 | Grupo | Contagem | O que verificar |
 | --- | ---: | --- |
