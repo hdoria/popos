@@ -296,6 +296,12 @@ describe("a session with a connector", () => {
     ["query_sql", false],
     ["run_query", false],
     ["send_email", false],
+    ["code_interpreter", false],
+    ["get_or_create_user", false],
+    ["list_then_delete", false],
+    ["python", false],
+    ["refund_payment", false],
+    ["reset_password", false],
     ["COMPOSIO_REMOTE_WORKBENCH", false],
   ])("%s, declared as reading, is taken as reading: %s", (name, reads) => {
     expect(
@@ -465,6 +471,22 @@ describe("a session with a connector", () => {
         async (s) => await s.call("big", {})
       )
     ).rejects.toMatchObject({ problem: "too-large" });
+  });
+
+  it("an answer that only switches protocols ends the request", async () => {
+    const fake = await start();
+    fake.before = (_req, res) => {
+      res.writeHead(101, { connection: "upgrade", upgrade: "other" });
+      res.end();
+      return true;
+    };
+    await expect(
+      withRemote(
+        { url: fake.url },
+        reaching(fake),
+        async (s) => await s.tools()
+      )
+    ).rejects.toMatchObject({ problem: "unreachable" });
   });
 
   it("a compressed answer is refused", async () => {
@@ -666,4 +688,22 @@ describe("signing in to a connector", () => {
       problem: "unreachable",
     });
   });
+
+  it.each([
+    ["a 200 with the error inside", 200, "bad_refresh_token", "unauthorized"],
+    ["a code of its own", 400, "token_was_revoked", "unauthorized"],
+    ["busy", 400, "temporarily_unavailable", "unreachable"],
+  ])(
+    "a renewal refused with %s is told apart",
+    async (_name, status, error, problem) => {
+      const fake = await start({ auth: "oauth" });
+      const { page: at, pending } = await beginAt(fake);
+      const back = codeOf(await approve(at));
+      const grant = await finishSignIn(pending, back, reaching(fake));
+      fake.oauth.tokenAnswer = { body: { error }, status };
+      await expect(renewGrant(grant, reaching(fake))).rejects.toMatchObject({
+        problem,
+      });
+    }
+  );
 });

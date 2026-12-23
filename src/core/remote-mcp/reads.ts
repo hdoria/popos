@@ -14,15 +14,38 @@ import {
   words,
 } from "../../shared/classify";
 
-const RUNS = new Set([...RUNS_CODE, "call", "evaluate", "invoke"]);
+const RUNS = new Set([...RUNS_CODE, "call", "evaluate", "invoke", "trigger"]);
+// Verbs the shared lists leave to "write", which is already their default.
+const ALSO_CHANGES = new Set(
+  "assign ban book buy charge clear disable enable grant install kill purge refund register replace reset submit terminate uninstall wipe".split(
+    " "
+  )
+);
 // What such a tool is handed says what it does, wherever the word is.
-const HANDED = new Set(["bash", "graphql", "http", "shell", "sql"]);
+const HANDED = new Set([
+  "bash",
+  "command",
+  "graphql",
+  "http",
+  "interpreter",
+  "javascript",
+  "proxy",
+  "python",
+  "shell",
+  "sql",
+  "terminal",
+]);
+// "get_or_create_user": what comes after counts as well.
+const JOINS = ["and", "or", "then"];
 // "query" and "api_request" say as little; "search_query" is a search.
 const ANYTHING = new Set(["query", "request"]);
 
 const isRead = (w: string): boolean => READ_WORDS.has(w);
 const acts = (w: string): boolean =>
-  SENSITIVE_WORDS.has(w) || CHANGE_WORDS.has(w) || RUNS.has(w);
+  SENSITIVE_WORDS.has(w) ||
+  CHANGE_WORDS.has(w) ||
+  ALSO_CHANGES.has(w) ||
+  RUNS.has(w);
 
 // "get_merge_request" reads a merge; "merge_request" and "get_and_delete" do
 // not.
@@ -39,7 +62,7 @@ function nameAgrees(name: string): boolean {
   ) {
     return false;
   }
-  if (said.includes("and") && said.some(acts)) {
+  if (JOINS.some((w) => said.includes(w)) && said.some(acts)) {
     return false;
   }
   const verb = said.find((w) => isRead(w) || acts(w));

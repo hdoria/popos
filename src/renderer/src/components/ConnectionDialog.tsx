@@ -40,6 +40,12 @@ export const CONNECTION_STATE: Record<
   },
 };
 
+// Connected with no sign-in, there is none to do again.
+export const connectionHint = (c: ConnectionView): string | undefined =>
+  c.auth === "none" && c.state === "signin"
+    ? L("ui.connections.nowSignsIn")
+    : CONNECTION_STATE[c.state].hint?.();
+
 const failed = (e: unknown): void => {
   toast(message(e));
 };
@@ -227,11 +233,7 @@ export function ConnectionDialog({
 }): ReactNode {
   const [busy, setBusy] = useState(false);
   const state = CONNECTION_STATE[c.state];
-  // Connected with no sign-in, there is none to do again.
-  const hint =
-    c.auth === "none" && c.state === "signin"
-      ? L("ui.connections.nowSignsIn")
-      : state.hint?.();
+  const hint = connectionHint(c);
   const check = async (): Promise<void> => {
     setBusy(true);
     try {

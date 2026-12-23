@@ -94,11 +94,38 @@ const bounded =
   async (url, init) =>
     await o.fetch(url, { ...init, signal: o.signal });
 
-// What the token endpoint said, by kind: a sign-in it refuses is over, and
-// anything else may pass.
-function tokenProblem(error: unknown): RemoteProblem {
+// Some refuse with a 200 and the error inside, which reads as no answer at all.
+async function plainly(answer: Response): Promise<Response> {
+  if (!answer.ok) {
+    return answer;
+  }
+  const text = await answer.text();
+  let said: unknown;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    // Whoever reads it says what is wrong with it.
+  }
+  const refused =
+    typeof said === "object" &&
+    said !== null &&
+    "error" in said &&
+    !("access_token" in said);
+  return new Response(text, {
+    headers: answer.headers,
+    status: refused ? 400 : answer.status,
+  });
+}
+
+function tokenProblem(error: unknown, status: number): RemoteProblem {
   if (!(error instanceof OAuthError)) {
     return remoteProblem(error);
+  }
+  const refused =
+    [400, 401].includes(status) && error.errorCode === "server_error";
+  if (refused) {
+    // What the SDK calls every code it does not know.
+    return "unauthorized";
   }
   const passing = [
     "server_error",
@@ -106,6 +133,24 @@ function tokenProblem(error: unknown): RemoteProblem {
     "too_many_requests",
   ];
   return passing.includes(error.errorCode) ? "unreachable" : "unauthorized";
+}
+
+// Asks the token endpoint. A sign-in it refuses is over, in whatever words;
+// anything else may pass.
+async function askTokens(
+  o: OAuthOptions,
+  ask: (fetchFn: RemoteFetch) => Promise<OAuthTokens>
+): Promise<OAuthTokens> {
+  let status = 0;
+  try {
+    return await ask(async (url, init) => {
+      const answer = await plainly(await bounded(o)(url, init));
+      ({ status } = answer);
+      return answer;
+    });
+  } catch (error) {
+    throw new RemoteError(tokenProblem(error, status));
+  }
 }
 
 function tokensOf(said: OAuthTokens, now: number, before?: Tokens): Tokens {
@@ -176,9 +221,9 @@ const partsOf = (
 const bare = (url: string): string => url.replace(/\/$/u, "");
 
 // Who signs people in, only when it answers for the address it was found at
-// (RFC 8414, 3.3). Without this a service could name another's page, where the
-// person sees a familiar one, and have the code brought to an endpoint of its
-// own.
+// (RFC 8414, 3.3): no service passes another's issuer for its own. It may still
+// send the person to a page elsewhere, and then the issuer the page says on the
+// way back (RFC 9207) is what tells, where that page says one.
 function authorityOf(found: ServerInfo): AuthorizationServerMetadata {
   const { authorizationServerMetadata: metadata, authorizationServerUrl } =
     found;
@@ -381,25 +426,25 @@ export async function finishSignIn(
   if (wrongIssuer) {
     throw new RemoteError("unauthorized");
   }
-  try {
-    const said = await exchangeAuthorization(authority.issuer, {
-      authorizationCode: back.code,
-      clientInformation: client,
-      codeVerifier: pending.verifier,
-      fetchFn: bounded(o),
-      metadata: authority,
-      redirectUri: pending.redirectUrl,
-      ...(resource === undefined ? {} : { resource }),
-    });
-    return {
-      authority,
-      client,
-      tokens: tokensOf(said, (o.now ?? Date.now)()),
-      ...(resource === undefined ? {} : { resource }),
-    };
-  } catch (error) {
-    throw new RemoteError(tokenProblem(error));
-  }
+  const said = await askTokens(
+    o,
+    async (fetchFn) =>
+      await exchangeAuthorization(authority.issuer, {
+        authorizationCode: back.code,
+        clientInformation: client,
+        codeVerifier: pending.verifier,
+        fetchFn,
+        metadata: authority,
+        redirectUri: pending.redirectUrl,
+        ...(resource === undefined ? {} : { resource }),
+      })
+  );
+  return {
+    authority,
+    client,
+    tokens: tokensOf(said, (o.now ?? Date.now)()),
+    ...(resource === undefined ? {} : { resource }),
+  };
 }
 
 export const due = ({ tokens }: Grant, now: number): boolean =>
@@ -415,16 +460,17 @@ export async function renewGrant(
   if (tokens.refresh === undefined) {
     throw new RemoteError("unauthorized");
   }
-  try {
-    const said = await refreshAuthorization(authority.issuer, {
-      clientInformation: client,
-      fetchFn: bounded(o),
-      metadata: authority,
-      refreshToken: tokens.refresh,
-      ...(resource === undefined ? {} : { resource }),
-    });
-    return { ...grant, tokens: tokensOf(said, (o.now ?? Date.now)(), tokens) };
-  } catch (error) {
-    throw new RemoteError(tokenProblem(error));
-  }
+  const { refresh } = tokens;
+  const said = await askTokens(
+    o,
+    async (fetchFn) =>
+      await refreshAuthorization(authority.issuer, {
+        clientInformation: client,
+        fetchFn,
+        metadata: authority,
+        refreshToken: refresh,
+        ...(resource === undefined ? {} : { resource }),
+      })
+  );
+  return { ...grant, tokens: tokensOf(said, (o.now ?? Date.now)(), tokens) };
 }

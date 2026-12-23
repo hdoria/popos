@@ -436,6 +436,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await manage(owner, "Aberto");
     await dialog.getByRole("button", { name: "Conferir" }).click();
     await dialog.getByText("Remova o conector e conecte").waitFor();
+    await row(owner, "Aberto").getByText("Remova o conector").waitFor();
     await dialog.getByRole("button", { name: "Remover" }).click();
     await owner
       .getByRole("dialog")

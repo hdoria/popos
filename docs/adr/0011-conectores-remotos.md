@@ -20,7 +20,7 @@ O servidor só guarda uma conexão depois que o serviço lista as ferramentas. U
 
 A entrada por OAuth usa a descoberta do MCP, PKCE e registro dinâmico quando o serviço oferece. Quando não oferece, a tela pede o aplicativo que a empresa criou lá.
 
-- Quem autoriza a entrada precisa se identificar pelo mesmo endereço em que foi encontrado (RFC 8414). Sem isso, um serviço poderia mostrar a página conhecida de outro e receber o código num endereço dele.
+- Quem autoriza a entrada precisa se identificar pelo mesmo endereço em que foi encontrado (RFC 8414), para um serviço não se passar por outro. Isso não impede que ele se identifique como ele mesmo e mande a pessoa à página de um terceiro. Nesse caso, o que barra é o emissor informado na volta (RFC 9207), quando essa página o informa.
 - O aplicativo da empresa vale para o lugar onde foi digitado. Se o serviço passar a indicar outro, a tela pede o aplicativo de novo em vez de enviar o segredo.
 - O `state` é aleatório, vale uma vez, por 10 minutos, e só para quem começou.
 - O retorno é sempre `/connectors/callback` no endereço público do servidor (`TUCANO_URL`), nunca o endereço que veio no pedido.
@@ -47,7 +47,9 @@ Uma ferramenta conta como leitura com um sinal claro: o serviço declara `readOn
 - `delete_issue` ou `send_email` contam como escrita mesmo com `readOnlyHint`. `get_merge_request` continua leitura, porque o verbo é de leitura.
 - Uma ferramenta que executa o que receber também é escrita: SQL livre, um script, um pedido HTTP qualquer.
 
-`destructiveHint` vence o catálogo. `readOnlyHint: false` não vence, porque o catálogo existe para o que o serviço declara mal. O caso atual é o `execute` do cve.now, que só faz consultas.
+A lista de palavras não cobre todo nome possível. Uma ferramenta de nome neutro que declara errado ainda passa por leitura.
+
+`destructiveHint` vence o catálogo. `readOnlyHint: false` não vence, porque o catálogo existe para o que o serviço declara mal. O caso atual é o `execute` do cve.now, que só faz consultas. Quem muda o catálogo confere de novo essas exceções.
 
 A classificação é refeita cada vez que o servidor lê a lista. Uma ferramenta que era leitura e deixou de declarar isso passa a escrita.
 
