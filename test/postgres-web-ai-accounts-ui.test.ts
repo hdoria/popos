@@ -1,16 +1,17 @@
 // Agents answering through subscriptions (docs/adr/0012) in the app's real
 // page, on the built server (out/) and PostgreSQL, in Chromium. The server runs
 // in its image's own base with the user and the limits of deploy/compose.yaml,
-// so what it starts is held by the kernel as in production. Two accounts are
-// connected with no terminal, one agent reads a service and asks before it
-// writes, and a plan's limit, a lost sign-in and a removal are said on screen.
-// Claude Code is a stand-in (test/helpers/claude-in-place.ts) and so is the
-// service. Needs `npm run build`, Chromium (Playwright) and Docker: runs only
+// so what it starts is held by the kernel as in production. Two Claude accounts
+// and a ChatGPT one are connected with no terminal, one agent reads a service
+// and asks before it writes, and a plan's limit, a lost sign-in and a removal
+// are said on screen. Claude Code and Codex are stand-ins
+// (test/helpers/programs-in-place.ts) and so is the service. Needs `npm run build`, Chromium (Playwright) and Docker: runs only
 // with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one page, one step after the other */
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
@@ -32,6 +33,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isRecord } from "../src/core/ai/service";
 import { fakeClaude, GOOD, PAGE } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import { DEVICE_PAGE, fakeCodex, USER_CODE } from "./helpers/fake-codex";
+import type { FakeCodex } from "./helpers/fake-codex";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
@@ -66,7 +69,8 @@ const TOKEN = "fixture-service-token-HH88";
 const FIRST = `${GOOD}first-II99`;
 const SECOND = `${GOOD}second-JJ10`;
 const REFUSED = "refused-code-KK11";
-const SECRETS = [TOKEN, FIRST, SECOND, REFUSED];
+const CHATGPT = "chatgpt-sign-in-LL12";
+const SECRETS = [TOKEN, FIRST, SECOND, REFUSED, CHATGPT];
 const TOOLS = [
   {
     annotations: { readOnlyHint: true },
@@ -96,6 +100,20 @@ const docker = (...args: string[]): string =>
 const using = (name: string, args: object): FakeAnswer => ({
   calls: [{ arguments: { service: "Linear", ...args }, name }],
 });
+
+// Node runs no module named as the published programs are: a shell hands it
+// over.
+const asPublished = (bin: string): void => {
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+exec /usr/local/bin/node --input-type=module -e "$(cat <<'PROGRAM'
+${readFileSync(bin, "utf-8").replace(/^#!.*\n/u, "")}
+PROGRAM
+)" program "$@"
+`
+  );
+};
 
 const linesOf = (call: FakeCall): Record<string, unknown>[] =>
   call.input
@@ -160,6 +178,14 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   let browser: Browser;
   let service: FakeRemote;
   let claude: FakeClaude;
+  let codex: FakeCodex;
+  // ChatGPT's page, where the person allows the access or doesn't.
+  const devicePage = new EventTarget();
+  let allowed = false;
+  const decide = (allow: boolean): void => {
+    allowed = allow;
+    devicePage.dispatchEvent(new Event("decided"));
+  };
   let port = 0;
   // What the next calls of an account end in, when not an answer.
   const failing = new Map<string, FakeAnswer>();
@@ -215,6 +241,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const c = connection(db, "admin");
     const env = {
       FAKE_CLAUDE: "/proof/claude.mjs",
+      FAKE_CODEX: "/proof/codex.mjs",
       TUCANO_CONNECTOR_INTERNAL_ORIGINS: service.origin,
       TUCANO_DATA: "/state",
       TUCANO_DATABASE_URL: `postgres://${c.user}:${db.secrets.adminPassword}@${c.host}:${String(c.port)}/${c.database}`,
@@ -243,7 +270,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
         base(),
         "sh",
         "-c",
-        `cd /proof/app && node out/main/server.js owner "Ana Ficticia" && exec node --import /proof/claude-in-place.ts out/main/server.js`,
+        `cd /proof/app && node out/main/server.js owner "Ana Ficticia" && exec node --import /proof/programs-in-place.ts out/main/server.js`,
       ],
       { env: { ...process.env, ...env }, timeout: 300_000 }
     );
@@ -330,21 +357,19 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       });
     }
     cpSync(
-      path.join(import.meta.dirname, "helpers", "claude-in-place.ts"),
-      path.join(files, "claude-in-place.ts")
+      path.join(import.meta.dirname, "helpers", "programs-in-place.ts"),
+      path.join(files, "programs-in-place.ts")
     );
     claude = await fakeClaude(files, brain);
-    // The server names it as the published one, and Node runs no module of
-    // such a name: a shell hands it over.
-    writeFileSync(
-      claude.bin,
-      `#!/bin/sh
-exec /usr/local/bin/node --input-type=module -e "$(cat <<'PROGRAM'
-${readFileSync(claude.bin, "utf-8").replace(/^#!.*\n/u, "")}
-PROGRAM
-)" claude "$@"
-`
-    );
+    codex = await fakeCodex(files, {
+      answer: () => ({ text: "Respondo pelo ChatGPT.", used: [30, 12] }),
+      signIn: async () => {
+        await once(devicePage, "decided");
+        return allowed ? CHATGPT : null;
+      },
+    });
+    asPublished(claude.bin);
+    asPublished(codex.bin);
     chmodSync(files, 0o755);
     execFileSync("chmod", ["-R", "a+rX", files]);
     port = await freePort();
@@ -355,6 +380,7 @@ PROGRAM
     await browser?.close();
     spawnSync("docker", ["rm", "--force", container]);
     claude?.close();
+    codex?.close();
     await service?.close();
     await admin?.end();
     if (files !== "") {
@@ -386,7 +412,7 @@ PROGRAM
     await page.locator(FIELD).waitFor();
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
-    for (const name of ["Lia", "Theo"]) {
+    for (const name of ["Lia", "Theo", "Caio"]) {
       await page.getByRole("button", { name: "Novo agente" }).click();
       await editor.locator("input").first().fill(name);
       await editor.locator(".modal__input input").fill(name.toLowerCase());
@@ -437,6 +463,28 @@ PROGRAM
     await dialog.waitFor({ state: "detached" });
     await account(page, "Claude Equipe").getByText("Pronta").waitFor();
 
+    // ChatGPT's page takes the code instead, and the dialog ends by itself.
+    await connect("ChatGPT Equipe");
+    await dialog.getByRole("radio", { name: "ChatGPT" }).click();
+    await dialog.getByText("A OpenAI recomenda uma chave de API").waitFor();
+    await both(page, "account-name-chatgpt");
+    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await dialog.getByText(USER_CODE).waitFor();
+    await expect(link.getAttribute("href")).resolves.toBe(DEVICE_PAGE);
+    await expect(dialog.getByLabel("Código da página").count()).resolves.toBe(
+      0
+    );
+    await both(page, "account-device");
+    decide(false);
+    await dialog
+      .getByText("A entrada terminou antes de ser concluída.")
+      .waitFor();
+    await dialog.getByRole("button", { name: "Começar de novo" }).click();
+    await dialog.getByText(USER_CODE).waitFor();
+    decide(true);
+    await dialog.waitFor({ state: "detached" });
+    await account(page, "ChatGPT Equipe").getByText("Pronta").waitFor();
+
     // ---------- an account and a model for each agent ----------
     const ids = await admin.query<{ id: string; name: string }>(
       "SELECT id, name FROM ai_accounts"
@@ -448,11 +496,15 @@ PROGRAM
       await row.hover();
       await row.locator(".agent-row__gear").click();
     };
-    const pick = async (agent: string, name: string): Promise<void> => {
+    const pick = async (
+      agent: string,
+      name: string,
+      [model, called] = ["anthropic claude-sonnet-5-6", "Claude Sonnet 5.6"]
+    ): Promise<void> => {
       await openAgent(agent);
       await editor
         .getByLabel("Modelo de IA")
-        .selectOption(`anthropic claude-sonnet-5-6 ${idOf(name)}`);
+        .selectOption(`${model} ${idOf(name)}`);
       await editor.getByLabel("Modelo de IA").scrollIntoViewIfNeeded();
       await shot(page, `account-agent-${agent.toLowerCase()}-1280`);
       await expect(
@@ -460,12 +512,13 @@ PROGRAM
           .getByLabel("Modelo de IA")
           .locator("option:checked")
           .textContent()
-      ).resolves.toBe(`Claude Sonnet 5.6, ${name}`);
+      ).resolves.toBe(`${called}, ${name}`);
       await editor.getByRole("button", { name: "Salvar" }).click();
       await editor.waitFor({ state: "detached" });
     };
     await pick("Lia", "Claude Ana");
     await pick("Theo", "Claude Equipe");
+    await pick("Caio", "ChatGPT Equipe", ["openai gpt-6.2-sol", "GPT-6.2 Sol"]);
     await account(page, "Claude Ana").getByText("1 agente").waitFor();
 
     // ---------- the service, for one of them ----------
@@ -516,6 +569,9 @@ PROGRAM
     await openDm("Theo");
     await say("Bom dia");
     await page.getByText("Respondo por second.").waitFor();
+    await openDm("Caio");
+    await say("Bom dia");
+    await page.getByText("Respondo pelo ChatGPT.").waitFor();
     await openDm("Lia");
     await say("O que está aberto no Linear sobre o contrato?");
     await page
@@ -538,8 +594,9 @@ PROGRAM
     // Held as in production, each call saw its own account and no settings of
     // the server.
     expect(claude.calls.length).toBeGreaterThan(3);
-    for (const call of claude.calls) {
-      expect([FIRST, SECOND]).toContain(call.account);
+    expect(codex.calls).toHaveLength(1);
+    for (const call of [...claude.calls, ...codex.calls]) {
+      expect([FIRST, SECOND, CHATGPT]).toContain(call.account);
       expect(
         Object.keys(call.env).filter(
           (name) => name.startsWith("TUCANO_") && name !== "TUCANO_MCP_URL"
@@ -573,7 +630,7 @@ PROGRAM
     await account(page, "Claude Equipe")
       .getByText("Precisa entrar de novo")
       .waitFor();
-    const last = account(page, "Claude Equipe");
+    const last = page.locator("[data-account]").last();
     await both(page, "accounts", last);
     for (const [language, name, title, people] of [
       ["en", "English", "Subscriptions", "Pessoas e papéis"],
@@ -613,7 +670,11 @@ PROGRAM
     await both(page, "account-remove");
     await dialog.getByRole("button", { name: "Remover" }).click();
     await account(page, "Claude Ana").waitFor({ state: "detached" });
-    await expect.poll(folders).toStrictEqual([idOf("Claude Equipe")]);
+    await expect
+      .poll(folders)
+      .toStrictEqual(
+        [idOf("Claude Equipe"), idOf("ChatGPT Equipe")].toSorted()
+      );
     const before = claude.calls.length;
     await openDm("Lia");
     await say("Ainda responde?");

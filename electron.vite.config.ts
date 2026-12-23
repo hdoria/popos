@@ -48,7 +48,7 @@ export default defineConfig({
     plugins: [catalogPart(['core', 'main', 'server', 'shared']), serverStandsAlone()],
     build: {
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
-      externalizeDeps: { exclude: ['@modelcontextprotocol/sdk'] },
+      externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'smol-toml'] },
       rolldownOptions: {
         input: { index: 'src/main/index.ts', server: 'src/server/index.ts', 'read-document': 'src/server/read-document.ts' }
       }

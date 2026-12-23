@@ -144,7 +144,7 @@ jobs:
           NEW_CLIENT_PROOF: '1'
 
   # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
-  # kernel with Docker's own seccomp and AppArmor profiles. The program is the published one, signed in to nothing.
+  # kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.
   confined:
     name: A subscription's program held to its folders (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -163,13 +163,17 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Fetch the program as the server does
-        run: npx -y tsx@4.23.16 test/helpers/claude-program.ts "$RUNNER_TEMP/cli" && chmod -R a+rX "$RUNNER_TEMP/cli"
+      - name: Fetch the programs as the server does
+        run: |
+          for provider in anthropic openai; do
+            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
+          done
+          chmod -R a+rX "$RUNNER_TEMP/cli"
       - name: Try every door
         env:
           CONFINED_PROOF: '1'
         run: |
-          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)"
+          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-accounts.test.ts
+          npx vitest run test/plan-confined-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts
