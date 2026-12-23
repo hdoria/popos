@@ -20,6 +20,7 @@ The server keeps nothing in SQLite. Without `TUCANO_DATABASE_URL` it does not st
 | A PostgreSQL database for the installation | PostgreSQL 17 or newer, with `UTF8` encoding, reachable from the server. Document search uses the `pg_c_utf8` [collation](https://www.postgresql.org/docs/17/collation.html), which older versions and other encodings don't have. The server refuses to start on them, before it changes anything. The proof and the tests use PostgreSQL 18.7 ([postgres-proof.md](postgres-proof.md)) |
 | [Node.js](https://nodejs.org) 24+ | From the source only: the Docker image has it |
 | Optional: an AI provider's API key | For agent replies. The owner or an administrator [connects it in the app](postgres-agents.md#ai-providers), or the server has an OpenAI one in `TUCANO_OPENAI_API_KEY`. Without any, people talk and agents don't answer |
+| Optional: a Claude subscription | In place of a key. The owner or an administrator [signs in to it in the app](postgres-agents.md#subscriptions). The host has to be Linux with kernel 6.2 or newer ([Subscriptions](#subscriptions), below) |
 
 The PostgreSQL roles and their permissions are yours to create. [postgres-proof.md](postgres-proof.md) shows one way, with a role that migrates and a role that can only read and write rows.
 
@@ -47,6 +48,8 @@ TUCANO_INSTALLATION_ID=acme-1
 # TUCANO_OPENAI_API_KEY=...
 # TUCANO_OPENAI_MODEL=gpt-5.4-mini
 # TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal
+# TUCANO_AI_PROCESSES=2
+# TUCANO_AI_PROCESS_MEMORY=384
 ```
 
 Then build, start, and activate the owner once:
@@ -318,8 +321,22 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
 | `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
 | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | none | Servers inside the company's network that [connectors](postgres-connectors.md#the-servers-network) may reach: origins separated by commas |
+| `TUCANO_AI_PROCESSES` | `2` | How many calls to [subscriptions](#subscriptions) run at once, from 1 to 32. The others wait their turn |
+| `TUCANO_AI_PROCESS_MEMORY` | `384` | The memory one of those calls may use, in MB, up to 8192. A call that goes over is ended |
 | `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
 | `TUCANO_TOKEN` | | Not supported: the server refuses to start with it |
+
+## Subscriptions
+
+An agent can answer through a [Claude subscription](postgres-agents.md#subscriptions). The server then runs Claude Code as a child process and holds it with Landlock, a protection of the Linux kernel. There is nothing to install in the Docker image.
+
+- **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
+- **Without it** the accounts don't answer, and signing in says that Claude Code couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
+- **Memory.** A call takes about 150 MB. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
+- **Disk and network.** The first sign-in fetches about 330 MB from `downloads.claude.ai` into the data directory. After that Claude Code talks to `claude.ai`, `platform.claude.com` and `api.anthropic.com`.
+- **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock: util-linux 2.41 or newer.
+
+The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
 
 ## A company's brand
 

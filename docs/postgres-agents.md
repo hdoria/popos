@@ -36,7 +36,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
@@ -84,6 +84,25 @@ The owner and administrators connect providers in **People and roles**, under **
 - **A change in the middle of a reply.** A call already sent ends with the key it left with. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
 
 Every provider follows the rules on this page: one tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key.
+
+## Subscriptions
+
+The owner and administrators connect Claude subscriptions in **People and roles**, under **Subscriptions**, with no terminal and no API key. The [decision](adr/0012-assinaturas.md) explains the choices and what Anthropic's rules say. Read that part before a team uses one person's plan.
+
+1. Choose **Connect a subscription**, read the notice and name the account, such as "Claude Ana".
+2. Open the sign-in page, sign in at claude.ai and authorize. The first time, the server fetches Claude Code before it shows the page.
+3. Paste the code the page shows and finish.
+
+There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models.
+
+- **The credential** is written and read by Claude Code alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
+- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider.
+- **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
+- **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if Claude Code said so. Agents don't change accounts by themselves.
+- **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
+- **Removing an account** ends its calls, signs it out and deletes its folder.
+
+The code is in `src/core/engines/` (`confined.ts`, `claude-accounts.ts`, `claude-round.ts`, `claude-release.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table. The audit records who connected, signed in to and removed an account.
 
 ## Files sent to an agent
 
@@ -243,6 +262,14 @@ The providers have their own tests, with simulated transports. The last one need
 ```sh
 npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
+```
+
+Subscriptions have theirs, with a stand-in for Claude Code. The second needs Docker on Linux with Landlock, and also runs the published program when `CLAUDE_PROGRAM` points at one for Linux. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+
+```sh
+npx vitest run test/claude-accounts.test.ts
+CONFINED_PROOF=1 npx vitest run test/claude-confined-docker.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 
 For the web server and the browser, build first and run the PostgreSQL proofs. The browser test needs Chromium from the lockfile's Playwright.

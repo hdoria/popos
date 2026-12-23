@@ -177,6 +177,8 @@ The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. Wit
 
 **AI providers.** The owner connects them in the app, under [AI providers](postgres-agents.md#ai-providers). To give the server an OpenAI key of its own instead, put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
 
+**Subscriptions.** The owner can also [sign in to a Claude subscription](postgres-agents.md#subscriptions). Two calls at once fit in the 1 GB the server starts with. For more, put `TUCANO_AI_PROCESSES=…` in `server.env`, raise `POPOS_SERVER_MEMORY` in `settings.env` by 400 MB for each and run the command again. The host needs [kernel 6.2 or newer](server.md#subscriptions).
+
 **Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.
 
 **Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that.

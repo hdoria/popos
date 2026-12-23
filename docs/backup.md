@@ -50,7 +50,7 @@ The backup runs twice a day, so one failed run still leaves a copy less than 24 
 
 | File | |
 |---|---|
-| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys and the connectors' sign-ins in it are encrypted under `server.key`, which goes in the other file. |
+| `database.dump.age` | The database, from `pg_dump --format=custom`: people, messages, attachments, documents and the wiki. The AI providers' keys and the connectors' sign-ins in it are encrypted under `server.key`, which goes in the other file. The sign-ins of the AI subscriptions are not in it, nor in the other file: someone signs in again after a restore. |
 | `installation.json.age` | `installation.env`, `postgres-password`, `settings.env`, `server.env`, `server.key`, the brand, and what the database should hold after a restore: its identity, migrations, and the number of rows and a digest of each table. |
 | `index.json` | Not encrypted. The slug, the installation id, the time, how far the revocation registry went, and the size and SHA-256 of the other files. |
 
