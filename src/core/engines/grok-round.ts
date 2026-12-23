@@ -205,8 +205,14 @@ const ENDS: Readonly<Record<string, "completed" | "cut">> = {
   tool_use: "completed",
 };
 
+// The words the published Grok has for a plan that is spent: its own messages,
+// and those it knows the service's by.
+const LIMIT =
+  /\b(?:credit|rate|spending|usage|weekly)[ -]limit\b|spending cap\b|out of credits|too many requests|insufficient_quota|(?:balance|resource|resource has been|usage)[ _-]exhausted/iu;
+
 // Its errors are words for a person at a terminal, with the service's own
-// inside. Only a full plan comes with no word of Grok's around the service's.
+// inside. It gives what a 429 says with no status, so one in words that are
+// not known here is no limit either: it says nothing of the plan.
 function failureOf(error: string): PlanFailure {
   if (error.startsWith("Not signed in")) {
     return "signed-out";
@@ -221,11 +227,7 @@ function failureOf(error: string): PlanFailure {
   if (error.includes("unknown model id")) {
     return "rejected";
   }
-  return /^(?:Internal error|Couldn't|Model is temporarily overloaded)/u.test(
-    error
-  )
-    ? "unavailable"
-    : "limit";
+  return LIMIT.test(error) ? "limit" : "unavailable";
 }
 
 const names = (v: unknown): unknown[] => (Array.isArray(v) ? v : [undefined]);

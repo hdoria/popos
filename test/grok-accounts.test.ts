@@ -424,6 +424,20 @@ describe.runIf(unix)("a call to Grok", () => {
     ["Couldn't create session: raw words", "unavailable"],
     ["Model is temporarily overloaded. Try again in a moment.", "unavailable"],
     ["You've reached your free Grok Build usage limit, raw words", "limit"],
+    ["You’ve hit the rate limit for your plan. raw words", "limit"],
+    ["You hit your weekly limit.", "limit"],
+    ["You've hit the credit limit for your plan.", "limit"],
+    ["You've hit your spending cap.", "limit"],
+    ["out of credits or over your spending limit. raw words", "limit"],
+    ["usage balance exhausted", "limit"],
+    ["subscription:free-usage-exhausted: raw words", "limit"],
+    ["Some resource has been exhausted: raw words", "limit"],
+    ["insufficient_quota: raw words", "limit"],
+    ["Too many requests, raw words", "limit"],
+    // Nothing of these is of the plan, and nobody has to wait for one.
+    ["error sending request for url (https://x.ai/): raw words", "unavailable"],
+    ["Usage limits are managed by your team.", "unavailable"],
+    ["raw words nobody knows", "unavailable"],
   ])("says the kind of %j, never its words", async (words, reason) => {
     await signIn(ONE, "one");
     respond = () => ({ error: words });

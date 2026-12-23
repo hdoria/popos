@@ -154,7 +154,7 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 
 | Situação | O que acontece |
 | --- | --- |
-| Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só. O Grok não informa a hora, nem o nome do plano ou o quanto dele foi usado |
+| Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só. O Grok não informa a hora, nem o nome do plano ou o quanto dele foi usado. Ele diz o limite só em palavras, sem código: valem as que o programa publicado conhece, e um erro com outras é falha passageira, não limite |
 | Entrada que não vale mais, dita pelo programa | A conta fica "Precisa entrar de novo" |
 | O workspace da conta ChatGPT define como o Codex roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
