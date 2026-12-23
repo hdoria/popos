@@ -15,6 +15,7 @@ import {
   grokEnvironment,
   GrokOutput,
   grokPage,
+  LOOK,
   MACHINE,
   PROMPT,
   roundArgs,
@@ -22,11 +23,13 @@ import {
   SIGN_IN,
   SIGN_OUT,
 } from "./grok-round";
-import type { PlanProgram, Run } from "./plan-program";
+import { UNSURE } from "./plan-program";
+import type { PlanProgram, Run, SignInPage } from "./plan-program";
 import type { PlanAnswer, PlanRound } from "./plan-round";
 import { ToolLists } from "./tool-list";
 
 const PAGE_MS = 200;
+const CREDENTIAL = "auth.json";
 
 async function launch(
   run: Run,
@@ -83,9 +86,10 @@ export function grokProgram(
   const lists = new ToolLists();
   return {
     answer: async (round, run) => {
-      if (machine.some((file) => existsSync(file))) {
-        return { ok: false, reason: "missing" };
-      }
+      // Any use of it renews a sign-in near its end first, and ended half way
+      // it would lose it. So one that asks its model nothing goes ahead.
+      const ahead = await launch(run, LOOK, { [CONFIG]: grokConfig(run) });
+      await run.whole(ahead, ahead.exited);
       if (round.tools.length === 0) {
         return await ask(round, run, undefined);
       }
@@ -96,25 +100,42 @@ export function grokProgram(
         list.close();
       }
     },
-    bin,
+    // Where the machine says how every Grok on it runs, none is ours to run.
+    bin: async () => {
+      if (machine.some((file) => existsSync(file))) {
+        throw new Error("this machine has settings of its own for Grok");
+      }
+      return await bin();
+    },
     close: async () => {
       await lists.close();
     },
+    credential: CREDENTIAL,
     // It waits on its own for the person to be done at the page.
     signIn: async (run, o) => {
       const child = await launch(run, SIGN_IN, {
         [CONFIG]: grokConfig(run),
       });
-      const look = setInterval(() => {
-        const page = grokPage(child.said());
+      let page: SignInPage | undefined;
+      const look = (): void => {
+        page ??= grokPage(child.said());
         if (page !== undefined) {
-          clearInterval(look);
           o.page(page);
         }
-      }, PAGE_MS);
+      };
+      const looking = setInterval(look, PAGE_MS);
       const left = await child.exited;
-      clearInterval(look);
-      return left === 0 ? {} : undefined;
+      clearInterval(looking);
+      look();
+      // With none to show it leaves, or waits for a browser on this machine.
+      if (page === undefined) {
+        return { failed: "declined" };
+      }
+      const made = existsSync(path.join(run.account, CREDENTIAL));
+      if (made !== (left === 0)) {
+        return UNSURE;
+      }
+      return made ? {} : undefined;
     },
     // It forgets the sign-in here, and tells xAI nothing.
     signOut: async (run) => {

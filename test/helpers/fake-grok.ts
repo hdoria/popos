@@ -37,6 +37,11 @@ export interface FakeGrokAnswer {
   hang?: boolean;
 }
 
+// How a sign-in ends when the person allowed it, or before they could.
+export type FakeGrokLeaves = "cut" | "done" | "killed" | "no-code" | "no-file";
+// What a look at the account does with its sign-in.
+export type FakeGrokLook = "renews" | "said";
+
 export const GROK_PAGE = "https://accounts.x.ai/device?user_code=ABCD-EFGH";
 export const GROK_CODE = "ABCD-EFGH";
 
@@ -55,15 +60,28 @@ if (args[0] === "logout") {
   rmSync(file, { force: true });
   process.exit(0);
 }
+if (args[0] === "models") {
+  if (existsSync(file) && (await ask("look", {})) === "renews") writeFileSync(file, read(file) + " renewed", { mode: 0o600 });
+  process.stdout.write("Available models:\n  * grok-4.6 (default)\n", () => process.exit(0));
+  await new Promise(() => {});
+}
 if (args[0] === "login") {
   if (args[1] !== "--device-auth") process.exit(2);
+  const how = await ask("leaves", {});
+  if (how === "no-code") {
+    process.stderr.write("Error: raw words of the program\n");
+    process.exit(1);
+  }
   process.stderr.write("To sign in, open this URL in your browser:\n\n  PAGE_URL\n\nConfirm this code in your browser:\n\n  ABCD-EFGH\n\nWaiting for authorization...\n");
   const name = await ask("login", {});
   if (name === null) {
     process.stderr.write("Error: raw words of the program\n");
     process.exit(1);
   }
+  if (how === "no-file") process.exit(0);
+  if (how === "cut") process.kill(process.pid, "SIGKILL");
   writeFileSync(file, name, { mode: 0o600 });
+  if (how === "killed") process.kill(process.pid, "SIGKILL");
   process.stderr.write("Signed in as ana@example.com\n");
   process.exit(0);
 }
@@ -138,6 +156,8 @@ export async function fakeGrok(
       call: FakeGrokCall,
       n: number
     ) => FakeGrokAnswer | Promise<FakeGrokAnswer>;
+    leaves?: () => FakeGrokLeaves;
+    look?: () => FakeGrokLook | Promise<FakeGrokLook>;
     signIn: FakeSignIn;
     page?: string;
   }
@@ -158,6 +178,12 @@ export async function fakeGrok(
       case "/login": {
         signIns += 1;
         return await o.signIn(signIns);
+      }
+      case "/leaves": {
+        return o.leaves?.() ?? "done";
+      }
+      case "/look": {
+        return (await o.look?.()) ?? "said";
       }
       case "/logout": {
         fake.signedOut.push(String(asked));

@@ -22,7 +22,7 @@ import {
   vi,
 } from "vitest";
 
-import type { SignInEnded } from "../src/core/engines/plan-accounts";
+import type { SignInEnds } from "../src/core/engines/plan-accounts";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
 import { PostgresAgents } from "../src/core/postgres/agents";
@@ -156,7 +156,6 @@ class Programs implements PlanPrograms {
   }
 
   cancel = vi.fn<() => void>();
-  signOut = vi.fn<() => Promise<void>>();
   code = vi.fn<PlanPrograms["code"]>(async () => await Promise.resolve({}));
 
   async remove(account: { id: string }): Promise<void> {
@@ -166,13 +165,16 @@ class Programs implements PlanPrograms {
 
   // Finished at its page, a moment after it was asked for.
   signedIn: Promise<void> = Promise.resolve();
-  signIn(_account: unknown, ended?: SignInEnded): AiSignIn {
+  signIn(_account: unknown, ends: SignInEnds): AiSignIn {
     this.signedIn = (async () => {
       await Promise.resolve();
-      await ended?.({ plan: "max" });
+      await ends.keep({ plan: "max" }, async () => {});
+      ends.ended?.();
     })();
     return { attempt: "attempt", state: "preparing" };
   }
+
+  finishing = vi.fn<PlanPrograms["finishing"]>();
 
   signInNow = vi.fn<PlanPrograms["signInNow"]>(() => ({
     attempt: "attempt",

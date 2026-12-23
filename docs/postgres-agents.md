@@ -99,11 +99,12 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
 - **The account's e-mail address** reaches the model of a Claude account, because Claude Code itself puts it in every request. Codex and Grok tell their models nothing of the account. The address isn't in the database or on the page. For all three, the server adds that such details belong to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
-- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it.
+- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it. Grok starts once before each call with nothing to answer, so that it renews its sign-in, if it has to, before the conversation goes to it.
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Grok never does. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
-- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
+- **A ChatGPT workspace that sets how Codex runs**, as Business, Enterprise and Edu ones can, overrides what the server asks of the program. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. The same check at the end of a sign-in refuses the account there. An account whose workspace sets nothing works as a personal one.
+- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. For Grok, signing out only deletes the new sign-in. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder. Grok forgets the sign-in here and doesn't tell xAI.
 
 ### Whom a subscription answers
@@ -119,7 +120,7 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 
 Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
 
-The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts, because it asks its model at once. Other people's messages may be in the context.
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts with the conversation, because it asks its model at once. Other people's messages may be in the context.
 
 | What needs the model | Who asked |
 | --- | --- |
@@ -140,7 +141,7 @@ An account answers only while its person is here:
 
 Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0061_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, adding `account-managed` to the reasons of a reply, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0061_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
@@ -302,11 +303,11 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/codex-official-docker.test.ts` needs the published Codex and `openssl`: it runs with no network, and a stand-in answers for `chatgpt.com` and `auth.openai.com`. `test/grok-official-docker.test.ts` does the same with the published Grok Build. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts
-CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
+CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-ai-audience.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 

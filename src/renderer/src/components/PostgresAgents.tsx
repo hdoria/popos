@@ -184,6 +184,7 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'signed-out': 'ui.postgresAgents.failSignedOut',
   'plan-limit': 'ui.postgresAgents.failPlanLimit',
   'program-missing': 'ui.postgresAgents.failProgram',
+  'account-managed': 'ui.postgresAgents.failManaged',
   'account-private': 'ui.postgresAgents.failPrivate'
 }
 

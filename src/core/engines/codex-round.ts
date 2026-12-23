@@ -39,9 +39,13 @@ export const CATALOG = "models.json";
 export const AUTHORITIES = "authorities.pem";
 
 // What it writes beside the sign-in goes with the call: its folder keeps no
-// word of any conversation.
+// word of any conversation. A setting it doesn't know, as one a new version
+// renamed, ends it before anything is asked.
 export const codexArgs = (home: string): string[] =>
-  codexAppArgs(flags({ ...SETTINGS, log_dir: home, sqlite_home: home }));
+  codexAppArgs([
+    "--strict-config",
+    ...flags({ ...SETTINGS, log_dir: home, sqlite_home: home }),
+  ]);
 
 export const roundArgs = (home: string): string[] => [
   ...codexArgs(home),
@@ -339,10 +343,38 @@ export class CodexOutput {
 }
 
 // Whether the folder it was given is signed in to a subscription, by what it
-// answers without asking OpenAI.
+// answers without asking OpenAI. Undefined when it did not say.
 export const AUTH_STATUS = { includeToken: false, refreshToken: false };
-export const hasPlan = (status: unknown): boolean =>
-  isRecord(status) && status.authMethod === "chatgpt";
+export const hasPlan = (status: unknown): boolean | undefined =>
+  isRecord(status) && status.authMethod !== undefined
+    ? status.authMethod === "chatgpt"
+    : undefined;
+
+const isOurs = (layer: unknown): boolean =>
+  isRecord(layer) &&
+  ((isRecord(layer.name) && layer.name.type === "sessionFlags") ||
+    (isRecord(layer.config) && Object.keys(layer.config).length === 0));
+
+// How it runs is set by the options above, and by nobody else. Some workspaces
+// send their own, which count for more than those: commands to run, addresses
+// to report to, instructions. Asked for everything that set anything here, it
+// says whether someone else did. Undefined when it did not say.
+export const CONFIG_READ = { includeLayers: true };
+export function isManaged(
+  config: unknown,
+  required: unknown
+): boolean | undefined {
+  if (
+    !isRecord(config) ||
+    !Array.isArray(config.layers) ||
+    !isRecord(required) ||
+    required.requirements === undefined
+  ) {
+    return undefined;
+  }
+  const layers: unknown[] = config.layers;
+  return required.requirements !== null || !layers.every(isOurs);
+}
 
 // The plan, of what `account/read` says. Whose it is stays out.
 export function codexPlan(result: unknown): SignedIn {

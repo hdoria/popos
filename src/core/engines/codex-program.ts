@@ -16,15 +16,24 @@ import {
   CodexOutput,
   codexPage,
   codexPlan,
+  CONFIG_READ,
   hasPlan,
   HELLO,
   inputOf,
+  isManaged,
   roundArgs,
   SIGN_OUT,
   threadOf,
 } from "./codex-round";
 import type { Started } from "./confined";
-import type { PlanProgram, Run } from "./plan-program";
+import { UNSURE } from "./plan-program";
+import type {
+  NotSignedIn,
+  PlanProgram,
+  Run,
+  SignedIn,
+  SignInPage,
+} from "./plan-program";
 import { UNASKED } from "./plan-round";
 
 const HELD_MS = 500;
@@ -49,11 +58,16 @@ class Conversation {
 
   // What it answers. Undefined for an error, or when it left first.
   async ask(method: string, params?: Message): Promise<unknown> {
+    const answer = await this.reply(method, params);
+    return answer?.result;
+  }
+
+  // The same, with its error if it gave one.
+  async reply(method: string, params?: Message): Promise<Message | undefined> {
     const id = this.say(method, params);
-    const answer = await this.until((message) =>
+    return await this.until((message) =>
       message.id === id && message.method === undefined ? message : undefined
     );
-    return answer?.result;
   }
 
   // Hands over what it says, in order, until `read` makes something of it.
@@ -94,17 +108,92 @@ async function launch(run: Run, args: readonly string[]): Promise<Started> {
   return await run.launch(args, codexEnvironment(run));
 }
 
+// How the account stands, before anything is asked of it: whether its folder
+// is signed in, and whether someone else sets how Codex runs. Each undefined
+// when it did not say.
+async function standing(
+  codex: Conversation
+): Promise<{ setElsewhere?: boolean; signedIn?: boolean }> {
+  await codex.open();
+  const signedIn = hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS));
+  if (signedIn === undefined) {
+    return {};
+  }
+  const setElsewhere = isManaged(
+    await codex.ask("config/read", CONFIG_READ),
+    await codex.ask("configRequirements/read")
+  );
+  return { signedIn, ...(setElsewhere === undefined ? {} : { setElsewhere }) };
+}
+
+// The person signs in at the page, and it hears of it by itself. "declined"
+// when OpenAI gave no page to sign in at.
+async function signedInAtPage(
+  run: Run,
+  show: (page: SignInPage) => void
+): Promise<boolean | "declined"> {
+  const child = await launch(run, codexArgs(run.home));
+  const codex = await new Conversation(child).open();
+  const asked = await codex.reply("account/login/start", {
+    type: "chatgptDeviceCode",
+  });
+  const page = codexPage(asked?.result);
+  if (page === undefined) {
+    return asked !== undefined && "declined";
+  }
+  show(page);
+  const signedIn = await codex.until(({ method, params }) =>
+    method === "account/login/completed"
+      ? isRecord(params) && params.success === true
+      : undefined
+  );
+  await child.stop();
+  return signedIn === true;
+}
+
+async function signIn(
+  run: Run,
+  { page }: { page: (page: SignInPage) => void }
+): Promise<SignedIn | NotSignedIn | undefined> {
+  const signed = await signedInAtPage(run, page);
+  if (signed === "declined") {
+    return { failed: signed };
+  }
+  if (!signed) {
+    return undefined;
+  }
+  // What a workspace sends comes as it starts signed in, as each call will.
+  const child = await launch(run, codexArgs(run.home));
+  const codex = new Conversation(child);
+  const { setElsewhere, signedIn } = await standing(codex);
+  if (setElsewhere === true) {
+    return { failed: "managed" };
+  }
+  return signedIn === true
+    ? codexPlan(await codex.ask("account/read", {}))
+    : UNSURE;
+}
+
 export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
   // Two at once could each renew the same sign-in, and lose it.
   alone: true,
   answer: async (round, run) => {
     await writeFile(path.join(run.home, CATALOG), catalog(round.model));
     const child = await launch(run, roundArgs(run.home));
-    const codex = await new Conversation(child).open();
-    if (!hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS))) {
+    const codex = new Conversation(child);
+    const { setElsewhere, signedIn } = await run.whole(child, standing(codex));
+    // Ended before it said: that tells nothing of the account.
+    if (signedIn === undefined) {
+      return UNASKED;
+    }
+    // Before the sign-in itself, whose kind a workspace may set too.
+    if (setElsewhere === true) {
+      return { ok: false, reason: "managed" };
+    }
+    if (!signedIn) {
       return { ok: false, reason: "signed-out" };
     }
-    if (!(await round.still())) {
+    if (setElsewhere === undefined || !(await round.still())) {
       return UNASKED;
     }
     const started = await codex.ask("thread/start", threadOf(round, run.home));
@@ -128,27 +217,10 @@ export const codexProgram = (bin: () => Promise<string>): PlanProgram => ({
     return answer ?? output.ended();
   },
   bin,
-  signIn: async (run, o) => {
-    const child = await launch(run, codexArgs(run.home));
-    const codex = await new Conversation(child).open();
-    const page = codexPage(
-      await codex.ask("account/login/start", { type: "chatgptDeviceCode" })
-    );
-    if (page !== undefined) {
-      o.page(page);
-    }
-    const signed =
-      page !== undefined &&
-      (await codex.until(({ method, params }) =>
-        method === "account/login/completed"
-          ? isRecord(params) && params.success === true
-          : undefined
-      ));
-    return signed === true &&
-      hasPlan(await codex.ask("getAuthStatus", AUTH_STATUS))
-      ? codexPlan(await codex.ask("account/read", {}))
-      : undefined;
-  },
+  credential: "auth.json",
+  // The other is a number it gives itself, and sends with each request.
+  keeps: ["auth.json", "installation_id"],
+  signIn,
   signOut: async (run) => {
     const child = await launch(run, SIGN_OUT);
     await child.exited;

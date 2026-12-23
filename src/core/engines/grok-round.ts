@@ -54,6 +54,8 @@ export const MACHINE = [
   "/etc/grok/requirements.toml",
 ];
 
+// It looks at the account, says the models it has, and leaves.
+export const LOOK = ["models"];
 export const SIGN_IN = ["login", "--device-auth"];
 export const SIGN_OUT = ["logout"];
 

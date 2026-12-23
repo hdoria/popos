@@ -4,6 +4,7 @@ import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -40,11 +41,13 @@ import {
   fakeClaude,
   GOOD,
   listen,
+  LOST,
   PAGE,
   programs,
   unconfined,
 } from "./helpers/fake-claude";
 import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -94,7 +97,7 @@ const make = (o: Partial<PlanAccountsOptions> = {}): PlanAccounts =>
   });
 
 async function signIn(account: string, code: string): Promise<void> {
-  host.signIn(of(account));
+  host.signIn(of(account), taken());
   await vi.waitFor(
     () => {
       expect(host.signInNow(account)?.state).toBe("waiting");
@@ -106,6 +109,9 @@ async function signIn(account: string, code: string): Promise<void> {
     plan: "max",
   });
 }
+
+const folderOf = (account: string): string =>
+  path.join(dir, "accounts", account);
 
 const alive = (pid: number): boolean => {
   try {
@@ -122,14 +128,15 @@ const foundAlive = (pid: number): boolean =>
 
 // The process a call that hangs started, once it is there.
 async function started(file = "child.pid"): Promise<number> {
-  const pid = path.join(dir, "accounts", ONE, file);
+  const read = (): string =>
+    readFileSync(path.join(inForce(folderOf(ONE)), file), "utf-8");
   await vi.waitFor(
     () => {
-      expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
+      expect(read()).toMatch(/^\d+$/u);
     },
     { timeout: 10_000 }
   );
-  return Number(readFileSync(pid, "utf-8"));
+  return Number(read());
 }
 
 beforeEach(async () => {
@@ -169,7 +176,7 @@ describe.runIf(unix)("a call", () => {
     vi.unstubAllEnvs();
     const [call] = fake.calls;
     const { CLAUDE_CONFIG_DIR, HOME = "", ...env } = call?.env ?? {};
-    expect(CLAUDE_CONFIG_DIR).toBe(path.join(dir, "accounts", ONE));
+    expect(CLAUDE_CONFIG_DIR).toBe(inForce(folderOf(ONE)));
     expect(existsSync(HOME)).toBeFalsy();
     expect(Object.keys(env)).toStrictEqual(
       expect.arrayContaining(["CLAUDE_CODE_DISABLE_ATTACHMENTS"])
@@ -276,6 +283,39 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
+  it("ends soon after the program does, whatever goes on writing to its output", async () => {
+    respond = () => ({ drips: true, leaves: true, quits: true });
+    const child = started("stray.pid");
+    const answer = host.answer(of(ONE), ROUND, never);
+    const pid = await child;
+    strays.push(pid);
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    // Nothing tells whose it was: what waits is over all the same.
+    expect(alive(pid)).toBeTruthy();
+  });
+
+  it("ends when it is cancelled, whatever the last check waits for", async () => {
+    const stop = new AbortController();
+    const asked = vi.fn<() => Promise<boolean>>(
+      // oxlint-disable-next-line promise/avoid-new -- one that never answers
+      async () => await new Promise<boolean>(() => {})
+    );
+    const answer = host.answer(
+      of(ONE),
+      { ...ROUND, still: asked },
+      stop.signal
+    );
+    await vi.waitFor(
+      () => {
+        expect(asked).toHaveBeenCalledOnce();
+      },
+      { timeout: 10_000 }
+    );
+    stop.abort();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    expect(fake.calls).toHaveLength(0);
+  });
+
   it("ends in time, whatever still holds its output", async () => {
     respond = () => ({ hang: true, leaves: true });
     const stop = new AbortController();
@@ -311,6 +351,27 @@ describe.runIf(unix)("a call", () => {
     }
   );
 
+  // Linux keeps the environment of one nobody may read from everyone.
+  it.runIf(process.platform === "linux")(
+    "ends what left its group and hides what it was started with",
+    async () => {
+      respond = () => ({ hang: true, leaves: true, sealed: true });
+      const stop = new AbortController();
+      const answer = host.answer(of(ONE), ROUND, stop.signal);
+      const pid = await started("stray.pid");
+      strays.push(pid);
+      await vi.waitFor(() => {
+        expect(() => readFileSync(`/proc/${pid}/environ`)).toThrow("EACCES");
+      });
+      expect(alive(pid)).toBeTruthy();
+      stop.abort();
+      await answer;
+      await vi.waitFor(() => {
+        expect(alive(pid)).toBeFalsy();
+      });
+    }
+  );
+
   // Read from /proc, which only Linux has.
   it.runIf(process.platform === "linux")(
     "ends one that takes more memory than it may, and leaves the others",
@@ -335,8 +396,12 @@ describe.runIf(unix)("a call", () => {
 
   it("keeps each account in a folder only the server's user opens", async () => {
     await host.answer(of(ONE), ROUND, never);
-    for (const folder of ["accounts", `accounts/${ONE}`]) {
-      expect(statSync(path.join(dir, folder)).mode % 0o1000).toBe(0o700);
+    for (const folder of [
+      path.join(dir, "accounts"),
+      folderOf(ONE),
+      inForce(folderOf(ONE)),
+    ]) {
+      expect(statSync(folder).mode % 0o1000).toBe(0o700);
     }
   });
 
@@ -541,13 +606,13 @@ describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
     await signIn(ONE, `${GOOD}one`);
     expect(host.signInNow(ONE)).toBeUndefined();
-    expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
+    expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual([
       ".credentials.json",
     ]);
   });
 
   it("refuses a wrong code, one of another attempt, and more than a code", async () => {
-    host.signIn(of(ONE));
+    host.signIn(of(ONE), taken());
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)).toMatchObject({
@@ -573,8 +638,43 @@ describe.runIf(unix)("signing in", () => {
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
   });
 
+  it("keeps nothing of a code nothing tells was taken", async () => {
+    const { attempt } = host.signIn(of(ONE), taken());
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, LOST)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
+  it("says so too when the program can't be asked what it took", async () => {
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("status")) {
+          throw new Error("no room left");
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    const { attempt } = host.signIn(of(ONE), taken());
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, `${GOOD}one`)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
   it("takes one code for each page, even two at once", async () => {
-    const { attempt } = host.signIn(of(ONE));
+    const { attempt } = host.signIn(of(ONE), taken());
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)?.state).toBe("waiting");
@@ -614,7 +714,7 @@ describe.runIf(unix)("signing in", () => {
       expect(failed).toHaveBeenCalledOnce();
       failed.mockClear();
     };
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)?.state).toBe("waiting");
@@ -625,7 +725,7 @@ describe.runIf(unix)("signing in", () => {
     await host.code(ONE, attempt, "wrong-code");
     await ended("refused");
     // Whoever gives up already knows.
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     host.cancel(ONE);
     // One that leaves before its page can't run here.
     await host.close();
@@ -633,7 +733,7 @@ describe.runIf(unix)("signing in", () => {
       confine: async () =>
         await Promise.resolve({ args: ["-e", ""], file: process.execPath }),
     });
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     await ended("missing");
   });
 
@@ -693,7 +793,7 @@ describe.runIf(unix)("signing in", () => {
     expect(fake.calls).toHaveLength(1);
     expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
     // Nor one that was still being got ready, nor a sign-in.
-    host.signIn(of(ONE));
+    host.signIn(of(ONE), taken());
     await vi.waitFor(() => {
       expect(host.signInNow(ONE)?.state).toBe("failed");
     });
@@ -703,12 +803,30 @@ describe.runIf(unix)("signing in", () => {
   it("drops the folders of accounts there are no more, and refuses a path", async () => {
     await signIn(ONE, `${GOOD}one`);
     await signIn(TWO, `${GOOD}two`);
-    await host.open([of(TWO)]);
+    await host.open([
+      { ...of(TWO), signedInAt: Number(path.basename(inForce(folderOf(TWO)))) },
+    ]);
     expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
     await expect(host.remove(of("../accounts"))).rejects.toThrow(
       "not an account"
     );
-    expect(existsSync(path.join(dir, "accounts", TWO))).toBeTruthy();
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
+      text: `from ${GOOD}two`,
+    });
+  });
+
+  it("drops, when it starts, every sign-in nothing recorded", async () => {
+    await signIn(ONE, `${GOOD}one`);
+    const recorded = Number(path.basename(inForce(folderOf(ONE))));
+    await signIn(ONE, `${GOOD}later`);
+    // The server stopped before the second was recorded.
+    await host.close();
+    mkdirSync(path.join(folderOf(ONE), String(recorded)), { recursive: true });
+    mkdirSync(path.join(folderOf(ONE), "new-half-way"));
+    host = make();
+    await host.open([{ ...of(ONE), signedInAt: recorded }]);
+    expect(readdirSync(folderOf(ONE))).toStrictEqual([String(recorded)]);
   });
 });
 
