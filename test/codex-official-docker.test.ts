@@ -96,13 +96,19 @@ describe.skipIf(proof !== "1" || codex === "")(
     }, 180_000);
 
     it("keeps a sign-in it was renewing when its reply was stopped", () => {
-      const said = inside("renewal");
-      expect(said).toMatchObject({
+      const kept = {
         first: "unavailable",
         next: "answered",
         // The person waits for nothing of it.
         prompt: true,
         renewed: 1,
+      };
+      expect(inside("renewal")).toStrictEqual({
+        // OpenAI refused it once the model was asked.
+        asked: kept,
+        // The same, after an answer that broke off.
+        broken: kept,
+        expired: kept,
       });
     }, 180_000);
   }

@@ -33,7 +33,12 @@ export interface FakeCodexAnswer {
   error?: unknown;
   // The plan's windows: percent used, of 300 minutes and of a week.
   used?: [number, number];
-  // Starts a process of its own and never answers.
+  // Begins to answer, loses its connection and asks again: `answer` gives the
+  // next one.
+  again?: boolean;
+  // Renews its sign-in before it goes on. It says nothing of that.
+  renews?: boolean;
+  // Begins to answer, starts a process of its own and says no more.
   hang?: boolean;
   // Leaves a process in a group of its own that holds its output open.
   leaves?: boolean;
@@ -104,10 +109,19 @@ let thread;
 const turn = async (input) => {
   tell("turn/started", {});
   const given = thread.dynamicTools.map((t) => t.name);
-  const answer = await ask("turn", {
+  const model = async () => await ask("turn", {
     account: read(file), args, env: process.env, input, thread,
     files: { catalog: read(setting("model_catalog_json")), authorities: read(process.env.CODEX_CA_CERTIFICATE) },
   });
+  const begins = () => tell("item/agentMessage/delta", { itemId: "m", delta: "H" });
+  const breaks = () => tell("error", { error: { message: "Reconnecting... 1/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } } }, willRetry: true });
+  let answer = await model();
+  while (answer.again) {
+    begins();
+    breaks();
+    answer = await model();
+  }
+  if (answer.renews) writeFileSync(file, read(file) + " renewed");
   const item = (item) => tell("rawResponseItem/completed", { item });
   const tools = answer.given ?? given;
   if (tools.length > 0) item({ type: "additional_tools", role: "developer", tools: [{ type: "namespace", name: "functions", tools: tools.map((name) => ({ type: "function", name })) }] });
@@ -129,6 +143,7 @@ const turn = async (input) => {
     return;
   }
   if (answer.hang) {
+    begins();
     const child = spawn("sleep", ["300"], { stdio: "ignore" });
     writeFileSync(process.env.CODEX_HOME + "/child.pid", String(child.pid));
     return;
@@ -146,7 +161,7 @@ const turn = async (input) => {
   if (answer.commentary) item({ type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: answer.commentary }] });
   if (answer.broken) {
     item({ type: "message", role: "assistant", content: [{ type: "output_text", text: answer.broken }] });
-    tell("error", { error: { message: "Reconnecting... 1/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } } }, willRetry: true });
+    breaks();
   }
   if (answer.own) item({ type: answer.own, call_id: "own", status: "completed" });
   if (answer.text) item({ type: "message", role: "assistant", content: [{ type: "output_text", text: answer.text }] });
@@ -195,7 +210,11 @@ const answers = {
     void wait();
     return { type: "chatgptDeviceCode", loginId: "l", verificationUrl: "PAGE_URL", userCode: "USER_CODE" };
   },
-  "thread/start": (params) => { thread = params; return { thread: { id: "t" } }; },
+  "thread/start": async (params) => {
+    if (await ask("thread", {}) === "renews") writeFileSync(file, read(file) + " renewed");
+    thread = params;
+    return { thread: { id: "t" } };
+  },
   "turn/start": (params) => { void turn(params.input); return { turn: { id: "u" } }; },
 };
 for await (const line of createInterface({ input: process.stdin })) {
@@ -235,6 +254,8 @@ export async function fakeCodex(
     signIn: FakeSignIn;
     // Asked each time it is to say whether its folder is signed in.
     status?: () => FakeStatus | Promise<FakeStatus>;
+    // Asked each time a conversation begins, before the model is.
+    begins?: () => FakeStatus | Promise<FakeStatus>;
     // Asked each time it is to show the page.
     page?: () => FakeStatus;
     // Asked each time it is to say what it runs with.
@@ -265,6 +286,9 @@ export async function fakeCodex(
       }
       case "/status": {
         return (await o.status?.()) ?? "said";
+      }
+      case "/thread": {
+        return (await o.begins?.()) ?? "said";
       }
       case "/page": {
         return o.page?.() ?? "said";

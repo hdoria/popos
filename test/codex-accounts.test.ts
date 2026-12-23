@@ -84,6 +84,7 @@ let respond: (
 ) => FakeCodexAnswer | Promise<FakeCodexAnswer>;
 let person: FakeSignIn;
 let status: () => FakeStatus | Promise<FakeStatus>;
+let begins: () => FakeStatus | Promise<FakeStatus>;
 let settings: FakeSettings;
 let asked: () => FakeStatus;
 let host: PlanAccounts;
@@ -110,10 +111,12 @@ beforeEach(async () => {
   respond = () => ({ text: "Hi!" });
   person = () => "ana";
   status = () => "said";
+  begins = () => "said";
   settings = {};
   asked = () => "said";
   fake = await fakeCodex(dir, {
     answer: async (call, n) => await respond(call, n),
+    begins: async () => await begins(),
     signIn: async (n) => await person(n),
     page: () => asked(),
     settings: () => settings,
@@ -656,6 +659,58 @@ describe.runIf(unix)("the sign-in of a call that is stopped", () => {
       readFileSync(path.join(inForce(folderOf(ONE)), "auth.json"), "utf-8")
     ).toBe("one renewed");
     expect(fake.calls).toHaveLength(0);
+  });
+
+  it("is renewed to the end as a conversation begins, which then goes no further", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    begins = async () => {
+      reached.open();
+      await gate.passed();
+      return "renews" as const;
+    };
+    const stop = new AbortController();
+    const stopped = host.answer(of(ONE), ROUND, stop.signal);
+    await reached.passed();
+    stop.abort();
+    await expect(stopped).resolves.toStrictEqual(UNASKED);
+    begins = () => "said";
+    respond = ({ account }) => ({ text: `from ${account}` });
+    const next = host.answer(of(ONE), ROUND, never);
+    gate.open();
+    await expect(next).resolves.toMatchObject({ text: "from one renewed" });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  // OpenAI may refuse it only when the model is asked, and Codex says nothing
+  // of renewing it then.
+  it.each([
+    ["before the model answers", 1],
+    ["once an answer broke off", 2],
+  ])("is renewed to the end %s too", async (_when, asks) => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    respond = async (_call, n) => {
+      if (n < asks) {
+        return { again: true };
+      }
+      // What it said before it asked is read by then.
+      await delay(100);
+      reached.open();
+      await gate.passed();
+      return { renews: true, text: "Hi!" };
+    };
+    const stop = new AbortController();
+    const stopped = host.answer(of(ONE), ROUND, stop.signal);
+    await reached.passed();
+    stop.abort();
+    await expect(stopped).resolves.toStrictEqual(UNASKED);
+    respond = ({ account }) => ({ text: `from ${account}` });
+    const next = host.answer(of(ONE), ROUND, never);
+    gate.open();
+    await expect(next).resolves.toMatchObject({ text: "from one renewed" });
   });
 
   it("is given up when it takes too long, and its account answers again", async () => {

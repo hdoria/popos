@@ -28,7 +28,7 @@ import {
 } from "./codex-round";
 import type { Started } from "./confined";
 import { Outlet } from "./outlet";
-import { UNSURE } from "./plan-program";
+import { answerOf, UNSURE } from "./plan-program";
 import type {
   NotSignedIn,
   PlanProgram,
@@ -37,6 +37,7 @@ import type {
   SignInPage,
 } from "./plan-program";
 import { UNASKED } from "./plan-round";
+import type { PlanAnswer, PlanRound } from "./plan-round";
 
 const HELD_MS = 500;
 
@@ -79,16 +80,18 @@ class Conversation {
   ): Promise<T | undefined> {
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- one line after the other
-      const next: IteratorResult<string, unknown> = await this.lines.next();
-      if (next.done === true) {
-        return undefined;
-      }
-      const message = parseJson(next.value);
-      const found = message === null ? undefined : read(message);
-      if (found !== undefined) {
+      const message = await this.next();
+      const found = message === undefined ? undefined : read(message);
+      if (message === undefined || found !== undefined) {
         return found;
       }
     }
+  }
+
+  // The next thing it says. Undefined once it left.
+  async next(): Promise<Message | undefined> {
+    const line: IteratorResult<string, unknown> = await this.lines.next();
+    return line.done === true ? undefined : (parseJson(line.value) ?? {});
   }
 
   async open(): Promise<this> {
@@ -195,6 +198,25 @@ async function signIn(
     : UNSURE;
 }
 
+// Asks the model. Why it wasn't asked, when it wasn't.
+async function ask(
+  round: PlanRound,
+  run: Run,
+  codex: Conversation
+): Promise<PlanAnswer | undefined> {
+  const started = await codex.ask("thread/start", threadOf(round, run.home));
+  const thread = isRecord(started) ? started.thread : undefined;
+  if (!isRecord(thread)) {
+    return { ok: false, reason: "unavailable" };
+  }
+  // Nothing of the conversation went out yet.
+  if (!(await round.still())) {
+    return UNASKED;
+  }
+  codex.say("turn/start", { input: inputOf(round), threadId: thread.id });
+  return undefined;
+}
+
 export function codexProgram(bin: () => Promise<string>): PlanProgram {
   const outlet = new Outlet(ITS_NAMES);
   const launch: Launch = async (run, args) =>
@@ -221,31 +243,33 @@ export function codexProgram(bin: () => Promise<string>): PlanProgram {
       if (!signedIn) {
         return { ok: false, reason: "signed-out" };
       }
-      if (setElsewhere === undefined || !(await round.still())) {
+      if (setElsewhere === undefined) {
         return UNASKED;
       }
-      const started = await codex.ask(
-        "thread/start",
-        threadOf(round, run.home)
-      );
-      const thread = isRecord(started) ? started.thread : undefined;
-      if (!isRecord(thread)) {
-        return { ok: false, reason: "unavailable" };
+      const why = await run.whole(child, ask(round, run, codex));
+      if (why !== undefined) {
+        return why;
       }
-      codex.say("turn/start", { input: inputOf(round), threadId: thread.id });
       const output = new CodexOutput(round.tools);
       let held: NodeJS.Timeout | undefined;
-      const answer = await codex.until((message) => {
-        const found = output.message(message);
-        if (output.held !== undefined) {
-          held ??= setTimeout(() => {
-            void child.stop();
-          }, HELD_MS);
-        }
-        return found;
+      const answer = await answerOf(run, child, {
+        answering: () => output.answering,
+        next: async () => {
+          const message = await codex.next();
+          if (message === undefined) {
+            return output.ended();
+          }
+          const found = output.message(message);
+          if (output.held !== undefined) {
+            held ??= setTimeout(() => {
+              void child.stop();
+            }, HELD_MS);
+          }
+          return found;
+        },
       });
       clearTimeout(held);
-      return answer ?? output.ended();
+      return answer;
     },
     bin,
     close: async () => {

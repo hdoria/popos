@@ -148,6 +148,8 @@ export class ClaudeOutput {
   private until: number | undefined;
   private usage: Quota | undefined;
   private whole = false;
+  // The model has begun, and wasn't asked again since.
+  answering = false;
 
   constructor(tools: readonly { name: string }[]) {
     this.offered = new Set(tools.map((t) => t.name));
@@ -160,9 +162,13 @@ export class ClaudeOutput {
     }
     switch (event.type) {
       case "system": {
+        if (event.subtype === "api_retry") {
+          this.answering = false;
+        }
         return event.subtype === "init" ? this.opened(event) : undefined;
       }
       case "stream_event": {
+        this.answering = true;
         return isRecord(event.event) ? this.streamed(event.event) : undefined;
       }
       case "assistant": {

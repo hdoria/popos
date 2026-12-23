@@ -42,6 +42,39 @@ export interface SignInPage {
   userCode?: string;
 }
 
+// Reads one more line of what a program says to a call: what ends the call, if
+// that does. `answering`: the model has begun, and wasn't asked again since.
+export interface Reading {
+  answering: () => boolean;
+  next: () => Promise<PlanAnswer | undefined>;
+}
+
+// A provider may refuse the sign-in when the model is asked, and the program
+// then renews it and asks again. Codex says nothing of that, so any call the
+// model has not begun to answer may be renewing: ended there, it waits as
+// `whole` says.
+export async function answerOf(
+  run: Run,
+  child: Started,
+  o: Reading
+): Promise<PlanAnswer> {
+  const until = async (answering: boolean): Promise<PlanAnswer | undefined> => {
+    let found: PlanAnswer | undefined;
+    while (found === undefined && o.answering() !== answering) {
+      // oxlint-disable-next-line no-await-in-loop -- one line after the other
+      found = await o.next();
+    }
+    return found;
+  };
+  let answer: PlanAnswer | undefined;
+  while (answer === undefined) {
+    answer =
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      (await run.whole(child, until(true))) ?? (await until(false));
+  }
+  return answer;
+}
+
 export interface PlanProgram {
   // Its path, or a rejection while there is none.
   bin: () => Promise<string>;

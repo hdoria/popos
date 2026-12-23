@@ -29,6 +29,7 @@ import {
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
+import { UNASKED } from "../src/core/engines/plan-round";
 import type {
   PlanAnswer,
   PlanRound,
@@ -54,6 +55,7 @@ import type {
   FakeClaude,
   FakeStanding,
 } from "./helpers/fake-claude";
+import { Gate } from "./helpers/gate";
 import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
@@ -264,6 +266,40 @@ describe.runIf(unix)("a call", () => {
       expect(alive(child)).toBeFalsy();
     });
   });
+
+  // Anthropic may refuse the sign-in only when the model is asked. Ended as it
+  // renews it, the program would have used up the old one and lost the new one.
+  it.each([
+    ["before the model answers", 1],
+    ["once an answer broke off", 2],
+  ])(
+    "renews its sign-in to the end when it is cancelled %s, and nobody waits for it",
+    async (_when, asks) => {
+      await signIn(ONE, `${GOOD}one`);
+      const reached = new Gate();
+      const gate = new Gate();
+      respond = async (_call, n) => {
+        if (n < asks) {
+          return { again: true };
+        }
+        // What it said before it asked is read by then.
+        await delay(100);
+        reached.open();
+        await gate.passed();
+        return { renews: true, text: "Hi!" };
+      };
+      const stop = new AbortController();
+      const stopped = host.answer(of(ONE), ROUND, stop.signal);
+      await reached.passed();
+      stop.abort();
+      await expect(stopped).resolves.toStrictEqual(UNASKED);
+      gate.open();
+      const file = path.join(inForce(folderOf(ONE)), ".credentials.json");
+      await vi.waitFor(() => {
+        expect(readFileSync(file, "utf-8")).toBe(`${GOOD}one renewed`);
+      });
+    }
+  );
 
   it("ends with the server, with everything it started", async () => {
     respond = () => ({ hang: true });

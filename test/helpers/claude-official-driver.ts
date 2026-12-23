@@ -274,6 +274,12 @@ async function ended(id: string, o: Case): Promise<object> {
   const before = left().length;
   stop.abort();
   await answering;
+  // It has a moment more, as if it were renewing the sign-in.
+  const by = Date.now() + 10_000;
+  while (left().length > 0 && Date.now() < by) {
+    // oxlint-disable-next-line no-await-in-loop -- asks again until it is so
+    await delay(100);
+  }
   return { before, left: left() };
 }
 
@@ -450,6 +456,36 @@ const HOWS: Record<string, () => Promise<unknown>> = {
     );
     writeFileSync(path.join(folder, ".claude.json"), JSON.stringify(env));
     return await call("a");
+  },
+  // The person stops the reply while Claude Code renews the sign-in, which
+  // Anthropic refused once the model was asked.
+  renewal: async () => {
+    await set("a", { plan: "max", revoked: true });
+    // Longer than a program that is ended has to leave.
+    anthropic.giving = 3000;
+    const stop = new AbortController();
+    const stopped = accounts.answer(of("a"), round, stop.signal);
+    while (anthropic.renewed === 0) {
+      // oxlint-disable-next-line no-await-in-loop -- asks again until it is so
+      await delay(2);
+    }
+    const at = Date.now();
+    stop.abort();
+    const given = await stopped;
+    const prompt = Date.now() - at < 500;
+    // It is written down once Anthropic's answer comes.
+    await delay(anthropic.giving + 500);
+    const next = await accounts.answer(
+      of("a"),
+      round,
+      new AbortController().signal
+    );
+    return {
+      first: briefly(given),
+      next: briefly(next),
+      prompt,
+      renewed: anthropic.renewed,
+    };
   },
   signIn: async () => ({
     enterprise: await enter("a", { plan: "enterprise" }),

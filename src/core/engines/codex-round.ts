@@ -170,6 +170,9 @@ const toolNames = (item: Message): unknown[] =>
 
 const WINDOWS = { fiveHour: 300, sevenDay: 10_080 } as const;
 
+// What it says of an answer as it comes, before any part of it is whole.
+const BEGUN = /^item\/(?:agentMessage|reasoning)\//u;
+
 // Reads what the app-server says once the call is asked; what `message` gives
 // ends it.
 export class CodexOutput {
@@ -182,6 +185,8 @@ export class CodexOutput {
   private whole = false;
   private usage: Quota | undefined;
   private until: number | undefined;
+  // The model has begun, and wasn't asked again since.
+  answering = false;
 
   constructor(tools: readonly { name: string }[]) {
     this.offered = new Set(tools.map((t) => t.name));
@@ -191,6 +196,9 @@ export class CodexOutput {
 
   message(message: Message): PlanAnswer | undefined {
     const params = isRecord(message.params) ? message.params : {};
+    if (BEGUN.test(String(message.method))) {
+      this.answering = true;
+    }
     switch (message.method) {
       case "rawResponseItem/completed": {
         return isRecord(params.item) ? this.item(params.item) : undefined;
@@ -211,6 +219,7 @@ export class CodexOutput {
       case "error": {
         if (params.willRetry === true && !this.whole) {
           // It asks the model again, from the start.
+          this.answering = false;
           this.text = "";
           this.calls.length = 0;
           return undefined;
@@ -259,12 +268,14 @@ export class CodexOutput {
         return this.given ? undefined : this.failed("unavailable");
       }
       case "reasoning": {
+        this.answering = true;
         return undefined;
       }
       case "message": {
         return item.role === "assistant" ? this.said(item) : undefined;
       }
       case "function_call": {
+        this.answering = true;
         if (!this.given) {
           return this.failed("unavailable");
         }
@@ -283,6 +294,7 @@ export class CodexOutput {
   }
 
   private said(item: Message): PlanAnswer | undefined {
+    this.answering = true;
     if (!this.given) {
       return this.failed("unavailable");
     }

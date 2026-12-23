@@ -12,7 +12,7 @@ import {
 } from "./claude-round";
 import type { ClaudeAccount } from "./claude-round";
 import type { Started } from "./confined";
-import { UNSURE } from "./plan-program";
+import { answerOf, UNSURE } from "./plan-program";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
 import type { PlanAnswer } from "./plan-round";
@@ -87,18 +87,24 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
         }
         child.end(roundInput(round));
         const output = new ClaudeOutput(round.tools);
-        for await (const line of child.lines) {
-          const answer = output.line(line);
-          if (answer !== undefined) {
-            return await looked(run, child, answer);
-          }
-          if (output.held !== undefined) {
-            held ??= setTimeout(() => {
-              void child.stop();
-            }, HELD_MS);
-          }
-        }
-        return await looked(run, child, output.ended());
+        const lines = child.lines[Symbol.asyncIterator]();
+        const answer = await answerOf(run, child, {
+          answering: () => output.answering,
+          next: async () => {
+            const line: IteratorResult<string, unknown> = await lines.next();
+            if (line.done === true) {
+              return output.ended();
+            }
+            const ended = output.line(line.value);
+            if (output.held !== undefined) {
+              held ??= setTimeout(() => {
+                void child.stop();
+              }, HELD_MS);
+            }
+            return ended;
+          },
+        });
+        return await looked(run, child, answer);
       } finally {
         clearTimeout(held);
         list.close();
