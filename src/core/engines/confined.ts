@@ -232,14 +232,17 @@ function endStrays(pid: number, run: string): void {
 const MAX_OUTPUT = 4 * 1024 * 1024;
 
 // Its output, a line at a time, until it ends or is closed. `over` when it
-// says more than any answer: it is not read further.
+// says more than any answer and `told`, the bytes it was given, which Codex
+// repeats: it is not read further.
 async function* linesOf(
   output: Readable,
+  told: () => number,
   over: () => void
 ): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let size = 0;
-  let rest = "";
+  // Joined once their line ends: one with a picture comes in many pieces.
+  let rest: string[] = [];
   try {
     // Left open when the reading ends first, so the program can finish.
     const pieces: AsyncIterable<Buffer> = output.iterator({
@@ -247,21 +250,25 @@ async function* linesOf(
     });
     for await (const piece of pieces) {
       size += piece.length;
-      if (size > MAX_OUTPUT) {
+      if (size > MAX_OUTPUT + told()) {
         over();
         return;
       }
-      const lines = `${rest}${decoder.decode(piece, { stream: true })}`.split(
-        /\r?\n/u
-      );
-      rest = lines.pop() ?? "";
-      yield* lines;
+      const [first = "", ...lines] = decoder
+        .decode(piece, { stream: true })
+        .split("\n");
+      rest.push(first);
+      for (const line of lines) {
+        yield rest.join("").replace(/\r$/u, "");
+        rest = [line];
+      }
     }
   } catch {
     // Closed with the program: there is no more of it.
   }
-  if (rest !== "") {
-    yield rest;
+  const last = rest.join("");
+  if (last !== "") {
+    yield last;
   }
 }
 
@@ -351,20 +358,29 @@ export function start(
     }
     await exited;
   };
+  let told = 0;
+  const tell = (text: string): string => {
+    told += Buffer.byteLength(text);
+    return text;
+  };
   return {
-    end: (text) => {
-      stdin?.end(text);
+    end: (text = "") => {
+      stdin?.end(tell(text));
     },
     exited,
     lines: stdout
-      ? linesOf(stdout, () => {
-          void stop();
-        })
+      ? linesOf(
+          stdout,
+          () => told,
+          () => {
+            void stop();
+          }
+        )
       : nothing(),
     said: () => said,
     stop,
     write: (text) => {
-      stdin?.write(text);
+      stdin?.write(tell(text));
     },
   };
 }

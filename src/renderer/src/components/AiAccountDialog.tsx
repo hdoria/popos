@@ -1,16 +1,24 @@
-// Signing in to a subscription (docs/adr/0012), in three steps with no
-// terminal: a name for the account, the provider's own page in another tab,
-// and the code that page gives, which goes to the provider's own program on
-// the server and is kept nowhere else.
+// Signing in to a subscription (docs/adr/0012), with no terminal: whose plan
+// it is and a name for the account, then the provider's own page in another
+// tab. Claude's page gives a code to bring back here, which goes to the
+// provider's own program on the server and is kept nowhere else. ChatGPT's
+// asks for the one shown here.
 import { useEffect, useId, useState } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 
-import { ACCOUNT_NAME, PLANS, SIGN_IN_CODE } from "../../../shared/ai-accounts";
+import {
+  ACCOUNT_NAME,
+  PLAN_PROVIDERS,
+  PLANS,
+  SIGN_IN_CODE,
+} from "../../../shared/ai-accounts";
 import type {
   AiAccount,
   AiSignIn,
   PlanProvider,
+  SignInFailure,
 } from "../../../shared/ai-accounts";
+import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast } from "../store";
@@ -37,11 +45,26 @@ const failed = (e: unknown): void => {
   toast(message(e));
 };
 
-const reasonOf = (reason: "missing" | "refused" | "expired"): string =>
+const connected = (): void => {
+  toast(L("ui.aiAccounts.connected"), undefined, "ok");
+};
+
+const rulesOf = (provider: PlanProvider): string =>
+  ({
+    anthropic: L("ui.aiAccounts.rules"),
+    openai: L("ui.aiAccounts.rulesOpenai"),
+  })[provider];
+
+const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
   ({
     expired: L("ui.aiAccounts.expired"),
-    missing: L("ui.aiAccounts.missing"),
+    declined: L("ui.aiAccounts.declined", {
+      company: AI_CATALOG[provider].name,
+    }),
+    managed: L("ui.aiAccounts.managed"),
+    missing: L("ui.aiAccounts.missing", { program: PLANS[provider].program }),
     refused: L("ui.aiAccounts.refused"),
+    unsure: L("ui.aiAccounts.unsure"),
   })[reason];
 
 function Foot({
@@ -67,16 +90,18 @@ function Foot({
 }
 
 // Said before every sign-in, the first and the next ones.
-const Rules = (): ReactNode => (
-  <p className="ai-accounts__rules small">{L("ui.aiAccounts.rules")}</p>
+const Rules = ({ provider }: { provider: PlanProvider }): ReactNode => (
+  <p className="ai-accounts__rules small">{rulesOf(provider)}</p>
 );
 
 function NameStep({
   onClose,
+  onProvider,
   onStarted,
   provider,
 }: {
   onClose: () => void;
+  onProvider: (provider: PlanProvider) => void;
   onStarted: (current: Current) => void;
   provider: PlanProvider;
 }): ReactNode {
@@ -105,7 +130,28 @@ function NameStep({
         start(e).catch(failed);
       }}
     >
-      <Rules />
+      <div
+        aria-label={L("ui.aiAccounts.plan")}
+        className="segmented segmented--wide"
+        role="radiogroup"
+      >
+        {PLAN_PROVIDERS.map((p) => (
+          <button
+            aria-checked={p === provider}
+            className={p === provider ? "is-active" : ""}
+            disabled={busy}
+            key={p}
+            onClick={() => {
+              onProvider(p);
+            }}
+            role="radio"
+            type="button"
+          >
+            {PLANS[p].name}
+          </button>
+        ))}
+      </div>
+      <Rules provider={provider} />
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.name")}</span>
         <input
@@ -118,7 +164,9 @@ function NameStep({
             setName(e.target.value);
             setError(null);
           }}
-          placeholder={L("ui.aiAccounts.nameExample")}
+          placeholder={L("ui.aiAccounts.nameExample", {
+            plan: PLANS[provider].name,
+          })}
           value={name}
         />
         <span className="hint" id={hint}>
@@ -140,6 +188,90 @@ function NameStep({
         </button>
       </Foot>
     </form>
+  );
+}
+
+function PreparingStep({
+  onClose,
+  provider,
+}: {
+  onClose: () => void;
+  provider: PlanProvider;
+}): ReactNode {
+  return (
+    <>
+      <p role="status">
+        {L("ui.aiAccounts.preparing", { program: PLANS[provider].program })}
+      </p>
+      <p className="muted small">
+        {L("ui.aiAccounts.preparingHint", {
+          company: AI_CATALOG[provider].name,
+        })}
+      </p>
+      <Foot onClose={onClose} />
+    </>
+  );
+}
+
+function PageLink({ url }: { url: string }): ReactNode {
+  return (
+    <a
+      autoFocus
+      className="btn btn--sm"
+      href={url}
+      rel="noreferrer"
+      target="_blank"
+    >
+      {L("ui.aiAccounts.open")} <Icon name="link" size={12} />
+    </a>
+  );
+}
+
+// The page asks for this code, and the program on the server hears from it.
+function DeviceStep({
+  code,
+  onClose,
+  url,
+}: {
+  code: string;
+  onClose: () => void;
+  url: string;
+}): ReactNode {
+  const [copied, setCopied] = useState(false);
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      toast(L("ui.harnessKeys.couldntCopySelectTheText"));
+    }
+  };
+  return (
+    <>
+      <ol className="ai-accounts__steps small">
+        <li>{L("ui.aiAccounts.stepOpen", { host: new URL(url).host })}</li>
+        <li>{L("ui.aiAccounts.stepType")}</li>
+      </ol>
+      <p className="ai-accounts__code">
+        <code aria-label={L("ui.aiAccounts.userCode")}>{code}</code>
+        <button
+          className="btn btn--sm"
+          onClick={() => {
+            copy().catch(failed);
+          }}
+          type="button"
+        >
+          <Icon name={copied ? "check" : "copy"} size={14} />{" "}
+          {copied ? L("ui.harnessKeys.copied") : L("ui.harnessKeys.copy")}
+        </button>
+      </p>
+      <PageLink url={url} />
+      <p className="hint">{L("ui.aiAccounts.deviceHint")}</p>
+      <p className="muted small" role="status">
+        {L("ui.aiAccounts.waiting")}
+      </p>
+      <Foot onClose={onClose} />
+    </>
   );
 }
 
@@ -169,15 +301,7 @@ function CodeStep({
         <li>{L("ui.aiAccounts.stepAllow")}</li>
         <li>{L("ui.aiAccounts.stepPaste")}</li>
       </ol>
-      <a
-        autoFocus
-        className="btn btn--sm"
-        href={url}
-        rel="noreferrer"
-        target="_blank"
-      >
-        {L("ui.aiAccounts.open")} <Icon name="link" size={12} />
-      </a>
+      <PageLink url={url} />
       <label className="field">
         <span className="field__label">{L("ui.aiAccounts.code")}</span>
         <input
@@ -205,6 +329,20 @@ function CodeStep({
   );
 }
 
+const WaitingStep = ({
+  onClose,
+  url,
+  userCode,
+  ...rest
+}: Parameters<typeof CodeStep>[0] & {
+  userCode: string | undefined;
+}): ReactNode =>
+  userCode === undefined ? (
+    <CodeStep {...rest} onClose={onClose} url={url} />
+  ) : (
+    <DeviceStep code={userCode} onClose={onClose} url={url} />
+  );
+
 // Where the sign-in stands, read again while it can change on its own.
 function useSignIn(
   start: Current | null,
@@ -213,7 +351,8 @@ function useSignIn(
   const [current, setCurrent] = useState(start);
   const id = current?.id;
   const attempt = current?.signIn.attempt;
-  const still = finishing || current?.signIn.state === "failed";
+  const state = current?.signIn.state;
+  const still = finishing || state === "failed" || state === "done";
   useEffect(() => {
     let live = !still;
     const read = async (): Promise<void> => {
@@ -240,13 +379,14 @@ function useSignIn(
 export function AiAccountDialog({
   account,
   onClose,
-  provider,
 }: {
   // Signing in again to this one, already started. Unset: a new account.
   account?: { of: AiAccount; signIn: AiSignIn };
   onClose: () => void;
-  provider: PlanProvider;
 }): ReactNode {
+  const [provider, setProvider] = useState<PlanProvider>(
+    account?.of.provider ?? "anthropic"
+  );
   const [finishing, setFinishing] = useState(false);
   const [current, setCurrent] = useSignIn(
     account === undefined
@@ -254,6 +394,13 @@ export function AiAccountDialog({
       : { id: account.of.id, signIn: account.signIn },
     finishing
   );
+  const done = current?.signIn.state === "done";
+  useEffect(() => {
+    if (done) {
+      connected();
+      onClose();
+    }
+  }, [done, onClose]);
   const finish = async (
     id: string,
     attempt: string,
@@ -262,7 +409,7 @@ export function AiAccountDialog({
     setFinishing(true);
     try {
       await call("finishAiAccount", { attempt, code, id });
-      toast(L("ui.aiAccounts.connected"), undefined, "ok");
+      connected();
       onClose();
     } catch (error) {
       setCurrent({ id, said: message(error), signIn: ended(attempt) });
@@ -290,27 +437,20 @@ export function AiAccountDialog({
           : L("ui.aiAccounts.againTitle", { name: account.of.name })
       }
     >
-      {account !== undefined && <Rules />}
+      {account !== undefined && <Rules provider={provider} />}
       {current === null && (
         <NameStep
           onClose={onClose}
+          onProvider={setProvider}
           onStarted={setCurrent}
           provider={provider}
         />
       )}
       {signIn?.state === "preparing" && (
-        <>
-          <p role="status">
-            {L("ui.aiAccounts.preparing", {
-              program: PLANS[provider].program,
-            })}
-          </p>
-          <p className="muted small">{L("ui.aiAccounts.preparingHint")}</p>
-          <Foot onClose={leave} />
-        </>
+        <PreparingStep onClose={leave} provider={provider} />
       )}
       {current !== null && signIn?.state === "waiting" && (
-        <CodeStep
+        <WaitingStep
           busy={finishing}
           key={signIn.attempt}
           onClose={leave}
@@ -318,12 +458,13 @@ export function AiAccountDialog({
             finish(current.id, signIn.attempt, code).catch(failed);
           }}
           url={signIn.url}
+          userCode={signIn.userCode}
         />
       )}
       {current !== null && signIn?.state === "failed" && (
         <>
           <p className="note note--error" role="alert">
-            {current.said ?? reasonOf(signIn.reason)}
+            {current.said ?? reasonOf(signIn.reason, provider)}
           </p>
           <Foot onClose={leave}>
             <button

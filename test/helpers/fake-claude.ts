@@ -9,8 +9,11 @@ import type { Server } from "node:http";
 import path from "node:path";
 
 import { isRecord } from "../../src/core/ai/service";
-import { ClaudeAccounts } from "../../src/core/engines/claude-accounts";
+import { claudeProgram } from "../../src/core/engines/claude-program";
+import { codexProgram } from "../../src/core/engines/codex-program";
 import type { Confine } from "../../src/core/engines/confined";
+import { PlanAccounts } from "../../src/core/engines/plan-accounts";
+import type { PlanAccountsOptions } from "../../src/core/engines/plan-accounts";
 
 export interface FakeCall {
   args: string[];
@@ -40,6 +43,8 @@ export interface FakeAnswer {
   leaves?: boolean;
   // With "leaves", that one goes on writing, a little at a time.
   drips?: boolean;
+  // With "leaves", that one is a program nobody may read.
+  sealed?: boolean;
   // Leaves with no answer.
   quits?: boolean;
   // Says this many megabytes in one line that never ends.
@@ -54,7 +59,7 @@ export const LOST = `${GOOD}lost`;
 
 const SCRIPT = String.raw`
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
@@ -94,7 +99,13 @@ const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stri
 }) })).json();
 say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
 if (answer.leaves) {
-  const [run, ...its] = answer.drips
+  const sealed = process.env.CLAUDE_CONFIG_DIR + "/sealed";
+  if (answer.sealed) {
+    // Not /bin/sleep: in some systems one program answers by many names.
+    copyFileSync("/bin/sh", sealed);
+    chmodSync(sealed, 0o111);
+  }
+  const [run, ...its] = answer.sealed ? [sealed, "-c", "while :; do /bin/sleep 1; done"] : answer.drips
     ? ["/bin/sh", "-c", "while :; do echo drip; sleep 0.1; done"]
     : ["/bin/sleep", "300"];
   const child = spawn(run, its, { detached: true, env: answer.hang || answer.drips ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
@@ -208,16 +219,30 @@ export async function fakeClaude(
 }
 
 // No confinement: what the real one holds is proved where the kernel can hold
-// it (test/claude-confined-docker.test.ts).
+// it (test/plan-confined-docker.test.ts).
 export const unconfined: Confine = async ({ bin }, args) =>
   await Promise.resolve({ args: [...args], file: bin });
 
+type At = () => Promise<string> | string;
+const at = (of?: At) => async (): Promise<string> =>
+  await (of === undefined
+    ? Promise.reject(new Error("no program"))
+    : Promise.resolve(of()));
+
+// The programs a test has a stand-in of, by its path.
+export const programs = (
+  bins: { claude?: At; codex?: At } = {}
+): PlanAccountsOptions["programs"] => ({
+  anthropic: claudeProgram(at(bins.claude)),
+  openai: codexProgram(at(bins.codex)),
+});
+
 // Where a test has no subscription: none can run.
-export const noPrograms = (): ClaudeAccounts =>
-  new ClaudeAccounts({
+export const noPrograms = (): PlanAccounts =>
+  new PlanAccounts({
     confine: async () => await Promise.resolve(null),
     dir: "/nonexistent",
     memoryMb: 1,
     processes: 1,
-    program: async () => await Promise.reject(new Error("no program")),
+    programs: programs(),
   });
