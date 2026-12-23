@@ -5,6 +5,7 @@
 // POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,7 +51,7 @@ import type {
   AiAudience,
   AiSignIn,
 } from "../src/shared/ai-accounts";
-import { AI_CATALOG } from "../src/shared/ai-providers";
+import { AI_CATALOG, modelsOf } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import {
@@ -72,6 +73,7 @@ const { general, member, owner } = FIXTURE;
 // The administrator whose subscription it is.
 const ana = "person-ana";
 const ACCOUNT = "Claude Ana";
+const PDF = Buffer.from("%PDF-1.4\n%%EOF\n");
 const [MODEL] = AI_CATALOG.anthropic.models;
 const through = (account: string): AiChoice => ({
   account,
@@ -193,7 +195,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const server = async () => {
       const pool = await startInstallation(alpha);
       programs = new Programs();
+      // What the open pages are told.
+      const told: string[] = [];
       const ai = new PostgresAiConnections(pool, {
+        changed: () => {
+          told.push("ai");
+        },
         env: {},
         keys: aiKeys(
           Buffer.from(alpha.secrets.serverKey, "base64"),
@@ -299,6 +306,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         pool,
         replies,
         settle,
+        told,
       };
     };
     type Server = Awaited<ReturnType<typeof server>>;
@@ -740,22 +748,235 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("answers again, as it did, once its person is let back in", async () => {
+    // Out of the administration and back: what each does, and what is left of
+    // the account meanwhile.
+    const RETURNS = {
+      "demoted and promoted again": {
+        away: async (s: Server) => {
+          await s.people(owner, "setRole", { id: ana, role: "member" });
+        },
+        back: async (s: Server) => {
+          await s.people(owner, "setRole", { id: ana, role: "admin" });
+        },
+        meanwhile: "owner",
+      },
+      "suspended and let back in": {
+        away: async (s: Server) => {
+          await s.people(owner, "suspendPerson", { id: ana });
+        },
+        back: async (s: Server) => {
+          await s.people(owner, "reactivatePerson", { id: ana });
+        },
+        meanwhile: "nobody",
+      },
+    } as const;
+
+    it.each(Object.entries(RETURNS))(
+      "answers its person alone once they are %s, until they widen it again",
+      async (_name, { away, back, meanwhile }) => {
+        const s = await server();
+        const id = await s.connect("everyone");
+        const hers = await s.connect("owner", ana, "Claude Dela");
+        const other = await s.connect("everyone", owner, "Claude Pomar");
+        const { id: agentId } = await s.agent(through(id));
+        await sql.query(
+          "DELETE FROM activity WHERE kind = 'ai.account_audience'"
+        );
+
+        await away(s);
+        await expect(answersOf(s, id)).resolves.toBe(meanwhile);
+        await back(s);
+        await expect(answersOf(s, id)).resolves.toBe("owner");
+        await expect(answersOf(s, hers)).resolves.toBe("owner");
+        await expect(answersOf(s, other)).resolves.toBe("everyone");
+        await expect(s.ask(member, agentId)).resolves.toMatchObject({
+          reason: "account-private",
+        });
+        expect(programs.asked).toStrictEqual([]);
+        await expect(s.ask(ana, agentId)).resolves.toMatchObject({
+          status: "done",
+        });
+
+        // One line, of the account that changed, by whoever changed it.
+        const { rows } = await sql.query(
+          "SELECT person_id, target, detail::jsonb AS detail FROM activity WHERE kind = 'ai.account_audience'"
+        );
+        expect(rows).toStrictEqual([
+          {
+            detail: { audience: "owner", name: ACCOUNT, provider: "anthropic" },
+            person_id: owner,
+            target: id,
+          },
+        ]);
+
+        await s.ai.accounts.setAudience(ana, { audience: "everyone", id });
+        await expect(s.ask(member, agentId)).resolves.toMatchObject({
+          status: "done",
+        });
+      },
+      60_000
+    );
+
+    it("tells the open pages when its person's access changes, and that nothing answers once it is gone", async () => {
+      const s = await server();
+      await s.connect("everyone");
+      expect(s.ai.state()).toBe("available");
+      const steps: [string, Record<string, unknown>][] = [
+        ["setRole", { id: ana, role: "member" }],
+        ["setRole", { id: ana, role: "admin" }],
+        ["suspendPerson", { id: ana }],
+        ["reactivatePerson", { id: ana }],
+        ["removePerson", { id: ana }],
+      ];
+      for (const [method, params] of steps) {
+        s.told.length = 0;
+        await s.people(owner, method, params);
+        await vi.waitFor(() => {
+          expect({ method, told: s.told }).toStrictEqual({
+            method,
+            told: ["ai"],
+          });
+        });
+      }
+      expect(s.ai.state()).toBe("unavailable");
+    }, 60_000);
+
+    it("stays its person's to see, restrict and remove when they no longer run the installation", async () => {
       const s = await server();
       const id = await s.connect("everyone");
-      const { id: agentId } = await s.agent(null);
+      const other = await s.connect("everyone", owner, "Claude Pomar");
+      const { accounts } = s.ai;
+      await s.people(owner, "setRole", { id: ana, role: "member" });
+
+      await expect(accounts.mine(ana)).resolves.toMatchObject([
+        { answers: "owner", id, mine: true },
+      ]);
+      await expect(accounts.mine(member)).resolves.toStrictEqual([]);
+      // Left wide by some other way than the pages.
+      await sql.query("UPDATE ai_accounts SET audience = 'everyone'");
+      await expect(
+        refusal(accounts.setAudience(ana, { audience: "owner", id }))
+      ).resolves.toBe("ok");
+      const { rows } = await sql.query(
+        "SELECT id, audience FROM ai_accounts ORDER BY audience"
+      );
+      expect(rows).toStrictEqual([
+        { audience: "everyone", id: other },
+        { audience: "owner", id },
+      ]);
+
+      const attempt = { attempt: "attempt", id };
+      for (const no of [
+        accounts.setAudience(ana, { audience: "everyone", id }),
+        accounts.signIn(ana, id),
+        accounts.signInNow(ana, attempt),
+        accounts.finish(ana, { ...attempt, code: "x" }),
+        accounts.connect(ana, { name: "Claude Novo", provider: "anthropic" }),
+        // Nobody else's, nor one there never was.
+        accounts.setAudience(ana, { audience: "owner", id: other }),
+        accounts.remove(ana, other),
+        accounts.remove(ana, "no-such-account"),
+        accounts.remove(member, id),
+        s.ai.settings(ana),
+      ]) {
+        await expect(refusal(no)).resolves.toBe("not-allowed");
+      }
+      expect(programs.removed).toStrictEqual([]);
+
+      await expect(refusal(accounts.remove(ana, id))).resolves.toBe("ok");
+      expect(programs.removed).toStrictEqual([id]);
+      await expect(accounts.mine(ana)).resolves.toStrictEqual([]);
+
       await s.people(owner, "suspendPerson", { id: ana });
-      await expect(s.ask(member, agentId)).resolves.toMatchObject({
-        reason: "account-private",
-      });
-      expect(programs.asked).toStrictEqual([]);
-      await s.people(owner, "reactivatePerson", { id: ana });
-      await expect(answersOf(s, id)).resolves.toBe("everyone");
-      await expect(s.ask(member, agentId)).resolves.toMatchObject({
-        status: "done",
-      });
-      expect(programs.asked).toStrictEqual([id]);
+      await expect(refusal(accounts.mine(ana))).resolves.toBe("not-allowed");
     }, 60_000);
+
+    it("sends nothing while the database can't say whom it answers, and says so as a passing failure", async () => {
+      const s = await server();
+      const id = await s.connect();
+      const { id: agentId } = await s.agent(through(id));
+      programs.holding = true;
+      const reply = s.ask(ana, agentId);
+      await vi.waitFor(() => {
+        expect(programs.asked).toHaveLength(1);
+      });
+      // Only the account's own table fails: everything else still says yes.
+      await sql.query("ALTER TABLE ai_accounts RENAME TO ai_accounts_away");
+      try {
+        programs.release();
+        await expect(reply).resolves.toMatchObject({
+          reason: "unavailable",
+          said: L("core.agentNotes.unavailable"),
+        });
+      } finally {
+        await sql.query("ALTER TABLE ai_accounts_away RENAME TO ai_accounts");
+      }
+      expect(programs.sent).toStrictEqual([]);
+    }, 60_000);
+
+    // A file its model doesn't take is refused before anything is written, but
+    // only to whoever it answers: what it takes is not for anyone else.
+    it("says what files it takes to its person alone", async () => {
+      const s = await server();
+      const { id } = await s.ai.accounts.connect(ana, {
+        name: "ChatGPT Ana",
+        provider: "openai",
+      });
+      await programs.signedIn;
+      const [model] = modelsOf({ account: id, provider: "openai" });
+      expect(model.pdfs).toBeFalsy();
+      const { id: agentId } = await s.agent({
+        account: id,
+        model: model.id,
+        provider: "openai",
+      });
+      const send = async (person: string): Promise<string> => {
+        const dm = await s.agents.openDm(person, agentId);
+        return await refusal(
+          s.chat.sendMessage(
+            { id: person },
+            {
+              attachments: [
+                {
+                  data: PDF,
+                  id: randomUUID(),
+                  kind: "pdf",
+                  mime: "application/pdf",
+                  name: "lease.pdf",
+                },
+              ],
+              conversationId: dm.id,
+              shareFiles: true,
+              text: "What is this?",
+            }
+          )
+        );
+      };
+      await expect(send(ana)).resolves.toMatch(/Aud\d+/u);
+      await expect(send(member)).resolves.toBe("ok");
+      expect(programs.asked).toStrictEqual([]);
+    }, 60_000);
+
+    it.each(Object.entries(PATHS))(
+      "says why when it is its person's alone before %s is answered",
+      async (_name, { no, run }) => {
+        const s = await server();
+        await s.connect("everyone");
+        programs.holding = true;
+        const said = run(s, owner);
+        await vi.waitFor(() => {
+          expect(programs.asked).toHaveLength(1);
+        });
+        await sql.query("UPDATE ai_accounts SET audience = 'owner'");
+        programs.release();
+        // The file had already arrived: its path counts what was asked.
+        await expect(said).resolves.toBe(
+          no === "arrived alone" ? "answered" : no
+        );
+        expect(programs.sent).toStrictEqual([]);
+      },
+      60_000
+    );
 
     // Nothing here tells the call that waits: it reads the choice again itself.
     it("sends nothing once it is its person's alone, however long it waited", async () => {
