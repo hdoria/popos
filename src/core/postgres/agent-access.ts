@@ -65,8 +65,9 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   if (rows[0].author_kind === 'routine') {
     // The prompt never chooses an agent. Removing or moving the routine, unpinning the
     // agent or revoking the caller's role stops both dispatch and publication.
+    // An offer is read in a read-only snapshot, which takes no lock.
     routine = (await c.query<NonNullable<Asked['routine']>>(
-      'SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 FOR SHARE',
+      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3${purpose === 'offer' ? '' : ' FOR SHARE'}`,
       [rows[0].author_id, agent.id, conversation.id]
     )).rows[0]
     if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
