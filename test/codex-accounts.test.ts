@@ -215,7 +215,6 @@ describe.runIf(unix)("a call to Codex", () => {
       calls: [
         {
           arguments: '{"service":"linear"}',
-          id: "call_0",
           name: "service_read",
         },
       ],

@@ -96,7 +96,7 @@ const turn = async (input) => {
   }
   if (answer.own) item({ type: answer.own, call_id: "own", status: "completed" });
   if (answer.text) item({ type: "message", role: "assistant", content: [{ type: "output_text", text: answer.text }] });
-  for (const [i, call] of (answer.calls ?? []).entries()) item({ type: "function_call", call_id: "call_" + i, name: call.name, arguments: JSON.stringify(call.arguments) });
+  for (const [i, call] of (answer.calls ?? []).entries()) item({ type: "function_call", call_id: "call_" + process.pid + "_" + i, name: call.name, arguments: JSON.stringify(call.arguments) });
   tell("rawResponse/completed", { responseId: "r", usage: { inputTokens: 11, outputTokens: 5, totalTokens: 16 } });
   if (answer.calls) {
     say({ id: "tool", method: "item/tool/call", params: { tool: answer.calls[0].name, arguments: answer.calls[0].arguments } });

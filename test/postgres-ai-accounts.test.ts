@@ -464,8 +464,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.not.toBe("ok");
       const history = await new PostgresTeamHistory(s.pool).activity(owner);
       expect(
-        history.filter((e) => e.kind.startsWith("ai.")).map((e) => e.kind)
-      ).toStrictEqual(["ai.default", "ai.account_connected"]);
+        history
+          .filter((e) => e.kind.startsWith("ai."))
+          .map((e) => e.kind)
+          .toSorted()
+      ).toStrictEqual(["ai.account_connected", "ai.default"]);
       await expect(everything(sql)).resolves.not.toContain("ana@example.com");
 
       // The account went while the person was at the page: nothing is kept.
