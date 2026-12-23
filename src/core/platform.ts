@@ -376,3 +376,9 @@ export function openWindowsConsole(script: string, lines: string[], env: Record<
     .on('error', () => {})
     .unref()
 }
+
+// A new console window on Windows that runs a PowerShell script and stays open.
+export function openWindowsPowerShell(script: string): void {
+  const comSpec = process.env.ComSpec ?? ''
+  spawn(comSpec === '' ? 'cmd.exe' : comSpec, ['/d', '/c', 'start', '"Tucano"', 'powershell.exe', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', `"${script}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+}

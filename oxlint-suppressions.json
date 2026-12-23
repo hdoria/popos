@@ -7603,7 +7603,7 @@
       "count": 5
     },
     "typescript/dot-notation": {
-      "count": 43
+      "count": 42
     },
     "typescript/no-base-to-string": {
       "count": 1
@@ -7636,7 +7636,7 @@
       "count": 31
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 27
+      "count": 26
     },
     "typescript/prefer-promise-reject-errors": {
       "count": 1
@@ -7648,7 +7648,7 @@
       "count": 17
     },
     "typescript/strict-boolean-expressions": {
-      "count": 303
+      "count": 302
     },
     "typescript/strict-void-return": {
       "count": 16
