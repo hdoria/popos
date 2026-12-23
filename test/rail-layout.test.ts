@@ -91,6 +91,22 @@ describe.skipIf(!existsSync(chromium.executablePath()))("the rail", () => {
     ).resolves.toStrictEqual({ opacity: "1", position: "static" });
   });
 
+  it("does the same on a tablet, wide but with no mouse", async () => {
+    const tablet = await browser.newPage({
+      hasTouch: true,
+      isMobile: true,
+      viewport: { height: 820, width: 1180 },
+    });
+    await tablet.setContent(page("is-collapsed", WITH_RAIL));
+    await expect(
+      tablet.locator(".rail__tip").evaluate((el) => {
+        const { opacity, position } = getComputedStyle(el);
+        return { opacity, position };
+      })
+    ).resolves.toStrictEqual({ opacity: "1", position: "static" });
+    await tablet.close();
+  });
+
   it("slides the phone's drawer", async () => {
     await view.emulateMedia({ reducedMotion: "no-preference" });
     await show("", WITH_RAIL, 390);

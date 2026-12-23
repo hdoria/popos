@@ -51,8 +51,10 @@ export function SidebarResize(): ReactNode {
     saveSidebarWidth(localStorage, w)
   }
   const down = (e: PointerEvent<HTMLDivElement>): void => {
+    // Measured: it is wider on a touch screen, where the names are always in sight (rail.css).
+    const rail = document.querySelector('.rail')?.getBoundingClientRect().width ?? RAIL_WIDTH
     setDragging(true)
-    drag(e, (x) => clampSidebarWidth(x - RAIL_WIDTH, window.innerWidth), setWidth, (w) => (setDragging(false), keep(w)))
+    drag(e, (x) => clampSidebarWidth(x - rail, window.innerWidth), setWidth, (w) => (setDragging(false), keep(w)))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>): void => {
     const step = e.shiftKey ? 48 : 16
