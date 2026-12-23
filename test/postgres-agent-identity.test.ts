@@ -8,6 +8,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { cleanLook } from "../src/core/agent-look";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import type { ChatDelivery } from "../src/core/postgres/chat";
@@ -29,7 +30,9 @@ import {
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
 
-const FELT = { avatar: FACE, avatarFinish: "felt", color: "rose" } as const;
+const ASKED = { avatar: FACE, avatarFinish: "felt", color: "rose" } as const;
+// As it is kept: the same face, with its path written the validator's way.
+const FELT = { ...ASKED, avatar: cleanLook({ avatar: FACE }).avatar };
 
 async function refusal(change: Promise<unknown>): Promise<string> {
   try {
@@ -118,9 +121,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("keeps a role and a look, shows both to everyone who sees the agent, and goes back to the default look", async () => {
       const made = await store.agents.create(FIXTURE.owner, {
         handle: "buyer",
-        look: FELT,
+        look: ASKED,
         name: "Buyer",
-        role: "  Answers\n suppliers ",
+        role: "  Answers\n sup\u0000pliers\u200B ",
       });
       expect(made).toMatchObject({ ...FELT, role: "Answers suppliers" });
 
@@ -183,6 +186,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { color: "mauve" },
         { color: "rose", picture: "data:image/png;base64,AAAA" },
         { color: "rose", customColor: "red" },
+        { color: "rose", customColor: ["#ff00aa"] },
         { color: "rose", avatarFinish: "felt" },
         { avatar: { ...FACE, version: 2 }, color: "rose" },
         { avatar: FACE, avatarFinish: "gold", color: "rose" },
@@ -229,7 +233,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("clears the role of a deleted agent", async () => {
       const { id } = await store.agents.create(FIXTURE.owner, {
         handle: "leaving",
-        look: FELT,
+        look: ASKED,
         name: "Leaving",
         role: "Leaves",
       });
@@ -241,6 +245,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         deleted: true,
         role: "",
       });
+      const { rows } = await sql.query(
+        "SELECT role FROM agents WHERE id = $1",
+        [id]
+      );
+      expect(rows).toStrictEqual([{ role: "" }]);
     }, 60_000);
   }
 );

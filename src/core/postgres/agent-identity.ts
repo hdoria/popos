@@ -6,6 +6,7 @@ import { AGENT_COLORS, AGENT_LIMITS, refuseAgent } from "../../shared/agents";
 import type { AgentLook, AgentRecord } from "../../shared/agents";
 import { cleanLook } from "../agent-look";
 import { isRecord } from "../ai/service";
+import { cleanName } from "../people-rules";
 
 function agentInstructions(v: unknown): string {
   const text = typeof v === "string" ? v.trim() : refuseAgent("invalid");
@@ -15,11 +16,12 @@ function agentInstructions(v: unknown): string {
     : text;
 }
 
-// One line, since it goes into what the model reads as one.
+// One line, since it goes into what the model reads as one, and cleaned as a
+// name is, since everyone reads it.
 function agentRole(v: unknown): string {
   const role =
     typeof v === "string"
-      ? v.replaceAll(/\s+/gu, " ").trim()
+      ? cleanName(v.replaceAll(/\s+/gu, " "))
       : refuseAgent("invalid");
   return role.length > AGENT_LIMITS.role ? refuseAgent("too-long") : role;
 }

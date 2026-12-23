@@ -218,12 +218,12 @@ function colorOf(id: string): AgentColor {
 // computer or budget of its own here.
 export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
   return {
+    color: colorOf(r.id),
+    ...r.look,
     id: r.id,
     name: r.name,
     handle: r.deleted ? '' : r.handle,
     role: r.deleted === true ? '' : (r.role ?? ''),
-    color: colorOf(r.id),
-    ...r.look,
     instructions: withInstructions && !r.deleted ? r.instructions : '',
     modelId: '',
     effort: 'low',
