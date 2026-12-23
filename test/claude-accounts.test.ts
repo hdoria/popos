@@ -363,6 +363,7 @@ describe.runIf(unix)("a call", () => {
       await vi.waitFor(() => {
         expect(() => readFileSync(`/proc/${pid}/environ`)).toThrow("EACCES");
       });
+      expect(alive(pid)).toBeTruthy();
       stop.abort();
       await answer;
       await vi.waitFor(() => {

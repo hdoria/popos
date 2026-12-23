@@ -101,10 +101,11 @@ say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) =>
 if (answer.leaves) {
   const sealed = process.env.CLAUDE_CONFIG_DIR + "/sealed";
   if (answer.sealed) {
-    copyFileSync("/bin/sleep", sealed);
+    // Not /bin/sleep: in some systems one program answers by many names.
+    copyFileSync("/bin/sh", sealed);
     chmodSync(sealed, 0o111);
   }
-  const [run, ...its] = answer.sealed ? [sealed, "300"] : answer.drips
+  const [run, ...its] = answer.sealed ? [sealed, "-c", "while :; do /bin/sleep 1; done"] : answer.drips
     ? ["/bin/sh", "-c", "while :; do echo drip; sleep 0.1; done"]
     : ["/bin/sleep", "300"];
   const child = spawn(run, its, { detached: true, env: answer.hang || answer.drips ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
