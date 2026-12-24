@@ -1,7 +1,10 @@
 // How a call goes to Claude Code and what its output says (docs/adr/0012). The
 // flags and the usage windows are the ones the desktop's engine uses
-// (claude.ts). Its output is read as it comes, and the first whole answer of
-// the model ends the call.
+// (claude.ts), except that what the model is told goes in a file. Its output is
+// read as it comes, and the first whole answer of the model ends the call.
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+
 import type { Quota } from "../../shared/types";
 import { isRecord, wordIn } from "../ai/service";
 import { claudeArgs, GATEWAY_ENV, quotaOf } from "./claude";
@@ -15,14 +18,26 @@ import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 const GATE = "popos";
 const PREFIX = `mcp__${GATE}__`;
 
-export const roundArgs = (round: PlanRound): string[] => [
+// What the model is told, in the folder of the call, which goes with it. In the
+// arguments, whoever can list the machine's processes would read the agent's
+// instructions and the name of who asks.
+export async function systemFile(
+  round: PlanRound,
+  home: string
+): Promise<string> {
+  const file = path.join(home, "system.txt");
+  await writeFile(file, systemOf(round), { flag: "wx", mode: 0o600 });
+  return file;
+}
+
+export const roundArgs = (round: PlanRound, system: string): string[] => [
   ...claudeArgs(
     {
       blocks: ["."],
       effort: round.effort,
       mcpUrl: "set",
       model: round.model,
-      system: systemOf(round),
+      system: { file: system },
     },
     undefined,
     { name: GATE, search: false }

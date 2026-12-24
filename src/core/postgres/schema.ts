@@ -120,7 +120,7 @@ export const invites = pgTable(
     joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false),
     // 0060: whom it is for, when whoever made it said so.
     email: text('email'),
-    // 0068: whether the message with it left. null: none was asked for.
+    // 0069: whether the message with it left. null: none was asked for.
     emailed: boolean('emailed')
   },
   (t) => [
@@ -445,7 +445,9 @@ export const replyReceipts = pgTable(
     tool: text('tool', { enum: RECEIPT_TOOLS }),
     status: text('status', { enum: ['ok', 'failed'] }).notNull(),
     // 0055
-    provider: text('provider', { enum: AI_PROVIDERS })
+    provider: text('provider', { enum: AI_PROVIDERS }),
+    // 0068: an ai_accounts id, or the one an account since removed had
+    account: text('account')
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
@@ -654,7 +656,7 @@ export const connectorAccess = pgTable(
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
-// 0068 added 'invite'.
+// 0069 added 'invite'.
 const EMAIL_KINDS = ['sign-in', 'confirm', 'changed', 'invite'] as const
 const ADDRESS_LENGTH = '((length(email) >= 3) AND (length(email) <= 254))'
 
@@ -719,7 +721,7 @@ export const emailOutbox = pgTable(
     email: text('email').notNull(),
     expiresAt: int8('expires_at').notNull(),
     id: text('id').primaryKey(),
-    // 0068
+    // 0069
     inviteId: text('invite_id').references(() => invites.hash, {
       onDelete: 'cascade',
     }),
