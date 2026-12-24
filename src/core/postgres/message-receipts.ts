@@ -19,10 +19,11 @@ export interface SentContent {
   sharePersonalDocs?: boolean
 }
 
-// A receipt as stored: the message it wrote (none once that message was deleted) and the digest of what was sent.
+// A receipt as stored: the message it wrote (none once that message's row is gone) and the digest of what was sent (none
+// once its author edited or deleted it: a digest of a short text gives it away to whoever tries them all).
 export interface Receipt {
   messageId: string | null
-  contentHash: string
+  contentHash: string | null
 }
 
 // An id of a page's own: 1 to 100 visible ASCII characters, no spaces. Anything else is refused, never cut or trimmed
@@ -50,5 +51,5 @@ export type Resend = { kind: 'write' } | { kind: 'sent'; messageId: string | nul
 
 export function resend(receipt: Receipt | undefined, hash: string): Resend {
   if (!receipt) return { kind: 'write' }
-  return receipt.contentHash === hash ? { kind: 'sent', messageId: receipt.messageId } : { kind: 'conflict' }
+  return receipt.contentHash === null || receipt.contentHash === hash ? { kind: 'sent', messageId: receipt.messageId } : { kind: 'conflict' }
 }

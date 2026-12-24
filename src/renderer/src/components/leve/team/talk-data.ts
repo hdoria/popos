@@ -43,7 +43,7 @@ export function handleOf(people: Pick<Person, 'id' | 'name'>[], id: string): str
 export function calledMe(s: Pick<S, 'messages' | 'people' | 'you'>, c: Conversation): string | undefined {
   const mine = handleOf(s.people, s.you)
   if (!mine || !c.unread) return undefined
-  const fresh = (s.messages[c.id] ?? []).filter((m) => m.author.kind === 'person' && m.author.id !== s.you).slice(-c.unread)
+  const fresh = (s.messages[c.id] ?? []).filter((m) => m.author.kind === 'person' && m.author.id !== s.you && m.deletedAt === undefined).slice(-c.unread)
   const calls = new RegExp(`(^|[^\\w@])@${mine}\\b`, 'i')
   const by = fresh.findLast((m) => calls.test(fold(m.text)))
   return by?.author.kind === 'person' ? by.author.id : undefined

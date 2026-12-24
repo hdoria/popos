@@ -3149,6 +3149,52 @@ p.group-start__title {
   max-width: 640px;
   margin-bottom: 6px;
 }
+/* "For you": a message to read. It opens where it was written; nothing in it waits on a decision. */
+.to-read__title {
+  max-width: 640px;
+  justify-content: space-between;
+}
+.to-read__title .link {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.to-read__list {
+  max-width: 640px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.to-read {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.to-read__open {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.to-read__open:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.to-read__who {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.to-read__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.to-read .btn {
+  flex-shrink: 0;
+}
 .table {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -8477,8 +8523,37 @@ kbd {
 .usage-agent.is-warn .usage-meter__proj {
   background: repeating-linear-gradient(-45deg, var(--warn-soft) 0 4px, transparent 4px 7px), var(--warn-soft);
 }
-.usage-agent.is-danger .usage-meter__fill {
+.usage-agent.is-danger .usage-meter__fill,
+.usage-limit__state.is-danger .usage-meter__fill {
   background: var(--danger);
+}
+.usage-limit__total,
+.usage-limit__held,
+.usage-limit__state p {
+  margin: 0;
+}
+.usage-limit__total strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-limit__state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usage-limit__state.is-danger p {
+  color: var(--danger);
+}
+.usage-limit__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+}
+.usage-limit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 @keyframes usage-fill {
   from {
@@ -21104,6 +21179,38 @@ button.agent-card__now:hover {
     min-height: 46px;
   }
 }
+/* A person's own message after it was sent: its words open to change where they are, what stands in place of a
+   deleted one's, and the mark that they are not the first ones. */
+.msg__edit {
+  display: grid;
+  gap: 8px;
+  width: min(620px, 100%);
+}
+.msg--me .msg__body:has(> .msg__edit) {
+  justify-self: stretch;
+  max-width: none;
+}
+.msg__edit textarea {
+  min-height: 58px;
+}
+.msg__edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.msg__edit-row .muted {
+  flex: 1 1 200px;
+}
+.msg__gone {
+  margin: 0;
+  color: var(--text-3);
+  font-style: italic;
+}
+.msg__edited {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
 
 /* What every approval says the same way, and why the router picked who it did: behind a "?". */
 .approval__help,
@@ -22996,6 +23103,51 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .composer-wrap .composer:focus-within {
   box-shadow: 0 1px 2px rgba(60, 40, 20, 0.05);
   border-color: var(--border-strong);
+}
+
+/* Who else is writing: in the room under the field, so nothing moves as it comes and goes. */
+.typing-line {
+  position: absolute;
+  inset: auto 28px 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.side-panel--thread .typing-line {
+  inset-inline: 16px;
+}
+.typing-line__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.typing-line__dots {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+}
+.typing-line__dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentcolor;
+  animation: bd-typing 1.2s infinite;
+}
+.typing-line__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-line__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-line__dots i {
+    animation: none;
+  }
 }
 
 /* Back to the end: small, at the column's right, never over the words. */

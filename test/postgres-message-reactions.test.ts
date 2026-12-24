@@ -28,6 +28,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { serveMessageReactions } from "../src/server/postgres-message-reactions";
 import { L } from "../src/shared/lang";
 import { REACTIONS } from "../src/shared/reactions";
@@ -105,6 +106,14 @@ const heard = (page: Page, messageId: string): MessageReaction[][] =>
         : []
     );
 
+// The message as each change to it left it.
+const left = (page: Page): Message[] =>
+  page
+    .events()
+    .flatMap((e: CoreEvent) =>
+      e.type === "message_changed" ? [e.message] : []
+    );
+
 const read = async (page: Page, id: string): Promise<Message[]> => {
   const snapshot = await page.call<Snapshot>("snapshot");
   return snapshot.messages.filter((m) => m.conversationId === id);
@@ -171,6 +180,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         log: () => {},
       });
       serveChannels(pages, pool);
+      serveMessageEdits(pages, pool);
       serveMessageReactions(pages, pool);
       await pages.start();
       // The server's sign-in, in short: whom the header names.
@@ -641,6 +651,51 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await react(other, message, "👍");
       await sql.query("DELETE FROM conversations WHERE id = $1", [id]);
       await expect(stored(message)).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("stays on a message its author edits, and goes with one they delete, which takes no more", async () => {
+      const id = await room();
+      const message = await send(boss, id, "Plant on Monday");
+      await react(other, message, "👍");
+      const thumb = [{ emoji: "👍", people: [member.id] }];
+
+      await boss.call("editMessage", {
+        messageId: message,
+        text: "Plant on Tuesday",
+      });
+      for (const page of [boss, other]) {
+        await waitFor("the edit", () => left(page).length === 1);
+        expect(left(page)[0]?.reactions).toStrictEqual(thumb);
+        await expect(showing(page, id, message)).resolves.toStrictEqual(thumb);
+      }
+
+      // Someone else's reaction doesn't hold the message there.
+      await boss.call("deleteMessage", { messageId: message });
+      await expect(stored(message)).resolves.toStrictEqual([]);
+      for (const page of [boss, other]) {
+        await waitFor("the deletion", () => left(page).length === 2);
+        expect(left(page)[1]?.deletedAt).toBeDefined();
+        expect(left(page)[1]).not.toHaveProperty("reactions");
+        await expect(showing(page, id, message)).resolves.toBeUndefined();
+      }
+      await expect(refusal(react(other, message, "👍"))).resolves.toBe(
+        L("core.messageReactions.gone")
+      );
+      await expect(stored(message)).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("leaves none behind when it comes at the same time as the deletion", async () => {
+      const id = await room();
+      for (let turn = 0; turn < 5; turn += 1) {
+        const message = await send(boss, id, `Turn ${turn}`);
+        const [, put] = await Promise.all([
+          boss.call("deleteMessage", { messageId: message }),
+          refusal(react(other, message, "👍")),
+        ]);
+        expect(["ok", L("core.messageReactions.gone")]).toContain(put);
+        await expect(stored(message)).resolves.toStrictEqual([]);
+        await expect(showing(other, id, message)).resolves.toBeUndefined();
+      }
     }, 60_000);
 
     it("keeps those of who left, by name even when that is all they did there", async () => {

@@ -198,7 +198,8 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'plan-limit': 'ui.postgresAgents.failPlanLimit',
   'program-missing': 'ui.postgresAgents.failProgram',
   'account-managed': 'ui.postgresAgents.failManaged',
-  'account-private': 'ui.postgresAgents.failPrivate'
+  'account-private': 'ui.postgresAgents.failPrivate',
+  'spending-limit': 'ui.postgresAgents.failSpendingLimit'
 }
 
 const STEP_KEYS: Record<Exclude<ReplyStep['kind'], 'service'>, string> = {

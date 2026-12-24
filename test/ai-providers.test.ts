@@ -3,8 +3,11 @@
 // the test's own: nothing here reaches a provider or uses a real key.
 
 /* oxlint-disable no-await-in-loop -- one case at a time, so a failure names its own */
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { RequestListener } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
@@ -203,21 +206,31 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
   });
 
   it("turns errors into codes, tries once and repeats nothing it was told", async () => {
-    const cases: [number, string][] = [
+    // Whether its own failure is what it says: a gateway's word, or a 408, may
+    // come after the model began.
+    const cases: [number, string, boolean?][] = [
       [400, "rejected"],
       [401, "rejected"],
       [403, "rejected"],
       [429, "rate-limited"],
       [408, "unavailable"],
-      [500, "unavailable"],
-      [529, "unavailable"],
+      [502, "unavailable"],
+      [504, "unavailable"],
+      [524, "unavailable"],
+      [500, "unavailable", true],
+      [503, "unavailable", true],
+      [529, "unavailable", true],
     ];
-    for (const [status, reason] of cases) {
+    for (const [status, reason, unbilled] of cases) {
       const { ask, sent } = serving(provider, () => ({
         json: async () => ({ error: { message: `bad ${KEY}` } }),
         status,
       }));
-      await expect(ask()).resolves.toStrictEqual({ ok: false, reason });
+      await expect(ask()).resolves.toStrictEqual({
+        ok: false,
+        reason,
+        ...(unbilled === undefined ? {} : { unbilled }),
+      });
       expect(sent).toHaveLength(1);
     }
     const down = serving(provider, async () => {
@@ -530,6 +543,21 @@ const endless = async (status = 200) => {
   return { counted, url };
 };
 
+// One question to a service whose address is `url`.
+const asking = async (url: string): Promise<unknown> =>
+  await serviceFor(
+    { model: firstModel("anthropic"), provider: "anthropic" },
+    KEY,
+    async (_url, init) => await fetchTransport(url, init)
+  )?.reply(
+    {
+      input: [{ role: "user", text: "Hello" }],
+      instructions: "Be brief.",
+      maxOutputTokens: 500,
+    },
+    AbortSignal.timeout(20_000)
+  );
+
 describe("the way out", () => {
   it("never follows a redirect, nor takes the key along", async () => {
     const asked: string[] = [];
@@ -577,6 +605,60 @@ describe("the way out", () => {
     ).resolves.toStrictEqual({ ok: false, reason: "unavailable" });
     await expect.poll(() => counted.closed).toBeTruthy();
     expect(counted.sent).toBeLessThan(40 * MB);
+  });
+
+  // Whoever keeps count of what was used needs to know: src/core/postgres/ai-limit.ts.
+  it("says when a request never arrived, and nothing of one cut in the middle", async () => {
+    // Nobody listens on the port of a server that has closed.
+    const closed = createServer();
+    closed.listen(0, "127.0.0.1");
+    await once(closed, "listening");
+    const address = closed.address();
+    closed.close();
+    await once(closed, "close");
+    if (address === null || typeof address === "string") {
+      throw new Error("no port");
+    }
+    const never = { ok: false, reason: "network", unsent: true };
+    // The second name has two addresses on most machines, and fails at both.
+    for (const host of ["127.0.0.1", "localhost"]) {
+      await expect(
+        asking(`http://${host}:${address.port}`)
+      ).resolves.toStrictEqual(never);
+    }
+
+    let arrived = 0;
+    // Its certificate is nobody's: the connection ends before the request.
+    const unknown = createSecureServer(
+      {
+        cert: readFileSync("test/fixtures/test-root.crt"),
+        key: readFileSync("test/fixtures/test-root.key"),
+      },
+      () => {
+        arrived += 1;
+      }
+    );
+    unknown.listen(0, "127.0.0.1");
+    await once(unknown, "listening");
+    const secure = unknown.address();
+    if (secure === null || typeof secure === "string") {
+      throw new Error("no port");
+    }
+    await expect(
+      asking(`https://127.0.0.1:${secure.port}`)
+    ).resolves.toStrictEqual(never);
+    unknown.close();
+    expect(arrived).toBe(0);
+
+    const cut = await reaching((req) => {
+      arrived += 1;
+      req.socket.destroy();
+    });
+    await expect(asking(cut)).resolves.toStrictEqual({
+      ok: false,
+      reason: "network",
+    });
+    expect(arrived).toBe(1);
   });
 
   it("drops the body of an error and of a check", async () => {

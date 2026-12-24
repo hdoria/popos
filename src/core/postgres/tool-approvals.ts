@@ -22,7 +22,7 @@
 // running, so nobody approves it twice, and it runs once right after, everything checked again as it leaves. How it
 // ended is written when it does; one a stopped server left running ends as unknown at the next start, never sent again.
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, lte } from 'drizzle-orm'
+import { and, eq, inArray, lte, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { ServiceAction } from '../../shared/agent-service-tools'
@@ -35,6 +35,7 @@ import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
+import { conversationAt } from './chat'
 import type { ChatDelivery } from './chat'
 import { drizzleOn } from './drizzle'
 import { namesRead } from './history'
@@ -54,10 +55,13 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
     .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
 }
 
+// A proposal whose request was deleted has no arguments left (message-edits.ts): nobody reads it any more.
+const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
+
 // The proposals on these replies, by reply, as whoever asked reads them.
 export async function proposalsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, ToolProposalView>> {
   const rows = await drizzleOn(c).select().from(toolApprovals)
-    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId)))
+    .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId), kept))
   return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now)]))
 }
 
@@ -68,7 +72,7 @@ export async function channelOutcomes(c: PoolClient, a: Asked, messageIds: strin
     .select({ proposal: toolApprovals, messageId: agentReplies.answerId })
     .from(toolApprovals)
     .innerJoin(agentReplies, eq(agentReplies.id, toolApprovals.replyId))
-    .where(and(eq(toolApprovals.requestedBy, a.person.id), eq(toolApprovals.conversationId, a.conversation.id), eq(toolApprovals.tool, 'create_channel'), inArray(agentReplies.answerId, messageIds)))
+    .where(and(eq(toolApprovals.requestedBy, a.person.id), eq(toolApprovals.conversationId, a.conversation.id), eq(toolApprovals.tool, 'create_channel'), inArray(agentReplies.answerId, messageIds), kept))
   if (rows.length === 0) {
     return new Map()
   }
@@ -183,6 +187,12 @@ export class ToolApprovals {
     const out = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const db = drizzleOn(c)
+      // The conversation first and the proposal after it, as whoever deletes the request takes them: neither waits
+      // for the other with what the other needs.
+      const [at] = await db.select({ conversationId: toolApprovals.conversationId }).from(toolApprovals).where(and(eq(toolApprovals.id, id), eq(toolApprovals.requestedBy, actorId)))
+      if (at) {
+        await conversationAt(c, at.conversationId, 'FOR SHARE')
+      }
       const [row] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, id)).for('update')
       if (!row || row.requestedBy !== actorId) throw new Refusal(L('core.toolApprovals.notFound'))
       if (row.status === 'expired') {
