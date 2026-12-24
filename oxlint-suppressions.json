@@ -12005,7 +12005,7 @@
   },
   "src/core/router.ts": {
     "curly": {
-      "count": 27
+      "count": 26
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -12020,7 +12020,7 @@
       "count": 4
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 6
@@ -12036,9 +12036,6 @@
     },
     "unicorn/prefer-at": {
       "count": 2
-    },
-    "unicorn/prefer-string-replace-all": {
-      "count": 1
     }
   },
   "src/core/routines.ts": {

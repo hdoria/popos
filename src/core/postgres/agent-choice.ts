@@ -9,7 +9,7 @@ import { seesAgent } from "../../shared/access";
 import type { Conversation, Person } from "../../shared/types";
 import { isRecord } from "../ai/service";
 import type { ReplyRequest, ReplyTurn } from "../ai/service";
-import { opensAndEnds } from "../router";
+import { opensAndEnds } from "../message-ends";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
 import { drizzleOn } from "./drizzle";
