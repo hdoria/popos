@@ -15,7 +15,7 @@ It is apart from [each person's own to-dos](postgres-tasks.md). Those stay in `t
 
 The server decides on every call, from the database, inside the transaction that reads or writes. A person taken out of the team, suspended or removed loses the board at that moment. For a team that doesn't exist and one the person may not see, the answer is the same: "That board isn't available to you.".
 
-A card is given only to someone who sees the board now. If they stop seeing it, the card stays without showing them, and shows them again if they come back. When a person's data is [deleted for good](postgres-person-exit.md), their name leaves the cards they were on and the ones they wrote. The cards stay with the team. Deleting the team deletes its board.
+A card is given only to someone who sees the board now. If they stop seeing it, the card stays without showing them, and shows them again if they come back. When a person's data is [deleted for good](postgres-person-exit.md), their name leaves the cards they were on and the ones they wrote. The cards stay with the team. Deleting the team deletes its board, and the window that asks says so.
 
 ## Methods
 

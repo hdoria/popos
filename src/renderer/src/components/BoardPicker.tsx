@@ -45,6 +45,18 @@ const useTeamBoards = (): Named[] => {
   return boards;
 };
 
+// Picking a board changes the page, and this list with it: the keyboard goes on
+// in the new one.
+const picked = { now: false };
+const goOn = (list: HTMLSelectElement | null): void => {
+  if (list !== null && picked.now) {
+    picked.now = false;
+    if (document.activeElement === document.body) {
+      list.focus();
+    }
+  }
+};
+
 export const BoardPicker = ({ team }: { team?: Named }): ReactNode => {
   const boards = useTeamBoards();
   const all =
@@ -58,10 +70,12 @@ export const BoardPicker = ({ team }: { team?: Named }): ReactNode => {
         className="tb-pick"
         onChange={(e) => {
           const { value } = e.target;
+          picked.now = true;
           navigate(
             value === "" ? { kind: "board" } : { kind: "board", team: value }
           );
         }}
+        ref={goOn}
         value={team?.id ?? ""}
       >
         <option value="">{L("ui.teamBoard.mine")}</option>

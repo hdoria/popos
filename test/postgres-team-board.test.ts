@@ -604,6 +604,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         )
       ).resolves.toBe(CHANGED);
 
+      // A page has an empty field where there are no notes: that is what it read.
+      const bare = await add(ana, team, { title: "Sem detalhes" });
+      const was = { notes: "", title: bare.title };
+      const detail = async (notes: string): Promise<string> =>
+        await why(
+          boards.saveCard(ana, { card: { id: bare.id, notes }, team, was })
+        );
+      await expect(detail("Primeiros")).resolves.toBe("done");
+      await expect(detail("Outros")).resolves.toBe(CHANGED);
+      await boards.removeCard(ana, { id: bare.id, team });
+
       const board = await boards.board(bia, team);
       expect(board.right).toBe("columns");
       expect(board.cards[0]).toMatchObject({ notes: "Dois" });
@@ -625,7 +636,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const now = await boards.board(ana, team);
       expect(now.columns).toStrictEqual(columns);
       expect(now.cards).toMatchObject([{ columnId: todo?.id }]);
-      for (const was of [
+      for (const read of [
         board.columns,
         [...columns].toReversed(),
         [{ ...done, name: "Outra" }, ...columns.slice(1)],
@@ -633,7 +644,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]) {
         await expect(
           why(
-            boards.setColumns(bia, { columns: [{ id: doing?.id }], team, was })
+            boards.setColumns(bia, {
+              columns: [{ id: doing?.id }],
+              team,
+              was: read,
+            })
           )
         ).resolves.toBe(CHANGED);
       }

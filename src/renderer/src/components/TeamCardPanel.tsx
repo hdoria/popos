@@ -44,8 +44,9 @@ export const TeamCardPanel = ({
 }): ReactNode => {
   // What is being written, null while the card shows what is saved.
   const [draft, setDraft] = useState<Words | null>(null);
-  // The words the draft replaces, as they were when the writing began.
-  const [was, setWas] = useState<Words>(() => wordsOf(card));
+  // The words the draft replaces: those there when the writing began, or the
+  // last ones of mine that were saved.
+  const was = useRef<Words>(wordsOf(card));
   // Someone else changed them since.
   const [clash, setClash] = useState(false);
   const sending = useRef<{ draft: Words; done: Promise<boolean> } | null>(null);
@@ -58,12 +59,13 @@ export const TeamCardPanel = ({
   const shown = draft ?? saved;
   const write = (words: Partial<Words>): void => {
     if (draft === null) {
-      setWas(saved);
+      was.current = saved;
     }
     setDraft({ ...shown, ...words });
   };
 
-  const send = async (words: Words, replaced: Words): Promise<boolean> => {
+  const send = async (words: Words): Promise<boolean> => {
+    const replaced = was.current;
     const title = words.title.trim();
     const changes: CardChanges = {
       ...(title === "" || title === replaced.title ? {} : { title }),
@@ -80,25 +82,25 @@ export const TeamCardPanel = ({
         }
         return false;
       }
-      setWas(wordsOf(answer.value));
+      was.current = wordsOf(answer.value);
     }
     setClash(false);
     // What was typed while it was on its way stays, to be saved next.
     setDraft((now) => (now === words ? null : now));
     return true;
   };
-  // Leaving a field and closing right after save the same words once.
-  const keep = async (
-    words: Words | null,
-    replaced: Words
-  ): Promise<boolean> => {
+  // Leaving a field and closing right after save the same words once. Others
+  // typed meanwhile wait their turn: what they replace is what was being saved.
+  const keep = async (words: Words | null): Promise<boolean> => {
     if (words === null) {
       return true;
     }
-    if (sending.current?.draft === words) {
-      return await sending.current.done;
+    const before = sending.current;
+    if (before !== null) {
+      const done = await before.done;
+      return done && before.draft !== words ? await keep(words) : done;
     }
-    const mine = { done: send(words, replaced), draft: words };
+    const mine = { done: send(words), draft: words };
     sending.current = mine;
     const done = await mine.done;
     if (sending.current === mine) {
@@ -108,14 +110,14 @@ export const TeamCardPanel = ({
   };
   const leaveField = (): void => {
     if (!clash) {
-      void keep(draft, was);
+      void keep(draft);
     }
   };
   const close = async (): Promise<void> => {
     if (clash) {
       // Which words stay is asked first.
       question.current?.focus();
-    } else if (await keep(draft, was)) {
+    } else if (await keep(draft)) {
       onClose();
     }
   };
@@ -138,13 +140,16 @@ export const TeamCardPanel = ({
   }, []);
   // Over what the card says now; what I had not touched stays as they left it.
   const keepMine = (): void => {
+    const { notes, title } = was.current;
     const mine = {
-      notes: shown.notes === was.notes ? saved.notes : shown.notes,
-      title: shown.title === was.title ? saved.title : shown.title,
+      notes: shown.notes === notes ? saved.notes : shown.notes,
+      title: shown.title === title ? saved.title : shown.title,
     };
     setDraft(mine);
-    setWas(saved);
-    void keep(mine, saved);
+    was.current = saved;
+    void keep(mine);
+    // The question goes, and the keyboard stays on the card.
+    panel.current?.focus();
   };
   const set = async (changes: CardChanges): Promise<void> => {
     say(await save(changes));
@@ -209,6 +214,7 @@ export const TeamCardPanel = ({
                   onClick={() => {
                     setDraft(null);
                     setClash(false);
+                    panel.current?.focus();
                   }}
                   type="button"
                 >

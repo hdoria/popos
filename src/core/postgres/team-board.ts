@@ -185,7 +185,8 @@ const unlessChanged = <T extends string | null>(
   if (next === KEEP || next === now) {
     return now;
   }
-  return (was ?? null) === now ? next : changed();
+  // Where there are no notes a page has an empty field, and that is what it read.
+  return (was === "" ? null : (was ?? null)) === now ? next : changed();
 };
 
 const personFor = (

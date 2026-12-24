@@ -287,7 +287,7 @@ export function BoardPage(): ReactNode {
       toast(L('ui.board.agentStarted', { name, hasName: name != null }))
       // To its DM, if the person is still on the board (a start doesn't take them away from where they went since).
       const s = getState()
-      if (pg && r?.conversationId && s.view?.kind === 'board' && s.conversations.some((c) => c.id === r.conversationId)) navigate({ kind: 'conversation', id: r.conversationId })
+      if (pg && r?.conversationId && s.view?.kind === 'board' && s.view.team === undefined && s.conversations.some((c) => c.id === r.conversationId)) navigate({ kind: 'conversation', id: r.conversationId })
     } catch (e) {
       toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntStartTheTask'))
     } finally {

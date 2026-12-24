@@ -435,6 +435,62 @@ describe("a team's board on the page", () => {
     expect(asked("saveTeamCard")).toHaveLength(1);
   });
 
+  it("saves what I typed meanwhile over what it had just sent, never against myself", async () => {
+    await open("sales");
+    await fire(find('[data-card="call"]'), "click");
+    const { saveTeamCard } = answers;
+    let go = noop;
+    answers.saveTeamCard = async (p) =>
+      await new Promise((resolve) => {
+        go = () => {
+          resolve(saveTeamCard!(p));
+        };
+      });
+    const leave = async (title: string): Promise<void> => {
+      await type(find(".title-in"), title);
+      await fire(find(".title-in"), "focusout");
+    };
+    await leave("Call her");
+    await leave("Call her now");
+    expect(asked("saveTeamCard")).toHaveLength(1);
+    await settle(go);
+    await settle(go);
+    // Where there are no notes the field is empty, and that is what was read.
+    expect(asked("saveTeamCard")).toStrictEqual([
+      {
+        card: { id: "call", title: "Call her" },
+        team: "sales",
+        was: { notes: "", title: "Call back" },
+      },
+      {
+        card: { id: "call", title: "Call her now" },
+        team: "sales",
+        was: { notes: "", title: "Call her" },
+      },
+    ]);
+    expect(document.querySelector(".tb-clash")).toBeNull();
+    expect(column(0)[1]).toBe("Call her now");
+  });
+
+  it("lets go of a card someone else moves, and keeps the one being written, when the columns change", async () => {
+    await open("sales");
+    await type(find(".bd-add input"), "Print it");
+    await settle(() => {
+      const lifted = new window.Event("dragstart", { bubbles: true });
+      const dataTransfer = { effectAllowed: "", setData: noop };
+      find('[data-card="call"]').dispatchEvent(
+        Object.assign(lifted, { dataTransfer })
+      );
+    });
+    expect(find('[data-card="call"]').className).toContain("ghost");
+    board = withMoved(board, "call", "doing");
+    board = { ...board, columns: board.columns.toReversed() };
+    await news();
+    expect(find('[data-card="call"]').className).not.toContain("ghost");
+    expect(find(".tb-column").textContent).toContain("Delivered");
+    expect(typed(".bd-add input")).toBe("Print it");
+  });
+
   it("gives up my words for the ones someone else left", async () => {
     await open("sales");
     await fire(find('[data-card="quote"]'), "click");

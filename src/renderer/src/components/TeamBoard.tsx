@@ -260,11 +260,15 @@ const cardBelow = (
   return undefined;
 };
 
-const NewCard = ({
-  onAdd,
-}: {
-  onAdd: (title: string) => Promise<boolean>;
-}): ReactNode => {
+interface Writing {
+  add: () => Promise<void>;
+  setTitle: (title: string) => void;
+  title: string;
+}
+
+// The card being written. It is the board's, not its field's: the field moves
+// when the columns do, and the words stay.
+const useNewCard = (onAdd: (title: string) => Promise<boolean>): Writing => {
   const [title, setTitle] = useState("");
   // One at a time: a second Enter while it is on its way adds nothing.
   const sending = useRef(false);
@@ -280,29 +284,31 @@ const NewCard = ({
     }
     sending.current = false;
   };
-  return (
-    <form
-      className="bd-add"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void add();
-      }}
-    >
-      <span aria-hidden className="plus">
-        +
-      </span>
-      <input
-        aria-label={L("ui.board.newTask")}
-        maxLength={TEAM_BOARD_LIMITS.title}
-        onChange={(e) => {
-          setTitle(e.target.value);
-        }}
-        placeholder={L("ui.board.newTask")}
-        value={title}
-      />
-    </form>
-  );
+  return { add, setTitle, title };
 };
+
+const NewCard = ({ add, setTitle, title }: Writing): ReactNode => (
+  <form
+    className="bd-add"
+    onSubmit={(e) => {
+      e.preventDefault();
+      void add();
+    }}
+  >
+    <span aria-hidden className="plus">
+      +
+    </span>
+    <input
+      aria-label={L("ui.board.newTask")}
+      maxLength={TEAM_BOARD_LIMITS.title}
+      onChange={(e) => {
+        setTitle(e.target.value);
+      }}
+      placeholder={L("ui.board.newTask")}
+      value={title}
+    />
+  </form>
+);
 
 interface Over {
   before?: string | undefined;
@@ -349,7 +355,6 @@ const dropProps = (
 };
 
 const Column = ({
-  add,
   cards,
   column,
   dragging,
@@ -359,8 +364,8 @@ const Column = ({
   onOpen,
   over,
   setOver,
+  writing,
 }: {
-  add: ((title: string) => Promise<boolean>) | undefined;
   cards: TeamCard[];
   column: TeamColumn;
   dragging: string | null;
@@ -370,6 +375,8 @@ const Column = ({
   onOpen: (id: string) => void;
   over: Over | null;
   setOver: (over: Over | null) => void;
+  // In the column where new cards go.
+  writing: Writing | undefined;
 }): ReactNode => {
   const title = columnTitle(column);
   const here = dragging !== null && over?.column === column.id;
@@ -384,7 +391,7 @@ const Column = ({
         <span className="n">{cards.length}</span>
       </div>
       <div className={`bd-col ${here ? "over" : ""}`}>
-        {add !== undefined && <NewCard onAdd={add} />}
+        {writing !== undefined && <NewCard {...writing} />}
         {cards.map((card) => (
           <CardFace
             card={card}
@@ -399,7 +406,7 @@ const Column = ({
             target={here && over.before === card.id}
           />
         ))}
-        {cards.length === 0 && add === undefined && (
+        {cards.length === 0 && writing === undefined && (
           <div className="bd-empty">{L("ui.teamBoard.empty")}</div>
         )}
       </div>
@@ -418,12 +425,23 @@ const Columns = ({
   names: (id: string) => string;
   onOpen: (id: string) => void;
 }): ReactNode => {
-  const [dragging, setDragging] = useState<string | null>(null);
+  const [carried, setCarried] = useState<TeamCard | null>(null);
   const [over, setOver] = useState<Over | null>(null);
   const drag = (id: string | null): void => {
-    setDragging(id);
+    setCarried(board.cards.find((c) => c.id === id) ?? null);
     setOver(null);
   };
+  if (
+    carried !== null &&
+    !board.cards.some(
+      (c) => c.id === carried.id && c.columnId === carried.columnId
+    )
+  ) {
+    // Someone else moved it or took it away: what was being carried is gone
+    // from the page, and it never says it was let go.
+    drag(null);
+  }
+  const dragging = carried?.id ?? null;
   const add = async (title: string): Promise<boolean> => {
     const saved = await change(
       async () =>
@@ -432,6 +450,7 @@ const Columns = ({
     say(saved);
     return saved.ok;
   };
+  const writing = useNewCard(add);
   const drop = async (to: Over): Promise<void> => {
     const id = dragging;
     drag(null);
@@ -463,7 +482,6 @@ const Columns = ({
     <div className="tb-columns">
       {board.columns.map((column, i) => (
         <Column
-          add={i === 0 ? add : undefined}
           cards={board.cards.filter((c) => c.columnId === column.id)}
           column={column}
           dragging={dragging}
@@ -476,6 +494,7 @@ const Columns = ({
           onOpen={onOpen}
           over={over}
           setOver={setOver}
+          writing={i === 0 ? writing : undefined}
         />
       ))}
     </div>
@@ -546,80 +565,82 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
   };
 
   return (
-    <div className="bd flat" ref={page}>
-      <div className="bd-top">
-        <header className="bd-head">
-          <div>
-            <h1>{board?.name ?? L("ui.board.board")}</h1>
-            {board !== null && (
-              <div className="bd-date">
-                {L("ui.teamBoard.seenBy", { people: board.people.length })}
-              </div>
-            )}
-          </div>
-          <div className="bd-grow" />
-          <div className="bd-tools">
-            <BoardPicker team={{ id, name: board?.name ?? "…" }} />
-            {board?.right === "columns" && (
-              <button
-                className="bd-btn soft"
-                onClick={() => {
-                  setEditing(true);
-                }}
-                type="button"
-              >
-                {L("ui.teamBoard.columns")}
-              </button>
-            )}
-          </div>
-        </header>
-        {failed && (
-          <LoadFailed
-            retry={() => {
-              void read();
-            }}
-          />
-        )}
-      </div>
-      <div className="bd-wrap">
-        {board !== null && (
-          <Columns
+    <>
+      <div className="bd flat" ref={page}>
+        <div className="bd-top">
+          <header className="bd-head">
+            <div>
+              <h1>{board?.name ?? L("ui.board.board")}</h1>
+              {board !== null && (
+                <div className="bd-date">
+                  {L("ui.teamBoard.seenBy", { people: board.people.length })}
+                </div>
+              )}
+            </div>
+            <div className="bd-grow" />
+            <div className="bd-tools">
+              <BoardPicker team={{ id, name: board?.name ?? "…" }} />
+              {board?.right === "columns" && (
+                <button
+                  className="bd-btn soft"
+                  onClick={() => {
+                    setEditing(true);
+                  }}
+                  type="button"
+                >
+                  {L("ui.teamBoard.columns")}
+                </button>
+              )}
+            </div>
+          </header>
+          {failed && (
+            <LoadFailed
+              retry={() => {
+                void read();
+              }}
+            />
+          )}
+        </div>
+        <div className="bd-wrap">
+          {board !== null && (
+            <Columns
+              board={board}
+              change={change}
+              names={names}
+              onOpen={setOpen}
+            />
+          )}
+        </div>
+        {board !== null && card !== undefined && (
+          <TeamCardPanel
             board={board}
-            change={change}
+            card={card}
+            key={card.id}
             names={names}
-            onOpen={setOpen}
+            onClose={() => {
+              setOpen(null);
+            }}
+            onMove={(column) => {
+              void move(card, column);
+            }}
+            onRemove={() => {
+              void remove(card);
+            }}
+            save={async (input, was) =>
+              await change(
+                async () =>
+                  await call("saveTeamCard", {
+                    card: { id: card.id, ...input },
+                    team: id,
+                    was,
+                  }),
+                (now) => withChanges(now, card.id, input)
+              )
+            }
+            say={say}
           />
         )}
       </div>
-      {board !== null && card !== undefined && (
-        <TeamCardPanel
-          board={board}
-          card={card}
-          key={card.id}
-          names={names}
-          onClose={() => {
-            setOpen(null);
-          }}
-          onMove={(column) => {
-            void move(card, column);
-          }}
-          onRemove={() => {
-            void remove(card);
-          }}
-          save={async (input, was) =>
-            await change(
-              async () =>
-                await call("saveTeamCard", {
-                  card: { id: card.id, ...input },
-                  team: id,
-                  was,
-                }),
-              (now) => withChanges(now, card.id, input)
-            )
-          }
-          say={say}
-        />
-      )}
       {board !== null && editing && (
         <TeamColumnsDialog
           board={board}
@@ -629,6 +650,6 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
           }}
         />
       )}
-    </div>
+    </>
   );
 };
