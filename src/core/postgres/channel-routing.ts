@@ -12,8 +12,11 @@ import { CODE_SPANS } from "../../shared/types";
 import type { Conversation, Person } from "../../shared/types";
 import { mayEditChannel } from "../people-rules";
 import { canInvoke } from "./agent-access";
-import { activeAgent } from "./agents";
+import { activeAgent, presentPerson } from "./agents";
+import type { AiServices } from "./ai-services";
 import type { SentMessage } from "./chat";
+import { drizzleOn } from "./drizzle";
+import { sees } from "./opening";
 
 // What the lead answers when the message wasn't for it. Never published.
 const NOTHING_TO_ADD = "NOTHING_TO_ADD";
@@ -42,36 +45,57 @@ export const unasked = (reply: {
 }): boolean => reply.picked !== null && reply.parent_reply_id === null;
 
 const LASTING = LASTING_FAILURES.map((reason) => `'${reason}'`).join(", ");
-// One of those that ended with nothing to tell whoever wrote: no answer to give, no longer the lead's to answer, or a
-// failure that trying again wouldn't mend. It leaves what they did ask for as it was, with its controls.
-export const WORDLESS = `(${UNASKED} AND ((status = 'done' AND answer_id IS NULL) OR status = 'refused' OR (status = 'failed' AND reason IN (${LASTING}))))`;
+// One of those that ended with nothing to tell whoever wrote: no answer to give, no longer the lead's to answer, stopped
+// (by an edit, a removal, a pause or themselves), or a failure that trying again wouldn't mend. It leaves what they did
+// ask for as it was, with its controls.
+export const WORDLESS = `(${UNASKED} AND ((status = 'done' AND answer_id IS NULL) OR status IN ('refused', 'cancelled') OR (status = 'failed' AND reason IN (${LASTING}))))`;
 
 // The reply where the channel's lead last failed in a way that stays, for whoever may choose another lead. It goes once
-// the agent answers there again: for a subscription that serves only some, once it answers that same person.
+// the agent answers there again. A subscription that serves only some may answer the others meanwhile, so that one is
+// read as it is now: it goes once the last person left out is served, or no longer reads the channel.
 export async function leadOut(
   c: PoolClient,
   person: Person,
   conversation: Conversation,
-  ownerId: string
+  o: { ownerId: string; services: AiServices }
 ): Promise<string | undefined> {
   const { lead } = conversation;
   if (
     lead === undefined ||
-    !mayEditChannel(person, conversation, ownerId) ||
+    !mayEditChannel(person, conversation, o.ownerId) ||
     !seesAgent(person, [], lead)
   ) {
     return undefined;
   }
-  const { rows } = await c.query<{ id: string }>(
-    `SELECT id FROM agent_replies f
-      WHERE conversation_id = $1 AND agent_id = $2 AND ${UNASKED} AND status = 'failed' AND reason IN (${LASTING})
-        AND NOT EXISTS (SELECT 1 FROM agent_replies w
-          WHERE w.conversation_id = f.conversation_id AND w.agent_id = f.agent_id AND w.status = 'done' AND w.finished_at > f.finished_at
-            AND (f.reason <> 'account-private' OR w.requested_by = f.requested_by))
-      ORDER BY finished_at DESC, id LIMIT 1`,
+  // The last of each kind, the newest first.
+  const { rows } = await c.query<{
+    id: string;
+    personal: boolean;
+    requestedBy: string;
+  }>(
+    `SELECT id, personal, requested_by AS "requestedBy" FROM (
+       SELECT DISTINCT ON (reason = 'account-private') id, reason = 'account-private' AS personal, requested_by, finished_at
+         FROM agent_replies
+        WHERE conversation_id = $1 AND agent_id = $2 AND ${UNASKED} AND status = 'failed' AND reason IN (${LASTING})
+          AND (reason = 'account-private' OR finished_at >= (SELECT coalesce(max(finished_at), 0) FROM agent_replies
+            WHERE conversation_id = $1 AND agent_id = $2 AND status = 'done'))
+        ORDER BY reason = 'account-private', finished_at DESC, id) AS newest
+      ORDER BY finished_at DESC, id`,
     [conversation.id, lead]
   );
-  return rows[0]?.id;
+  const left = rows.find((row) => row.personal);
+  if (left === undefined) {
+    return rows[0]?.id;
+  }
+  const agent = await activeAgent(c, lead);
+  const who = await presentPerson(c, left.requestedBy);
+  const still =
+    agent !== undefined &&
+    who !== undefined &&
+    sees(who, conversation, o.ownerId) &&
+    (await o.services.resolve(drizzleOn(c), agent.ai ?? null, [who.id])) ===
+      "account-private";
+  return rows.find((row) => still || !row.personal)?.id;
 }
 
 // A thread is between those already in it: the lead goes on in the ones it answered in.

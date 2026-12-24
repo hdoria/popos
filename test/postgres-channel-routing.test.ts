@@ -27,6 +27,7 @@ import {
 } from "vitest";
 
 import { limited } from "../src/core/postgres/ai-limit";
+import { aiServices } from "../src/core/postgres/ai-services";
 import { leadCalled, nothingToAdd } from "../src/core/postgres/channel-routing";
 import type { SentMessage } from "../src/core/postgres/chat";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -300,16 +301,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     };
 
+    // Whom the subscription leaves out, when it serves only some.
+    const leftOut = new Set<string | null>();
     // Signed-in pages over that database, answering `running` replies at a time.
     const serve = async (running: number) => {
       const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport);
       if (service === undefined) {
         throw new Error("No such model");
       }
+      const services = aiServices(limited(service, pool));
       const served = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: {
           limits: { input: LONGEST, running, timeoutMs: 30_000 },
-          service: limited(service, pool),
+          service: {
+            ...services,
+            resolve: async (db, choice, askedBy) =>
+              askedBy.some((id) => leftOut.has(id))
+                ? "account-private"
+                : await services.resolve(db, choice, askedBy),
+          },
         },
         installation: { name: "Pomar" },
         log: () => {},
@@ -356,6 +366,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     afterEach(async () => {
       Object.assign(line, { held: false, say: "Tudo certo.", up: true });
+      leftOut.clear();
       await settle();
       for (const page of open.splice(0)) {
         page.close();
@@ -632,6 +643,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await say(boss, id, "ok");
       await expect(replies(id)).resolves.toHaveLength(2);
       await expect(views(boss, id)).resolves.toStrictEqual([asked]);
+      // Nor does one stopped halfway, by taking the message back or giving it to someone else.
+      for (const [text, method, change] of [
+        ["Esquece", "deleteMessage", {}],
+        ["Vou ver", "editMessage", { text: "@bia vou ver" }],
+      ] as const) {
+        const before = line.calls;
+        line.held = true;
+        await boss.call("sendMessage", { conversationId: id, text });
+        await waitFor("the lead", () => line.calls > before);
+        const messageId = await messageOf(id, text);
+        await boss.call(method, { messageId, ...change });
+        await expect(views(boss, id)).resolves.toStrictEqual([asked]);
+        line.held = false;
+        await settle();
+      }
       line.say = "Deu dez.";
       await boss.call("retryAgentReply", { id: asked?.id });
       await settle();
@@ -666,15 +692,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await say(caio, id, "Boa");
       await expect(views(boss, id)).resolves.toStrictEqual([]);
 
-      // A subscription that serves only some is another matter: until it answers the same person.
-      await sql.query(
-        "UPDATE agent_replies SET reason = 'account-private' WHERE conversation_id = $1 AND status = 'failed'",
-        [id]
-      );
+      // A subscription that serves only some still answers the others: it goes once whoever it left out is served.
+      leftOut.add(member.id);
+      await say(bia, id, "Valeu");
+      await say(caio, id, "Até mais");
+      await expect(views(bia, id)).resolves.toStrictEqual([]);
       await expect(views(boss, id)).resolves.toMatchObject([
         { ...out, reason: "account-private" },
       ]);
-      await say(bia, id, "Valeu");
+      leftOut.clear();
       await expect(views(boss, id)).resolves.toStrictEqual([]);
     });
 

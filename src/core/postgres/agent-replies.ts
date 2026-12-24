@@ -503,7 +503,7 @@ export class AgentReplies implements ChatAgents {
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies r WHERE conversation_id = $1 AND requested_by = $2
           AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id) AND NOT ${WORDLESS}
           ORDER BY created_at DESC, id`, [conversationId, person.id])
-        const outId = await leadOut(c, person, conv, ownerId)
+        const outId = await leadOut(c, person, conv, { ownerId, services: this.services })
         const failed = outId === undefined ? undefined : await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1`, [outId])
         const out = (failed?.rows ?? []).map((r): AgentReplyView => ({ ...toView(r), leadOut: true }))
         if (!rows.length) return out
