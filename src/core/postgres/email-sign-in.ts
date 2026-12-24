@@ -26,7 +26,7 @@ import {
   writeCode,
 } from "./email-codes";
 import type { CodeRow, Wrong } from "./email-codes";
-import { limited, signInLanes } from "./email-limits";
+import { signInLimited } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
 import { mayJoin, openInviteFor } from "./invite-rows";
 import { knownBrowser, rememberBrowser } from "./known-browsers";
@@ -131,8 +131,12 @@ export class EmailSignIn {
         }
       }
       const browser = await knownBrowser(c, p.known, p.email, now);
-      const lanes = signInLanes(p.email, { browser, ip: p.ip });
-      const retryAt = await limited(c, this.secrets, lanes, now);
+      const retryAt = await signInLimited(
+        c,
+        this.secrets,
+        { asker: { browser, ip: p.ip }, email: p.email },
+        now
+      );
       if (retryAt !== undefined) {
         return { retryAt, status: "limited" };
       }

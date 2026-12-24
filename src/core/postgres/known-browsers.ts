@@ -8,14 +8,20 @@ import { hashSecret } from "../people-rules";
 export const KNOWN_MS = 365 * 24 * 60 * 60_000;
 
 // After `key` let this browser in. The secret it held before counts no more. The
-// key's row is held, so a device being disconnected right now leaves none.
+// person is held, and then the key's row, so neither a removal nor a device being
+// disconnected right now leaves one behind.
 export async function rememberBrowser(
   c: PoolClient,
   p: { before: unknown; key: string; now: number; secret: string }
 ): Promise<void> {
   await c.query(
+    `SELECT 1 FROM people WHERE active AND id = (SELECT person_id FROM person_keys WHERE hash = $1) FOR SHARE`,
+    [hashSecret(p.key)]
+  );
+  await c.query(
     `INSERT INTO known_browsers (id, person_id, key_hash, created_at)
-     SELECT $1, person_id, hash, $3 FROM person_keys WHERE hash = $2 FOR SHARE`,
+     SELECT $1, k.person_id, k.hash, $3 FROM person_keys k JOIN people p ON p.id = k.person_id
+      WHERE k.hash = $2 AND p.active FOR SHARE OF k`,
     [hashSecret(p.secret), hashSecret(p.key), p.now]
   );
   await c.query("DELETE FROM known_browsers WHERE id = $1", [

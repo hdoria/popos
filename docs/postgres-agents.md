@@ -10,13 +10,25 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## Role, look and instructions
 
-Whoever holds `manage_agents` sets these three. A new agent has none of them.
+Whoever holds `manage_agents` sets these three. The editor starts a new agent with one of the eight colors.
 
 - The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
 - The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
 - The **instructions** hold up to 50,000 characters and 100,000 bytes. The limit in bytes keeps them within what Linux lets a subscription's program take as one argument.
 
 Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
+
+## An agent's page
+
+Whoever holds `manage_agents` opens it from **View full profile** in the agent's card, at `#/agent/<id>`. It lists what surrounds the agent, and each row opens the screen where that is set.
+
+The page adds no server method. It asks what those screens ask, so the server applies the same access rules:
+
+- **The owner and administrators** also see who can call the agent, its connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name. Nobody can call an archived agent, so its page says that in place of the people.
+- **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
+- **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
+
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx`.
 
 ## Archiving and restoring an agent
 

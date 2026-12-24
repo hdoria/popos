@@ -30,7 +30,8 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps the agent’s name besi
       }
       return box(b.nextSibling!).left - box(b.firstChild!).right // the name's text, not its box: a squeezed box lets the text spill over
     })
-    expect(gap).toBeGreaterThanOrEqual(0)
+    // The browser measures in fractions of a pixel, and rounds them.
+    expect(gap).toBeGreaterThan(-0.1)
   } finally {
     await browser.close()
   }
