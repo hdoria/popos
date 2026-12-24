@@ -2011,6 +2011,11 @@ export async function settleArrival(): Promise<void> {
   try {
     const arrival = await call('arrival')
     set((s) => (s.arrival === null ? s : { ...s, arrival }))
+  } catch (error) {
+    // The one more it asked for is still owed, and says whether it worked.
+    if (!arrivalStale) {
+      throw error
+    }
   } finally {
     arrivalReading = false
   }

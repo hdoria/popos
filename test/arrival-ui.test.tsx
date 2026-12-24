@@ -316,6 +316,29 @@ describe("the card that receives someone invited", () => {
     expect(buttons()).toContain("Chat with Caio");
   });
 
+  it("still reads what changed during a read that failed", async () => {
+    await show({ agentIds: ["lia"] });
+    const toasts = store.getState().toasts.length;
+    let fail = noop;
+    answers.arrival = async () =>
+      await new Promise((_resolve, reject) => {
+        fail = () => {
+          reject(new Error("The database is away"));
+        };
+      });
+    await settle(() => {
+      emit({ type: "ai" });
+    });
+    await settle(() => {
+      emit({ type: "ai" });
+    });
+    answers.arrival = () => ({ agentIds: ["caio"] });
+    await settle(fail);
+    expect(calls).toHaveLength(2);
+    expect(buttons()).toContain("Chat with Caio");
+    expect(store.getState().toasts).toHaveLength(toasts);
+  });
+
   it("reads again who answers when an AI comes, and never opens again once closed", async () => {
     await show({ agentIds: [] });
     answers.arrival = () => ({ agentIds: ["lia"] });
