@@ -301,6 +301,27 @@ describe("the waiting line", () => {
     expect(newer).toHaveBeenCalledOnce();
   });
 
+  it("lets go of one that failed while a newer one came", async () => {
+    const line = new PushQueue();
+    const ends: (() => void)[] = [];
+    const old = vi.fn<() => Promise<Sent>>(
+      async () =>
+        await new Promise<Sent>((resolve) => {
+          ends.push(() => {
+            resolve({ status: "later" });
+          });
+        })
+    );
+    const newer = says({ status: "sent" });
+    line.add("a", old);
+    await settle();
+    line.add("a", newer);
+    ends[0]?.();
+    await settle(600_000);
+    expect(old).toHaveBeenCalledOnce();
+    expect(newer).toHaveBeenCalledOnce();
+  });
+
   it("sends eight at a time, and one at a time for the same key", async () => {
     const line = new PushQueue();
     const ends: (() => void)[] = [];
