@@ -324,7 +324,7 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     expect(snap.needsName).toBeFalsy()
 
     // What isn't on PostgreSQL yet is refused, said plainly, and never reaches SQLite.
-    await expect(page.call('typing', { conversationId: snap.conversations[0]!.id })).rejects.toThrow(/typing is not available on PostgreSQL yet/)
+    await expect(page.call('stepOutput', { messageId: 'message', stepId: 'step' })).rejects.toThrow(/stepOutput is not available on PostgreSQL yet/)
     // An older client cannot trigger a local backup or replace server files.
     for (const method of parity.areas.recovery) {
       await expect(page.call(method)).rejects.toThrow(`${method} is not available on PostgreSQL yet`)

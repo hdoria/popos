@@ -52,8 +52,8 @@ export interface ReplyRequest {
   // Whom the answer is for, by the name they have here.
   asker?: string;
   // Whether all of this may still go, by the checks it was made under. A
-  // service that can't send it at once asks this last (plan-service.ts), and
-  // sends nothing without it.
+  // service that can't send it at once asks this last (plan-service.ts, and
+  // postgres/ai-limit.ts for the others), and sends nothing without it.
   still?: () => Promise<boolean>;
   // Told by such a service when this starts to wait for its turn, and when it
   // gets it.
@@ -80,8 +80,16 @@ export type ReplyOutcome = { tokens?: number } & (
       calls?: ToolCall[];
       continuation?: ReadContinuation;
     }
-  // `until`: when a plan's limit renews.
-  | { ok: false; reason: ServiceFailure; until?: number }
+  // `until`: when a plan's limit renews. `unsent`: nothing of the request
+  // reached the model, so it used nothing. `unbilled`: the provider answered
+  // with an error of its own instead of asking the model.
+  | {
+      ok: false;
+      reason: ServiceFailure;
+      until?: number;
+      unsent?: true;
+      unbilled?: true;
+    }
 );
 
 export interface AgentService {
@@ -95,10 +103,25 @@ export interface AgentService {
   // How much its model may be asked to think. Unset: only the little it is
   // asked for anyway.
   readonly efforts?: readonly AgentEffort[];
+  // How many times one call with tools may ask the model. Unset: once.
+  readonly asks?: number;
   // Settles once, whatever the provider does; never rejects. `signal` ends the
   // call: it then comes back as a timeout.
   reply: (request: ReplyRequest, signal: AbortSignal) => Promise<ReplyOutcome>;
 }
+
+// The server kept the call to itself, so there was none to tell of. One that
+// tried to reach its provider and could not was a call; so is one that a
+// subscription had no room for (docs/postgres-reports.md).
+export const keptHere = (
+  { account }: AgentService,
+  outcome: ReplyOutcome
+): boolean =>
+  !outcome.ok &&
+  (outcome.reason === "spending-limit" ||
+    (account === undefined &&
+      outcome.unsent === true &&
+      outcome.reason !== "network"));
 
 export interface HttpAnswer {
   status: number;
@@ -212,6 +235,35 @@ function failureOf(status: number): ServiceFailure | undefined {
   return status < 200 || status >= 300 ? "rejected" : undefined;
 }
 
+// The provider's own word that it failed, before any answer. A 408, or what a
+// gateway says when it loses the server behind it (502, 504, 524), can come
+// after the model began: those are no such word.
+const FAILED_OUTRIGHT: ReadonlySet<number> = new Set([500, 503, 529]);
+
+// No connection was made, so the provider never had the request. Any other
+// failure on the way, such as one cut in the middle, says no such thing.
+const NOT_REACHED: ReadonlySet<unknown> = new Set(["connect", "getaddrinfo"]);
+const NO_CONNECTION: ReadonlySet<unknown> = new Set([
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+function neverArrived(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  // One for each address of the name.
+  const causes: unknown[] =
+    cause instanceof AggregateError ? cause.errors : [cause];
+  return causes.every(
+    (c) =>
+      isRecord(c) && (NOT_REACHED.has(c.syscall) || NO_CONNECTION.has(c.code))
+  );
+}
+
 // One request and its answer as an outcome. `read` reads a 2xx body; a body
 // that is not JSON is the provider failing.
 export async function exchange(
@@ -228,13 +280,21 @@ export async function exchange(
       method: "POST",
       signal,
     });
-  } catch {
-    return { ok: false, reason: signal.aborted ? "timeout" : "network" };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: signal.aborted ? "timeout" : "network",
+      ...(neverArrived(error) ? { unsent: true } : {}),
+    };
   }
   const failure = failureOf(answer.status);
   if (failure !== undefined) {
     await answer.drop?.();
-    return { ok: false, reason: failure };
+    return {
+      ok: false,
+      reason: failure,
+      ...(FAILED_OUTRIGHT.has(answer.status) ? { unbilled: true } : {}),
+    };
   }
   try {
     const { outcome, tokens } = read(await answer.json());

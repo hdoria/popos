@@ -25,7 +25,10 @@ const ANA_NEW = "ana@pomar.example.com";
 const ANA_NEXT = "prado@pomar.example.com";
 const BIA = "bia@example.com";
 const CAIO = "caio@example.com";
+const DUDA = "duda@example.com";
 const NOBODY = "nobody@example.com";
+// Where people open the server, which here answers only on 127.0.0.1.
+const SITE = "https://popos.example.com";
 
 let server: BuiltServer;
 let smtp: FakeSmtp;
@@ -544,6 +547,40 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
   );
 
   it(
+    "emails an invite to whoever it is for, once it knows the address people open",
+    async () => {
+      await server.stop();
+      await server.start({ ...settings(), TUCANO_URL: `${SITE}/` });
+      const desk = await ownerPage();
+      await openPeople(desk);
+      await desk.getByRole("button", { name: "Convidar" }).first().click();
+      const form = desk.locator(".modal");
+      await form.locator("input[type=email]").fill(DUDA);
+      await form.locator("select").selectOption("all");
+      await form.getByRole("button", { name: "Criar convite" }).click();
+      await desk.locator(".invite-ready .note").getByText(DUDA).waitFor();
+      await shoot(desk, "invite-emailed");
+      await desk.getByRole("button", { name: "copiar só o link" }).click();
+      const invite = await desk.evaluate(
+        async () => await navigator.clipboard.readText()
+      );
+      await desk.getByRole("button", { name: "Pronto" }).click();
+      await waitFor("the invite's message", () => mailsTo(DUDA).length > 0);
+      const [told] = mailsTo(DUDA);
+      expect(told?.text.split("\n")).toContain(SITE);
+      // Whoever has the link comes in, so it is not in there.
+      const secret = new URL(invite).searchParams.get("invite") ?? "";
+      expect(secret).not.toBe("");
+      expect(told?.text).not.toContain(secret);
+      // The page says so by itself.
+      await desk.getByText("E-mail enviado").waitFor();
+      await shoot(desk, "invite-list-emailed");
+      await desk.context().close();
+    },
+    LATE
+  );
+
+  it(
     "offers no email without an SMTP server, and won't start with half of one",
     async () => {
       await server.stop();
@@ -583,6 +620,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       ANA_NEXT,
       BIA,
       CAIO,
+      DUDA,
       NOBODY,
       "%40",
       "hush-hush",

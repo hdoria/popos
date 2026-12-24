@@ -270,6 +270,11 @@ const news = async (reactions: MessageReaction[], messageId = mine.id) => {
     });
   });
 };
+const change = async (message: Message) => {
+  await act(async () => {
+    emit({ message, type: "message_changed" });
+  });
+};
 const toast = () => store.getState().toasts.at(-1)?.text ?? "";
 
 describe("what a message shows", () => {
@@ -416,6 +421,44 @@ describe("putting one", () => {
     expect(react.mock.calls).toStrictEqual([
       [{ emoji: "✅", messageId: theirs.id, on: true }],
     ]);
+  });
+});
+
+describe("a message its author changed", () => {
+  it.each([false, true])(
+    "keeps them on an edit, and shows none of a deleted one, nor a way to put one (light view: %s)",
+    async (light) => {
+      await show([{ ...theirs, reactions: liked }], { light });
+      await change({
+        ...theirs,
+        editedAt: 20,
+        reactions: liked,
+        text: "On Tuesday",
+      });
+      expect(shown(theirs.id)).toHaveLength(2);
+      await change({ ...theirs, deletedAt: 21, text: "" });
+      expect(row(theirs.id)!.textContent).toContain(L("ui.ownMessage.deleted"));
+      expect(shown(theirs.id)).toStrictEqual([]);
+      expect(opener(theirs.id)).toBeUndefined();
+    }
+  );
+
+  it("doesn't put back the ones it had on a page of the history from before", async () => {
+    let arrive: (page: Result<"olderMessages">) => void = noop;
+    older.mockReturnValue(
+      // oxlint-disable-next-line promise/avoid-new -- the page arrives when the test says so
+      new Promise((resolve) => {
+        arrive = resolve;
+      })
+    );
+    await show([theirs], { since: theirs.at });
+    await news(liked);
+    await change({ ...mine, deletedAt: 21, text: "" });
+    await act(async () => {
+      arrive({ messages: [{ ...mine, reactions: liked }], since: 0 });
+    });
+    expect(row(mine.id)!.textContent).toContain(L("ui.ownMessage.deleted"));
+    expect(shown(mine.id)).toStrictEqual([]);
   });
 });
 

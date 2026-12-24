@@ -1,7 +1,7 @@
 // Which AI service answers a request (docs/postgres-agents.md): the agent's own
 // choice, or the installation's default. Read again for every call, in the
-// transaction that checks who may have it, so a key replaced or a provider
-// removed counts from the next call on.
+// transaction that checks who may have it, and once more by a call that had to
+// wait: a key replaced or a provider removed counts for every call not yet sent.
 import type { AgentServiceState } from "../../shared/agents";
 import type { AiChoice } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
@@ -99,12 +99,17 @@ export async function serviceOrRefuse(
   throw new Refusal(L(REFUSALS[service]));
 }
 
-// The same refusal when the subscription changed while the request waited.
+// The same refusal when the subscription changed while the request waited, or
+// when the month's limit had no room for it.
 export function refuseUnanswered(outcome: ReplyOutcome | undefined): void {
-  if (
-    outcome?.ok === false &&
-    (outcome.reason === "account-private" || outcome.reason === "signed-out")
-  ) {
-    throw new Refusal(L(REFUSALS[outcome.reason]));
+  if (outcome?.ok !== false) {
+    return;
+  }
+  const { reason } = outcome;
+  if (reason === "account-private" || reason === "signed-out") {
+    throw new Refusal(L(REFUSALS[reason]));
+  }
+  if (reason === "spending-limit") {
+    throw new Refusal(L("core.ai.spendingLimit"));
   }
 }

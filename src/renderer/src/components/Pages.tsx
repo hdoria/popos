@@ -87,7 +87,8 @@ import {
   amOwner,
   teamMode,
   windowless,
-  UNDO_HOURS
+  UNDO_HOURS,
+  noticesToRead
 } from '../store'
 import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
 import { WhatsAppPane } from './WhatsApp'
@@ -110,9 +111,10 @@ import { CONNECTOR_TIMEOUT_DEFAULT_S, CONNECTOR_TIMEOUT_MAX_S, CONNECTOR_TIMEOUT
 import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
-import { onPostgres } from '../served'
+import { onPostgres, serves as answers } from '../served'
 import { Popover } from './Popover'
 import { ToolProposalCard } from './PostgresToolApprovals'
+import { NoticesToRead } from './Notices'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
 import { ProposalCard } from './Tuca'
 import { confirmDeleteAgent, confirmDialog, ContextMenu, type MenuItem, type MenuState } from './Dialogs'
@@ -2053,11 +2055,13 @@ export function InboxPage(): ReactNode {
   const proposals = inbox.proposals ?? []
   const docsWaiting = inbox.documents ?? []
   const docDates = inbox.docDates ?? []
+  const toRead = useStore((s) => noticesToRead(s).length)
+  const reads = answers('readNotices')
   // One answered by someone else while I was typing stays, with what I typed and who answered.
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]
   const tools = inbox.toolProposals ?? []
-  const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length === 0
+  const nothing = tools.length + inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length + toRead === 0
   const where = (conversationId: string | undefined, agentId: string): string => {
     const conv = conversations.find((c) => c.id === conversationId)
     const who = agents.find((x) => x.id === agentId)?.name
@@ -2076,8 +2080,8 @@ export function InboxPage(): ReactNode {
     </div>
   )
   return (
-    <Page title={L('ui.pages.forYou')} subtitle={L('ui.pages.approvalsQuestionsDocuments')} actions={onPostgres() ? null : <AlwaysRulesLink />}>
-      {nothing && <NothingWaiting why={L('ui.pages.whenAnAgentNeedsYourApproval')} />}
+    <Page title={L('ui.pages.forYou')} subtitle={reads ? L('ui.notices.approvalsQuestionsToRead') : L('ui.pages.approvalsQuestionsDocuments')} actions={onPostgres() ? null : <AlwaysRulesLink />}>
+      {nothing && <NothingWaiting why={reads ? L('ui.notices.nothingHere') : L('ui.pages.whenAnAgentNeedsYourApproval')} />}
       <HarnessNotices />
       {tools.length > 0 && (
         <>
@@ -2133,6 +2137,7 @@ export function InboxPage(): ReactNode {
         </>
       )}
       <DocInboxSections docs={docsWaiting} dates={docDates} />
+      <NoticesToRead />
       {asked.length > 0 && (
         <>
           <div className="caps-title">{L('ui.pages.youAskedWaitingOnSomeone')}</div>

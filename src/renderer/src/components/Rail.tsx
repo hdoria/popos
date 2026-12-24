@@ -13,6 +13,7 @@ import { serves } from "../served";
 import {
   docsWaitingCount,
   inboxCount,
+  noticesToRead,
   navigate,
   openDialog,
   pendingApprovals,
@@ -78,13 +79,14 @@ function usePages(): Record<RailItem, Page> {
       ? inboxCount(s)
       : pendingApprovals(s).length + docsWaitingCount(s)
   );
+  const toRead = useStore((s) => noticesToRead(s).length > 0);
   const newBoard = parts.fresh("board");
   const newStore = kind !== "store" && !storeSeen();
   return {
     approvals: {
       active: kind === "approvals",
       badge: approvals,
-      fresh: false,
+      fresh: toRead && kind !== "approvals",
       glyph: <Icon name="shield" size={GLYPH} />,
       handleOpen: () => {
         navigate({ kind: "approvals" });

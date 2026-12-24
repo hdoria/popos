@@ -77,6 +77,8 @@ interface Call {
   askedBy: AskedBy;
   // What it ends with once stopped.
   over: PlanAnswer;
+  // Its program had a yes to send it.
+  sent: boolean;
   stop: AbortController;
 }
 
@@ -269,6 +271,7 @@ export class PostgresAiAccounts {
       account: row.id,
       askedBy: o.askedBy,
       over: PRIVATE,
+      sent: false,
       stop,
     };
     // Read again after the call waited for its turn, however it was changed.
@@ -277,7 +280,9 @@ export class PostgresAiAccounts {
         return false;
       }
       await this.recheck([call]);
-      return !stop.signal.aborted;
+      const may = !stop.signal.aborted && !o.signal.aborted;
+      call.sent ||= may;
+      return may;
     };
     this.calls.add(call);
     try {
@@ -291,7 +296,8 @@ export class PostgresAiAccounts {
             { ...o.round, still },
             AbortSignal.any([o.signal, stop.signal])
           );
-      return stop.signal.aborted ? call.over : answer;
+      const ended = stop.signal.aborted ? call.over : answer;
+      return ended.ok || call.sent ? ended : { ...ended, unsent: true };
     } finally {
       this.calls.delete(call);
     }

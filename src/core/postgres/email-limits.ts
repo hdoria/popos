@@ -57,9 +57,9 @@ function strangerLanes(email: string, ip: string): Lane[] {
   ];
 }
 
-// What the SMTP server is given in an hour, whoever asked. Counted when a code
-// is about to go, never when it is asked for, so only addresses that may come in
-// spend it, and the page that asked says the same.
+// What the SMTP server is given in an hour, whoever asked: sign-in codes and
+// invites. Counted when a message is about to go, never when it is asked for, so
+// only addresses that may come in spend it, and the page that asked says the same.
 export const sendLane: Lane = { most: 3000, of: ["sent"], window: HOUR };
 
 export const confirmLanes = (personId: string): Lane[] => [

@@ -6,7 +6,7 @@ import type { Agent, Approval, Conversation, Inbox, Message, Person, Routine, Ru
 import type { InboxDoc } from '../src/shared/docs'
 import { askOf, doneOf, needsOf } from '../src/renderer/src/components/leve/leve-data'
 import { askedToday, callsOf, coveringFor, decidedForMe, doneForMe, forLine, isPaying, keeperOf, otherThan, sinceWords, untilWords, waitingOn, whenWords, whyMine } from '../src/renderer/src/components/leve/team/home-data'
-import { groupPeople } from '../src/renderer/src/components/leve/team/talk-data'
+import { calledMe, groupPeople } from '../src/renderer/src/components/leve/team/talk-data'
 
 const NOW = new Date(2026, 10, 28, 15, 0).getTime() // a Saturday
 const MIN = 60_000
@@ -181,6 +181,11 @@ describe('who called me in a group', () => {
     const conversations = [group('feira', { unread: 2 }), group('lido'), group('par', { unread: 1, pair: true }), group('guardado', { unread: 1, archived: true })]
     expect(callsOf({ conversations, messages, people, you: 'renata' })).toEqual([{ conversationId: 'feira', by: 'marcos', messageId: 'm1', text: '@Renata, fechamos o estande de 9 m²?', at: NOW - HOUR }])
     expect(callsOf({ conversations, messages, people, you: 'fabio' })).toEqual([])
+    // One deleted since isn't among the unread ones the badge counts: it doesn't take the call's place.
+    const gone: Message = { ...said('gone', 'marcos', NOW, '', 'feira'), deletedAt: NOW }
+    const after = { ...messages, feira: [...messages.feira, gone] }
+    expect(callsOf({ conversations, messages: after, people, you: 'renata' }).map((c) => c.messageId)).toStrictEqual(['m1'])
+    expect(calledMe({ messages: after, people, you: 'renata' }, group('feira', { unread: 2 }))).toBe('marcos')
   })
 })
 

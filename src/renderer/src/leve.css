@@ -2684,6 +2684,29 @@ button.lv-grow-row:hover {
     opacity: 1;
   }
 }
+/* Changing and deleting my own message: there when it is pointed at, or always on a touch screen. They take back most
+   of the space they keep, so the conversation stays as tight as it was. */
+.lvm__tools {
+  display: inline-flex;
+  gap: 4px;
+  margin: -6px 0 -18px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.lvm:hover .lvm__tools,
+.lvm:focus-within .lvm__tools {
+  opacity: 1;
+}
+@media (hover: none) {
+  .lvm__tools {
+    margin-bottom: 0;
+    opacity: 1;
+  }
+}
+/* Beside the reactions, whose row already takes that space back. */
+.lvm__reactions .lvm__tools {
+  margin: 0;
+}
 .lvm__note {
   margin: 0;
   color: var(--lv-ink-3);

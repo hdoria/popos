@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { EVERYTHING, restricted } from '../../../shared/access'
 import { accountEmail } from '../../../shared/account-email'
+import type { InviteMail } from '../../../shared/administration'
 import {
   accountEnabled,
   amOwner,
@@ -53,7 +54,7 @@ export function InviteDialogs(): ReactNode {
   const close = (): void => openDialog(null)
   if (stale) return null
   if (dialog?.kind === 'invite' && serves('createInvite')) return <InviteDialog onClose={close} />
-  if (dialog?.kind === 'invite-ready') return <InviteReadyDialog link={dialog.link} {...(dialog.name ? { name: dialog.name } : {})} summary={dialog.summary} onClose={close} />
+  if (dialog?.kind === 'invite-ready') return <InviteReadyDialog link={dialog.link} {...(dialog.name ? { name: dialog.name } : {})} {...(dialog.email ? { email: dialog.email } : {})} summary={dialog.summary} onClose={close} />
   if (dialog?.kind === 'person-access' && person) return onPostgres()
     ? <MemberAccessDialog key={person.id} person={person} onClose={() => getState().dialog === dialog && close()} />
     : <PersonAccessDialog key={person.id} person={person} onClose={close} />
@@ -82,10 +83,12 @@ export const cancelInvite = (i: Invite): Promise<void> =>
     if (ok) void revokeInvite(i.id).catch((e: unknown) => toast(message(e)))
   })
 
-// "Enviado hoje · vale até 17/12".
-export function inviteDates(i: Pick<Invite, 'createdAt' | 'expiresAt'>, now = Date.now()): string {
+// "Enviado hoje · vale até 17/12". One this server emails says apart whether it was sent: "Criado hoje".
+export function inviteDates(i: Pick<Invite, 'createdAt' | 'expiresAt'> & { mail?: InviteMail }, now = Date.now()): string {
   const day = (t: number): string => new Date(t).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })
-  return L('ui.invite.sentValidUntil', { today: new Date(i.createdAt).toDateString() === new Date(now).toDateString(), sent: day(i.createdAt), until: day(i.expiresAt) })
+  const today = new Date(i.createdAt).toDateString() === new Date(now).toDateString()
+  const until = day(i.expiresAt)
+  return i.mail === undefined ? L('ui.invite.sentValidUntil', { today, sent: day(i.createdAt), until }) : L('ui.invite.madeValidUntil', { made: day(i.createdAt), today, until })
 }
 
 // The one window: the team's name first while it has none (it goes on the invite and atop everyone's
@@ -235,8 +238,9 @@ function InviteForm({ onClose }: { onClose: () => void }): ReactNode {
 }
 
 // The invite made (or another link for it): its message, which may be changed, sent on WhatsApp, by e-mail
-// or copied; or just the link. The link is shown this once: the engine keeps only what proves it.
-export function InviteReadyDialog({ link, name, summary, onClose }: { link: string; name?: string; summary: string; onClose: () => void }): ReactNode {
+// or copied; or just the link. The link is shown this once: the engine keeps only what proves it. `email`: whom
+// this server is emailing the invite to, without the link, or couldn't.
+export function InviteReadyDialog({ link, name, summary, email, onClose }: { link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string }; onClose: () => void }): ReactNode {
   const team = useStore((s) => s.settings.workspaceLabel?.trim() ?? '')
   const [text, setText] = useState(() => inviteText({ link, ...(name ? { name } : {}), team }))
   const [copied, setCopied] = useState(false)
@@ -250,6 +254,11 @@ export function InviteReadyDialog({ link, name, summary, onClose }: { link: stri
         </span>
         <span className="muted small">{summary}</span>
       </p>
+      {email && (
+        <p className={email.mail === 'failed' ? 'note note--error' : 'note'} role="status">
+          {email.mail === 'failed' ? L('ui.invite.emailFailed', { email: email.to }) : L('ui.invite.emailWaiting', { email: email.to })}
+        </p>
+      )}
       <label className="field">
         <span className="field__label">{L('ui.invite.theMessage')}</span>
         <textarea className="invite-ready__text" rows={4} value={text} onChange={(e) => setText(e.target.value)} />

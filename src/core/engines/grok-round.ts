@@ -16,7 +16,7 @@ const PREFIX = `${GATE}__`;
 const SEARCH = "search_tool";
 const USE = "use_tool";
 // The model reads how a tool is used and asks for it. One more for a mistake.
-const TURNS = 3;
+export const TURNS = 3;
 
 export const AGENT = "agent.md";
 export const AUTHORITIES = "authorities.pem";

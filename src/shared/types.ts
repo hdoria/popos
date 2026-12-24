@@ -1,6 +1,7 @@
 // Domain types shared by the core (utility process) and the renderer.
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
+import type { MonthlyLimit } from './ai-limit'
 import type { AiChoice } from './ai-providers'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
 import type { ClassifierConfig, ClassifierJob } from './classifiers'
@@ -617,7 +618,22 @@ export interface Inbox {
   harness?: { name: string; text: string; at: number }[] // what my harnesses changed over MCP since I last looked ("Claude Code criou 3 agentes")
   documents?: InboxDoc[] // documents waiting for this person to approve
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up
+  // Messages of channels that call me, or answer in a thread I follow, not read yet, newest first (PostgreSQL).
+  notices?: InboxNotice[]
+  // Older ones than those, not listed.
+  moreNotices?: true
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
+}
+
+// A message to read: nothing to decide. `id`: the message's. `text`: its first words, none when it brought only files.
+export interface InboxNotice {
+  id: string
+  conversationId: string
+  threadId?: string
+  author: Message['author']
+  why: 'mention' | 'reply'
+  text: string
+  at: number
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.
@@ -698,6 +714,10 @@ export interface Message {
   attachments?: Artifact[]
   // PostgreSQL: the reactions it has (src/shared/reactions.ts). None: it has no list.
   reactions?: MessageReaction[]
+  // PostgreSQL: when its author last changed its words, or deleted it. A deleted message has no words and no files, and
+  // stays where it was, with its thread.
+  editedAt?: number
+  deletedAt?: number
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it
@@ -822,6 +842,8 @@ export interface Settings {
     loneCardHidden?: true // "Agora não" on the Leve's "Trabalhe com o seu time aqui": alone on a server on purpose
   }
   folded?: string[] // the ids of what I folded in the sidebar
+  // PostgreSQL: nobody is told when I am writing (docs/postgres-typing.md).
+  typingHidden?: boolean
   sidebarHidden?: string[] // what I took out of the sidebar: top items (sidebar-top.ts TOP_ITEMS) and channels as `channel:<id>`; unset: none
   lastImageFolder?: string // the folder the last picture was saved to, so the next one goes there in one click
   navOrder?: string[] // my order for the items at the top of the sidebar (sidebar-top.ts TOP_ITEMS); unset: as they come
@@ -1771,6 +1793,8 @@ export interface UsageReport {
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
   others?: { what: 'summaries' | 'wiki' | 'documents'; calls: number; tokens?: number }[]
+  // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
+  limit?: MonthlyLimit
 }
 
 // Uso e limites › Execuções: finished agent replies, one row each (src/core/executions.ts).
