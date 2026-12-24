@@ -100,6 +100,8 @@ import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutc
 import { historyLimit, sees } from './opening'
 import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
+import { arrival } from './arrival'
+import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { readStep, ReplySteps, serviceStep } from './reply-steps'
 import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
@@ -291,6 +293,10 @@ export class AgentReplies implements ChatAgents {
 
   service(): AgentServiceState {
     return this.services.state()
+  }
+
+  async arrival(personId: string): Promise<Arrival | null> {
+    return await arrival(this.pool, personId, this.services)
   }
 
   // ---------- calling (ChatAgents) ----------

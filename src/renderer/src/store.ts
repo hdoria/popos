@@ -97,6 +97,7 @@ import { hashToThread, hashToView, viewToHash } from './address'
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import type { Arrival } from '../../shared/arrival'
 import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
 
@@ -162,6 +163,8 @@ export interface State {
   needsName: boolean // a server's first access: the owner says what the agents call them
   // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
   firstSetup: FirstSetup | null
+  // What receives someone an invite just brought (components/ArrivalCard.tsx).
+  arrival: Arrival | null
   settings: Settings
   models: Model[]
   agents: Agent[]
@@ -279,6 +282,7 @@ let state: State = {
   leaves: [],
   tasks: null,
   firstSetup: null,
+  arrival: null,
   needsName: false,
   settings: {
     workspaceName: '',
@@ -972,6 +976,11 @@ function apply(e: CoreEvent): void {
   }
   if (e.type === 'message') {
     heardMessage(e.message)
+    // Whoever wrote something doesn't need to be received any more. Were this lost, the server ends it on the next page.
+    if (state.arrival !== null && isMine(state, e.message.author)) {
+      set((s) => ({ ...s, arrival: null }))
+      void call('endArrival').catch(() => null)
+    }
   }
   // A delayed update cannot restore a deleted agent. A new session starts from its own snapshot.
   if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
@@ -1431,6 +1440,7 @@ export async function start(): Promise<void> {
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       firstSetup: snap.postgres?.firstSetup ?? null,
+      arrival: snap.postgres?.arrival ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
@@ -2000,6 +2010,41 @@ export async function settleFirstSetup(made?: string): Promise<void> {
 export function putOffFirstSetup(later: boolean): void {
   set((s) => ({ ...s, firstSetup: s.firstSetup && { ...s.firstSetup, later } }))
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'putOffFirstSetup', { later })
+}
+
+// Reads again which agents answer someone an invite just brought. Never brings the card back after they wrote something or
+// closed it. One change of access comes as news of each agent, so what comes during a read asks for only one more.
+let arrivalReading = false
+let arrivalStale = false
+export async function settleArrival(): Promise<void> {
+  if (state.arrival === null) {
+    return
+  }
+  arrivalStale = arrivalReading
+  if (arrivalReading) {
+    return
+  }
+  arrivalReading = true
+  try {
+    const arrival = await call('arrival')
+    set((s) => (s.arrival === null ? s : { ...s, arrival }))
+  } catch (error) {
+    // The one more it asked for is still owed, and says whether it worked.
+    if (!arrivalStale) {
+      throw error
+    }
+  } finally {
+    arrivalReading = false
+  }
+  if (arrivalStale) {
+    await settleArrival()
+  }
+}
+
+// The card goes, even when that couldn't be kept for the next time.
+export function endArrival(): void {
+  set((s) => ({ ...s, arrival: null }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'endArrival')
 }
 
 // A click on a colleague in the Leve: their conversation, not their page. Says so when it can't open.

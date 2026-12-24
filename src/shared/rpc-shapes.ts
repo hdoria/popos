@@ -397,6 +397,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   firstSetup: {},
   putOffFirstSetup: { later: 'b' },
+  arrival: {},
+  endArrival: {},
   setPersonAccess: { id: 's', access: 'o', wasAccess: 'o?' },
   purgePerson: { id: 's' },
   leave: {},
