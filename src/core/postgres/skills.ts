@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, arrayOverlaps, asc, desc, eq, exists, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { visibleAgentIds } from '../../shared/access'
+import { seesAgent } from '../../shared/access'
 import { L } from '../../shared/lang'
 import { MAX_SKILL_BODY_LENGTH, tooLongSkill } from '../../shared/skills'
 import type { Person, Skill, SkillInput, SkillVersion } from '../../shared/types'
@@ -110,9 +110,8 @@ export class PostgresSkills {
       const person = await actorIn(c, actor)
       const db = drizzleOn(c)
       if (isAdmin(person)) return db.select().from(skills).orderBy(asc(skills.name), asc(skills.id))
-      const picked = visibleAgentIds(person, [])
       const current = await db.select({ id: agents.id }).from(agents).where(isNull(agents.archivedAt))
-      const visible = new Set(current.map(a => a.id).filter(id => !picked || picked.has(id)))
+      const visible = new Set(current.map(a => a.id).filter(id => seesAgent(person, [], id)))
       // Exclude inaccessible recipes before fetching their bodies. Filtering
       // the IDs of the remaining rows can never turn a selection into [].
       const assigned = visible.size ? arrayOverlaps(skills.agents, [...visible]) : undefined

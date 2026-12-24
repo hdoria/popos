@@ -56,6 +56,8 @@ let sent: Record<string, unknown>[] = [];
 let drafts: Record<string, unknown>[] = [];
 let draft: { error: string } | { result: AgentDraft };
 let role: Person["role"] = "owner";
+let access: Person["access"];
+let colleagues: Person[] = [];
 const DRAFT: AgentDraft = {
   access: [{ kind: "documents", what: "The leave policy" }],
   instructions: "Answer about leave.",
@@ -124,7 +126,10 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
       select({
         ...real.getState(),
         agents,
-        people: [{ about: "", id: "me", name: "Ana", role }],
+        people: [
+          { about: "", access, id: "me", name: "Ana", role },
+          ...colleagues,
+        ],
         you: "me",
       }),
   };
@@ -222,6 +227,8 @@ const press = async (detail: number): Promise<void> => {
     find(".modal").dispatchEvent(event);
   });
 };
+const testBox = (): Element | null =>
+  document.querySelector(".new-agent__test input");
 const places = (): (string | null)[] =>
   [...document.querySelectorAll(".agent-first button")].map(
     (b) => b.textContent
@@ -253,6 +260,8 @@ describe("making an agent on PostgreSQL", () => {
     drafts = [];
     draft = { result: DRAFT };
     role = "owner";
+    access = undefined;
+    colleagues = [];
     openDm.mockReset().mockResolvedValue();
     navigate.mockReset();
     toast.mockReset();
@@ -311,6 +320,49 @@ describe("making an agent on PostgreSQL", () => {
         wiki: "read",
       },
     ]);
+  });
+
+  it("makes it in test unless told otherwise, once there is a team to keep it from", async () => {
+    const anew = async (name: string): Promise<void> => {
+      await show(null);
+      await open();
+      await toJob(name);
+    };
+    setServed({
+      postgres: { methods: ["aiOptions", "createAgent", "releaseAgent"] },
+    });
+    await open();
+    await toJob();
+    expect(testBox()).toBeNull();
+    await submit();
+    colleagues = [{ about: "", id: "p2", name: "Bia", role: "member" }];
+    await anew("Otto");
+    await submit();
+    await anew("Lia");
+    const shown = testBox();
+    await settle(() => {
+      if (shown !== null) {
+        Reflect.set(shown, "checked", false);
+        shown.dispatchEvent(new window.Event("click", { bubbles: true }));
+      }
+    });
+    await submit();
+    expect(sent.map(({ testing }) => testing)).toStrictEqual([
+      undefined,
+      true,
+      undefined,
+    ]);
+    // Nobody could show it to a maker who sees only some agents.
+    role = "member";
+    access = { agents: [], channels: [], mode: "picked", sectors: [] };
+    await anew("Eva");
+    expect(testBox()).toBeNull();
+    role = "owner";
+    access = undefined;
+    // A server from before the choice is not told of it.
+    setServed({ postgres: { methods: ["aiOptions", "createAgent"] } });
+    await anew("Rui");
+    expect(testBox()).toBeNull();
   });
 
   it("keeps what was typed when a template is tried, and when going back", async () => {

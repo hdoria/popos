@@ -149,11 +149,11 @@ const answers: Record<string, object> = {
   peopleAndRoles: {
     members: [],
     people: [
-      { id: "owner", permissions: [...TALKS, "dm_agents"] },
+      { id: "owner", permissions: [...TALKS, "dm_agents", "manage_agents"] },
       { id: "all", permissions: TALKS },
       { id: "team", permissions: [...TALKS, "dm_agents"] },
       { id: "apart", permissions: [...TALKS, "dm_agents"] },
-      { id: "quiet", permissions: ["post"] },
+      { id: "quiet", permissions: ["post", "manage_agents"] },
     ],
     roles: [],
   },
@@ -182,6 +182,7 @@ const answers: Record<string, object> = {
 };
 const METHODS = [
   "updateAgent",
+  "releaseAgent",
   "wiki",
   "docs",
   "listSkills",
@@ -193,11 +194,19 @@ const METHODS = [
 ] satisfies Method[];
 
 let asked: string[] = [];
+let released: unknown[] = [];
 let broken = new Set<string>();
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
-  postMessage: (request: { id: number; method: string }): void => {
+  postMessage: (request: {
+    id: number;
+    method: string;
+    params: unknown;
+  }): void => {
     asked.push(request.method);
+    if (request.method === "releaseAgent") {
+      released.push(request.params);
+    }
     const answer = broken.has(request.method)
       ? { error: "no" }
       : { result: answers[request.method] ?? {} };
@@ -259,6 +268,8 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
 });
 
 const { createRoot } = await import("react-dom/client");
+const { AgentInTest } =
+  await import("../src/renderer/src/components/AgentTest");
 const { PostgresAgentPage } =
   await import("../src/renderer/src/components/PostgresAgentPage");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
@@ -286,6 +297,20 @@ const click = async (text: string): Promise<void> => {
   });
 };
 
+const text = (): string => document.body.textContent ?? "";
+// The notice over its conversation, as someone who manages agents or not.
+const over = async (
+  root: Root,
+  more: Partial<Agent>,
+  manage = true
+): Promise<void> => {
+  setAgentAccess({ manage, service: "available" });
+  await act(async () => {
+    root.render(<AgentInTest agent={{ ...agentOf("a1", "Desk"), ...more }} />);
+    await Promise.resolve();
+  });
+};
+
 describe("an agent's page", () => {
   let root: Root;
   const open = async (id = "a1"): Promise<void> => {
@@ -299,6 +324,7 @@ describe("an agent's page", () => {
 
   beforeEach(async () => {
     asked = [];
+    released = [];
     broken = new Set();
     you = "owner";
     desk = {};
@@ -417,6 +443,35 @@ describe("an agent's page", () => {
     expect(document.body.textContent).not.toContain("Person all");
     expect(document.body.textContent).not.toContain(L("ui.agentCard.message"));
     expect(document.body.textContent).toContain(L("ui.agentPage.noWiki"));
+  });
+
+  it("names only who manages agents while it is in test, and releases it", async () => {
+    desk = { testing: true };
+    await open();
+
+    expect(document.querySelector(".phead__lede")?.textContent).toContain(
+      L("ui.agentTest.badge")
+    );
+    // Managing agents is enough to see it, and it answers in no channel.
+    expect(rowsOf(L("ui.peopleRoles.people"))).toStrictEqual([
+      expect.stringMatching(/Person owner$/u),
+      expect.stringMatching(/Person quiet$/u),
+    ]);
+    await click(L("ui.agentTest.release"));
+    expect(released).toStrictEqual([{ id: "a1" }]);
+  });
+
+  it("offers the release over its conversation, only to who manages agents", async () => {
+    await over(root, {});
+    expect(text()).not.toContain(L("ui.agentTest.badge"));
+    await over(root, { archived: true, testing: true });
+    expect(text()).not.toContain(L("ui.agentTest.release"));
+    await over(root, { testing: true }, false);
+    expect(text()).not.toContain(L("ui.agentTest.release"));
+    await over(root, { testing: true });
+    expect(text()).toContain(L("ui.agentTest.banner", { name: "Desk" }));
+    await click(L("ui.agentTest.release"));
+    expect(released).toStrictEqual([{ id: "a1" }]);
   });
 
   it("says when a part didn't load, and asks for it again", async () => {

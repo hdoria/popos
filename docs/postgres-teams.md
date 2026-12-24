@@ -14,6 +14,7 @@ Exemplo: Vendas concede o agente de propostas e o canal geral. Operações conce
 
 - Uma equipe nunca abre um canal fechado, uma conversa entre duas pessoas ou uma conversa com agente. O pedido é recusado com a mesma resposta dada a um id que não existe.
 - Se um canal concedido fecha ou é arquivado, ou se um agente é arquivado, a concessão deixa de contar na hora e some das listas. Ela volta a contar se o recurso voltar, como já acontece com a seleção direta.
+- Um [agente em teste](postgres-agents.md#testing-before-the-team-sees-it) só pode ser concedido depois de liberado.
 - Apagar o agente, o canal ou a equipe apaga as concessões.
 - Um membro em `picked` continua sem poder convidar, mesmo que as equipes lhe deem tudo.
 

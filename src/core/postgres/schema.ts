@@ -394,7 +394,9 @@ export const agents = pgTable(
     // 0055: the AI provider and model it uses; unset, the installation's default.
     aiProvider: text('ai_provider', { enum: AI_PROVIDERS }),
     aiModel: text('ai_model'),
-    aiAccount: text('ai_account')
+    aiAccount: text('ai_account'),
+    // 0075: made and not released to the team yet; only whoever manages agents sees it.
+    testing: boolean('testing').notNull().default(false)
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
@@ -409,7 +411,8 @@ export const agents = pgTable(
     check('agents_effort_check', sql.raw(`(effort = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
-    uniqueIndex('agents_by_handle').on(t.handle)
+    uniqueIndex('agents_by_handle').on(t.handle),
+    index('agents_in_test').on(t.id).where(sql.raw('testing'))
   ]
 )
 
@@ -555,7 +558,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'service_propose'] as const
 
-// 0009, 0057, 0075: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0076: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

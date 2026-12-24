@@ -9513,7 +9513,7 @@
       "count": 3
     },
     "curly": {
-      "count": 34
+      "count": 33
     },
     "eqeqeq": {
       "count": 2
@@ -9573,12 +9573,9 @@
       "count": 2
     },
     "unicorn/no-await-expression-member": {
-      "count": 15
+      "count": 14
     },
     "unicorn/no-negated-condition": {
-      "count": 1
-    },
-    "unicorn/no-useless-spread": {
       "count": 1
     },
     "unicorn/prefer-ternary": {
@@ -10483,7 +10480,7 @@
   },
   "src/core/postgres/opening.ts": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "eqeqeq": {
       "count": 1
@@ -28260,7 +28257,7 @@
       "count": 1
     },
     "curly": {
-      "count": 72
+      "count": 71
     },
     "import/consistent-type-specifier-style": {
       "count": 9
