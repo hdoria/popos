@@ -66,7 +66,7 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
         </p>
       )}
       {due !== undefined && <p className="approval__why">{L('ui.toolApprovals.taskDue', { day: new Date(`${due}T00:00:00Z`).toLocaleDateString(locale(), { dateStyle: 'long', timeZone: 'UTC' }) })}</p>}
-      <p className="approval__why">{byAgent && agent !== undefined ? L('ui.toolApprovals.taskByAgent', { agent }) : L('ui.toolApprovals.taskUnassigned')}</p>
+      <p className="approval__why">{byAgent ? L('ui.toolApprovals.taskByAgent', { agent: agent ?? L('ui.pages.agent') }) : L('ui.toolApprovals.taskUnassigned')}</p>
       {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.taskOnlyYou')}</p>}
     </>
   )

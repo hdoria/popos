@@ -190,5 +190,11 @@ describe('a proposal over the field on PostgreSQL', () => {
     // With only a title it says nobody is picked, and no more.
     show({ byAgent: undefined, due: undefined, notes: undefined })
     expect(said()).toStrictEqual([L('ui.toolApprovals.taskUnassigned'), L('ui.toolApprovals.taskOnlyYou')])
+
+    // An agent this page doesn't have is still picked: the card never says that nobody is.
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [{ ...reply({ ...task, due: undefined, notes: undefined }), agentId: 'gone' }], type: 'agent_replies' })
+    })
+    expect(said()).toStrictEqual([L('ui.toolApprovals.taskByAgent', { agent: L('ui.pages.agent') }), L('ui.toolApprovals.taskOnlyYou')])
   })
 })
