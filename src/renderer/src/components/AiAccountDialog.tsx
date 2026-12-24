@@ -734,8 +734,10 @@ export function AiAccountDialog({
     setFinishing(true);
     try {
       const signed = await call("finishAiAccount", { attempt, code, id });
+      // Said even to whoever closed the dialog meanwhile: a code already given
+      // is not taken back.
+      connected({ provider, ...signed });
       if (making.current === mine) {
-        connected({ provider, ...signed });
         onClose();
       }
     } catch (error) {
