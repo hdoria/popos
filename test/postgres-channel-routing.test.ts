@@ -371,6 +371,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await boss.call("setChannelAnswers", { answers: "mention", id });
         await say(boss, id, "De novo");
         await expect(said(id)).resolves.toHaveLength(1);
+        // Not even called and refused: whoever wrote would be told so.
+        await expect(replies(id)).resolves.toHaveLength(1);
         await say(boss, id, `@${agent.handle} e agora?`);
         await expect(said(id)).resolves.toHaveLength(2);
       } finally {

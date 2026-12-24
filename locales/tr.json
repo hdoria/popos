@@ -6934,6 +6934,7 @@
   "ui.channelAnswers.title": "Kimseden bahsedilmediğinde kim yanıt verir",
   "ui.channelAnswers.undecided": "Henüz kimse seçim yapmadı. Varsayılan olarak kanalın tek ajanı, kurulumda tek başına olan kişiye yanıt verir. Ekipte yalnızca bahsedilen yanıt verir.",
   "ui.channelAnswers.unseen": "Erişiminiz olmayan bir ajan",
+  "ui.channelAnswers.where": "{product}'da birden fazla kişi varsa bir ajan, mesajın konu dizisinde yanıt verir.",
   "ui.channelAnswers.which": "Kanalın lideri",
   "ui.channelAnswers.why": "kanalın lideri olarak yanıt verdi",
   "ui.channelAnswers.whyAbout": "Kimseden bahsedilmedi ve bu kanalda yanıt vermesi için seçilen ajan {name}.",

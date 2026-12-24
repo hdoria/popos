@@ -12,7 +12,13 @@ import type {
 } from "../../../shared/types";
 import { call } from "../rpc";
 import { serves } from "../served";
-import { agentById, isReleased, mentionsOnly, useStore } from "../store";
+import {
+  agentById,
+  isReleased,
+  mentionsOnly,
+  repliesOf,
+  useStore,
+} from "../store";
 import type { State } from "../store";
 
 import "../channel-answers.css";
@@ -183,6 +189,25 @@ export const useAnswersHint = (conversationId: string): string | undefined => {
     ? L("ui.conversation.agentRepliesOnlyWhenYouIt")
     : L("ui.channelAnswers.hint", { name: chosen });
 };
+
+// Whether the lead goes on in that thread without an @: only in one it answered in (channel-routing.ts).
+export const useLeadGoesOn = (
+  conversationId: string,
+  threadId: string | undefined
+): boolean =>
+  useStore((s) => {
+    const lead = s.conversations.find((c) => c.id === conversationId)?.lead;
+    return (
+      threadId !== undefined &&
+      lead !== undefined &&
+      repliesOf(s, conversationId, threadId).some(
+        (m) =>
+          m.author.kind === "agent" &&
+          m.author.id === lead &&
+          m.deletedAt === undefined
+      )
+    );
+  });
 
 // Beside the time of an answer nobody asked that agent for.
 export const PickedReason = ({ message }: { message: Message }): ReactNode => {

@@ -11654,6 +11654,7 @@
   "ui.channelAnswers.title": "Who answers when no one is mentioned",
   "ui.channelAnswers.undecided": "No one has chosen yet. By default, the channel's only agent answers someone who is alone in the installation. In a team, only who is mentioned does.",
   "ui.channelAnswers.unseen": "An agent you don't have access to",
+  "ui.channelAnswers.where": "With more than one person in the {product}, an agent answers in a thread of the message.",
   "ui.channelAnswers.which": "The channel's lead",
   "ui.channelAnswers.why": "answered as the channel's lead",
   "ui.channelAnswers.whyAbout": "Nobody was mentioned, and {name} is the agent chosen to answer in this channel.",

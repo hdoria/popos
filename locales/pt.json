@@ -11654,6 +11654,7 @@
   "ui.channelAnswers.title": "Quem responde quando ninguém é marcado",
   "ui.channelAnswers.undecided": "Ninguém escolheu ainda. Pelo padrão, o único agente do canal responde a quem está sozinho na instalação. Em equipe, só responde quem for marcado.",
   "ui.channelAnswers.unseen": "Um agente a que você não tem acesso",
+  "ui.channelAnswers.where": "Com mais de uma pessoa no {product}, um agente responde numa thread da mensagem.",
   "ui.channelAnswers.which": "Líder do canal",
   "ui.channelAnswers.why": "respondeu como líder do canal",
   "ui.channelAnswers.whyAbout": "Ninguém foi marcado, e {name} é o agente escolhido para responder neste canal.",

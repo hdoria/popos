@@ -65,7 +65,7 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
 const { createRoot } = await import("react-dom/client");
 const store = await import("../src/renderer/src/store");
 const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
-const { ConversationView } =
+const { Composer, ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { setServed } = await import("../src/renderer/src/served");
 
@@ -336,4 +336,52 @@ test("says over the field who answers a message without an @", async () => {
     await Promise.resolve();
   });
   expect(page().innerHTML).not.toContain("responde se puder ajudar");
+});
+
+const thread = async (): Promise<string> => {
+  await act(async () => {
+    root?.render(
+      <Composer
+        conversationId="ch"
+        members={store.getState().agents.slice(0, 2)}
+        placeholder=""
+        threadId="asked"
+      />
+    );
+    await Promise.resolve();
+  });
+  return page().innerHTML;
+};
+
+test("says in a thread that the lead goes on there, once it answered in it", async () => {
+  const stays = "Fica nesta thread";
+  conversation({ answers: "lead", lead: "lia" });
+  await expect(thread()).resolves.toContain(stays);
+  // Another agent's answer leaves it out.
+  const inThread = { threadId: "asked" };
+  await answer("other", { ...inThread, author: { id: "leo", kind: "agent" } });
+  await expect(thread()).resolves.toContain(stays);
+  await answer("its", { ...inThread, at: 3 });
+  await expect(thread()).resolves.toContain(
+    "Sem @, Lia responde se puder ajudar"
+  );
+  // Back to mentions, only an @ calls someone.
+  conversation({ answers: "mention" });
+  await expect(thread()).resolves.toContain(stays);
+});
+
+test("does not say in the settings that an agent needs an @, where a lead can be chosen", async () => {
+  const needs = "um agente só age quando alguém marca ele com @";
+  const methods: Method[] = [...METHODS, "setThreads"];
+  setServed({ postgres: { methods: [...methods, "setChannelAnswers"] } });
+  const html = await settings();
+  expect(html).toContain("um agente responde numa thread da mensagem");
+  expect(html).not.toContain(needs);
+  setServed({ postgres: { methods } });
+  await act(async () => {
+    root?.unmount();
+    await Promise.resolve();
+  });
+  root = createRoot(page());
+  await expect(settings()).resolves.toContain(needs);
 });

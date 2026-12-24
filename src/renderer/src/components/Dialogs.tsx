@@ -261,7 +261,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
       {keepsThreads && where === 'hint' && (
         <div className="field">
           <span className="field__label">{L('ui.dialogs.whereTheAgentsAnswer')}</span>
-          <span className="hint">{L('ui.dialogs.withMoreThanOnePersonInThe')}</span>
+          <span className="hint">{L(answersNow ? 'ui.channelAnswers.where' : 'ui.dialogs.withMoreThanOnePersonInThe')}</span>
         </div>
       )}
       {keepsThreads && where === 'pick' && <div className="field">
