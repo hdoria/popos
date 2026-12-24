@@ -270,9 +270,10 @@ export class PostgresDocuments {
     const rule = cleanText(p['rule'] as string, this.limits.rule)
     const asked = accessAsked(p['access'], this.limits.grants)
     return this.write(actorId, async ({ db, w, me }) => {
-      // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite.
+      // Only people still here are named; someone removed since the page read the folder is left out, as on SQLite. So
+      // is someone suspended, for whoever isn't told of it: their grant stays as stored (withAgents) and nothing says why.
       const stored = id === undefined ? null : (w.folders.find((x) => x.id === id)?.access ?? null)
-      const access = asked ? withAgents(w, { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person))) }, stored) : asked
+      const access = asked ? withAgents(w, { ...asked, people: Object.fromEntries(Object.entries(asked.people).filter(([person]) => w.people.has(person) && showsGrantOf(w, person))) }, stored) : asked
       const askedApproval = p['needsApproval'] as boolean | undefined
       const siblingTaken = (parent: string | null, except?: string) => async (candidate: string) =>
         (
