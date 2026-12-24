@@ -42,18 +42,8 @@ export function networkOf(ip: string): string {
 // one network's insisting spends little of what others share. No single network
 // reaches what an email gets in an hour or a day. Nothing here is counted for
 // everyone together: made-up addresses would spend it (see `sendLane`).
-export function signInLanes(email: string, asker: Asker): Lane[] {
-  if (asker.browser !== undefined) {
-    return [
-      {
-        most: 10,
-        of: ["known", email, asker.browser],
-        window: 15 * MINUTE,
-      },
-      { most: 40, of: ["known today", email], window: LONGEST_WINDOW },
-    ];
-  }
-  const network = networkOf(asker.ip);
+function strangerLanes(email: string, ip: string): Lane[] {
+  const network = networkOf(ip);
   return [
     { most: 5, of: ["email and network", email, network], window: HOUR },
     {
@@ -101,4 +91,40 @@ export async function limited(
     return Number(row.since) + lane.window;
   }
   return await limited(c, secrets, wider, now);
+}
+
+// One request for a sign-in code. A browser that signed in before counts apart,
+// so strangers can't stop it. Once such browsers spent their day, it counts as a
+// stranger: one that signed out can't stop the others either, and the most an
+// email gets in a day is still the two sums.
+export async function signInLimited(
+  c: PoolClient,
+  secrets: EmailSecrets,
+  p: { asker: Asker; email: string },
+  now: number
+): Promise<number | undefined> {
+  const strangers = strangerLanes(p.email, p.asker.ip);
+  if (p.asker.browser === undefined) {
+    return await limited(c, secrets, strangers, now);
+  }
+  const own: Lane = {
+    most: 10,
+    of: ["known", p.email, p.asker.browser],
+    window: 15 * MINUTE,
+  };
+  const insisting = await limited(c, secrets, [own], now);
+  if (insisting !== undefined) {
+    return insisting;
+  }
+  const today: Lane = {
+    most: 40,
+    of: ["known today", p.email],
+    window: LONGEST_WINDOW,
+  };
+  const spent = await limited(c, secrets, [today], now);
+  if (spent === undefined) {
+    return undefined;
+  }
+  const refused = await limited(c, secrets, strangers, now);
+  return refused === undefined ? undefined : Math.min(spent, refused);
 }

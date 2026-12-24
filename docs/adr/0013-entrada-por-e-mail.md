@@ -50,7 +50,7 @@ Quando o servidor de e-mail recusa ou não responde, só fica sabendo quem está
 | Um estranho, por rede | 40 em 15 minutos |
 | Todos os estranhos, por e-mail | 30 por hora, 60 por dia |
 | Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
-| Todos esses navegadores, por e-mail | 40 por dia |
+| Todos esses navegadores, por e-mail | 40 por dia, e depois contam como estranhos |
 | Quem confirma o próprio e-mail | 5 por hora, 15 por dia |
 | Códigos de entrada que saem pelo servidor de e-mail | 3000 por hora |
 
@@ -60,7 +60,7 @@ O teto geral conta só a mensagem que vai mesmo sair, na hora de entregá-la ao 
 
 Um estranho consegue no máximo 60 códigos por dia de um e-mail. Com 5 tentativas em cada um, são 300 palpites em um milhão de códigos: 0,03% de chance por dia. Quem também tiver um navegador que já entrou com aquele e-mail soma outros 40 códigos: 100 códigos, 500 palpites, 0,05% por dia.
 
-**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
+**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. Quem ficou com um navegador que já entrou com aquele e-mail pode gastar os 40 do dia. Os outros navegadores conhecidos passam então para os limites de estranho, e só param se esses também acabarem. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
 
 ## O app de mesa
 

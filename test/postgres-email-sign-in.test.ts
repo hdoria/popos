@@ -1222,6 +1222,45 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "counts known browsers as strangers once their day is spent, up to a hundred codes a day in all",
+      async () => {
+        const { email, person } = await resident();
+        const { known: left } = await browserOf(email, person);
+        const { known } = await browserOf(email, person);
+        await pool.query("DELETE FROM email_limits");
+        const start = Date.now();
+        // One that signed out goes on asking, as much as one browser may.
+        const spent = [];
+        for (let quarter = 0; quarter < 4; quarter += 1) {
+          const now = start + quarter * 16 * MINUTE;
+          const same = Array.from({ length: 10 }, () => ({
+            ...network(),
+            known: left,
+          }));
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          spent.push(await sentAt(now, email, same));
+        }
+        expect(spent).toStrictEqual([10, 10, 10, 10]);
+        const second = start + 64 * MINUTE;
+        const here = { ...network(), known };
+        await expect(sentAt(second, email, [here])).resolves.toBe(1);
+        const later = [];
+        for (const now of [second, second + 61 * MINUTE]) {
+          const strangers = Array.from({ length: 32 }, network);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          later.push(await sentAt(now, email, strangers));
+        }
+        expect(later).toStrictEqual([29, 30]);
+        // The day's hundred went. The known browsers' day is over first.
+        await expect(
+          signIn.ask(request(email, here), undefined, second + 122 * MINUTE)
+        ).resolves.toStrictEqual({ retryAt: start + DAY, status: "limited" });
+        await emptied();
+      },
+      LATE
+    );
+
+    it(
       "knows a browser until another device disconnects it, or its person is suspended or removed",
       async () => {
         const { email, person } = await resident();
