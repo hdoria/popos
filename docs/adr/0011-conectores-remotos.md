@@ -73,19 +73,18 @@ O pedido também vale só para a entrada que existia quando foi feito. Quando al
 
 ## Rodadas e tempo
 
-O limite de três leituras da equipe não mudou. Quando há um serviço disponível, a resposta pode ter até seis rodadas de ferramentas e mais uma para responder. Procurar, ler, ler um detalhe e propor já são quatro.
+As consultas de uma resposta, à equipe ou a um serviço, seguem os [limites da resposta](../postgres-agents.md#limits-of-an-answer-that-looks-things-up), e há sempre mais uma rodada para responder. Procurar, ler, ler um detalhe e propor já são quatro.
 
 | Limite                                           | Valor            |
 | ------------------------------------------------ | ---------------- |
 | Uma chamada ao provedor de IA                    | 45 s             |
 | Uma leitura no serviço, com a lista              | 20 s             |
-| Resposta que usou um serviço                     | 90 s             |
 | Execução aprovada                                | 45 s             |
 | Argumentos de uma leitura                        | 2.000 caracteres |
 | Argumentos de um pedido                          | 8.000 caracteres |
 | O que o serviço disse, por rodada, para o modelo | 8.000 caracteres |
 
-Resposta sem serviço continua com 45 segundos no total. Nada é reenviado, e cada rodada tem o seu recibo.
+Resposta que não consulta nada continua com 45 segundos no total. Nada é reenviado, e cada rodada tem o seu recibo.
 
 ## Texto do serviço e vazamento
 

@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
-import { MAX_READS } from '../src/core/postgres/agent-knowledge'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresDocuments } from '../src/core/postgres/documents'
@@ -98,7 +97,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     return { agent, actor, dm, ask, send, folder }
   }
 
-  it('offers only the enabled wiki, follows three reads, then requests text alone', async () => {
+  it('offers only the enabled wiki, and nothing else once it read it', async () => {
     const { ask, agent } = await setup('archivist')
     await wiki.save(owner, { title: 'Building', kind: 'Project', body: 'Meet in the amethyst room' })
     expect(await ask()).toMatchObject({ status: 'done' })
@@ -114,7 +113,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(names(bodies[2]!)).toEqual(['wiki_index', 'wiki_search', 'wiki_read'])
     expect(result(bodies[3]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
     expect(result(bodies[4]!)).toMatchObject({ text: 'Meet in the amethyst room\n' })
-    expect(names(bodies[4]!)).toEqual([])
+    expect(names(bodies[4]!)).toEqual(['wiki_index', 'wiki_search', 'wiki_read'])
   })
 
   describe('skill reads', () => {
@@ -147,7 +146,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       for (const b of [bodies[2]!, bodies[3]!]) expect(names(b).sort()).toEqual(['list_skills', 'read_skill'])
       expect(result(bodies[3]!)).toEqual({ name: 'revisao-final', text, truncated: true })
       expect(result(bodies[4]!)).toEqual({ name: 'brief', text: global.body, truncated: false })
-      expect(names(bodies[4]!)).toEqual([])
+      expect(names(bodies[4]!)).toEqual(names(bodies[3]!))
       expect(JSON.stringify(bodies.slice(0, 3))).not.toContain(global.body)
 
       steps.push(() => read('read_skill', { skill: 'planning' }), () => read('read_skill', { skill: 'legacy' }))
@@ -314,11 +313,22 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(JSON.stringify(bodies)).not.toContain('Retificação pendente')
   })
 
-  // Runs the reads a few at a time (an answer takes at most MAX_READS) and returns what each one sent back.
+  // Runs the reads a few at a time (an answer takes at most so many, and stops at one it made already, however its
+  // accents were written) and returns what each one sent back.
   async function readAll(ask: () => Promise<unknown>, calls: [string, object][]) {
     const out: any[] = []
-    for (let i = 0; i < calls.length; i += MAX_READS) {
-      const chunk = calls.slice(i, i + MAX_READS)
+    const chunks: [string, object][][] = []
+    let made = new Set<string>()
+    for (const call of calls) {
+      const key = JSON.stringify(call).normalize('NFC')
+      if (!chunks.length || made.has(key) || made.size === AGENT_LIMITS.steps) {
+        chunks.push([])
+        made = new Set()
+      }
+      made.add(key)
+      chunks.at(-1)!.push(call)
+    }
+    for (const chunk of chunks) {
       for (const [name, args] of chunk) steps.push(() => read(name, args))
       expect(await ask()).toMatchObject({ status: 'done' })
       out.push(...bodies.slice(-chunk.length).map(result))
