@@ -431,6 +431,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await start(boss, id);
       ahead = CALLS.ringMs - 1000;
       await s.calls.sweep();
+      await after(boss, other);
       expect(heard(other, id).at(-1)?.type).toBe("call");
       ahead = CALLS.ringMs + 1000;
       await s.calls.sweep();
@@ -628,6 +629,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       rooms.down = false;
       await s.calls.sweep();
       await allGone();
+    }, 60_000);
+
+    it("keeps track of a room still being made in a channel that is deleted", async () => {
+      const id = await room();
+      let slow = true;
+      rooms.meanwhile = async () => {
+        await waitFor("the media server", () => !slow);
+      };
+      const starting = refusal(start(boss, id));
+      await waitFor("the call to be made", async () => {
+        const rows = await left();
+        return rows.length === 1;
+      });
+      await boss.call("deleteConversation", { id });
+      await s.calls.sweep();
+      await expect(left()).resolves.toMatchObject([{ state: "ending" }]);
+      slow = false;
+      await expect(starting).resolves.toBe(
+        L("core.people.thatConversationNoLonger")
+      );
+      await allGone();
+      expect(rooms.made).toHaveLength(1);
     }, 60_000);
 
     it("holds up no message while a room is being made", async () => {

@@ -15,7 +15,7 @@ As regras ficam em `src/core/postgres/calls.ts`, e `src/server/postgres-calls.ts
 | Recusar | Estar sendo chamada |
 | Saber que há uma reunião, e quem está nela | Ler a conversa |
 
-Não há reunião em conversa privada com um agente nem em canal guardado. Quem não lê a conversa recebe a mesma recusa de uma reunião que nunca existiu, mesmo sendo dono ou administrador.
+Não há reunião em conversa privada com um agente nem em canal guardado. Quem não lê a conversa e tenta entrar recebe a mesma recusa de uma reunião que nunca existiu, mesmo sendo dono ou administrador.
 
 ## Conversa entre duas pessoas
 

@@ -244,19 +244,30 @@ export class PostgresCalls {
       );
     });
     await this.attempt(async () => {
-      await this.pool.query(
-        "UPDATE calls SET state = 'ending' WHERE state = 'opening' AND NOT id = ANY($1)",
-        [[...this.making.keys()]]
+      // Asked before looking at what this process is making, which is noted there
+      // before its row is written.
+      const opening = await this.pool.query<{ id: string }>(
+        "SELECT id FROM calls WHERE state = 'opening'"
       );
-      const { rows } = await this.pool.query<{ id: string }>(
+      await this.pool.query(
+        "UPDATE calls SET state = 'ending' WHERE state = 'opening' AND id = ANY($1)",
+        [this.notBeingMade(opening.rows)]
+      );
+      const ending = await this.pool.query<{ id: string }>(
         "SELECT id FROM calls WHERE state = 'ending'"
       );
       await Promise.all(
-        rows.map(async ({ id }) => {
+        this.notBeingMade(ending.rows).map(async (id) => {
           await this.close(id);
         })
       );
     });
+  }
+
+  // A room this process is still making is closed by whoever makes it: closed
+  // before it is there, it would be left with nothing to remember it by.
+  private notBeingMade(rows: { id: string }[]): string[] {
+    return rows.map(({ id }) => id).filter((id) => !this.making.has(id));
   }
 
   private async attempt(fn: () => Promise<void>): Promise<void> {
