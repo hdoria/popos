@@ -175,3 +175,20 @@ export const proposalNote = (p: ChannelProposal, dm: boolean): string =>
   dm
     ? `I can create the closed channel #${p.args.name}, with only you in it. Approve or refuse it below; nothing is created until you approve.`
     : 'I proposed a new closed channel to whoever asked for it. Only they can approve it, and only they will be in it.'
+
+// What became of a channel an agent proposed, as its next answer to the same person is told. An agent put away takes
+// its proposals back too, so nobody may have decided a revoked one.
+const OUTCOMES: Partial<Record<ProposalStatus, string>> = {
+  pending: 'waiting for their decision in the app. Nothing was created.',
+  refused: 'they refused it. Nothing was created.',
+  expired: 'it expired before they decided. Nothing was created.',
+  revoked: 'it ended because an access it needed had changed. Nothing was created.',
+  failed: 'they approved it, but a channel they read already has that name. Nothing was created.'
+}
+
+// `channel`: the name the channel it made has now, while they still read it.
+export const outcomeLine = (p: Extract<ToolProposalView, { tool: 'create_channel' }>, channel?: string): string | undefined => {
+  const created = channel === undefined ? 'they approved it and the channel was created, but they no longer have it.' : `they approved it and the channel was created.${channel === p.channelName ? '' : ` Its name is #${channel}.`}`
+  const outcome = p.status === 'done' ? created : OUTCOMES[p.status]
+  return outcome === undefined ? undefined : `#${p.channelName}: ${outcome}`
+}

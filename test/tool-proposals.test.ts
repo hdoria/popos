@@ -1,9 +1,10 @@
 // The channel an agent proposes, without a database (src/shared/tool-approvals.ts): the tool as the Responses API takes
-// it, what a structured call may say about the channel, and what the card reads.
+// it, what a structured call may say about the channel, what the card reads, and what the agent is told became of it.
 import { describe, expect, it } from "vitest";
 
 import type { ProposalStatus } from "../src/shared/tool-approvals";
 import {
+  outcomeLine,
   proposalOf,
   proposalView,
   TOOL_LIMITS,
@@ -32,6 +33,12 @@ const view = (
     },
     5
   );
+const told = (status: ProposalStatus, channel?: string): string | undefined => {
+  const proposal = view(status);
+  return proposal.tool === "create_channel"
+    ? outcomeLine(proposal, channel)
+    : undefined;
+};
 
 describe("the channel an agent proposes", () => {
   it("is asked for with every property required, the topic as text or null", () => {
@@ -94,5 +101,26 @@ describe("the channel an agent proposes", () => {
       channelTopic: "Dates",
     });
     expect(view("pending")).not.toHaveProperty("channelTopic");
+  });
+
+  it("tells the agent how each one ended, and that only an approved one was created", () => {
+    expect(told("done", "launch")).toBe(
+      "#launch: they approved it and the channel was created."
+    );
+    expect(told("done", "launch-2")).toBe(
+      "#launch: they approved it and the channel was created. Its name is #launch-2."
+    );
+    expect(told("done")).toBe(
+      "#launch: they approved it and the channel was created, but they no longer have it."
+    );
+    for (const status of [
+      "pending",
+      "refused",
+      "expired",
+      "revoked",
+      "failed",
+    ] as const) {
+      expect(told(status)).toMatch(/^#launch: .+ Nothing was created\.$/u);
+    }
   });
 });

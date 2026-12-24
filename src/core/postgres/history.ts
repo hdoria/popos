@@ -218,6 +218,12 @@ async function conversations(c: PoolClient, id?: string): Promise<Conversation[]
   return rows.map(toConversation)
 }
 
+// The names now of those of these conversations that this person reads, by id. None set aside.
+export async function namesRead(c: PoolClient, who: Pick<Reader, 'person' | 'ownerId'>, ids: string[]): Promise<Map<string, string>> {
+  const { rows } = await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = ANY($1) AND NOT c.archived GROUP BY c.id`, [ids])
+  return new Map(rows.map(toConversation).filter((conv) => sees(who.person, conv, who.ownerId)).map((conv) => [conv.id, conv.name]))
+}
+
 async function messageAt(c: PoolClient, id: string): Promise<Message | undefined> {
   const row = (await c.query<MessageRow>(`SELECT ${MESSAGE} FROM messages WHERE id = $1`, [id])).rows[0]
   return row && toMessage(row)
