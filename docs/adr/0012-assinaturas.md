@@ -30,7 +30,7 @@ A primeira versão com assinaturas guardava a única entrada na própria pasta d
 
 O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. No Grok, a entrada vale se ele sai com 0 e a credencial está na pasta à parte; só um dos dois não confirma nada. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
 
-A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
+A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos, com uma exceção: quando o Grok diz que não há ninguém conectado, ele lê a do Grok para saber se ela ainda pode ser renovada ([abaixo](#limites-aceitos)), e não guarda nem mostra o que leu. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
 **O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
 
@@ -78,7 +78,7 @@ O que a documentação do próprio programa diz, lida no mesmo dia:
 | Texto oficial | Aqui |
 | --- | --- |
 | O Grok Build pode ser usado sem tela, em scripts e robôs, ou dentro de outros aplicativos ([visão geral](https://docs.grok.com/build/overview), [uso sem tela](https://docs.grok.com/build/cli/headless-scripting)) | O servidor o executa assim, como publicado |
-| Não copiar o `auth.json` para pastas compartilhadas, chamados ou conversas (guia de autenticação do programa) | Fica na pasta da conta, escrito e lido só pelo programa |
+| Não copiar o `auth.json` para pastas compartilhadas, chamados ou conversas (guia de autenticação do programa) | Fica na pasta da conta, escrito só pelo programa. O servidor não o copia |
 | A licença do programa é Apache-2.0 | Baixado de `x.ai`, sem modificação |
 
 Nenhum desses textos diz se a assinatura de uma pessoa pode responder a outras. Aplica-se a mesma cautela das outras duas: a conta começa só para a dona, e o aviso ao ampliar diz que os termos podem não permitir.
@@ -136,7 +136,7 @@ A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landloc
 
 ## O que o workspace da conta manda
 
-O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração.
+O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração. No Grok, a configuração do time não é buscada ([acima](#o-isolamento)), e o que o serviço da xAI diz não leva o programa a outro endereço.
 
 ### No ChatGPT
 
@@ -191,6 +191,23 @@ A rede de cada instalação só tem o servidor, o banco e o proxy, então outra 
 
 A configuração da máquina (`/etc/claude-code/managed-settings.json`) também vence as opções do servidor. Ela é de quem opera a instalação: a imagem não a traz, e o programa não escreve em `/etc`.
 
+### No Grok
+
+O Grok pergunta à xAI que modelos existem, e cada um pode vir com um endereço próprio (`base_url`). Com o programa oficial (1.0.116) e um substituto da xAI, ele obedeceu: a pergunta e a credencial de acesso da conta foram a um endereço que não era da xAI, e a resposta veio de lá.
+
+A mesma prova mostrou outro envio. A cada resposta, o Grok manda o que foi dito, com a credencial, a `code.grok.com`, que é da xAI, num endereço de sessões (`/sessions/…/data`). As respostas não precisam disso, e nada do PopOS usa essa cópia.
+
+O Grok respeita um proxy, então sai pelo mesmo tipo de saída do Codex (`outlet.ts`), que leva só aos dois nomes de que ele precisa:
+
+| Nome                      | Para quê                                   |
+| ------------------------- | ------------------------------------------ |
+| `auth.x.ai`               | Entrar e renovar a entrada                 |
+| `cli-chat-proxy.grok.com` | A conta, a lista de modelos e as perguntas |
+
+A página em que a pessoa entra (`accounts.x.ai`) abre no navegador dela, não no programa. O resto é recusado, inclusive outros nomes da xAI, e com isso o envio a `code.grok.com` não acontece. Um modelo cujo endereço está fora da lista não responde, e nada sai para ele. Se a xAI passar um modelo a outro nome, ele precisa entrar em `ITS_NAMES` (`grok-round.ts`). A lista de ferramentas do PopOS fica nesta máquina (`127.0.0.1`), e o programa a lê sem o proxy.
+
+A prova com o programa oficial faz as mesmas chamadas com a saída e sem ela. Como no Codex, o proxy é uma opção que o programa segue, e não uma regra do kernel.
+
 ## As mesmas regras para as ferramentas
 
 O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas ao Claude Code e ao Grok por um MCP local que só lista, e ao Codex na abertura da conversa. O Grok só alcança ferramentas de fora por duas dele, `search_tool`, que lê como uma funciona, e `use_tool`, que pede uma. A lista vai na instrução, e nenhuma das duas executa nada: não há quem aprove. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
@@ -224,11 +241,11 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Limites aceitos
 
-- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O Codex segue o proxy do servidor porque foi pedido, não porque o kernel obriga. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele ([acima](#no-claude)).
+- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O Codex e o Grok seguem o proxy do servidor porque foi pedido, não porque o kernel obriga. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele ([acima](#no-claude)).
 - Quem administra o Claude de uma conta de empresa pode ver e desviar as conversas que passam por ela ([acima](#no-claude)).
 - O limite de processos é o do contêiner, dividido com o servidor. As threads do programa contam nele. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.
-- O Grok renova a entrada ao abrir, quando faltam cinco minutos ou menos para ela vencer, e logo depois já pergunta ao modelo. Por isso cada chamada começa por `grok models`, que renova, diz se há alguém conectado e não pergunta nada ao modelo. Ele diz como a entrada estava antes de renovar, então um "não" é perguntado outra vez. Se a resposta continua "não", nada é enviado: sem isso, o Grok que não conseguiu renovar perguntava ao modelo sem credencial nenhuma, por minutos. A credencial que ficou na pasta diz qual dos dois casos é: quando a entrada acabou, o Grok deixa ali um registro vazio, e a conta pede nova entrada; senão, foi uma falha passageira. A conversa só vai para o programa depois disso, com as conferências refeitas. Duas chamadas ao mesmo tempo renovam uma vez só, pela trava do próprio Grok, então uma conta dele não precisa responder a uma por vez.
+- O Grok renova a entrada ao abrir, quando faltam cinco minutos ou menos para ela vencer, e logo depois já pergunta ao modelo. Por isso cada chamada começa por `grok models`, que renova, diz se há alguém conectado e não pergunta nada ao modelo. Ele diz como a entrada estava antes de renovar, então um "não" é perguntado outra vez. Se a resposta continua "não", nada é enviado: sem isso, o Grok que não conseguiu renovar perguntava ao modelo sem credencial nenhuma, por minutos. A credencial que ficou na pasta diz qual dos dois casos é: quando a entrada acabou, o Grok deixa ali um registro vazio, e a conta pede nova entrada; senão, foi uma falha passageira. O mesmo vale para uma credencial danificada (lixo, cortada, sem ninguém nela) ou sem o que a renove (`refresh_token`): o Grok não a apaga, e sem isso a conta ficaria pronta sem nunca responder. O Grok troca o arquivo inteiro de uma vez, então um pela metade não é uma gravação em curso. Se o servidor não consegue ler o arquivo, a conta fica como estava. Uma entrada que ainda vale responde, mesmo sem o que a renove. A conversa só vai para o programa depois disso, com as conferências refeitas. Duas chamadas ao mesmo tempo renovam uma vez só, pela trava do próprio Grok, então uma conta dele não precisa responder a uma por vez.
 - Os três programas podem renovar a entrada no meio de uma chamada: antes de perguntar ao modelo ou quando o provedor a recusa na hora da pergunta (401). Encerrado aí, o programa perderia a nova depois de o provedor já ter invalidado a antiga. O Codex 0.172.0 e o Grok 1.0.116 não avisam que estão renovando. Por isso, enquanto o modelo não começa a responder, e de novo quando a resposta cai ou o programa volta a perguntar, o servidor espera até 5 segundos para encerrá-lo. Quem cancelou não espera, mas o lugar da chamada, e a vez da conta, só ficam livres depois disso. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
 - Uma chamada também pode acabar antes de a conversa ser entregue: alguém a cancela, ou a última conferência diz que ela não pode mais ir. O Claude Code já renova ao abrir, então só abre depois dessa conferência, e a conversa vai em seguida. O Codex precisa abrir antes dela, para dizer como está a conta. Ele também pergunta à OpenAI sobre a conta por si só e, se ela recusa a entrada, renova sem avisar. Fechar a entrada padrão não resolve: na prova, ele saiu em 3 ms e perdeu a renovação. Por isso, antes de encerrá-lo sem ter perguntado nada ao modelo, o servidor espera a resposta de `account/read`, que o Codex só dá depois dessa renovação. A espera também vai até 5 segundos.
 - Uma conta de workspace cuja entrada não vale mais pode aparecer como falha sem resposta, e não como "Precisa entrar de novo", porque o Codex falha antes ao baixar a configuração.

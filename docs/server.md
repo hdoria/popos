@@ -392,7 +392,7 @@ An agent can answer through a [Claude, ChatGPT or Grok subscription](postgres-ag
   | --- | --- | --- | --- | --- |
   | Claude Code | `downloads.claude.ai` | 330 MB | 330 MB | `claude.ai`, `platform.claude.com`, `api.anthropic.com` |
   | Codex | `github.com`, `release-assets.githubusercontent.com` | 92 MB | 320 MB | `auth.openai.com`, `chatgpt.com` |
-  | Grok Build | `x.ai` | 186 MB on ARM64, 218 MB on x64 | the same | `accounts.x.ai`, `auth.x.ai`, `cli-chat-proxy.grok.com` |
+  | Grok Build | `x.ai` | 186 MB on ARM64, 218 MB on x64 | the same | `auth.x.ai`, `cli-chat-proxy.grok.com` |
 - **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock and `--seccomp-filter`: util-linux 2.41 or newer. Grok doesn't answer where `/etc/grok` has settings for every Grok of the machine, because they win over the server's.
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
