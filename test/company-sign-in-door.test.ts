@@ -141,6 +141,10 @@ test.each([0, 50])(
     );
     expect(waiting(await burst(60))).toBe(40);
     expect(comeBack).toHaveBeenCalledTimes(20);
+    // Those are held back while the twenty are on their way; these, only if the
+    // twenty counted.
+    expect(waiting(await burst(3))).toBe(3);
+    expect(comeBack).toHaveBeenCalledTimes(20);
   }
 );
 
