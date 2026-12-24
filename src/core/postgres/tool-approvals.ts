@@ -193,7 +193,7 @@ export class ToolApprovals {
       await c.query('SAVEPOINT tool_run')
       let made: { id: string; events: ChatDelivery[] }
       try {
-        made = await makeChannel(c, { id: actorId }, { name: proposal.args.name, people: [] }, now)
+        made = await makeChannel(c, { id: actorId }, { ...proposal.args, people: [] }, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')

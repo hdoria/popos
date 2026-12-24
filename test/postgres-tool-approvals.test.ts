@@ -352,6 +352,18 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     expect((await s.replies.replies(ana, other.id))[0]).toMatchObject({ status: 'failed', reason: 'unavailable' })
   }, 60_000)
 
+  it('makes the channel with the topic they read before approving', async () => {
+    const fake = fakeService(() => calls(fn('create_channel', { name: 'With Topic', topic: 'Dates and owners' })))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const p = await proposalOf(s, ana, dm.id)
+    expect(p).toMatchObject({ channelName: 'with-topic', channelTopic: 'Dates and owners', status: 'pending' })
+    const done = await s.tools.decide(ana, p?.id ?? '', 'approved')
+    const made = await sql.query('SELECT name, topic, closed FROM conversations WHERE id = $1', [done.channelId])
+    expect(made.rows).toStrictEqual([{ closed: true, name: 'with-topic', topic: 'Dates and owners' }])
+  }, 60_000)
+
   it('ends the late ones by itself, tells whoever asked, and leaves alone one being decided', async () => {
     const fake = fakeService(() => propose('Too Late'))
     const s = await server({ service: fake.service })
@@ -392,6 +404,21 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     await s.tools.start(end)
     await expect(stored(held)).resolves.toMatchObject({ decided_by: null, status: 'expired' })
   }, 90_000)
+
+  it('forgets the topic with the person who asked, and keeps the channel name', async () => {
+    const fake = fakeService(() => calls(fn('create_channel', { name: 'On My Way', topic: 'Leaving in March' })))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { handle: 'porter', name: 'Porter' })
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: `@${agent.handle} a channel, please` })
+    await s.settle()
+    const p = await proposalOf(s, ana, FIXTURE.general)
+    expect(p).toMatchObject({ channelTopic: 'Leaving in March' })
+    await s.admin.removePerson(FIXTURE.owner, ana)
+    await s.admin.purgePerson(FIXTURE.owner, ana)
+    const left = await sql.query('SELECT args FROM tool_approvals WHERE id = $1', [p?.id])
+    expect(left.rows).toStrictEqual([{ args: { name: 'on-my-way' } }])
+  }, 60_000)
 
   it('keeps a pending proposal across a restart and makes one channel however many decisions race', async () => {
     const fake = fakeService(() => propose('Race Track'))

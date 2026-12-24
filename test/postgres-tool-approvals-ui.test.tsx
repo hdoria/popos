@@ -37,6 +37,7 @@ const { AgentReplyStatus } = await import('../src/renderer/src/components/Postgr
 
 const proposal = (more: Partial<Extract<ToolProposalView, { tool: 'create_channel' }>> = {}): ToolProposalView => ({ id: 'p1', tool: 'create_channel', channelName: 'launch-plan', status: 'pending', state: 'pending', createdAt: 1, expiresAt: 2, ...more })
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
+const why = (): (string | null)[] => [...document.querySelectorAll('[data-proposal="p1"] .approval__why')].map((p) => p.textContent)
 const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
@@ -73,6 +74,21 @@ describe('a proposal over the field on PostgreSQL', () => {
     const done = document.querySelector('[data-proposal="p1"]')!
     expect(done.querySelector('.approval__actions')).toBeNull()
     expect(done.querySelector('.approval__decided')?.textContent).toContain('#launch-plan')
+  })
+
+  it('reads out the topic the channel would have, and nothing about one it lacks', async () => {
+    stored = [reply(proposal())]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(why()).toStrictEqual([L('ui.toolApprovals.onlyYou')])
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [reply(proposal({ channelTopic: '<b>Dates</b>' }))], type: 'agent_replies' })
+    })
+    expect(why()).toStrictEqual([L('ui.toolApprovals.topic', { topic: '<b>Dates</b>' }), L('ui.toolApprovals.onlyYou')])
   })
 
   it('refuses by id, and shows nothing without a proposal or where the server does not decide them', async () => {
