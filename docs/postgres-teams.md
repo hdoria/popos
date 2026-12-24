@@ -1,6 +1,6 @@
 # Equipes de pessoas no PostgreSQL
 
-Uma equipe tem nome, pessoas, gestores e uma lista do que concede: agentes e canais abertos. Ela existe para dar o mesmo acesso a um grupo sem editar cada pessoa. As equipes não têm relação com os setores, que agrupam agentes.
+Uma equipe tem nome, pessoas, gestores e uma lista do que concede: agentes e canais abertos. Ela existe para dar o mesmo acesso a um grupo sem editar cada pessoa. As equipes não têm relação com os setores, que agrupam agentes. Cada equipe também tem um [quadro](postgres-team-board.md), com colunas e cartões que só ela, o dono e os administradores veem.
 
 As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`. As [telas](#telas) ficam em Pessoas e papéis.
 

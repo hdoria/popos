@@ -346,7 +346,7 @@ The opening includes the person's visible conversations, messages, team, agents 
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. A private reply outside a thread can also use personal notes and the saved DM summary. Documents in Knowledge remain separate. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
 
-The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
+The [board](postgres-tasks.md) keeps each person's to-dos private. Each team has [a board of its own](postgres-team-board.md) beside it. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
 
 ### Sending files and retrying a message
 

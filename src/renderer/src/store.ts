@@ -116,7 +116,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board' } // every agent's work as cards (components/Board.tsx)
+  | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
   | { kind: 'settings' }
   | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
@@ -186,6 +186,8 @@ export interface State {
   aiRev: number
   connectionsRev: number
   myEmailRev: number
+  // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
+  teamBoardRevs: Record<string, number>
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
@@ -254,6 +256,7 @@ let state: State = {
   aiRev: 0,
   connectionsRev: 0,
   myEmailRev: 0,
+  teamBoardRevs: {},
   whatsappRev: 0,
   messagesRev: 0,
   docsRev: 0,
@@ -1238,6 +1241,9 @@ function apply(e: CoreEvent): void {
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
       }
+      case 'team_board': {
+        return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
+      }
       case 'connections': {
         return { ...s, connectionsRev: s.connectionsRev + 1 }
       }
@@ -1322,7 +1328,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
-  if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
+  if (view.kind === 'board') return (view.team === undefined ? serves('tasks', 'saveTask', 'removeTask') : onPostgres() && serves('teamBoard')) ? view : undefined
   if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
   if (view.kind === 'report' || view.kind === 'usage') return reportAllowed(view, s) ? view : undefined

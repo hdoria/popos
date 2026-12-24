@@ -93,14 +93,14 @@ function checkDestination(conv: Conversation, actor: Person, ownerId: string, ag
 }
 
 // A to-do's text as kept, as on SQLite: no control characters but newlines, trimmed, no longer than `max`.
-const cleanText = (s: string, max: number): string =>
+export const cleanText = (s: string, max: number): string =>
   s
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '')
     .trim()
     .slice(0, max)
 
 // What a page sent for one field: absent (keep it), cleared (null, '' or 0 where the page clears with it), or a value.
-const KEEP = Symbol('keep')
+export const KEEP = Symbol('keep')
 const CLEAR = null
 
 function idOf(v: unknown): string | undefined {
@@ -109,13 +109,13 @@ function idOf(v: unknown): string | undefined {
   return v as string
 }
 
-function titleOf(v: unknown): string {
+export function titleOf(v: unknown): string {
   if (typeof v !== 'string') invalid()
   const title = cleanText(v as string, MAX_TASK_TITLE).replace(/\s+/g, ' ')
   return title || refuse('core.index.writeWhatIsToBeDone')
 }
 
-function notesOf(v: unknown): string | null | typeof KEEP {
+export function notesOf(v: unknown): string | null | typeof KEEP {
   if (v === undefined) return KEEP
   if (v === null) return CLEAR
   if (typeof v !== 'string') invalid()
@@ -129,7 +129,7 @@ function textIdOf(v: unknown): string | null | typeof KEEP {
   return v as string
 }
 
-function dueOf(v: unknown): number | null | typeof KEEP {
+export function dueOf(v: unknown): number | null | typeof KEEP {
   if (v === undefined) return KEEP
   if (v === null || v === 0) return CLEAR
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > TASK_LIMITS.dueAt) invalid()

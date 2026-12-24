@@ -2,6 +2,8 @@
 
 On an installation whose data lives in PostgreSQL, each signed-in person keeps a list of to-dos on the board (Quadro). `PostgresTasks` in `src/core/postgres/tasks.ts` holds the rules. `serveTasks` in `src/server/postgres-tasks.ts` registers `tasks`, `saveTask`, `removeTask` and `startTask` on the chat's pages. PostgreSQL and SQLite share `Task` and `TaskInput` in `src/shared/types.ts` and the methods in `src/shared/rpc.ts`. Migration `0013_tasks.sql` creates `tasks` and `0023_task_channel.sql` indexes its destination.
 
+A team's work goes on [the team's own board](postgres-team-board.md), which is apart from these private lists.
+
 ## Starting a to-do in a DM
 
 Choose an agent and press Start. The server checks the signed-in person, their permission to post and call an agent privately, and whether they still see that agent. Without an AI service you can keep and edit the list.

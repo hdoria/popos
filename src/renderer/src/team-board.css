@@ -1,0 +1,111 @@
+/* A team's board (components/TeamBoard.tsx): what the board's own styles
+   (.bd-*, in styles.css) don't have. Any number of columns, side by side. */
+.bd .tb-pick {
+  max-width: 220px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--bd-line);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.bd .tb-pick:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 4px var(--accent-soft);
+}
+.bd-head h1 {
+  overflow-wrap: anywhere;
+}
+.tb-columns {
+  display: grid;
+  grid-auto-columns: minmax(240px, 1fr);
+  grid-auto-flow: column;
+  column-gap: 18px;
+  min-height: 100%;
+}
+.tb-column {
+  min-width: 0;
+}
+.tb-column .bd-ch h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-column .bd-ch .n {
+  flex: none;
+}
+.tb-column .bd-c-title {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+.tb-before::before {
+  position: absolute;
+  inset: -7px 0 auto;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+}
+.tb-late {
+  color: var(--danger);
+  font-weight: 600;
+}
+.tb-who {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  margin-left: auto;
+}
+.tb-who > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-clash p {
+  margin: 0;
+}
+.tb-clash blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  margin: 10px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--bd-line2);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tb-edit ol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.tb-edit li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.tb-edit li input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .tb-columns {
+    grid-auto-columns: 86vw;
+    column-gap: 12px;
+  }
+  .tb-column {
+    scroll-snap-align: start;
+  }
+}

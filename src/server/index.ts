@@ -45,6 +45,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
+import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -871,6 +872,7 @@ try {
   servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
+  serveTeamBoards(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
   serveWikiMessages(postgresChat, pool)

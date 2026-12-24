@@ -22,6 +22,7 @@ import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
 import { DelegationActions } from './DelegationActions'
 import { DocBoardLine } from './docs/DocBoardLine'
+import { BoardPicker } from './BoardPicker'
 import { plainText } from '../plain'
 
 type Col = 'todo' | 'doing' | 'you' | 'done'
@@ -603,6 +604,7 @@ export function BoardPage(): ReactNode {
           </div>
           <div className="bd-grow" />
           <div className="bd-tools">
+            <BoardPicker />
             <div className="bd-seg" role="group" aria-label={L('ui.board.group')}>
               <button aria-pressed={group === 'none'} onClick={() => setGroup('none')}>{L('ui.board.all')}</button>
               <button aria-pressed={group === 'agent'} onClick={() => setGroup('agent')}>{L('ui.board.byAgent')}</button>
