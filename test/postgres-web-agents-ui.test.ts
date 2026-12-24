@@ -167,6 +167,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // The owner makes the agent in its dialog.
     const geral = new URL(owner.url()).hash
     await makeAgent(owner, 'Lia', {
+      testing: true,
       who: async (dialog) => {
         await dialog.locator('.swatch.c-teal').click()
         await dialog.getByRole('button', { name: 'Feltro' }).click()
@@ -182,6 +183,34 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     })
     await owner.locator('.agent-first').getByRole('button', { name: 'Ver perfil completo' }).waitFor()
     await shot(owner, 'owner-first-steps-1280')
+
+    // In test, only the owner has it: tried in private, and released from there.
+    const release = owner.getByRole('button', { name: 'Liberar para a equipe' })
+    await owner.locator('.agent-row', { hasText: 'Lia' }).getByText('Em teste').waitFor()
+    await say(owner, 'Um teste antes da equipe')
+    await owner.getByText('Resposta simulada para: Um teste antes da equipe').waitFor()
+    await shot(owner, 'owner-agent-testing-1280')
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await release.waitFor()
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await shot(owner, 'owner-agent-testing-390')
+    await owner.setViewportSize({ width: 1280, height: 800 })
+    await owner.emulateMedia({ colorScheme: 'dark' })
+    await shot(owner, 'owner-agent-testing-dark-1280')
+    await owner.emulateMedia({ colorScheme: 'light' })
+    const inTest = new URL(owner.url()).hash
+    await owner.locator('button.topbar__name').click()
+    await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
+    await owner.getByText('Em teste. Só estas pessoas veem este agente.').waitFor()
+    await shot(owner, 'owner-agent-testing-page-1280')
+    await owner.goto(`${url()}/${inTest}`)
+    await member.reload()
+    await member.locator(FIELD).waitFor()
+    await expect(member.locator('.agent-row').count()).resolves.toBe(0)
+    await release.click()
+    await owner.getByText('Lia já está disponível para a equipe.').waitFor()
+    await release.waitFor({ state: 'detached' })
+    await shot(owner, 'owner-agent-released-1280')
 
     // A draft written from a description is only a form to review: closed there, it made nothing.
     await owner.getByRole('button', { name: 'Novo agente' }).click()
@@ -474,7 +503,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
-    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
     const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
@@ -483,7 +512,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       expect(w.errors, who).toEqual([])
     }
     const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
-    expect(stored).toEqual(['done', 'done', 'done'])
+    expect(stored).toEqual(['done', 'done', 'done', 'done'])
 
     // Without an AI service: the page says so, people still talk, and no answer is promised or comes.
     // Both pages start over by themselves, and that would cut short a `goto` of the test at that moment.

@@ -80,6 +80,9 @@ export function reservesOf(agent: Pick<Agent, 'fallbackModelId' | 'fallbackAccou
 // The agents of the team: not archived, and not the Tuca, who belongs to the app.
 export const isTeam = (a: Pick<Agent, 'archived' | 'kind'>): boolean => !a.archived && a.kind !== 'tuca'
 
+// The ones a channel, a team or a person's selection can have: an agent in test is in none of them until its release.
+export const isReleased = (a: Pick<Agent, 'archived' | 'kind' | 'testing'>): boolean => isTeam(a) && a.testing !== true
+
 export interface Agent {
   id: string
   name: string
@@ -123,6 +126,9 @@ export interface Agent {
   outsideGuard?: boolean // false: what goes out (a send, a post, a payment) runs on its rules even after reading something from outside; unset: Settings'
   folders?: LentFolder[] // Mac folders lent to that computer (spec §13, M5.1); changed only through lendFolder/folderAction
   archived: boolean
+  // PostgreSQL: made and not released to the team yet, so only whoever manages agents sees it and talks to it, in their
+  // own DM.
+  testing?: true
   deleted?: true // deleted for good (deleteAgent): always archived too; only its name and look stay, for the messages it wrote
   kind?: 'tuca' // the agent that builds the others: it proposes, the person creates
   owner?: string // the person who gets its approvals: whoever created it (the Tucano's owner for older agents)
@@ -570,6 +576,9 @@ export interface PersonAccess {
   sectors: string[] // sector heads' agent ids
   agents: string[]
   channels: string[]
+  // On 'all', the agents in test this person doesn't see (PostgreSQL). Only effective_access writes it, and no page is
+  // sent it.
+  hidden?: string[]
 }
 
 // One of my own keys (a browser, the phone, the desktop app), as Settings › Pessoas lists them.
