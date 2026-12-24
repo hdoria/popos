@@ -294,7 +294,6 @@ export const COUNTED: Record<Method, boolean> = {
   listInvites: false,
   removedPeople: false,
   myDevices: false,
-  webPush: false,
   setPush: false,
   removeDevice: true,
   harnessKeys: false,
@@ -393,6 +392,7 @@ export const COUNTED: Record<Method, boolean> = {
   setMyLanguage: false,
   setMyFold: false,
   setMyTyping: false,
+  webPush: false,
   setWebPush: false,
   setWorkspacePicture: false
 }
