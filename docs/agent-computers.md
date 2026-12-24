@@ -1,6 +1,6 @@
 # Agent computers
 
-The runner gives agents an isolated place to run code, convert files and work on large spreadsheets. It is a separate program from the server. The [decision](adr/0015-computador-dos-agentes.md) explains the choices.
+The runner gives agents an isolated place to run code, convert files and work on large spreadsheets. It is a separate program from the server. The [decision](adr/0016-computador-dos-agentes.md) explains the choices.
 
 > The runner doesn't talk to a PopOS server yet, so agents can't use it. What exists is the isolated environment, its check and its proof.
 

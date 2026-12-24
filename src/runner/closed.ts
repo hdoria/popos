@@ -1,5 +1,5 @@
 // Whether a box is closed, judged from what its probe found (probe.ts,
-// docs/adr/0015). Each line is a door that has to be shut. One that is open,
+// docs/adr/0016). Each line is a door that has to be shut. One that is open,
 // or that the probe said nothing of, keeps the box from being used.
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
@@ -11,6 +11,10 @@ import { isRecord } from "./protocol.ts";
 const NONE: ReadonlySet<unknown> = new Set(["", "0", "max", undefined]);
 
 const empty = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
+
+// With no limit of its own, a container may still show the thousands systemd
+// gives to any service.
+const MOST_PROCESSES = 1024;
 
 const held = (limits: unknown, name: string): boolean =>
   isRecord(limits) && !NONE.has(limits[name]);
@@ -62,7 +66,10 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   "the system's files": (f) => empty(f.writes),
   "unlimited CPU": (f) => held(f.limits, "cpu"),
   "unlimited memory": (f) => held(f.limits, "memory"),
-  "unlimited processes": (f) => held(f.limits, "processes"),
+  "unlimited processes": (f) =>
+    held(f.limits, "processes") &&
+    isRecord(f.limits) &&
+    Number(f.limits.processes) <= MOST_PROCESSES,
   "unlimited swap": (f) =>
     isRecord(f.limits) && ["", "0"].includes(String(f.limits.swap)),
 };

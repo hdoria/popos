@@ -1,4 +1,4 @@
-// A box: where an agent's code runs (docs/adr/0015). This program holds it. It
+// A box: where an agent's code runs (docs/adr/0016). This program holds it. It
 // is root inside a container with no network, no way to write to its own disk
 // and three capabilities, and runs everything it is asked as another user, who
 // has none. It listens on a socket only the runner's link shares.

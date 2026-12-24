@@ -1,6 +1,6 @@
 // The runner's rules that need no container: what a box takes as a request,
 // what its probe has to say, and what is kept of a command's output
-// (docs/adr/0015). test/runner-docker.test.ts tries the boxes themselves.
+// (docs/adr/0016). test/runner-docker.test.ts tries the boxes themselves.
 import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 
@@ -82,6 +82,11 @@ describe("a box's doors", () => {
     [{ writes: ["/etc"] }, "the system's files"],
     [{ limits: { ...CLOSED.limits, memory: "max" } }, "unlimited memory"],
     [{ limits: { ...CLOSED.limits, swap: "max" } }, "unlimited swap"],
+    [{ limits: { ...CLOSED.limits, processes: "max" } }, "unlimited processes"],
+    [
+      { limits: { ...CLOSED.limits, processes: "18989" } },
+      "unlimited processes",
+    ],
   ])("name the one left open: %j", (found, door) => {
     expect(openDoors({ ...CLOSED, ...found })).toStrictEqual([door]);
   });

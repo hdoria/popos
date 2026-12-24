@@ -1,4 +1,4 @@
-# What an agent's code can reach and use up in the runner's boxes (docs/adr/0015): the real images and the published
+# What an agent's code can reach and use up in the runner's boxes (docs/adr/0016): the real images and the published
 # Compose file, on an ordinary Linux kernel with Docker's own seccomp and AppArmor profiles.
 name: Runner proof
 

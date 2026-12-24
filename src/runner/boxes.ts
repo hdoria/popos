@@ -1,4 +1,4 @@
-// The link's side of a box (docs/adr/0015): it opens an environment in one,
+// The link's side of a box (docs/adr/0016): it opens an environment in one,
 // runs commands there and moves files in and out. Whatever a box answers may
 // have been written by the code it ran, so it is checked and bounded here too.
 import {

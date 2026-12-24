@@ -1,5 +1,5 @@
 // What the runner's link and its boxes say to each other over a box's socket
-// (docs/adr/0015): one request a connection, a line of JSON, then the file's
+// (docs/adr/0016): one request a connection, a line of JSON, then the file's
 // bytes when there is one. Only the link calls. A box can answer, never ask.
 import { once } from "node:events";
 import { Transform } from "node:stream";

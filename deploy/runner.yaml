@@ -1,4 +1,4 @@
-# The runner: where a company's agents run code (docs/agent-computers.md, docs/adr/0015). Nothing in it holds the
+# The runner: where a company's agents run code (docs/agent-computers.md, docs/adr/0016). Nothing in it holds the
 # container engine's socket. A box has no network at all: the link reaches it through a folder only the two share, and
 # a box can only answer. Each box ends with the environment it was opened for, and Docker starts it again empty.
 name: ${POPOS_RUNNER:-popos-runner}

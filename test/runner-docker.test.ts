@@ -1,5 +1,5 @@
 // What an agent's code can reach and use up in the runner's boxes
-// (docs/adr/0015), with the images and the settings a company runs: the
+// (docs/adr/0016), with the images and the settings a company runs: the
 // published Compose file, on an ordinary kernel with Docker's own seccomp and
 // AppArmor profiles. Needs Docker and runs only with RUNNER_PROOF=1.
 import { spawnSync } from "node:child_process";

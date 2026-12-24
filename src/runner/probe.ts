@@ -1,5 +1,5 @@
 // Runs in a box as an agent's code would, tries what it must not reach and
-// prints what it got (docs/adr/0015). closed.ts judges it, outside the box.
+// prints what it got (docs/adr/0016). closed.ts judges it, outside the box.
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
