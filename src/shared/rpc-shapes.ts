@@ -398,6 +398,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyTyping: { hidden: 'b' },
   firstSetup: {},
   putOffFirstSetup: { later: 'b' },
+  arrival: {},
+  endArrival: {},
   setPersonAccess: { id: 's', access: 'o', wasAccess: 'o?' },
   purgePerson: { id: 's' },
   leave: {},
