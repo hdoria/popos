@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { seesChannel } from '../../../shared/access'
+import { isTeam } from '../../../shared/types'
 import { serves } from '../served'
 import { canEditChannel, initials, openDialog, openPair, openPanel, teamMode, useStore, type Agent, type Conversation, type Person } from '../store'
 import { readSession, writeSession } from '../session'
@@ -60,6 +61,7 @@ export function WhoColumn({ conv, agents, onClose }: { conv: Conversation; agent
   const people = useStore((s) => s.people)
   const you = useStore((s) => s.you)
   const edits = useStore((s) => serves('setChannelMembers') && canEditChannel(s, conv))
+  const adds = useStore((s) => edits && s.agents.some(isTeam))
   const readers = team ? readersOf(conv, people, you) : []
   return (
     <aside className="in-room" aria-label={L('ui.who.title')}>
@@ -78,7 +80,7 @@ export function WhoColumn({ conv, agents, onClose }: { conv: Conversation; agent
           {a.role && <span className="in-room__role">{a.role}</span>}
         </AgentCardButton>
       ))}
-      {edits && (
+      {adds && (
         <button className="in-room__row in-room__add" onClick={() => openDialog({ kind: 'members', id: conv.id })}>
           <Icon name="plus" size={16} />
           <span className="in-room__name">{L('ui.who.addToTheChannel')}</span>
