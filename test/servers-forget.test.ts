@@ -121,6 +121,27 @@ describe("forgetting a server", () => {
     expect(messages()).toStrictEqual([inDoubt()]);
   });
 
+  it("keeps the new access of whoever connects again meanwhile", async () => {
+    let answer: (isEnded: boolean) => void = vi.fn<() => void>();
+    signOut.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    const list = servers();
+    vi.spyOn(list, "show").mockResolvedValue();
+    const forgetting = list.forget("s1", false);
+    const pairing = list.keep(ORIGIN, "new-key");
+    answer(true);
+    await expect(forgetting).resolves.toBeTruthy();
+    await expect(pairing).resolves.toBe("paired");
+    expect(signOut.mock.calls).toStrictEqual([[ORIGIN, "first-key"]]);
+    expect(kept()).toMatchObject([
+      other,
+      { open: true, origin: ORIGIN, token: "sealed:new-key" },
+    ]);
+  });
+
   it("leaves a key that came ready-made in a link as it is on the server", async () => {
     writeFileSync(file(), JSON.stringify([{ ...saved, given: true }, other]));
     await expect(servers().forget("s1", true)).resolves.toBeTruthy();

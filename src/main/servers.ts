@@ -87,8 +87,8 @@ export class Servers {
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
   private crashed = new Map<string, number>() // when each server's page last crashed
-  // Waiting for the server's answer to forget it: not opened again meanwhile.
-  private readonly forgetting = new Set<string>()
+  // Waiting for the server's answer to forget it, until it's done: not opened again meanwhile.
+  private readonly forgetting = new Map<string, Promise<boolean>>()
 
   constructor(private deps: ServersDeps) {}
 
@@ -194,6 +194,8 @@ export class Servers {
       })
       return 'unsafe'
     }
+    // Being forgotten right now: it goes first, or the new key would go with the old one.
+    await this.forgetting.get(this.list().find((s) => s.origin === origin)?.id ?? '')
     const list = this.list()
     const known = list.find((s) => s.origin === origin)
     // A new token for a server already here: its page starts again with it.
@@ -513,19 +515,11 @@ export class Servers {
       detail: L(s.given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
     })
     if (response !== 0 || this.forgetting.has(id)) return false
-    this.forgetting.add(id)
     if (this.active === id) this.showLocal()
     this.drop(id)
-    // The server first: an app closed before the answer still has the entry, to forget it again.
-    let ended = false
-    try {
-      ended = await this.endKey(id)
-      await session.fromPartition(`persist:server-${id}`).clearStorageData()
-      this.save(this.list().filter((x) => x.id !== id))
-    } finally {
-      this.forgetting.delete(id)
-    }
-    if (!ended) {
+    const ending = this.end(id)
+    this.forgetting.set(id, ending)
+    if (!(await ending)) {
       await dialog.showMessageBox({
         type: 'warning',
         message: L('main.servers.didntConfirmTheSignOut', { serverName: serverName(s.origin) }),
@@ -533,6 +527,19 @@ export class Servers {
       })
     }
     return true
+  }
+
+  // The server first: an app closed before the answer still has the entry, to forget it again. False: its key may
+  // still work there.
+  private async end(id: string): Promise<boolean> {
+    try {
+      const ended = await this.endKey(id)
+      await session.fromPartition(`persist:server-${id}`).clearStorageData()
+      this.save(this.list().filter((x) => x.id !== id))
+      return ended
+    } finally {
+      this.forgetting.delete(id)
+    }
   }
 
   // This computer's key stops working on its server; false when that is in doubt. The key is the latest: the page may
