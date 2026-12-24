@@ -36,6 +36,7 @@ import {
 
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
+import { ADMINISTRATION_LOCK } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { openAccounts } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
@@ -643,6 +644,40 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "Claude Popcode > Claude da Maria",
         "Claude de Hugo > claude de hugo",
       ]);
+    }, 60_000);
+
+    it("asks who may rename an account when the name is written, not before", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      await sql.query("UPDATE ai_accounts SET owner = $1", [member]);
+      const holder = await sql.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock($1)", [
+          ADMINISTRATION_LOCK,
+        ]);
+        await holder.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+          member,
+        ]);
+        const renamed = refusal(
+          s.ai.accounts.rename(member, { id, name: "Claude Atrasado" })
+        );
+        await vi.waitFor(async () => {
+          const { rowCount } = await sql.query(
+            "SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          expect(rowCount).toBe(1);
+        });
+        await holder.query("COMMIT");
+        await expect(renamed).resolves.not.toBe("ok");
+        await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await sql.query("UPDATE people SET suspended_at = NULL WHERE id = $1", [
+          member,
+        ]);
+      }
     }, 60_000);
 
     it("leaves a sign-in to the account's person", async () => {

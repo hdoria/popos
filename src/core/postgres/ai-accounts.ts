@@ -705,7 +705,7 @@ export class PostgresAiAccounts {
     now = Date.now()
   ): Promise<void> {
     const name = nameOf(p.name);
-    await this.change(reaching(actorId, p.id), async (c, db) => {
+    await this.record(reaching(actorId, p.id), async (c, db) => {
       const row = await known(db, p.id);
       if (row.name === name) {
         return;
