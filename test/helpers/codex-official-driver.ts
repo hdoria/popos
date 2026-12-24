@@ -159,18 +159,32 @@ const HOWS: Record<string, () => Promise<unknown>> = {
   },
   // The person stops the reply while Codex renews the sign-in.
   renewal: async () => {
-    openai.seed(await ready("one"), "plus", { expired: true });
     // Longer than a program that is ended has to leave.
     openai.giving = 3000;
-    const stop = new AbortController();
-    const stopped = accounts.answer(of("one"), round, stop.signal);
-    await until(() => openai.renewed > 0);
-    const at = Date.now();
-    stop.abort();
-    const first = briefly(await stopped);
-    const prompt = Date.now() - at < 500;
-    const next = briefly(await accounts.answer(of("one"), round, never));
-    return { first, next, prompt, renewed: openai.renewed };
+    const stopped = async (
+      id: string,
+      o: { breaks?: number; expired?: true; refuses?: number }
+    ): Promise<object> => {
+      openai.seed(await ready(id), "plus", o);
+      openai.breaks = o.breaks ?? 0;
+      openai.refuses = o.refuses ?? 0;
+      const before = openai.renewed;
+      const stop = new AbortController();
+      const answer = accounts.answer(of(id), round, stop.signal);
+      await until(() => openai.renewed > before);
+      const at = Date.now();
+      stop.abort();
+      const first = briefly(await answer);
+      const prompt = Date.now() - at < 500;
+      const next = briefly(await accounts.answer(of(id), round, never));
+      return { first, next, prompt, renewed: openai.renewed - before };
+    };
+    return {
+      // Codex asks twice with the sign-in it has before it renews it.
+      asked: await stopped("asked", { refuses: 2 }),
+      broken: await stopped("broken", { breaks: 1, refuses: 2 }),
+      expired: await stopped("expired", { expired: true }),
+    };
   },
   signIn: async () => {
     const all: Record<string, unknown> = {};
@@ -236,6 +250,37 @@ const HOWS: Record<string, () => Promise<unknown>> = {
         apart(folder).some((f) => existsSync(path.join(f, "auth.json")))
       ),
     };
+  },
+  // Nobody waits any more, or it may no longer be sent, while the server still
+  // asks and Codex renews a sign-in OpenAI took back before its time.
+  unsent: async () => {
+    openai.giving = 3000;
+    const unsent = async (id: string): Promise<object> => {
+      openai.seed(await ready(id), "plus", { revoked: true });
+      const before = openai.renewed;
+      const stop = new AbortController();
+      const still = async (): Promise<boolean> => {
+        await until(() => openai.renewed > before);
+        if (id === "cancelled") {
+          stop.abort();
+          await delay(100);
+        }
+        return id === "cancelled";
+      };
+      const first = briefly(
+        await accounts.answer(of(id), { ...round, still }, stop.signal)
+      );
+      const { length } = openai.conversations;
+      const next = briefly(await accounts.answer(of(id), round, never));
+      return { first, next, renewed: openai.renewed - before, sent: length };
+    };
+    const all: Record<string, unknown> = {};
+    for (const id of ["cancelled", "refused"]) {
+      openai.asked.length = 0;
+      // oxlint-disable-next-line no-await-in-loop -- one stand-in for all
+      all[id] = await unsent(id);
+    }
+    return all;
   },
   workspace: async () => ({
     address: await call("f", {

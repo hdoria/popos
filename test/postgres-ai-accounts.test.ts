@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Pool } from "pg";
+import type { PoolClient } from "pg";
 import {
   afterAll,
   afterEach,
@@ -32,8 +34,9 @@ import {
 } from "vitest";
 
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
+import { PlanFolders } from "../src/core/engines/plan-folders";
 import { agentChat } from "../src/core/postgres/agent-chat";
-import { planAccounts } from "../src/core/postgres/ai-accounts";
+import { openAccounts } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
@@ -150,26 +153,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       logged.push(args);
     };
 
-    const server = async () => {
+    const server = async (alone = true) => {
       const pool = await startInstallation(alpha);
       const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const run = standIns({
+        claude: async () => {
+          await held;
+          return claude.bin;
+        },
+        codex: async () => {
+          await held;
+          return codex.bin;
+        },
+      });
       const programs = new PlanAccounts({
         confine: unconfined,
         dir: path.join(dir, "ai-accounts"),
         memoryMb: 384,
         processes: 2,
-        programs: standIns({
-          claude: async () => {
-            await held;
-            return claude.bin;
-          },
-          codex: async () => {
-            await held;
-            return codex.bin;
-          },
-        }),
+        programs: { ...run, anthropic: { ...run.anthropic, alone } },
       });
-      await programs.open(await planAccounts(pool));
+      await openAccounts(pool, programs);
       const news: string[] = [];
       const ai = new PostgresAiConnections(pool, {
         changed: () => {
@@ -1033,11 +1037,140 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe("ok");
       end?.({ error: "authentication_failed", over: true });
-      await expect(old).resolves.toMatchObject({ reason: "signed-out" });
+      // The account is signed in: the next answer finds it so.
+      await expect(old).resolves.toMatchObject({ reason: "unavailable" });
       await expect(s.ai.settings(owner)).resolves.toMatchObject({
         accounts: [{ name: "Claude Hugo", state: "ready" }],
       });
     }, 60_000);
+
+    // Two answers of one account can be recorded in any order. They overlap here
+    // because its program is let answer two at once.
+    it("stays signed out whatever an answer that began before says", async () => {
+      const s = await server(false);
+      const id = await s.connect("Claude Hugo");
+      const [one, two] = [
+        await s.agent(through(id)),
+        await s.agent(through(id)),
+      ];
+      const [over, fine] = [new Gate(), new Gate()];
+      respond = async (_call, n) => {
+        await (n === 1 ? over : fine).passed();
+        return n === 1
+          ? { error: "authentication_failed", over: true }
+          : { text: "Hi!" };
+      };
+      const first = s.ask(one.id);
+      await vi.waitFor(
+        () => {
+          expect(claude.calls).toHaveLength(1);
+        },
+        { timeout: 10_000 }
+      );
+      const second = s.ask(two.id);
+      await vi.waitFor(
+        () => {
+          expect(claude.calls).toHaveLength(2);
+        },
+        { timeout: 10_000 }
+      );
+      over.open();
+      await vi.waitFor(async () => {
+        await expect(states(sql)).resolves.toStrictEqual([
+          { status: "signed-out" },
+        ]);
+      });
+      fine.open();
+      await Promise.all([first, second]);
+      await expect(states(sql)).resolves.toStrictEqual([
+        { status: "signed-out" },
+      ]);
+    }, 60_000);
+
+    // Recorded, with nothing in its place, it would be over at the next start.
+    it("records no sign-in it could not put in its place", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const agent = await s.agent(through(id));
+      vi.spyOn(PlanFolders.prototype, "place").mockRejectedValueOnce(
+        new Error("no room on the disk")
+      );
+      await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe(
+        "no room on the disk"
+      );
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      const after = await server();
+      await expect(after.ask(agent.id)).resolves.toMatchObject({
+        said: "from Claude-Hugo",
+      });
+    }, 60_000);
+
+    // What becomes of a sign-in whose record the database didn't answer.
+    it.each([
+      { read: true, recorded: true, said: "from again", told: "ok" },
+      { read: true, recorded: false, said: "from Claude-Hugo", told: "lost" },
+      {
+        read: false,
+        recorded: true,
+        said: "from again",
+        told: "nothing tells whether it was recorded",
+      },
+      {
+        read: false,
+        recorded: false,
+        said: "from Claude-Hugo",
+        told: "nothing tells whether it was recorded",
+      },
+    ])(
+      "answers through the sign-in the database has, recorded: $recorded, when its answer is lost, read again: $read",
+      async ({ read, recorded, said, told }) => {
+        const s = await server();
+        const id = await s.connect("Claude Hugo");
+        const agent = await s.agent(through(id));
+        const folder = path.join(dir, "ai-accounts", id);
+        let lost = false;
+        let back = false;
+        const known = new Set<PoolClient>();
+        const loses = (client: PoolClient): void => {
+          if (known.has(client)) {
+            return;
+          }
+          known.add(client);
+          const query = client.query.bind(client) as (
+            ...args: unknown[]
+          ) => Promise<unknown>;
+          Object.assign(client, {
+            query: async (...args: unknown[]) => {
+              if (lost && !read && !back) {
+                throw new Error("the database is gone");
+              }
+              // Both are there, each in its place, only until it is recorded.
+              const placed =
+                signIns(folder) === 2 && apart(folder).length === 0;
+              if (args[0] !== "COMMIT" || lost || !placed) {
+                return await query(...args);
+              }
+              lost = true;
+              await query(recorded ? "COMMIT" : "ROLLBACK");
+              throw new Error("lost");
+            },
+          });
+        };
+        s.pool.on("acquire", loses);
+        await expect(s.signIn(id, `${GOOD}again`)).resolves.toBe(told);
+        back = true;
+        s.pool.off("acquire", loses);
+        for (const end of ends.splice(0)) {
+          await end();
+        }
+        const after = await server();
+        await expect(after.ask(agent.id)).resolves.toMatchObject({ said });
+        expect(signIns(folder)).toBe(1);
+      },
+      60_000
+    );
 
     it("never goes on through another account in the middle of an answer", async () => {
       const remote = await fakeRemote({
@@ -1439,6 +1572,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           reason: "signed-out",
         }
       );
+    }, 60_000);
+
+    // As when the data directory came back without the accounts' folders.
+    it("asks for a new sign-in, before any question, when the one it had is not there", async () => {
+      const before = await server();
+      const lost = await before.connect("Claude Hugo");
+      await before.connect("Claude Popcode");
+      await sql.query(
+        "UPDATE ai_accounts SET status = 'limited', limited_until = $2 WHERE id = $1",
+        [lost, Date.now() + 3_600_000]
+      );
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      rmSync(
+        path.join(
+          inForce(path.join(dir, "ai-accounts", lost)),
+          ".credentials.json"
+        )
+      );
+      const after = await server();
+      const { accounts } = await after.ai.settings(owner);
+      expect(accounts.map(({ name, state }) => [name, state])).toStrictEqual([
+        ["Claude Hugo", "signed-out"],
+        ["Claude Popcode", "ready"],
+      ]);
     }, 60_000);
 
     it("migrates an installation with agents, changing nothing they do", async () => {

@@ -21,15 +21,14 @@ import { start } from "./confined";
 import type { Confine, Started } from "./confined";
 import { onlyThese, PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
+import { RENEW_MS, UnsettledError } from "./plan-program";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
-import type { PlanAnswer, PlanRound } from "./plan-round";
+import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 
 const PAGE_MS = 30_000;
 const SIGN_IN_MS = 10 * 60_000;
 const SIGN_OUT_MS = 20_000;
-// How long a program ended while it may be renewing its sign-in has to do it.
-const RENEW_MS = 5000;
 
 export interface PlanAccount {
   id: string;
@@ -102,7 +101,7 @@ interface Attempt {
 export interface SignInEnds {
   // Records a sign-in that was made. `place` puts it in force, with the time
   // it is recorded at: the last thing before the record stands. A rejection
-  // leaves the account as it was.
+  // leaves the account as it was, unless it is an `UnsettledError`.
   keep: (
     signed: SignedIn,
     place: (at: number) => Promise<void>
@@ -110,6 +109,9 @@ export interface SignInEnds {
   // It ended on its own: at its page, or with nobody signed in.
   ended?: () => void;
 }
+
+// What an answer says of the sign-in it came through, and not of the call.
+const ITS_OWN: ReadonlySet<PlanFailure> = new Set(["limit", "signed-out"]);
 
 // One line, as the page gives it.
 const CODE = /^[\u0021-\u007E]{4,}$/u;
@@ -172,11 +174,18 @@ export class PlanAccounts {
     this.folders = new PlanFolders(o.dir);
   }
 
-  // At the server's start, with the sign-in recorded for each account.
+  // At the server's start, with the sign-in recorded for each account. The ids
+  // of those whose sign-in is not there any more.
   async open(
     accounts: readonly (PlanAccount & { signedInAt: number | null })[]
-  ): Promise<void> {
-    await this.folders.open(accounts);
+  ): Promise<string[]> {
+    const lost = await this.folders.open(
+      accounts.map(({ id, provider, signedInAt }) => ({
+        credential: this.o.programs[provider].credential,
+        id,
+        signedInAt,
+      }))
+    );
     // A new image may bring another version: fetched before anyone waits.
     const ahead = async (provider: PlanProvider): Promise<void> => {
       try {
@@ -188,6 +197,7 @@ export class PlanAccounts {
     for (const provider of new Set(accounts.map((a) => a.provider))) {
       void ahead(provider);
     }
+    return lost;
   }
 
   async close(): Promise<void> {
@@ -226,10 +236,11 @@ export class PlanAccounts {
       return UNASKED;
     };
     const answering = async (): Promise<PlanAnswer> => {
+      const folder = this.folders.current(of.id);
       try {
-        return await this.run(
+        const answer = await this.run(
           of,
-          { folder: this.folders.current(of.id), leave, signal },
+          { folder, leave, signal },
           async (run) =>
             await program.answer(
               {
@@ -240,6 +251,13 @@ export class PlanAccounts {
               run
             )
         );
+        // Another took its place meanwhile, or it was being recorded and was
+        // undone: that says nothing of the account.
+        return !answer.ok &&
+          ITS_OWN.has(answer.reason) &&
+          folder !== this.folders.current(of.id)
+          ? UNASKED
+          : answer;
       } catch (error) {
         if (this.gone.has(of.id)) {
           // Removed meanwhile: whoever asked looks at what became of it.
@@ -424,8 +442,11 @@ export class PlanAccounts {
         placed = await this.folders.place(of.id, attempt.folder, at);
       });
     } catch (error) {
-      placed?.undo();
-      await this.discard(of, placed?.folder ?? attempt.folder);
+      // Both stay until the next start, which knows the one recorded.
+      if (!(error instanceof UnsettledError)) {
+        placed?.undo();
+        await this.discard(of, placed?.folder ?? attempt.folder);
+      }
       return { lost: error };
     }
     if (placed?.old !== undefined) {
@@ -576,7 +597,7 @@ export class PlanAccounts {
       return await work({
         account: folder,
         home,
-        launch: async (args, env) =>
+        launch: async (args, env, still) =>
           await this.launch(of, args, {
             children,
             env,
@@ -586,6 +607,7 @@ export class PlanAccounts {
               signal.aborted ||
               this.closed ||
               (this.gone.has(of.id) && o.leaving !== true),
+            still,
           }),
         whole: async (child, saving) => {
           const running = this.running.get(child);
@@ -617,6 +639,7 @@ export class PlanAccounts {
       folder: string;
       home: string;
       over: () => boolean;
+      still?: (() => Promise<boolean>) | undefined;
     }
   ): Promise<Started> {
     let bin: string;
@@ -625,8 +648,8 @@ export class PlanAccounts {
     } catch {
       throw MISSING;
     }
-    const refuse = (): void => {
-      if (o.over()) {
+    const refuse = (still = true): void => {
+      if (!still || o.over()) {
         throw new Error("nobody waits for it any more");
       }
     };
@@ -644,7 +667,7 @@ export class PlanAccounts {
     if (command === null) {
       throw MISSING;
     }
-    refuse();
+    refuse(await o.still?.());
     const child = start(command, {
       cwd: o.home,
       env: o.env,

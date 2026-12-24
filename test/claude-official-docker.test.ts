@@ -1,6 +1,7 @@
 // The published Claude Code, signed in to a made-up Claude account, in the
 // server's container and with a stand-in for Anthropic at its own names: what
-// a workspace can have it do here, and what it can't. Needs Docker
+// a workspace can have it do here, and what it can't, and a sign-in renewed as its
+// reply is stopped. Needs Docker
 // and openssl, and runs only with CONFINED_PROOF=1 and CLAUDE_PROGRAM, the
 // path of the published program for Linux.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -177,6 +178,26 @@ describe.skipIf(proof !== "1" || claude === "")(
     it("keeps an account Anthropic could not renew for a moment", () => {
       expect(inside("passing")).toStrictEqual(
         same("busy, cut, failing, revoked", ["unavailable", "answered"])
+      );
+    }, 180_000);
+
+    it("keeps a sign-in it was renewing when its reply was stopped", () => {
+      expect(inside("renewal")).toStrictEqual({
+        first: "unavailable",
+        next: "answered",
+        // The person waits for nothing of it.
+        prompt: true,
+        renewed: 1,
+      });
+    }, 180_000);
+
+    it("keeps a sign-in it had to renew when its call ended before it was sent", () => {
+      expect(inside("unsent")).toStrictEqual(
+        same("cancelled, refused", {
+          before: 0,
+          first: "unavailable",
+          next: "answered",
+        })
       );
     }, 180_000);
 

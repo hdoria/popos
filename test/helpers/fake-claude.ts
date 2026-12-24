@@ -34,7 +34,12 @@ export interface FakeAnswer {
   usage?: { five_hour: { utilization: number; resetsAt: number } };
   // What it says it was started with, when not what it was given.
   offered?: string[];
-  // Starts a process of its own and never answers.
+  // Begins to answer, is refused its sign-in when it asks for the rest, and
+  // asks again: `answer` gives the next one.
+  again?: boolean;
+  // Renews its sign-in before it goes on.
+  renews?: boolean;
+  // Begins to answer, starts a process of its own and says no more.
   hang?: boolean;
   // Takes this many megabytes first.
   takes?: number;
@@ -99,11 +104,19 @@ const rpc = async (method, params) => {
 const missing = (await rpc("server/discover", {})).error?.code;
 if (missing !== -32601) throw new Error("an unknown method was not refused");
 const { result: { tools } } = await rpc("tools/list", {});
-const answer = await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stringify({
+const ask = async () => await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stringify({
   account: existsSync(file) ? readFileSync(file, "utf-8") : "",
   args, env: process.env, input: JSON.parse(input).message.content, tools,
 }) })).json();
+const begins = () => say({ type: "stream_event", event: { type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 5 } } } });
+let answer = await ask();
 say({ type: "system", subtype: "init", tools: answer.offered ?? tools.map((t) => "mcp__popos__" + t.name) });
+while (answer.again) {
+  begins();
+  say({ type: "system", subtype: "api_retry", attempt: 0, max_retries: 0, error_status: 401, error: "authentication_failed" });
+  answer = await ask();
+}
+if (answer.renews) writeFileSync(file, readFileSync(file, "utf-8") + " renewed");
 if (answer.leaves) {
   const sealed = process.env.CLAUDE_CONFIG_DIR + "/sealed";
   if (answer.sealed) {
@@ -126,6 +139,7 @@ for (let mb = 0; mb < (answer.floods ?? 0); mb += 1) {
 if (answer.floods) setInterval(() => taken.at(0), 1000);
 const taken = Buffer.alloc((answer.takes ?? 0) * 1024 * 1024, 1);
 if (answer.hang) {
+  begins();
   try {
     const child = spawn("sleep", ["300"], { stdio: "ignore" });
     writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
@@ -143,7 +157,7 @@ if (answer.hang) {
   process.exit(1);
 } else {
   const event = (event) => say({ type: "stream_event", event });
-  event({ type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 5 } } });
+  begins();
   let index = 0;
   if (answer.text) {
     event({ type: "content_block_start", index, content_block: { type: "text", text: "" } });

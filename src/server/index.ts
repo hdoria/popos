@@ -43,7 +43,7 @@ import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
-import { planAccounts } from '../core/postgres/ai-accounts'
+import { openAccounts } from '../core/postgres/ai-accounts'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
 import { PlanAccounts, processLimits } from '../core/engines/plan-accounts'
 import { claudeProgram } from '../core/engines/claude-program'
@@ -808,7 +808,7 @@ try {
     programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)) },
     confine: landlock(join(dataDir, 'server.key'))
   })
-  await subscriptions.open(await planAccounts(pool))
+  await openAccounts(pool, subscriptions)
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,

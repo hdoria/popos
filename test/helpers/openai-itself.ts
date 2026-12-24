@@ -53,6 +53,23 @@ function isOver(authorization: string | undefined): boolean {
 const layers = (contents: string | undefined): object[] =>
   contents === undefined ? [] : [{ contents, id: "fixture", name: "Casa" }];
 
+// Begins to answer, and its connection is lost.
+function breaksOff(res: ServerResponse): void {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const type = "response.output_text.delta";
+  const item = { content: [], id: "msg_0", role: "assistant", type: "message" };
+  for (const said of [
+    { response: { id: "resp_0" }, type: "response.created" },
+    { item, output_index: 0, type: "response.output_item.added" },
+    { content_index: 0, delta: "H", item_id: "msg_0", output_index: 0, type },
+  ]) {
+    res.write(`event: ${said.type}\ndata: ${JSON.stringify(said)}\n\n`);
+  }
+  setTimeout(() => {
+    res.destroy();
+  }, 200);
+}
+
 function answers(res: ServerResponse, text: string): void {
   res.writeHead(200, { "content-type": "text/event-stream" });
   const say = (type: string, more: object): void => {
@@ -88,16 +105,28 @@ export class FakeOpenAi extends ProviderItself {
   // How long its answer takes once it gave a sign-in, or renewed one and no
   // longer takes the old.
   giving = 0;
-  // The one token it renews, and how many times it did.
+  // How many conversations it refuses, as if their sign-in were over: what a
+  // sign-in says of itself doesn't tell. And how many answers break off first.
+  refuses = 0;
+  breaks = 0;
+  // The one token it renews, the one it takes, and how many times it gave
+  // others.
   private renews = "R0";
+  private takes = "";
   renewed = 0;
 
   // Leaves `folder` as a person's sign-in would.
-  seed(folder: string, plan: string, o: { expired?: true } = {}): void {
+  seed(
+    folder: string,
+    plan: string,
+    o: { expired?: true; revoked?: true } = {}
+  ): void {
     mkdirSync(folder, { mode: 0o700, recursive: true });
     const expires = o.expired === true ? now() - HOUR : now() + 24 * HOUR;
     const signed = token(plan, { expires, n: 0 });
     this.renews = "R0";
+    // One taken back before its time: nothing in the folder says so.
+    this.takes = o.revoked === true ? "" : signed;
     writeFileSync(
       path.join(folder, "auth.json"),
       JSON.stringify({
@@ -128,12 +157,24 @@ export class FakeOpenAi extends ProviderItself {
     if (
       method === "POST" &&
       !isOver(authorization) &&
+      authorization === `Bearer ${this.takes}` &&
       /\/responses(?:\?|$)/u.test(url)
     ) {
-      answers(res, "Hi!");
-      return;
+      if (this.breaks > 0) {
+        this.breaks -= 1;
+        breaksOff(res);
+        return;
+      }
+      if (this.refuses === 0) {
+        answers(res, "Hi!");
+        return;
+      }
+      this.refuses -= 1;
     }
-    const [status, said] = await this.reply(url, body);
+    const [status, said] =
+      url.includes("/backend-api/") && authorization !== `Bearer ${this.takes}`
+        ? [401, { error: { code: "token_expired" } }]
+        : await this.reply(url, body);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
   }
@@ -222,6 +263,7 @@ export class FakeOpenAi extends ProviderItself {
       expires: now() + 24 * HOUR,
       n: this.renewed + 1,
     });
+    this.takes = signed;
     return {
       access_token: signed,
       id_token: signed,

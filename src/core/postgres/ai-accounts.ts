@@ -7,7 +7,16 @@
 // through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+} from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -29,6 +38,7 @@ import { L } from "../../shared/lang";
 import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
 import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
+import { UnsettledError } from "../engines/plan-program";
 import type { SignedIn } from "../engines/plan-program";
 import { UNASKED } from "../engines/plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
@@ -471,11 +481,20 @@ export class PostgresAiAccounts {
         this.o.changed?.();
       },
       keep: async (signed, place) => {
+        let placed: number | undefined;
         try {
-          await this.keep(actorId, account.id, { askedAt, place, signed });
+          await this.keep(actorId, account.id, {
+            askedAt,
+            place: async (at) => {
+              await place(at);
+              placed = at;
+            },
+            signed,
+          });
         } catch (error) {
-          await this.undone(actorId, account.id);
-          throw error;
+          if (!(await this.stands(actorId, account.id, placed))) {
+            throw error;
+          }
         }
         try {
           await this.o.reload();
@@ -604,13 +623,39 @@ export class PostgresAiAccounts {
     await this.recheck([...this.calls]);
   }
 
-  // The sign-in was made and could not be recorded, as when whoever made it
-  // stopped running the installation meanwhile. The account is as it was, and
-  // the history says why.
-  private async undone(actorId: string, id: string): Promise<void> {
-    await transaction(this.pool, async (c) => {
+  // Whether a sign-in stands though recording it failed: the database may have
+  // recorded it and its answer been lost. `placed`: when it was put in force, if
+  // it was. One that doesn't stand, as when whoever made it stopped running the
+  // installation meanwhile, leaves the account as it was, and the history says
+  // why.
+  private async stands(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
+    try {
+      return await this.recordedAt(actorId, id, placed);
+    } catch (error) {
+      throw placed === undefined
+        ? error
+        : new UnsettledError("nothing tells whether it was recorded", {
+            cause: error,
+          });
+    }
+  }
+
+  private async recordedAt(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
+    return await transaction(this.pool, async (c) => {
+      // Whatever was still being recorded ends first.
       await lockAdministration(c);
       const row = await accountOf(drizzleOn(c), id);
+      if (placed !== undefined && row?.signedInAt === placed) {
+        return true;
+      }
       if (row !== undefined) {
         await note(c, actorId, "ai.account_sign_in_undone", {
           at: Date.now(),
@@ -619,6 +664,7 @@ export class PostgresAiAccounts {
           target: id,
         });
       }
+      return false;
     });
   }
 
@@ -699,10 +745,13 @@ export class PostgresAiAccounts {
 }
 
 // The accounts there are, for the program's folders at the server's start.
-export async function planAccounts(
-  pool: Pool
-): Promise<Pick<Row, "id" | "provider" | "signedInAt">[]> {
-  return await transaction(
+// At the server's start, before anyone asks: the programs are told of every
+// account, and one whose sign-in is not there any more asks for another.
+export async function openAccounts(
+  pool: Pool,
+  programs: PlanAccounts
+): Promise<void> {
+  const accounts = await transaction(
     pool,
     async (c) =>
       await drizzleOn(c)
@@ -713,6 +762,15 @@ export async function planAccounts(
         })
         .from(aiAccounts)
   );
+  const lost = await programs.open(accounts);
+  if (lost.length > 0) {
+    await transaction(pool, async (c) => {
+      await drizzleOn(c)
+        .update(aiAccounts)
+        .set({ limitedUntil: null, status: "signed-out" })
+        .where(inArray(aiAccounts.id, lost));
+    });
+  }
 }
 
 export async function anyAccount(db: Tx): Promise<boolean> {

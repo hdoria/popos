@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -29,6 +30,7 @@ import {
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
+import { UNASKED } from "../src/core/engines/plan-round";
 import type {
   PlanAnswer,
   PlanRound,
@@ -54,6 +56,7 @@ import type {
   FakeClaude,
   FakeStanding,
 } from "./helpers/fake-claude";
+import { Gate } from "./helpers/gate";
 import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
@@ -61,6 +64,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const ONE = "11111111-1111-4111-8111-111111111111";
 const TWO = "22222222-2222-4222-8222-222222222222";
+const THREE = "33333333-3333-4333-8333-333333333333";
 const of = (id: string) => ({ id, provider: "anthropic" }) as const;
 const CLAUDE = {
   account: ONE,
@@ -118,6 +122,16 @@ async function signIn(account: string, code: string): Promise<void> {
     plan: "max",
   });
 }
+
+// The server's first version with subscriptions (9b25848b) kept the one
+// sign-in of an account in the account's folder itself, with all else Claude
+// Code writes there.
+const leaveAsBefore = (account: string, code: string): void => {
+  mkdirSync(path.join(account, "backups"), { mode: 0o700, recursive: true });
+  writeFileSync(path.join(account, "backups", ".claude.json.backup"), "{}");
+  writeFileSync(path.join(account, ".claude.json"), "{}");
+  writeFileSync(path.join(account, ".credentials.json"), code);
+};
 
 const folderOf = (account: string): string =>
   path.join(dir, "accounts", account);
@@ -265,6 +279,40 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
+  // Anthropic may refuse the sign-in only when the model is asked. Ended as it
+  // renews it, the program would have used up the old one and lost the new one.
+  it.each([
+    ["before the model answers", 1],
+    ["once an answer broke off", 2],
+  ])(
+    "renews its sign-in to the end when it is cancelled %s, and nobody waits for it",
+    async (_when, asks) => {
+      await signIn(ONE, `${GOOD}one`);
+      const reached = new Gate();
+      const gate = new Gate();
+      respond = async (_call, n) => {
+        if (n < asks) {
+          return { again: true };
+        }
+        // What it said before it asked is read by then.
+        await delay(100);
+        reached.open();
+        await gate.passed();
+        return { renews: true, text: "Hi!" };
+      };
+      const stop = new AbortController();
+      const stopped = host.answer(of(ONE), ROUND, stop.signal);
+      await reached.passed();
+      stop.abort();
+      await expect(stopped).resolves.toStrictEqual(UNASKED);
+      gate.open();
+      const file = path.join(inForce(folderOf(ONE)), ".credentials.json");
+      await vi.waitFor(() => {
+        expect(readFileSync(file, "utf-8")).toBe(`${GOOD}one renewed`);
+      });
+    }
+  );
+
   it("ends with the server, with everything it started", async () => {
     respond = () => ({ hang: true });
     const answer = host.answer(of(ONE), ROUND, never);
@@ -327,7 +375,19 @@ describe.runIf(unix)("a call", () => {
     );
     stop.abort();
     await expect(answer).resolves.toMatchObject({ ok: false });
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.starts).toHaveLength(0);
+  });
+
+  // It could be renewing its sign-in, which it loses when it is ended then.
+  it("starts nothing when it may no longer be sent", async () => {
+    await expect(
+      host.answer(
+        of(ONE),
+        { ...ROUND, still: async () => await delay(500, false) },
+        never
+      )
+    ).resolves.toMatchObject({ ok: false, reason: "unavailable" });
+    expect(fake.starts).toHaveLength(0);
   });
 
   it("ends in time, whatever still holds its output", async () => {
@@ -953,6 +1013,41 @@ describe.runIf(unix)("signing in", () => {
     });
   });
 
+  it("signs out too of the sign-in being recorded as its account goes", async () => {
+    const reached = new Gate();
+    const gate = new Gate();
+    host.signIn(of(ONE), {
+      keep: async () => {
+        reached.open();
+        await gate.passed();
+        throw new Error("no such account");
+      },
+    });
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    const { attempt } = host.signInNow(ONE) ?? { attempt: "" };
+    const given = Promise.allSettled([host.code(ONE, attempt, `${GOOD}one`)]);
+    await reached.passed();
+    const removed = host.remove(of(ONE));
+    await expect(
+      Promise.race([removed, delay(1000, "still there")])
+    ).resolves.toBe("still there");
+    gate.open();
+    await removed;
+    await expect(given).resolves.toMatchObject([
+      { reason: new Error("no such account") },
+    ]);
+    expect(fake.starts.at(-1)).toMatchObject({
+      args: ["auth", "logout"],
+      found: [".credentials.json"],
+    });
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([]);
+  });
+
   it("never runs what waited for an account removed meanwhile", async () => {
     await host.close();
     host = make({ processes: 1 });
@@ -997,6 +1092,77 @@ describe.runIf(unix)("signing in", () => {
     respond = ({ account }) => ({ text: `from ${account}` });
     await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
       text: `from ${GOOD}two`,
+    });
+  });
+
+  it.each<[string, (account: string) => void]>([
+    [
+      "as the version before left it",
+      (account) => {
+        leaveAsBefore(account, `${GOOD}one`);
+      },
+    ],
+    [
+      "when the server stopped as it moved it",
+      (account) => {
+        leaveAsBefore(`${account}.moving`, `${GOOD}one`);
+      },
+    ],
+    [
+      "when the server stopped just before it was in place",
+      (account) => {
+        leaveAsBefore(`${account}.moving`, `${GOOD}one`);
+        mkdirSync(account, { mode: 0o700 });
+      },
+    ],
+  ])(
+    "goes on with a sign-in of the version before, %s",
+    async (_how, leave) => {
+      leave(folderOf(ONE));
+      respond = ({ account }) => ({ text: `from ${account}` });
+      // The server starts twice: the second finds it in its place.
+      for (const _start of [1, 2]) {
+        // oxlint-disable-next-line no-await-in-loop -- one start after the other
+        await host.open([{ ...of(ONE), signedInAt: 7 }]);
+        expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([ONE]);
+        expect(readdirSync(folderOf(ONE))).toStrictEqual(["7"]);
+      }
+      expect(statSync(folderOf(ONE)).mode % 0o1000).toBe(0o700);
+      expect(
+        readdirSync(path.join(folderOf(ONE), "7")).toSorted()
+      ).toStrictEqual([".claude.json", ".credentials.json", "backups"]);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: `from ${GOOD}one`,
+      });
+    }
+  );
+
+  it("takes nothing else for a sign-in of the version before", async () => {
+    // Never recorded.
+    leaveAsBefore(folderOf(ONE), `${GOOD}one`);
+    // A way to another account's.
+    const other = path.join(dir, "other");
+    writeFileSync(other, `${GOOD}other`);
+    mkdirSync(folderOf(TWO), { recursive: true });
+    symlinkSync(other, path.join(folderOf(TWO), ".credentials.json"));
+    // The one in force has its place already.
+    leaveAsBefore(folderOf(THREE), `${GOOD}old`);
+    leaveAsBefore(path.join(folderOf(THREE), "7"), `${GOOD}three`);
+    // Of the ones recorded, one is not there.
+    await expect(
+      host.open([
+        { ...of(ONE), signedInAt: null },
+        { ...of(TWO), signedInAt: 7 },
+        { ...of(THREE), signedInAt: 7 },
+      ])
+    ).resolves.toStrictEqual([TWO]);
+    expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
+    expect(readdirSync(folderOf(TWO))).toStrictEqual([]);
+    expect(readFileSync(other, "utf-8")).toBe(`${GOOD}other`);
+    expect(readdirSync(folderOf(THREE))).toStrictEqual(["7"]);
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(THREE), ROUND, never)).resolves.toMatchObject({
+      text: `from ${GOOD}three`,
     });
   });
 

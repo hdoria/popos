@@ -105,9 +105,12 @@ export class FakeAnthropic extends ProviderItself {
   fails: Fails = {};
   // How long the model takes.
   thinks = 0;
+  // How long its answer takes once it renewed a sign-in and no longer takes the
+  // old, and how many times it did.
+  giving = 0;
+  renewed = 0;
   // Those it takes. A refresh token is good once.
   private tokens = FIRST;
-  private renewed = 0;
 
   // As if nobody had asked it anything, with the sign-in of `signedInFolder`.
   forget(): void {
@@ -118,6 +121,7 @@ export class FakeAnthropic extends ProviderItself {
     this.over = false;
     this.fails = {};
     this.thinks = 0;
+    this.giving = 0;
     this.named = "Casa Fixture";
     this.settings = undefined;
   }
@@ -148,6 +152,9 @@ export class FakeAnthropic extends ProviderItself {
     }
     const [status, said] =
       fails === undefined ? this.reply(where, body) : [fails, {}];
+    if (status === 200 && body.includes('"grant_type":"refresh_token"')) {
+      await delay(this.giving);
+    }
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
   }
