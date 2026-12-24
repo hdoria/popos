@@ -37,7 +37,8 @@ const validId = (v: unknown): v is string => text(v) && !!v.trim() && v.length <
 export const skillName = (s: string): string =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 
-function recipe(input: SkillInput) {
+// A skill as it may be kept, or a refusal.
+export function skillRecipe(input: SkillInput) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || input.source !== undefined) invalid()
   if (('state' in input && input.state !== 'active' && input.state !== 'archived') ||
       'proposedBy' in input || 'replaces' in input || 'reason' in input) invalid()
@@ -131,7 +132,7 @@ export class PostgresSkills {
 
   save(actor: string, input: SkillInput, expectedAt?: number): Promise<Skill> {
     return this.write(actor, async db => {
-      const values = recipe(input)
+      const values = skillRecipe(input)
       const old = input.id === undefined ? undefined : await current(db, input.id, expectedAt)
       await checkAssignments(db, values.agents, old)
       await checkName(db, values.name, old?.id)

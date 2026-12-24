@@ -31,6 +31,7 @@ import {
   youPerson,
 } from "../store";
 import { ReleaseAgent } from "./AgentTest";
+import { ExportAgent } from "./AgentTransfer";
 import { useDocs } from "./docs/useDocs";
 import { Card, Page } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
@@ -491,6 +492,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
       actions={
         <>
           <ReleaseAgent agent={agent} />
+          <ExportAgent agent={agent} />
           {!agent.archived && (
             <button
               className="btn btn--sm"

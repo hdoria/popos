@@ -4,7 +4,7 @@
 // Nothing reaches the server before the last button, which opens the agent's
 // conversation. Editing one is AgentEditor (PostgresAgents.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { restricted } from "../../../shared/access";
 import { AGENT_LIMITS, HANDLE, handleFrom } from "../../../shared/agents";
@@ -14,6 +14,7 @@ import type { AgentEffort } from "../../../shared/effort";
 import { L } from "../../../shared/lang";
 import { cleanName } from "../../../shared/names";
 import { useAgentAccess } from "../postgres-agents";
+import { isRepeat } from "../repeat-click";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { serves } from "../served";
@@ -27,6 +28,8 @@ import {
 } from "../store";
 import { AgentAiField } from "./AgentAi";
 import { lookOf, newLook } from "./AgentIdentityFields";
+import { Failure, ImportAgentsDialog, PickAgentFile } from "./AgentTransfer";
+import type { AgentFilePicked } from "./AgentTransfer";
 import { message } from "./Invite";
 import { ColorPicker, LookPicker } from "./LookPicker";
 import { Modal } from "./Modal";
@@ -72,10 +75,6 @@ const meet = async (id: string, name: string): Promise<void> => {
     }
   }
 };
-
-// The second click of a double click lands on the button that took the place of
-// the first one: it would create the agent, or close the dialog.
-const isRepeat = (event: MouseEvent): boolean => event.detail > 1;
 
 const Preview = ({ role, who }: { role: string; who: Who }): ReactNode => {
   const name = who.name.trim();
@@ -283,6 +282,7 @@ export const NewAgentDialog = ({
   const [handleField, setHandleField] = useState<HandleState>("closed");
   const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [file, setFile] = useState<AgentFilePicked | null>(null);
   const [saving, setSaving] = useState(false);
   const test = useTestFirst();
   const sent = useRef(false);
@@ -301,6 +301,23 @@ export const NewAgentDialog = ({
   }, [manages, onClose]);
   if (!manages) {
     return null;
+  }
+  if (file !== null) {
+    return (
+      <ImportAgentsDialog
+        onBack={() => {
+          setFile(null);
+        }}
+        onClose={onClose}
+        onMade={([first]) => {
+          if (first !== undefined) {
+            void meet(first.id, first.name);
+          }
+          onClose();
+        }}
+        picked={file}
+      />
+    );
   }
 
   const { job } = work;
@@ -393,18 +410,21 @@ export const NewAgentDialog = ({
         <div className="new-agent__body">
           <div className="new-agent__fields" key={step}>
             {step === "who" ? (
-              <WhoStep
-                field={handleField}
-                invalid={error !== null}
-                onChange={(value) => {
-                  setWho(value);
-                  setError(null);
-                }}
-                onOpen={() => {
-                  setHandleField("opened");
-                }}
-                who={who}
-              />
+              <>
+                <PickAgentFile onPicked={setFile} />
+                <WhoStep
+                  field={handleField}
+                  invalid={error !== null}
+                  onChange={(value) => {
+                    setWho(value);
+                    setError(null);
+                  }}
+                  onOpen={() => {
+                    setHandleField("opened");
+                  }}
+                  who={who}
+                />
+              </>
             ) : (
               <>
                 <JobStep
@@ -430,11 +450,7 @@ export const NewAgentDialog = ({
           </div>
           <Preview role={step === "who" ? "" : job.role} who={who} />
         </div>
-        {error !== null && (
-          <p className="field__error" role="alert">
-            {error}
-          </p>
-        )}
+        <Failure error={error} />
         {access.service === "unavailable" && (
           <p className="hint">{L("ui.postgresAgents.serviceOffEditor")}</p>
         )}

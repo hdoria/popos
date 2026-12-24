@@ -7,6 +7,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 ### Added
 
 - **On PostgreSQL, a new installation starts with its first agent.** The owner's first link opens on two questions: what the first agent does and who will talk to it, which says what AI to connect. The agent's conversation opens next, with questions to start from. It can be skipped and taken up again, and installations that have or had an agent or an AI don't see it. See [The first setup](docs/first-setup.md).
+- **On PostgreSQL, agents go from one installation to another in a file.** Whoever manages agents exports them, with the skills they use, from an agent's page, and brings a file in from **New agent**, after a preview of all it holds. What comes in is in test, with no access to anything, and replaces nothing. A team file from Tucano works too. Routines and channels don't go yet. See [Agents in a file](docs/agent-transfer.md).
 
 ### Changed
 

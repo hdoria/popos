@@ -1,0 +1,79 @@
+# Agents in a file, on PostgreSQL
+
+Whoever [manages agents](postgres-agents.md) can take agents out of an installation in a file, with the skills they use, and bring them into another. It carries what an agent is and what it is told. It never carries what the agent may reach, or anything the team said to it.
+
+## Exporting
+
+Open an agent's page and choose **Export**. Other agents can go in the same file. The server writes the file, and the page shows it before the download.
+
+| In the file | Never in the file |
+| --- | --- |
+| Name, handle, role, look, effort and instructions | Conversations, memories, documents and wiki pages |
+| Active skills of these agents: name, description, text | AI provider, model and account |
+| Which of these agents use each skill | Connections, folders, channels, routines and people |
+
+The server writes each field by name. A field added to an agent or a skill later stays home until someone adds it to `src/core/postgres/agent-transfer-format.ts`. A skill that every agent uses goes as a skill of the exported ones, and a skill shared with an agent that stays doesn't mention it.
+
+People write the instructions and the skills, so they can hold a name, a price or a password. The page asks to read them again, and lists what looks like a password or key, an email, a phone or document number, an address, or the name of someone here. It shows a password or key masked, also inside an address. The list helps and can miss things: nothing is taken out of the file.
+
+Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
+
+## Importing
+
+In **New agent**, choose **Import from a file**. The page shows every agent and skill with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
+
+- Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI.
+- A skill comes in for the imported agents alone, never for every agent. Only the owner and administrators [add skills](postgres-skills.md). For anyone else who manages agents, the skills stay out and the page says so.
+- A name that an agent, a person or a skill already has here gets a number: "Faro 2", `@faro-2`. Nothing here is replaced.
+- An import is one transaction. If any part fails, nothing comes in. The server reads and checks the file again, whatever the preview said.
+
+The file is text from anywhere, and nothing in it is trusted:
+
+- It holds up to 40 agents, 100 skills and 1,000,000 characters. An export that would go over is refused too.
+- A file cut short, from a newer version, with a part this version doesn't know, or with two equal handles or skill names is refused with the reason.
+- Each value passes the rules that apply to an agent or a skill made here. A skill's name becomes a short slug. No name is ever a path, an id or an address.
+- Characters that don't show, such as direction marks and tags, are removed from the texts, so the preview shows what the agent will be told. More than two empty lines in a row become two, so that nothing hides below them.
+
+## The format
+
+A JSON object with `format` `"popos-agents"`, `version` `1`, and these lists:
+
+```json
+{
+  "agents": [
+    {
+      "effort": "low",
+      "handle": "faro",
+      "instructions": "Answer in two sentences.",
+      "look": { "color": "teal" },
+      "name": "Faro",
+      "role": "Support"
+    }
+  ],
+  "format": "popos-agents",
+  "skills": [
+    {
+      "agents": ["faro"],
+      "body": "1. Read the numbers.",
+      "description": "When asked for the week.",
+      "name": "weekly-report"
+    }
+  ],
+  "version": 1
+}
+```
+
+`look`, `role` and `effort` can be left out: an agent without a look gets a color. Each skill names one agent of the file at least. A change that an older version couldn't read takes a new `version`.
+
+The team file that Tucano exports, Markdown with a `tucano-team` block, is accepted too. Its agents and skills come in by the same rules. Its connectors, models, routines, channels and structure stay out, and the page lists them. Tucano writes a skill that every agent uses, and one whose agents stayed out of the file, the same way: with no agents. Here both come in for all the agents of the file, and for no other.
+
+## Not here yet
+
+Routines and channels in the file, choosing which agents of a file come in, a template applied to a new installation, and files of other apps.
+
+## Verification
+
+```sh
+npx vitest run test/agent-transfer-format.test.ts test/agent-transfer-ui.test.tsx
+NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postgres-agent-transfer.test.ts
+```

@@ -29,6 +29,8 @@ The first agent of a new installation comes from [the first setup](first-setup.m
 
 The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
 
+An agent can also come from [a file](agent-transfer.md) made in another installation. The first step has **Import from a file**, and an agent's page has **Export**.
+
 ### A draft from a description
 
 With an AI service, the second step opens on **Describe with AI**. The person writes the job in a sentence. `draftAgent` returns instructions, a role and up to four accesses the job seems to need, among documents, the wiki and connectors. The person edits the text and creates the agent, or asks for another draft, which replaces the text.
