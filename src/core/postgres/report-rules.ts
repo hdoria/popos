@@ -95,7 +95,7 @@ export type UsageRow = {
 // The calls outside the agents' replies, by what they were for. A private chat's summary counts with the others: which
 // ones were private is not said.
 export interface OtherUsageRow extends Record<string, unknown> {
-  what: 'summaries' | 'wiki' | 'documents'
+  what: 'summaries' | 'wiki' | 'documents' | 'agents'
   calls: number
   tokens: string | null
 }

@@ -3,7 +3,8 @@
 // conversation with it from the sidebar, watches the answer being written and finds the same conversation after a
 // reload, and the owner calls it by @handle in the channel. Without an AI service the page says agents don't answer
 // and promises nothing. The server's AI service is answered inside the server process by test/helpers/
-// fake-openai.mjs, which refuses anything leaving the machine: nothing reaches OpenAI.
+// fake-openai.mjs, which refuses anything leaving the machine: nothing reaches OpenAI. fake-agent-draft.ts writes the
+// draft of a new agent.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -21,7 +22,7 @@ import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, f
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
-const FAKE = join(REPO, 'test', 'helpers', 'fake-openai.mjs')
+const FAKES = ['fake-openai.mjs', 'fake-agent-draft.ts'].map((name) => join(REPO, 'test', 'helpers', name))
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const FIELD = '.composer__field textarea'
 const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
@@ -80,8 +81,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
   const cli = (...args: string[]): string => execFileSync(process.execPath, [BUILT, ...args], { env: env(false), encoding: 'utf8', timeout: 60_000 })
   const start = async (keyed: boolean): Promise<void> => {
     output = ''
-    // The simulated service goes in first, whatever the server does after.
-    server = spawn(process.execPath, ['--import', pathToFileURL(FAKE).href, BUILT], { env: env(keyed), stdio: ['ignore', 'pipe', 'pipe'] })
+    // The simulated services go in first, whatever the server does after.
+    server = spawn(process.execPath, [...FAKES.flatMap((fake) => ['--import', pathToFileURL(fake).href]), BUILT], { env: env(keyed), stdio: ['ignore', 'pipe', 'pipe'] })
     server.stdout!.on('data', (d: Buffer) => (output += d.toString()))
     server.stderr!.on('data', (d: Buffer) => (output += d.toString()))
     for (const end = Date.now() + 60_000; !/Tucano server: http/.test(output); await new Promise((r) => setTimeout(r, 100))) {
@@ -181,6 +182,36 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     })
     await owner.locator('.agent-first').getByRole('button', { name: 'Ver perfil completo' }).waitFor()
     await shot(owner, 'owner-first-steps-1280')
+
+    // A draft written from a description is only a form to review: closed there, it made nothing.
+    await owner.getByRole('button', { name: 'Novo agente' }).click()
+    const drafted = owner.locator('.new-agent')
+    await drafted.getByLabel('Nome').fill('Rita')
+    await drafted.getByRole('button', { name: 'Continuar' }).click()
+    await expect(drafted.getByRole('button', { name: 'Escrever rascunho' }).isDisabled()).resolves.toBeTruthy()
+    await drafted.getByLabel('Descreva o trabalho em uma frase').fill('Responder dúvidas de férias e benefícios usando nossas políticas')
+    await shot(owner, 'owner-new-agent-describe-1280')
+    await drafted.getByRole('button', { name: 'Escrever rascunho' }).click()
+    await expect.poll(async () => await drafted.getByLabel('O que ele vai fazer?').inputValue()).toContain('Você responde dúvidas da equipe')
+    await expect(drafted.getByLabel('Papel').inputValue()).resolves.toBe('Apoio de RH')
+    await drafted.getByText('Política de férias e benefícios').waitFor()
+    await shot(owner, 'owner-new-agent-draft-1280')
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await shot(owner, 'owner-new-agent-draft-390')
+    await owner.setViewportSize({ width: 1280, height: 800 })
+    await owner.emulateMedia({ colorScheme: 'dark' })
+    await shot(owner, 'owner-new-agent-draft-dark-1280')
+    await owner.emulateMedia({ colorScheme: 'light' })
+    // The keyboard keeps its place through another draft.
+    await drafted.getByRole('button', { name: 'Escrever de novo' }).press('Enter')
+    await drafted.getByText('Rascunho pronto para revisar.').waitFor({ state: 'attached' })
+    await expect(drafted.locator('.new-agent__redraft button:focus').count()).resolves.toBe(1)
+    await owner.keyboard.press('Escape')
+    await drafted.waitFor({ state: 'detached' })
+    await expect(owner.locator('.agent-row', { hasText: 'Rita' }).count()).resolves.toBe(0)
+    const used = await admin.query("SELECT purpose FROM ai_usage WHERE purpose = 'agent-draft'")
+    expect(used.rows).toHaveLength(2)
     await owner.goto(`${url()}/${geral}`)
     await owner.locator(FIELD).waitFor()
 
@@ -384,8 +415,15 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await making.getByLabel('Nome').fill('Rascunho')
     await expect(fits(owner)).resolves.toBeTruthy()
     await shot(owner, 'owner-new-agent-who-390')
-    // A double click changes one step: it neither creates the agent nor closes the dialog.
+    await making.getByRole('button', { name: 'Continuar' }).click()
+    await making.getByLabel('Descreva o trabalho em uma frase').waitFor()
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await shot(owner, 'owner-new-agent-describe-390')
+    await making.getByRole('button', { name: 'Voltar' }).click()
+    // A double click changes one step: it neither creates the agent nor closes the dialog, though the next step is
+    // shorter here and leaves the shade under the pointer.
     await making.getByRole('button', { name: 'Continuar' }).dblclick()
+    await making.getByRole('button', { name: 'Em branco' }).click()
     await making.locator('textarea').fill('Texto que não pode sumir')
     await making.getByRole('button', { name: 'Voltar' }).dblclick()
     await making.getByLabel('Nome').waitFor()
@@ -436,7 +474,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
-    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
     const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
