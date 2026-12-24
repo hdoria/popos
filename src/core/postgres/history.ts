@@ -41,7 +41,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at'
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked'
 
 // Who reads, as the database has them now.
 interface Reader {
@@ -206,7 +206,7 @@ function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] 
   return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
 }
 
-const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids,
+const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids, c.answers, c.lead_agent_id,
          coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
            FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
     FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id`
