@@ -19,6 +19,7 @@ import {
   RECOMMENDED_INSTRUCTION_LENGTH,
 } from "../../../shared/instructions";
 import { L } from "../../../shared/lang";
+import { cleanName } from "../../../shared/names";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
@@ -52,7 +53,8 @@ interface Options {
 
 const typedHandle = ({ handle = "" }: Who): string =>
   handle.trim().replace(/^@/u, "").toLowerCase();
-const handleOf = (who: Who): string => typedHandle(who) || handleFrom(who.name);
+const handleOf = (who: Who): string =>
+  typedHandle(who) || handleFrom(cleanName(who.name));
 
 // Its conversation, or its page for whoever manages agents and may not write to
 // one. Neither, if the person went elsewhere meanwhile. Whoever sees only some
@@ -124,7 +126,7 @@ const HandleField = ({
           onChange={(event) => {
             onChange({ ...who, handle: event.target.value });
           }}
-          placeholder={handleFrom(who.name)}
+          placeholder={handleFrom(cleanName(who.name))}
           value={who.handle ?? handle}
         />
       </span>
@@ -322,7 +324,7 @@ export const NewAgentDialog = ({
   }
 
   const job = typed[template] ?? jobFrom(template);
-  const named = who.name.trim() !== "";
+  const named = cleanName(who.name) !== "";
 
   const advance = (): void => {
     const handle = handleOf(who);

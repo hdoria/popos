@@ -8781,11 +8781,8 @@
     "no-inline-comments": {
       "count": 6
     },
-    "no-misleading-character-class": {
-      "count": 2
-    },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-misused-spread": {
       "count": 2
@@ -8797,10 +8794,10 @@
       "count": 1
     },
     "unicorn/escape-case": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 7
+      "count": 5
     }
   },
   "src/core/people.ts": {

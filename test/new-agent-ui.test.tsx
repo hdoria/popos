@@ -312,6 +312,16 @@ describe("making an agent on PostgreSQL", () => {
     expect(sent).toMatchObject([{ handle: "li-wei", name: "李" }]);
   });
 
+  // Full width letters and a zero width space, as pasted from elsewhere.
+  it("reads the name as the server keeps it", async () => {
+    await open();
+    await type(field("ui.postgresAgents.name"), "Ｓｕ\u200Bｓｉｅ");
+    expect(document.body.textContent).toContain("@susie");
+    await submit();
+    expect(alert()).toBeUndefined();
+    expect(document.querySelector("textarea")).not.toBeNull();
+  });
+
   it("goes back to the name's handle when the typed one is erased", async () => {
     await open();
     await type(field("ui.postgresAgents.name"), "Susie");
