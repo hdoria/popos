@@ -16,6 +16,7 @@ import ExcelJS from 'exceljs'
 import pg from 'pg'
 import { chromium, type Browser, type Page, type Request } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeAgent } from './helpers/make-agent'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -121,16 +122,14 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     const ownerId = (await admin.query<{ id: string }>("SELECT id FROM people WHERE role = 'owner'")).rows[0]!.id
 
     // An agent, from its dialog, as the agents' own test makes one.
-    await page.getByRole('button', { name: 'Novo agente' }).click()
-    const editor = page.locator('.agent-editor')
-    await editor.waitFor()
-    await editor.locator('input').first().fill('Lia')
-    await editor.locator('.modal__input input').fill('lia')
-    const wikiAccess = editor.getByRole('checkbox', { name: /consulte a wiki/ })
-    expect(await wikiAccess.isChecked()).toBe(false)
-    await wikiAccess.check()
-    await editor.getByRole('button', { name: 'Criar agente' }).click()
-    await editor.waitFor({ state: 'detached' })
+    await makeAgent(page, 'Lia', {
+      job: async (dialog) => {
+        await dialog.getByText('Mais opções').click()
+        const wikiAccess = dialog.getByRole('checkbox', { name: /consulte a wiki/ })
+        expect(await wikiAccess.isChecked()).toBe(false)
+        await wikiAccess.check()
+      }
+    })
     const agentId = (await admin.query<{ id: string }>("SELECT id FROM agents WHERE handle = 'lia'")).rows[0]!.id
 
     // The board, from the sidebar: a to-do written with @ goes to Lia.

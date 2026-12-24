@@ -10,13 +10,36 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## Role, look and instructions
 
-Whoever holds `manage_agents` sets these three. The editor starts a new agent with one of the eight colors.
+Whoever holds `manage_agents` sets these three.
 
 - The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
 - The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
 - The **instructions** hold up to 50,000 characters and 100,000 bytes.
 
 Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
+
+## Making an agent
+
+**New agent** asks for the agent in two steps, and saves nothing before **Create agent**. The code is in `NewAgent.tsx` and `NewAgentJob.tsx`, under `src/renderer/src/components/`.
+
+1. **Who it is.** The name, a color and a face. A new agent starts with one of the eight colors. The handle comes from the name until someone types another one under **Change**. The person can't continue with a malformed handle, or with one that belongs to an agent they can see. The server checks again, against people's names too, and its refusal brings the person back to this step.
+2. **What it does.** The instructions and the role, from a description, from a template or blank. Trying another one keeps what was typed over the first. **More options** holds the wiki, the model and the effort. It opens by itself when the model needs attention, such as an account that wouldn't answer for everyone.
+
+The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
+
+### A draft from a description
+
+With an AI service, the second step opens on **Describe with AI**. The person writes the job in a sentence. `draftAgent` returns instructions, a role and up to four accesses the job seems to need, among documents, the wiki and connectors. The person edits the text and creates the agent, or asks for another draft, which replaces the text.
+
+- It requires `manage_agents`, checked again just before the text goes. Each person has one draft being written at a time.
+- Only the description leaves the server, up to 2,000 characters. The AI service gets no names, documents or messages from the installation. The model picked under **More options** writes the draft, or the installation's default.
+- The accesses are a list to read. The server keeps none of it and grants nothing.
+- An answer that was cut, or that isn't the object the server asked for, is refused, and the person keeps their description.
+- Each draft counts toward the [month's limit](postgres-reports.md#monthly-limit) and leaves a row in `ai_usage` with the purpose `agent-draft`. Migration `0074_agent_draft_usage.sql` allows that purpose.
+
+The code is in `src/core/postgres/agent-drafts.ts`.
+
+The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`).
 
 ## An agent's page
 
@@ -60,7 +83,7 @@ The worker reads context from the original request's thread, independently of th
 
 A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
-The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. Summaries, the wiki, questions about documents and files that arrive repeat their own checks the same way.
+The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
 
 With a provider's key, one more short transaction then chooses what answers again. If the provider was removed, its key replaced or its model changed during the wait, nothing is sent. The request fails, and whoever asked can try again.
 
@@ -103,9 +126,9 @@ The owner and administrators connect providers in **People and roles**, under **
 | DeepSeek, Kimi, Z.ai, MiniMax | Chat Completions | Pictures by model, no PDFs |
 
 - **The key** is checked with the provider before it is kept, with a request that generates nothing. A refused key, a provider that doesn't answer within 15 seconds and a check the provider has retired each get their own message. Nothing is kept for someone [suspended](postgres-suspension.md) during the check, even if their account was reactivated before it ended. The key is then encrypted under the server's own `server.key`. No page gets it back: the list shows its last four characters.
-- **The default** answers for agents with no choice of their own, and for channel summaries, the wiki and questions about documents. The summary of a DM, or of a thread in one, goes through the model of its own agent. The first provider connected becomes the default when nothing else answers.
+- **The default** answers for agents with no choice of their own, and for channel summaries, the wiki, questions about documents and drafts of agents. The summary of a DM, or of a thread in one, goes through the model of its own agent. The first provider connected becomes the default when nothing else answers.
 - **An agent's model** is picked in its editor by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
-- **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The editor offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the editor says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki and questions about documents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
+- **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The editor offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the editor says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki, questions about documents and drafts of agents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
 - **A provider that is removed**, waits for a check after a restore, or has a key the server can't read stops its agents with `provider-unavailable`. They keep their choice and never move to another provider by themselves.
 - **The month's limit**, set in Usage, covers keys and subscriptions alike. A call that doesn't fit in it isn't sent: a reply ends as `spending-limit`, with a note from the agent. [What counts toward it](postgres-reports.md#monthly-limit).
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
@@ -161,7 +184,7 @@ The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`,
 | What needs the model | Who asked |
 | --- | --- |
 | A message in a DM, an @ in a channel, a new try, a continuation | Whoever wrote the message or tried again |
-| Summaries, a wiki page, a question about documents | Whoever clicked |
+| Summaries, a wiki page, a question about documents, a draft of an agent | Whoever clicked |
 | Where to file a document that arrives | Whoever added it |
 | A [routine](postgres-routines.md) | Both the person it runs for and the last one to save it. An account that answers only its person needs both to be them |
 
@@ -291,7 +314,7 @@ While agents are paused:
 - The routine clock runs nothing and leaves each deadline in place.
 - Approving what an agent proposed is refused. The proposal keeps waiting until it expires, and refusing it still works. An approved call to a connected service that has not left yet ends as `revoked`, even if agents work again before it would. One that has left runs to its end.
 
-The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents.
+The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents, a draft of an agent.
 
 Resuming sends nothing again. The person who asked can [try again](#trying-again-and-continuing-an-answer). A routine whose time passed during the pause runs once if it is up to 12 hours late, as [after downtime](postgres-routines.md#dispatch-and-recovery).
 
@@ -321,6 +344,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
 | `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai? })` | Makes an agent | `manage_agents` |
+| `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
 | `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents` |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |

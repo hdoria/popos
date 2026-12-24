@@ -13,6 +13,7 @@
     "start": "electron-vite preview",
     "server": "node out/main/server.js",
     "new-client": "npx -y tsx@4.23.16 ops/new-client.ts",
+    "installations": "npx -y tsx@4.23.16 ops/installations.ts",
     "backup": "npx -y tsx@4.23.16 ops/backup.ts",
     "restore": "npx -y tsx@4.23.16 ops/restore.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",

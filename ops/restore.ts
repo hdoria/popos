@@ -20,7 +20,7 @@ import {
   checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
-import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
+import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, rootFlag, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
 
 export const USAGE = `Usage: npm run restore -- <slug> --from <folder> --key <file or -> [options]
 
@@ -348,7 +348,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
     try {
       up = await install({ slug, root, build: false, dryRun: false, domain, tls, image }, root, { docker: run, say: () => undefined, warn: say, ...(d.httpsWaitMs === undefined ? {} : { httpsWaitMs: d.httpsWaitMs }) })
     } catch (error) {
-      throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${o.root === defaultRoot() ? '' : ` --root ${root}`}`, { cause: error })
+      throw new Error(`${(error as Error).message}\nThe data is restored and safe to open, but the server is not up. Read ${layout.report} before letting anyone in. Fix this and run: npm run new-client -- ${slug}${rootFlag(root)}`, { cause: error })
     }
     if (tunnel) {
       step(up ? 'Server up, and the proxy answers with the brand on this host' : `Server up, but the proxy on ${httpsPort} does not answer yet. Run npm run new-client -- ${slug}`)

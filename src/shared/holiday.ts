@@ -1,7 +1,8 @@
-// Christmas: from December 1st through January 6th (Dia de Reis) the app dresses up on its own —
-// a hat on the toucan and the agents, lights over the conversation, red instead of orange, and a
-// little snow now and then. Each person can turn it off in Settings › Appearance.
-export const isHolidaySeason = (d: Date): boolean => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
+// Christmas, as Tucano has it: a hat on the toucan and the agents, lights over the conversation, red
+// instead of orange, and a little snow now and then.
+// Never on in PopOS: companies work in it, and in red a field in use reads as an error. Everything
+// asks here first, so the rest stays as Tucano wrote it and keeps merging cleanly.
+export const isHolidaySeason: (d: Date) => boolean = () => false
 
 // Christmas Eve and Christmas Day: a light snow all day long.
 export const isChristmasDay = (d: Date): boolean => d.getMonth() === 11 && (d.getDate() === 24 || d.getDate() === 25)

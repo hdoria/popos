@@ -61,6 +61,7 @@ import { isPersonPictureContent } from '../shared/person-picture'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { openEventStream } from './event-stream'
+import { serveAgentDrafts } from './postgres-agent-drafts'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
@@ -177,6 +178,7 @@ export class PostgresChatPages {
     this.chat = built.chat
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
+    serveAgentDrafts(this, pool, o.agents?.service)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
@@ -559,7 +561,7 @@ export class PostgresChatPages {
             if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
           },
           (error: unknown) => {
-            if (!line.muted) line.send({ id, error: this.said(method, error), ...(error instanceof Refusal && error.code ? { code: error.code } : {}) })
+            if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
           }
         )
       },

@@ -1,6 +1,6 @@
-// The agent editor confirms archive and restore, and closes on stale state. Its wiki box is off for a new agent and sent only
-// once ticked; for an agent, shown as the server says and sent only once touched, so a save that leaves it alone
-// keeps the server's value, even one another manager changed while the editor was open.
+// The agent editor confirms archive and restore, and closes on stale state. Its wiki box is shown as the server says and
+// sent only once touched, so a save that leaves it alone keeps the server's value, even one another manager changed
+// while the editor was open.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,28 +133,6 @@ describe('the agent editor on PostgreSQL', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(close).toHaveBeenCalled()
     expect(calls).toEqual([])
-  })
-
-  it('is off for a new agent and goes with the save only once ticked', async () => {
-    await act(async () => root.render(<AgentEditor onClose={() => undefined} />))
-    expect(document.body.textContent).toContain(L('ui.postgresAgents.readWiki'))
-    expect(button('ui.pages.archive')).toBeUndefined()
-    expect(box().checked).toBe(false)
-    await type(nameField(), 'Helper')
-    await click(saveButton())
-    await flush()
-    expect(calls).toHaveLength(1)
-    expect(calls[0]!.method).toBe('createAgent')
-    expect(calls[0]!.params).not.toHaveProperty('wiki')
-
-    remount()
-    await act(async () => root.render(<AgentEditor onClose={() => undefined} />))
-    await type(nameField(), 'Helper')
-    await tick()
-    expect(box().checked).toBe(true)
-    await click(saveButton())
-    await flush()
-    expect(calls[0]).toMatchObject({ method: 'createAgent', params: { wiki: 'read' } })
   })
 
   it('shows what the server says, keeps it when untouched, and sends it once touched', async () => {

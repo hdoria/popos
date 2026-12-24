@@ -1,11 +1,13 @@
 // The reference core and PostgreSQL server share these rules about people without a database.
 import { createHash, randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
+import { cleanName } from '../shared/names'
 import type { Conversation, Person } from '../shared/types'
 import { isAdmin } from './policy-people'
 
 export const INVITE_DAYS = 7
 export { JOINED_NOTICE_DAYS } from '../shared/inbox-expiry'
+export { cleanName, stripInvisible } from '../shared/names'
 
 export const MAX_NAME = 60
 
@@ -58,14 +60,6 @@ export const personHandles = (p: Pick<Person, 'name'>): { first: string; full: s
 // apart is their letters.
 export const nameKey = (n: string): string =>
   [...cleanName(n).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '').replace(/rn/g, 'm')].map((c) => LOOKALIKE[c] ?? c).join('')
-// A name as it's kept: the same letters written one way, nothing invisible, single spaces. Empty
-// when nothing visible is left.
-export const cleanName = (n: string): string => stripInvisible(n).replace(/\s+/g, ' ').trim()
-// The same letters written one way, less what can't be seen; spacing as typed.
-export const stripInvisible = (n: string): string => n.normalize('NFKC').replace(INVISIBLE, '')
-// Format characters (zero width, soft hyphen, bidi controls), controls, variation selectors, the
-// combining grapheme joiner, and the blank letters some scripts have.
-const INVISIBLE = /[\p{Cf}\p{Cc}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0f]|\udb40[\udd00-\uddef]/gu
 // Small skeleton (after NFKC, which already folds full width, mathematical and circled letters, and
 // lowercasing): letters of other alphabets that look like a Latin one, the small capitals and
 // phonetic letters that pass for one (U+1D00–1D7F, U+0250–02AF, U+A730–A7FF), and digits that pass for letters.

@@ -205,7 +205,7 @@
       "count": 6
     },
     "typescript/strict-boolean-expressions": {
-      "count": 16
+      "count": 14
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -8781,11 +8781,8 @@
     "no-inline-comments": {
       "count": 6
     },
-    "no-misleading-character-class": {
-      "count": 2
-    },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-misused-spread": {
       "count": 2
@@ -8797,10 +8794,10 @@
       "count": 1
     },
     "unicorn/escape-case": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 7
+      "count": 5
     }
   },
   "src/core/people.ts": {
@@ -19776,7 +19773,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 12
+      "count": 7
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -37624,10 +37621,10 @@
       "count": 1
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 14
+      "count": 11
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 13
+      "count": 7
     }
   },
   "test/home-link.test.ts": {
@@ -43768,7 +43765,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 11
+      "count": 9
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -43801,7 +43798,7 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 5
+      "count": 3
     },
     "unicorn/prefer-query-selector": {
       "count": 2
@@ -43819,10 +43816,10 @@
       "count": 5
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 2
+      "count": 1
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 2
+      "count": 1
     },
     "vitest/require-mock-type-parameters": {
       "count": 3
