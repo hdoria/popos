@@ -26,20 +26,22 @@ export async function emailOf(
   return rows[0]?.email;
 }
 
-// With no address, nothing changes.
+// Since when it is theirs. Confirming the same one again keeps that date, by
+// which the other devices tell that it changed.
 export async function setEmail(
   c: PoolClient,
   personId: string,
-  email: string | undefined,
+  email: string,
   now: number
-): Promise<void> {
-  if (email !== undefined) {
-    await c.query(
-      `INSERT INTO person_emails (person_id, email, confirmed_at) VALUES ($1, $2, $3)
-       ON CONFLICT (person_id) DO UPDATE SET email = $2, confirmed_at = $3`,
-      [personId, email, now]
-    );
-  }
+): Promise<number> {
+  const { rows } = await c.query<{ confirmed_at: string }>(
+    `INSERT INTO person_emails AS e (person_id, email, confirmed_at) VALUES ($1, $2, $3)
+     ON CONFLICT (person_id) DO UPDATE SET email = $2,
+       confirmed_at = CASE WHEN e.email = $2 THEN e.confirmed_at ELSE $3 END
+     RETURNING confirmed_at`,
+    [personId, email, now]
+  );
+  return Number(rows[0]?.confirmed_at ?? now);
 }
 
 // Whoever loses access for good loses the address too, so it may be invited

@@ -296,9 +296,15 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
 }
 
 // Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
-// someone's now, or was until they lost access, and none of them may bring that person in again.
-export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor: string; now: number; reason: 'address-in-use' | 'person-removed' }): Promise<string[]> {
-  const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [email, p.now])
+// someone's now, or was until they lost access, and none of them may bring that person in again. `within`: nobody
+// proved the address, so only those this inviter could take back themselves (revokeInvite) go.
+export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor: string; now: number; reason: 'address-in-use' | 'person-removed'; within?: string }): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>(
+    `UPDATE invites SET revoked_at = $2, email = NULL WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL
+        AND (role <> 'admin' OR $3::text IS NULL OR EXISTS (SELECT 1 FROM people WHERE id = $3 AND role = 'owner'))
+      RETURNING hash`,
+    [email, p.now, p.within ?? null]
+  )
   return await auditRevoked(c, rows, p)
 }
 
@@ -811,6 +817,7 @@ export class PostgresAdministration {
         keeperMessages[id] = (await keeperLine(c, id, text, now)).id
       }
     }
+    // Only the address they confirmed is known here. An invite for another one of theirs stays (docs/adr/0013).
     const email = await emailOf(c, personId)
     const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
     await forgetEmailOf(c, personId)
