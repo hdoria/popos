@@ -10,7 +10,9 @@ it('keeps the dragged width between the limits, and under half the window', () =
   expect(clampSidebarWidth(320.4, 1440)).toBe(320)
   expect(clampSidebarWidth(40, 1440)).toBe(SIDEBAR_MIN)
   expect(clampSidebarWidth(900, 1440)).toBe(SIDEBAR_MAX)
-  expect(clampSidebarWidth(460, 800)).toBe(400) // half of a small window
+  expect(clampSidebarWidth(460, 800)).toBe(348) // with the rail, half of a small window
+  // The wider rail of a touch screen.
+  expect(clampSidebarWidth(460, 800, 80)).toBe(320)
   expect(clampSidebarWidth(460, 300)).toBe(SIDEBAR_MIN) // never under the minimum
 })
 

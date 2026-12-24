@@ -164,3 +164,6 @@ export function useHoldReorder({ onDrop, onNudge, group }: { onDrop: (id: string
     zoneProps: (id, g = group) => ({ 'data-order-id': id, ...tag(g) })
   }
 }
+
+// A row being carried dims; the row it would land before shows an orange line above it.
+export const sortClass = (sort: HoldReorder, id: string): string => `${sort.picked === id ? ' is-picked' : ''}${sort.over === id && sort.picked !== id ? ' is-over' : ''}`

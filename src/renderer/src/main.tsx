@@ -11,6 +11,7 @@ import '@fontsource-variable/nunito/wght.css' // the first run's headings
 import '@fontsource-variable/bricolage-grotesque/opsz.css' // the Loja's cover titles
 import './styles.css'
 import './desktop.css'
+import './rail.css'
 import './docs.css'
 import './leve.css'
 import './leve-team.css'

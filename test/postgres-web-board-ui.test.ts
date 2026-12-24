@@ -135,7 +135,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
 
     // The board, from the sidebar: a to-do written with @ goes to Lia.
     const openBoard = async (): Promise<void> => {
-      await page.locator('.sidebar .nav-item', { hasText: 'Quadro' }).click()
+      await page.locator('.sidebar .rail__item', { hasText: 'Quadro' }).click()
       await page.getByRole('textbox', { name: 'Nova tarefa' }).waitFor()
     }
     await openBoard()
@@ -355,7 +355,7 @@ async function checkPersonalRoutine(page: Page, admin: pg.Pool, owner: string, a
 // Follow the same DM from the board into Knowledge, answer a persistent question, and request a summary.
 // The local provider checks the prompt boundaries at each step.
 async function privateChat(page: Page): Promise<void> {
-  await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+  await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
   const note = page.locator('.read-add input')
   await note.fill('nota pessoal fictícia')
   await note.press('Enter')
@@ -427,11 +427,11 @@ async function privateChat(page: Page): Promise<void> {
   await card.locator('textarea').press('Enter')
   await saved
   await page.reload()
-  await page.locator('.sidebar .nav-item', { hasText: /Pra você|Aprovações/ }).click()
+  await page.locator('.sidebar .rail__item', { hasText: /Pra você|Aprovações/ }).click()
   await page.locator('.ask--answer').getByText('Web', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Ver na conversa' }).click()
   await card.getByText('Web', { exact: true }).waitFor()
-  await page.locator('.sidebar .nav-item', { hasText: 'Quadro' }).click()
+  await page.locator('.sidebar .rail__item', { hasText: 'Quadro' }).click()
   await page.locator('[data-col=you] .bd-card', { hasText: 'Pergunte sobre o projeto' }).click()
   await card.getByText('Web', { exact: true }).click()
   await card.getByText('TypeScript', { exact: true }).waitFor()
@@ -571,7 +571,7 @@ async function checkArrival(page: Page, admin: pg.Pool, owner: string, dm: strin
   const date = later.toISOString().slice(0, 10)
   const text = 'Revisar o pedido fictício'
   const name = 'lembrete-teste.txt'
-  await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+  await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
   await page.locator('[data-tab=documents]').click()
   const choose = async () => {
     await page.locator('.dc-arrival + input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text + ' em ' + date) })
@@ -586,7 +586,7 @@ async function checkArrival(page: Page, admin: pg.Pool, owner: string, dm: strin
   await dialog.getByRole('button', { name: 'Guardar e pedir sugestões à IA' }).click()
   await page.locator('.dc-arrivals').getByText('Revisão do pedido').waitFor()
   expect((await admin.query('SELECT owner, team FROM documents WHERE name = $1', [name])).rows).toEqual([{ owner, team: false }])
-  await page.locator('.sidebar .nav-item', { hasText: /Pra você|Aprovações/ }).click()
+  await page.locator('.sidebar .rail__item', { hasText: /Pra você|Aprovações/ }).click()
   const remind = page.getByRole('button', { name: 'Criar lembrete' })
   await remind.click()
   const review = page.getByRole('dialog', { name: /Confira a data/ })
