@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { INBOX_NOTICES } from "../../../shared/inbox-notices";
 import { L } from "../../../shared/lang";
 import type { InboxNotice } from "../../../shared/types";
+import { productName } from "../brand";
 import {
   agentById,
   channelTitle,
@@ -53,7 +54,7 @@ function whoWrote(s: State, { author }: InboxNotice): string {
   }
   return author.kind === "agent"
     ? (agentById(s, author.id)?.name ?? L("ui.conversation.agent3"))
-    : "Tucano";
+    : productName();
 }
 
 function open({ conversationId, id, threadId }: InboxNotice): void {
