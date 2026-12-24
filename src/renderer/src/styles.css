@@ -21026,6 +21026,13 @@ button.agent-card__now:hover {
   /* Under the last message, it scrolls in whole, its edge included. */
   scroll-margin: 8px;
 }
+.reaction-pop::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  width: 1px;
+  height: 8px;
+}
 .reaction-pick {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
