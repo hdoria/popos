@@ -89,7 +89,7 @@ import { onPostgres, serves, setServed } from './served'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, draftEnded, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -1024,7 +1024,7 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
-    (e.type === 'agent_replies' && withdrawn(e.conversationId))
+    ((e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
   )) return
   if (e.type === 'message_reactions') {
     historyClock += 1
@@ -1048,6 +1048,13 @@ function apply(e: CoreEvent): void {
     }
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
+  if (e.type === 'agent_draft') {
+    draftNews(e)
+    return
+  }
+  if (e.type === 'message') {
+    draftEnded(e.message)
+  }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
   set((s) => {

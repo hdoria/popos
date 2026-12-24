@@ -197,6 +197,18 @@ const cardOf = (page: Page, title: string): Locator =>
     .locator(".card")
     .filter({ has: page.getByRole("heading", { exact: true, name: title }) });
 
+const held = (): {
+  promise: Promise<FakeAnswer>;
+  resolve: (part: FakeAnswer) => void;
+} => {
+  const resolves: ((part: FakeAnswer) => void)[] = [];
+  // oxlint-disable-next-line promise/avoid-new -- the test says when it is written
+  const promise = new Promise<FakeAnswer>((resolve) => {
+    resolves.push(resolve);
+  });
+  return { promise, resolve: (part) => resolves[0]?.(part) };
+};
+
 describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   const container = `popos-ai-accounts-${randomBytes(6).toString("hex")}`;
   let root = "";
@@ -230,7 +242,18 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   };
 
   // What the model says, from what it was asked and what came back so far.
-  const brain = (call: FakeCall): FakeAnswer => {
+  // Answers written a part at a time, each when the test gives it.
+  const parts: Promise<FakeAnswer>[] = [];
+  const writes = (): ((part: FakeAnswer) => void) => {
+    const { promise, resolve } = held();
+    parts.push(promise);
+    return resolve;
+  };
+  const brain = (call: FakeCall): FakeAnswer | Promise<FakeAnswer> => {
+    const part = parts.shift();
+    if (part !== undefined) {
+      return part;
+    }
     const failure = failing.get(call.account);
     if (failure !== undefined) {
       return failure;
@@ -1037,6 +1060,64 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await rui
       .getByText("a assinatura escolhida para mim não atende todo mundo")
       .waitFor();
+    expect(errors).toStrictEqual([]);
+  }, 180_000);
+
+  it("shows an answer while it is written, once, to whoever asked alone", async () => {
+    const page = await open(1280);
+    await enter(page);
+    await openDmOn(page, "Lia");
+    const dm = page.url();
+    const rows = page.locator(".messages .msg--agent");
+    const before = await rows.count();
+    const writing = page.locator(".messages [aria-busy=true]");
+    const [first, second, third] = [writes(), writes(), writes()];
+    await sayOn(page, "Escreva um resumo");
+    first({ goesOn: true, text: "O contrato tem **três partes**" });
+    await writing.getByText("O contrato tem três partes").waitFor();
+    await expect(writing.locator("strong").textContent()).resolves.toBe(
+      "três partes"
+    );
+    await expect(rows.count()).resolves.toBe(before + 1);
+    await both(page, "draft-light");
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await both(page, "draft-dark");
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: null });
+
+    // Opened again half way: the same words, once, and they go on.
+    await page.reload();
+    await writing.getByText("O contrato tem três partes").waitFor();
+    await expect(rows.count()).resolves.toBe(before + 1);
+    second({ goesOn: true, text: " e um anexo" });
+    await writing.getByText("O contrato tem três partes e um anexo").waitFor();
+    third({ text: ", assinado." });
+    await rows.getByText("três partes e um anexo, assinado.").waitFor();
+    await writing.waitFor({ state: "detached" });
+    await expect(rows.count()).resolves.toBe(before + 1);
+    // The one read while it was written is on the screen already: it doesn't come in again.
+    await expect(
+      rows
+        .filter({ hasText: "assinado." })
+        .evaluate((e) => getComputedStyle(e).animationName)
+    ).resolves.toBe("none");
+    await both(page, "draft-done");
+    await page.reload();
+    await rows.getByText("três partes e um anexo, assinado.").waitFor();
+    await expect(rows.count()).resolves.toBe(before + 1);
+
+    // Stopped: what wasn't published is gone, here and once opened again.
+    const [half] = [writes(), writes()];
+    await sayOn(page, "Agora outro");
+    half({ goesOn: true, text: "Meia resposta" });
+    await writing.getByText("Meia resposta").waitFor();
+    await page.getByRole("button", { name: "Parar resposta" }).click();
+    await writing.waitFor({ state: "detached" });
+    await page.goto(dm);
+    await page.locator(FIELD).waitFor();
+    await expect(page.getByText("Meia resposta").count()).resolves.toBe(0);
+    await expect(
+      admin.query("SELECT 1 FROM messages WHERE text LIKE '%Meia resposta%'")
+    ).resolves.toMatchObject({ rowCount: 0 });
     expect(errors).toStrictEqual([]);
   }, 180_000);
 });

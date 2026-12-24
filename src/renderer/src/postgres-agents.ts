@@ -2,9 +2,10 @@
 // this server, whether this person makes and edits them, and the replies they asked for, conversation by
 // conversation, as the server last said. Kept apart from the store's state: only PostgreSQL sends them, and only
 // the agents' own lines read them. They decide what the page offers, never what the server allows.
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
+import type { Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
 
@@ -67,10 +68,10 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
   wake()
 }
 
-const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => r.step))
-const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, ...rest }) => rest))
+const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => [r.step, r.draft]))
+const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, draft: _draft, ...rest }) => rest))
 
-// Whether all this news says is what a reply went to read. Asked before agentNews takes it in.
+// Whether all this news says is what a reply went to read or wrote so far. Asked before agentNews takes it in.
 export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>): boolean {
   const last = news.get(e.conversationId)
   return last !== undefined && restOf(last) === restOf(e.replies) && stepsOf(last) !== stepsOf(e.replies)
@@ -84,6 +85,38 @@ export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent
     news.set(e.conversationId, e.replies)
     said.set(e.conversationId, (said.get(e.conversationId) ?? 0) + 1)
   }
+  wake()
+}
+
+// Empty when its model was asked again, from the start.
+const writing = (r: AgentReplyView): boolean => (r.draft ?? '') !== ''
+
+// The words so far of one of them. A page that doesn't know it yet gets them with the replies it is about to read.
+export function draftNews({ conversationId, draft, replyId }: Extract<CoreEvent, { type: 'agent_draft' }>): void {
+  const list = replies.get(conversationId)
+  if (list?.some((r) => r.id === replyId && r.status === 'running') === true) {
+    replies.set(conversationId, list.map((r) => (r.id === replyId ? { ...r, draft } : r)))
+    wake()
+  }
+}
+
+// The messages that took the place of what this page showed being written: they were on the screen already.
+const settled = new Set<string>()
+export const wasDraft = (messageId: string): boolean => settled.has(messageId)
+
+// An agent's message arrived: the words it goes on from leave at once, before the news that its reply ended. Its answer
+// to someone else doesn't go on from them.
+export function draftEnded({ author, conversationId, id, text, threadId }: Pick<Message, 'id' | 'author' | 'conversationId' | 'text' | 'threadId'>): void {
+  const became = (r: AgentReplyView): boolean => writing(r) && author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId && text.startsWith((r.draft ?? '').trimEnd())
+  const list = replies.get(conversationId)
+  if (list?.some(became) !== true) {
+    return
+  }
+  settled.add(id)
+  replies.set(conversationId, list.map((r) => {
+    const { draft: _draft, ...rest } = r
+    return became(r) ? rest : r
+  }))
   wake()
 }
 
@@ -103,6 +136,12 @@ export function useAgentBusy(id: string): boolean {
 export function useAgentReplies(conversationId: string): AgentReplyView[] {
   const read = useCallback(() => replies.get(conversationId) ?? NONE, [conversationId])
   return useSyncExternalStore(subscribe, read, read)
+}
+
+// Those being written there, or in one of its threads, whose words show.
+export function useReplyDrafts(conversationId: string, threadId?: string): AgentReplyView[] {
+  const list = useAgentReplies(conversationId)
+  return useMemo(() => list.filter((r) => r.status === 'running' && writing(r) && r.threadId === threadId), [list, threadId])
 }
 
 // Reads the person's replies in a conversation once (opened, or came back): what is still waiting shows again.

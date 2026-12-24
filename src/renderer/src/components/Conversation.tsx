@@ -178,8 +178,9 @@ import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { ReplyDrafts } from './ReplyDrafts'
 import { useAgentsOff } from '../agents-off'
-import { managesAgents, useAgentAccess } from '../postgres-agents'
+import { managesAgents, useAgentAccess, useReplyDrafts, wasDraft } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -721,10 +722,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
   const last = messages.at(-1)
+  const drafting = useReplyDrafts(conversationId, rootId).length
   useLayoutEffect(() => {
     const el = ref.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [last, messages.length])
+  }, [last, messages.length, drafting])
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -733,7 +735,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
-  }, [shown, windowed.from, windowed.to, lead, replies, loading])
+  }, [shown, windowed.from, windowed.to, lead, replies, loading, drafting])
 
   // Older messages came in above: what was on screen stays where it was (unless the browser kept it already).
   useLayoutEffect(() => {
@@ -872,6 +874,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
+      <ReplyDrafts conversationId={conversationId} threadId={rootId} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
@@ -1232,7 +1235,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   return (
     <>
     {/* Someone else's message reads like any other voice in the conversation: on the left, with their name. */}
-    <article className={`msg ${agent || ghost ? 'msg--agent' : other ? 'msg--agent msg--person' : 'msg--me'} ${grouped ? 'msg--grouped' : ''} ${threadOpen && !hasTeamReply ? 'is-thread-open' : ''}`} data-id={message.id}>
+    <article className={`msg ${agent || ghost ? 'msg--agent' : other ? 'msg--agent msg--person' : 'msg--me'} ${grouped ? 'msg--grouped' : ''} ${threadOpen && !hasTeamReply ? 'is-thread-open' : ''}${wasDraft(message.id) ? ' is-settled' : ''}`} data-id={message.id}>
       <div className="msg__gutter">
         {!grouped &&
           (agent?.deleted ? (
@@ -3325,6 +3328,8 @@ export function ReplyText({ text }: { text: string }): ReactNode {
   return <MessageMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(text)}</MessageMarkdown>
 }
 const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: ReactNode }) => <WikiLink href={p.href}>{p.children}</WikiLink>, span: MentionSpan }
+
+const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
 
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
 export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
