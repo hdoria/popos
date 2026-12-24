@@ -90,7 +90,7 @@ function Skills({ admin, at }: { admin: boolean; at: string | undefined }): Reac
   }
 
   const form = draft && (
-    <Modal title={draft.input.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
+    <Modal usage="skill" title={draft.input.id ? L('ui.skills.editSkill') : L('ui.skills.newSkill')} variant="form" onClose={() => setDraft(null)}>
       <SkillForm
         key={draft.input.id ?? 'new'}
         draft={draft.input}

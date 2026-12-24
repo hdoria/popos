@@ -3,12 +3,14 @@
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
+import { DRAFT_JOB } from './agent-draft'
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
+import { SKINS } from './skins'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
@@ -18,8 +20,6 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
   snapshot: {},
   artifactText: { id: 's' },
-  editMessage: { messageId: 's', text: 's' },
-  deleteMessage: { messageId: 's' },
   sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', sharePersonalDocs: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   typing: { conversationId: 's', threadId: 's?', opened: 'b?' },
@@ -28,6 +28,10 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   runSteps: { ids: 'S' },
   stepOutput: { messageId: 's', stepId: 's' },
   stopRun: { messageId: 's' },
+  editMessage: { messageId: 's', text: 's' },
+  showVersion: { messageId: 's', n: 'n' },
+  deleteMessage: { messageId: 's' },
+  archiveThread: { rootId: 's', archived: 'b' },
   cancelRequest: { id: 's' },
   retryRun: { messageId: 's', note: 's?' },
   continueRun: { messageId: 's' },
@@ -55,7 +59,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setChannelMembers: { id: 's', agentIds: 'S' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
-  createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
+  createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?' },
+  draftAgent: { job: 's', ai: 'o|null?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -104,6 +109,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   installDesktop: {},
   desktopPermissions: {},
   addConnector: { input: 'o' },
+  updateConnector: { id: 's', patch: 'o' },
   removeConnector: { id: 's' },
   reconnectConnector: { id: 's' },
   setConnectorToken: { id: 's', token: 's' },
@@ -182,6 +188,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveSkill: { skill: 'o', expectedAt: 'n?' },
   localSkills: {},
   linkSkill: { source: 's', agents: 'S' },
+  linkSkills: { sources: 'S', agents: 'S' },
   importSkill: { name: 's', data: 's' },
   decideSkill: { id: 's', approve: 'b' },
   restoreSkill: { skillId: 's', versionId: 'n', expectedAt: 'n?' },
@@ -373,9 +380,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   connectionTools: { id: 's' },
   setConnectionAccess: { id: 's', agentId: 's', level: '[none,read,write]' },
   setMyTheme: { theme: '[system,light,dark]' },
+  setMySkin: { skin: `[${SKINS.join(',')}]` },
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  firstSetup: {},
+  putOffFirstSetup: { later: 'b' },
   setPersonAccess: { id: 's', access: 'o', wasAccess: 'o?' },
   purgePerson: { id: 's' },
   leave: {},
@@ -388,6 +398,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   answerDecision: { messageId: 's', index: 'n', answer: 'o|null' },
   submitDecisions: { messageId: 's', answers: 'a?' },
   cancelQuestion: { messageId: 's' },
+  muteReach: { messageId: 's', on: 'b' },
   watchRoutine: { id: 's', on: 'b' },
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
@@ -436,6 +447,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   suggestSpecialtyTopics: { area: 200, role: 300, instructions: 20_000 },
   applyProposal: { instructions: 20_000 },
   draftAgentFromJob: { job: 2_000 },
+  draftAgent: { job: DRAFT_JOB.max },
   addToSpecialty: { text: 2_000 },
   addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
   specializeAgent: { area: 200 },

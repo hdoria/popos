@@ -23,7 +23,7 @@
   height: 34px;
   margin: 2px 0;
   border-radius: 9px;
-  color: var(--text-3);
+  color: var(--bar-icon);
   transition: var(--transition-ui);
 }
 .rail__item:hover {
@@ -49,7 +49,7 @@
 .rail__new {
   position: absolute;
   pointer-events: none;
-  box-shadow: 0 0 0 2px var(--sidebar);
+  box-shadow: 0 0 0 2px var(--bar);
   animation: pop var(--dur-enter) var(--ease-spring) backwards;
 }
 .rail__badge {
@@ -73,11 +73,6 @@
   height: 7px;
   border-radius: 50%;
   background: var(--accent);
-}
-/* The bell's own marks: how many wait on the person, or that an agent works. */
-.desk-bell .rail__badge {
-  background: var(--accent);
-  color: var(--accent-text);
 }
 /* With a mouse the name opens beside the icon; on a phone or a tablet, which have no hover, it sits
    under it. */
@@ -123,6 +118,7 @@
     transition-delay: 250ms;
   }
   .rail__row.is-picked .rail__tip,
+  .rail__item[aria-expanded='true'] .rail__tip,
   .rail.is-menu-open .rail__tip {
     /* Not `display: none`: it is the button's name. */
     opacity: 0;
@@ -180,6 +176,10 @@
     width: 72px;
     min-height: 48px;
     height: auto;
+  }
+  /* Under the icon it is on the bar, in the bar's ink, and not on a tooltip's paper. */
+  .sidebar .rail .rail__tip {
+    color: inherit;
   }
   .rail__label {
     font-size: 10px;

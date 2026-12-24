@@ -64,6 +64,13 @@
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }
+.people-roles .skins {
+  padding: 14px 0;
+}
+.people-roles .skins:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
 @media (max-width: 560px) {
   .people-roles__actions {
     width: 100%;
@@ -208,13 +215,64 @@
 }
 .ai-providers__part h3 {
   margin: 0 0 6px;
-  font-size: 13px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 .ai-providers__default {
-  margin-top: 16px;
+  margin-top: 20px;
 }
 .ai-providers__default select {
-  max-width: 100%;
+  max-width: 480px;
+}
+.ai-providers__default .ai-accounts__rules {
+  margin: 0;
+}
+
+/* One account or key: its mark, who it is and how it stands, then what can be done with it. */
+.ai-accounts__row {
+  padding-block: 12px;
+}
+.ai-accounts__row > .ai-accounts__mark {
+  align-self: flex-start;
+}
+.ai-accounts__row > .person-row__who {
+  flex: 1 1 220px;
+  gap: 2px;
+}
+.ai-accounts__row > .people-roles__actions {
+  margin-left: auto;
+}
+.ai-accounts__row .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.ai-accounts__row .icon-btn + .icon-btn {
+  margin-left: -6px;
+}
+.ai-accounts__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+/* On a phone what can be done takes its own line, and a long choice is cut before the buttons leave it. */
+@media (max-width: 560px) {
+  .ai-accounts__row > .people-roles__actions {
+    justify-content: flex-end;
+  }
+  .ai-accounts__row .ai-accounts__audience {
+    flex: 1 1 160px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ai-accounts__row .ai-accounts__audience > .muted {
+    flex: none;
+  }
+  .ai-accounts__row .ai-accounts__audience select {
+    min-width: 0;
+  }
 }
 
 /* Adding one and signing in to a subscription (components/AiAccountDialog.tsx). */
@@ -267,22 +325,19 @@
 .ai-accounts__kind:hover {
   background: var(--hover);
 }
-.ai-accounts__kind .catalog__logo {
+.ai-accounts__mark {
   width: 36px;
   height: 36px;
   color: var(--on-solid);
 }
-.ai-accounts__kind .catalog__logo--own {
-  color: var(--text-2);
-}
-.ai-accounts__kind .catalog__logo b {
+.ai-accounts__mark b {
   font-size: 16px;
 }
 .ai-accounts__kind > .icon {
   flex: none;
   color: var(--text-2);
 }
-/* Grok's initial: a near-black tile that still reads on the dark theme, as the introduction's. */
+/* A provider's initial or dark mark: a near-black tile that still reads on the dark theme, as the introduction's. */
 .ai-accounts__ink {
   background: #211e1b;
   box-shadow: inset 0 0 0 1px rgba(var(--white-tint), 0.14);
@@ -292,18 +347,27 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  margin-top: 6px;
 }
+/* As wide as what is chosen, where the browser can: the longest choice would hold the row open. */
 .ai-accounts__audience select {
   width: auto;
   max-width: 100%;
+  field-sizing: content;
+}
+/* Narrower than this, a field keeps the 16px that stop iOS from zooming into it (styles.css). */
+@media (min-width: 761px) {
+  .ai-accounts__audience select {
+    height: 28px;
+    padding-block: 0;
+    font-size: 12.5px;
+  }
 }
 .ai-accounts__rename {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin-bottom: 4px;
+  margin-block: 2px;
 }
 .ai-accounts__rename input {
   flex: 1 1 160px;

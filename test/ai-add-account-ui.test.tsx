@@ -266,6 +266,27 @@ describe("AI accounts, added from one button", () => {
     expect(button("Conectar provedor")).toBeUndefined();
   });
 
+  it("says what each icon does, and to which account or key", async () => {
+    await show({
+      accounts: [account({ plan: "max" })],
+      connections: [
+        {
+          agents: 0,
+          last4: "AB12",
+          provider: "gemini",
+          source: "settings",
+          state: "ready",
+        },
+      ],
+    });
+    const icons = [...document.querySelectorAll("button[title]")];
+    expect(icons.map((b) => [b.getAttribute("title"), text(b)])).toStrictEqual([
+      ["Renomear", "Renomear Claude de Renata"],
+      ["Remover", "Remover Claude de Renata"],
+      ["Remover", "Remover Google Gemini"],
+    ]);
+  });
+
   it("says once when there is no account at all", async () => {
     await show({});
     expect(text()).toContain(
@@ -742,6 +763,7 @@ describe("an account's name, changed in place", () => {
     expect(focused()).toBe(input);
     expect(row("Claude de Renata")?.querySelector("strong")).toBeNull();
     expect(button("Renomear", row("Claude de Renata"))).toBeUndefined();
+    expect(text(row("Claude de Renata"))).toContain("Pronta");
 
     await typeIn(input, "  Claude pessoal ");
     await submit(input?.closest("form"));

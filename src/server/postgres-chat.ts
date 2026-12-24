@@ -43,6 +43,7 @@ import type { PostgresChat } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
+import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
@@ -58,9 +59,11 @@ import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
+import { isSkin } from '../shared/skins'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { openEventStream } from './event-stream'
+import { serveAgentDrafts } from './postgres-agent-drafts'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
@@ -177,6 +180,7 @@ export class PostgresChatPages {
     this.chat = built.chat
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
+    serveAgentDrafts(this, pool, o.agents?.service)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
@@ -673,6 +677,12 @@ export class PostgresChatPages {
     if (appearance?.paused === true) {
       snap.settings.paused = true
     }
+    if (me?.role === 'owner' && snap.postgres) {
+      const setup = await firstSetup(this.pool, person.id, agents.service === 'available')
+      if (setup) {
+        snap.postgres.firstSetup = setup
+      }
+    }
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
     snap.inbox = await inboxFor(this.pool, this.documents, person.id)
@@ -728,9 +738,9 @@ function release(line: Line): void {
 const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGINE_IDS.map((e) => [e, { installed: false, loggedIn: false, off: true }])) as Record<EngineId, EngineStatus>
 
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
-// the installation, in the person's own language and theme when they chose one.
+// the installation, in the person's own language, theme and look when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden } = o.prefs
+  const { typingHidden, skin } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
@@ -746,6 +756,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme,
+    ...(isSkin(skin) ? { skin } : {}),
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
