@@ -96,7 +96,7 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
-// 0080: the devices told of what arrives while the app is closed (push-devices.ts).
+// 0081: the devices told of what arrives while the app is closed (push-devices.ts).
 export const pushDevices = pgTable(
   'push_devices',
   {

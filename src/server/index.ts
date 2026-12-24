@@ -713,8 +713,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // A notification of the system, as the desktop app shows, unless the person is reading that
   // conversation here. Inside the Tucano app (Settings › Servers) the app shows it as its own
   // (src/preload/server.ts), and a click brings that server and conversation back on screen.
-  // A browser asks for permission once, on the first click (it won't ask without one), and shows
-  // none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
+  // A browser asks for permission only once the person chose to be told (renderer/src/push.ts) or tries
+  // one, and shows none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
   const desktop = window.tucanoDesktop
@@ -824,8 +824,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       else go('')
       choose.focus()
     })
-  if (!desktop && notifyState() === 'ask')
-    document.addEventListener('pointerdown', () => void Notification.requestPermission().catch(() => {}), { once: true })
   window.tucano = {
     connect,
     isSignedOut: () => access.gone,
