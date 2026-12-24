@@ -85,9 +85,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('leaving and purging a pe
     expect((await pool.query('SELECT 1 FROM read_state WHERE person_id = $1', [id])).rowCount).toBeGreaterThan(0)
     const at = Date.now()
     const effects = await admin.leave(id, at)
+    // The routine they had on in the channel, team-job, is told as off.
     expect(effects).toEqual({
       keeperMessages: { [group]: expect.any(String) },
-      notices: [{ type: 'person-removed', id }], invitesRevoked: [pending.id], changedChannels: [group]
+      notices: [{ type: 'person-removed', id }], invitesRevoked: [pending.id], changedChannels: [group],
+      routinesOff: true
     })
     for (const token of [key, second!.key]) {
       expect(await people.authenticate(token)).toBeUndefined()
