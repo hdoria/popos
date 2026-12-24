@@ -4,14 +4,14 @@ An agent can propose to keep a short note of a conversation: a decision, a corre
 
 It is a different thing from [personal notes](postgres-private-context.md), which a person writes for themselves and every agent gets in their private conversations.
 
-The code is in `src/core/postgres/agent-memories.ts`. Migration `0078_agent_memories.sql` adds the `agent_memories` table and lets proposals and receipts hold `remember`.
+The code is in `src/core/postgres/agent-memories.ts`. Migration `0081_agent_memories.sql` adds the `agent_memories` table and lets proposals and receipts hold `remember`.
 
 ## Proposing one
 
 `remember` is one of the [tools an agent proposes](postgres-agents.md#tools-and-approvals), with the same rules: one structured call, decided only by whoever asked, once, within 24 hours. It takes `text` alone, up to 500 characters. The server cleans it as it cleans a to-do, so nothing is hidden in it, and the card shows it whole.
 
 - The agent's own answer goes out with the proposal, followed by a fixed line. The text of the memory is on the card only.
-- A call that carries files does not offer the tool, nor does one made after reading the wiki, a document, a skill, a note, a thread or a connected service. A [routine](postgres-routines.md) has no tools at all.
+- A call that carries files does not offer the tool, nor does one where the agent answers as the [channel's lead](postgres-agents.md#when-no-one-is-mentioned), with no one having mentioned it, nor one made after reading the wiki, a document, a skill, a note, a thread or a connected service. A [routine](postgres-routines.md) has no tools at all.
 - The agent's earlier answers stay in the conversation, so one that repeats a page or a file is in front of the agent when the person writes again, and the tool is there then. Against that text, the barrier is the approval.
 - The tool's description tells the agent to use it only for what the person's last message says, never for what a page, a file or someone else said. That is a request to a model, not a barrier. The barrier is the approval: whoever asked reads the words before they count.
 - Approving checks again that the person reads the conversation and may call the agent there. An agent keeps up to 50 memories of each conversation; past that, the approval ends as `failed` and keeps nothing.

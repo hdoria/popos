@@ -1223,6 +1223,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).not.toContain('"create_task"');
       expect(s.sent[0]).toContain('"remember"');
       expect(s.sent[1]).not.toContain('"remember"');
+      expect(s.sent[1]).not.toContain('"create_routine"');
       expect(s.sent[1]).not.toContain('"ask_question"');
       expect(s.sent[2]).toContain("one_service_per_answer");
 

@@ -43,6 +43,10 @@ import { onPostgres, serves } from './served'
 import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
+const TeamBoardPage = lazy(async () => {
+  const m = await import('./components/TeamBoard')
+  return { default: m.TeamBoardPage }
+})
 const OrgPage = lazy(() => import('./components/OrgChart').then((m) => ({ default: m.OrgPage })))
 const ReportPage = lazy(() => import('./components/Report').then((m) => ({ default: m.ReportPage })))
 const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ default: m.SkillsPage })))
@@ -64,7 +68,8 @@ export function App(): ReactNode {
   const intro = useStore((s) => s.ready && s.firstSetup?.later === false)
   useFirstSetupNews()
   useArrivalNews()
-  // A server's page in the desktop app on a Mac: the window's buttons are over it, as over the app's own.
+  // For the shortcuts only. The room the styles leave for the window's buttons (<html data-os='mac'>) comes with the
+  // workspace menu (Workspaces.tsx), which is what puts them over this page.
   const mac = useStore((s) => s.platform === 'mac') || window.tucano?.places?.os === 'darwin'
   const navOpen = useStore((s) => s.navOpen)
   const tab = hubTab(view)
@@ -91,10 +96,6 @@ export function App(): ReactNode {
   useEffect(() => {
     document.documentElement.lang = tagOf(language)
   }, [language])
-
-  useEffect(() => {
-    document.documentElement.dataset['os'] = mac ? 'mac' : 'other'
-  }, [mac])
 
   useEffect(() => paintOmarchy(omarchy, theme), [omarchy, theme])
 
@@ -246,7 +247,7 @@ export function App(): ReactNode {
           )}
           {view.kind === 'wiki' && !tab && <WikiView />}
           {view.kind === 'org' && <OrgPage />}
-          {view.kind === 'board' && <BoardPage />}
+          {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage key={view.team} id={view.team} />)}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
           {view.kind === 'missions' && <MissionsPage />}

@@ -10,6 +10,7 @@ import type { Pool, PoolClient } from "pg";
 
 import { AdministrationRefusal } from "../../shared/administration";
 import {
+  AGENT_LIMITS,
   agentsMentioned,
   mentionedHandles,
   refuseAgent,
@@ -29,6 +30,7 @@ import { tooLongForAgents } from "./agent-replies";
 import { ownerIdIn, presentPerson } from "./agents";
 import { withAttachments } from "./attachment-store";
 import { setAsideError } from "./channel-keeping";
+import { forLead, UNASKED } from "./channel-routing";
 import { conversationAt, conversationEvents } from "./chat";
 import type { ChatDelivery, PostgresChat } from "./chat";
 import { historyLimit, sees, threadSummaryColumn, toMessage } from "./opening";
@@ -170,19 +172,23 @@ async function uncall(
       : agentsMentioned(mentionedHandles(message.text), rows).filter(
           (agent) => !named.has(agent.id)
         );
-  if (taken.length === 0) {
+  // Nobody asked for the lead's: it stops even once it began, when the new words are for someone or too long for it.
+  const led = !forLead(text, AGENT_LIMITS.input);
+  if (taken.length === 0 && !led) {
     return [];
   }
   const { rows: ended } = await c.query<Ended>(
     `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $3
-      WHERE request_id = $1 AND agent_id = ANY($2) AND status = 'pending'
+      WHERE request_id = $1 AND ((agent_id = ANY($2) AND status = 'pending')
+         OR ($4 AND status IN ('pending', 'running') AND ${UNASKED}))
       RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
-    [message.id, taken.map((agent) => agent.id), now]
+    [message.id, taken.map((agent) => agent.id), now, led]
   );
   return ended;
 }
 
-// An agent still on its way to the message takes no more than a send lets through: the rest would be cut in silence.
+// An agent still on its way to the message takes no more than a send lets through: the rest would be cut in silence. The
+// lead already stepped back (`uncall`).
 async function refuseTooLong(c: PoolClient, message: Own): Promise<void> {
   const { rowCount } = await c.query(
     "SELECT 1 FROM agent_replies WHERE request_id = $1 AND status IN ('pending', 'running') LIMIT 1",
@@ -356,7 +362,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

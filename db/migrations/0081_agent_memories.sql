@@ -23,12 +23,12 @@ CREATE INDEX agent_memories_by_message ON agent_memories (message_id);
 
 -- The proposal's args are the text, as the person reads it before deciding.
 ALTER TABLE tool_approvals DROP CONSTRAINT tool_approvals_tool_check;
-ALTER TABLE tool_approvals ADD CONSTRAINT tool_approvals_tool_check CHECK (tool IN ('create_channel', 'create_task', 'remember', 'service_propose'));
+ALTER TABLE tool_approvals ADD CONSTRAINT tool_approvals_tool_check CHECK (tool IN ('create_channel', 'create_task', 'create_routine', 'remember', 'service_propose'));
 
 -- Receipts store the operation name only, never the memory.
 ALTER TABLE reply_receipts DROP CONSTRAINT reply_receipts_tool_check;
 ALTER TABLE reply_receipts ADD CONSTRAINT reply_receipts_tool_check CHECK (tool IN (
-  'create_channel', 'create_task', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read',
+  'create_channel', 'create_task', 'create_routine', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read',
   'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories',
   'search_threads', 'read_thread', 'service_tools', 'service_read', 'service_propose'
 ));

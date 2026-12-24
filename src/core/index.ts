@@ -3615,6 +3615,7 @@ const api: Handlers = {
   // One DM per agent and person.
   openDm: ({ agentId }, ctx) => dmFor(ctx, agentId),
   // PostgreSQL's (src/server/postgres-agents.ts): here agents are made and changed with saveAgent.
+  setChannelAnswers: () => postgresOnly(),
   createAgent: () => postgresOnly(),
   releaseAgent: () => postgresOnly(),
   draftAgent: () => postgresOnly(),
@@ -4869,6 +4870,12 @@ const api: Handlers = {
   setTeamManagers: postgresOnly,
   setTeamGrants: postgresOnly,
   teamLosses: postgresOnly,
+  teamBoards: postgresOnly,
+  teamBoard: postgresOnly,
+  saveTeamCard: postgresOnly,
+  moveTeamCard: postgresOnly,
+  removeTeamCard: postgresOnly,
+  setTeamColumns: postgresOnly,
   readNotices: postgresOnly,
   aiSettings: postgresOnly,
   aiOptions: postgresOnly,

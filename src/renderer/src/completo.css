@@ -200,9 +200,37 @@
 :root[data-skin] .topbar__topic {
   font-size: 13.5px;
 }
+/* The conversation's header and the workspace beside it are one line across the window: the same height, from
+   the same top. The line under the header is in its height, so the workspace leaves it out of its own. */
 @media (min-width: 761px) {
-  :root[data-skin] .app:not([data-density='compact']) .topbar {
-    height: 60px;
+  :root[data-skin] .app {
+    --head-h: 60px;
+  }
+  :root[data-skin] .app[data-density='compact'] {
+    --head-h: 46px;
+  }
+  /* On a Mac the window's buttons are in this line, at the start of it, and stay at one height. */
+  :root[data-skin][data-os='mac'] .app {
+    --head-h: 60px;
+  }
+  :root[data-skin][data-os='mac'] .bar-head {
+    --sky: 0px;
+  }
+  :root[data-skin][data-os='mac'] .bar-head .workspace {
+    padding-left: var(--buttons-w);
+  }
+  :root[data-skin] .app .topbar {
+    height: var(--head-h);
+  }
+  :root[data-skin] .app .bar-head {
+    min-height: calc(var(--head-h) + var(--sky));
+  }
+  :root[data-skin] .app .bar-head:not(.has-landscape) {
+    height: calc(var(--head-h) + var(--sky));
+  }
+  :root[data-skin] .app .bar-head .workspace {
+    top: var(--sky);
+    height: calc(var(--head-h) - 1px);
   }
 }
 :root[data-skin] .conversation .msg__author {
@@ -1506,7 +1534,7 @@ button.agent-hero__face {
 /* The rail alone is wider on a Mac (desktop.css), and this window is outside the app's element. */
 @media (min-width: 761px) {
   :root[data-os='mac']:has(.app.is-collapsed:not(.is-focused)) .notices {
-    left: 90px;
+    left: calc(var(--buttons-w) + 12px);
   }
 }
 @media (max-width: 560px) {

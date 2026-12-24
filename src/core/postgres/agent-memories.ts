@@ -1,4 +1,4 @@
-// What an agent keeps of a conversation on PostgreSQL (docs/postgres-agent-memories.md, migration 0078): short notes it
+// What an agent keeps of a conversation on PostgreSQL (docs/postgres-agent-memories.md, migration 0081): short notes it
 // proposed there (`remember`, src/shared/tool-approvals.ts) and whoever asked approved, word for word.
 //
 // A memory is used only where it was born, and only while everyone who reads that conversation now could read a message

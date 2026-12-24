@@ -1,14 +1,15 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel, or the board a to-do went to), refused, expired,
+// again, and the card says what it heard: done (with the new channel, or where a to-do or a routine went), refused, expired,
 // not run or failed; a memory shows whole, as the agent would keep it; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
-import { serves } from '../served'
+import { describeSchedule } from '../../../shared/types'
+import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { Icon } from './ui'
 
@@ -45,6 +46,11 @@ const MEMORY_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   refused: 'ui.toolApprovals.memoryRefused',
   revoked: 'ui.toolApprovals.memoryRevoked'
 }
+const ROUTINE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  ...CHANNEL_KEYS,
+  done: 'ui.toolApprovals.routineDone',
+  failed: 'ui.toolApprovals.routineFailed'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -57,7 +63,7 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   reconnected: 'ui.toolApprovals.serviceReconnected'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -75,6 +81,24 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
       {due !== undefined && <p className="approval__why">{L('ui.toolApprovals.taskDue', { day: new Date(`${due}T00:00:00Z`).toLocaleDateString(locale(), { dateStyle: 'full', timeZone: 'UTC' }) })}</p>}
       <p className="approval__why">{byAgent ? L('ui.toolApprovals.taskByAgent', { agent: agent ?? L('ui.pages.agent') }) : L('ui.toolApprovals.taskUnassigned')}</p>
       {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.taskOnlyYou')}</p>}
+    </>
+  )
+}
+
+// A routine whole, as it would run. The server keeps the times by its own clock, so the card names it.
+function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_routine' }> }): ReactNode {
+  const { name, prompt, schedule, status } = proposal
+  return (
+    <>
+      <h3 className="approval__title" tabIndex={-1}>
+        {L('ui.toolApprovals.addRoutine')} <strong>{name}</strong>
+      </h3>
+      <p className="approval__why">{L('ui.toolApprovals.routineWhen', { when: describeSchedule(schedule), zone: serverTimeZone() ?? 'UTC' })}</p>
+      <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.routineRequest')}>
+        {prompt}
+      </p>
+      {agent !== undefined && <p className="approval__why">{L('ui.toolApprovals.routineHere', { agent })}</p>}
+      {status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.routineOnlyYou')}</p>}
     </>
   )
 }
@@ -97,6 +121,9 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
       </>
     )
   }
+  if (proposal.tool === 'create_routine') {
+    return <ProposedRoutine agent={agent} proposal={proposal} />
+  }
   if (proposal.tool === 'service_propose') {
     return (
       <>
@@ -118,6 +145,64 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
       </h3>
       {proposal.channelTopic !== undefined && <p className="approval__why">{L('ui.toolApprovals.topic', { topic: proposal.channelTopic })}</p>}
       <p className="approval__why">{L('ui.toolApprovals.onlyYou')}</p>
+    </>
+  )
+}
+
+// Where what it made is now, for whoever may open that page.
+function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
+  return (
+    <>
+      {proposal.tool === 'create_channel' && proposal.channelId && (
+        <>
+          {' '}
+          <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
+            {L('ui.toolApprovals.open', { name: proposal.channelName })}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'create_task' && serves('tasks') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'board' })
+            }}
+          >
+            {L('ui.toolApprovals.openBoard')}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'create_routine' && serves('listRoutines') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'routines' })
+            }}
+          >
+            {L('ui.toolApprovals.openRoutines')}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'remember' && serves('agentMemories') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'memory' })
+            }}
+          >
+            {L('ui.toolApprovals.openMemory')}
+          </button>
+        </>
+      )}
     </>
   )
 }
@@ -161,42 +246,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
         {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
-        {ended && proposal.tool === 'create_channel' && proposal.channelId && (
-          <>
-            {' '}
-            <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
-              {L('ui.toolApprovals.open', { name: proposal.channelName })}
-            </button>
-          </>
-        )}
-        {proposal.tool === 'create_task' && ended === 'done' && serves('tasks') && (
-          <>
-            {' '}
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                navigate({ kind: 'board' })
-              }}
-            >
-              {L('ui.toolApprovals.openBoard')}
-            </button>
-          </>
-        )}
-        {proposal.tool === 'remember' && ended === 'done' && serves('agentMemories') && (
-          <>
-            {' '}
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                navigate({ kind: 'memory' })
-              }}
-            >
-              {L('ui.toolApprovals.openMemory')}
-            </button>
-          </>
-        )}
+        {ended === 'done' && <WhereItWent proposal={proposal} />}
       </div>
     </div>
   )
