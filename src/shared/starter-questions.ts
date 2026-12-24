@@ -2,7 +2,7 @@
 // made for (agent-templates.ts). Each works with no document and no connector.
 import type { AgentTemplateId } from "./agent-templates";
 import { AGENT_TEMPLATES } from "./agent-templates";
-import { L } from "./lang";
+import { inLang, L, LANGS } from "./lang";
 
 const QUESTIONS: Record<AgentTemplateId, readonly string[]> = {
   blank: [],
@@ -33,11 +33,14 @@ const QUESTIONS: Record<AgentTemplateId, readonly string[]> = {
   ],
 };
 
-// An agent keeps the role its template gave it, not the template. A role in
-// someone's own words has no questions.
+// An agent keeps the role its template gave it, not the template, and in the
+// language of whoever made it. A role in someone's own words has no questions.
 export const questionsFor = (role: string | undefined): string[] => {
+  const kept = role?.trim();
   const template = AGENT_TEMPLATES.find(
-    (t) => "role" in t && L(t.role) === role?.trim()
+    (t) =>
+      "role" in t &&
+      LANGS.some((code) => inLang(code, () => L(t.role)) === kept)
   );
   return template === undefined
     ? []

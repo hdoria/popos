@@ -81,6 +81,16 @@ describe("the questions a new conversation offers", () => {
     }
   );
 
+  it("knows a job whose role was kept in another language, and asks in this one", () => {
+    setLang("pt");
+    const { role } = jobFrom("support");
+    setLang("en");
+    const inEnglish = questionsFor(jobFrom("support").role);
+    expect(inEnglish).toHaveLength(3);
+    expect(questionsFor(role)).toStrictEqual(inEnglish);
+    expect(lang()).toBe("en");
+  });
+
   it("offers none for a role in someone's own words", () => {
     expect(questionsFor("Cuida das compras")).toStrictEqual([]);
     expect(questionsFor("")).toStrictEqual([]);
