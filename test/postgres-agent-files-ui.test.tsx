@@ -205,7 +205,7 @@ describe('sending pictures and PDFs to an agent', () => {
 
   // The server calls no one with the files there, and would refuse the message (channel-routing.ts).
   it('is offered only with an @ where someone chose who answers', async () => {
-    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'setChannelAnswers'] } } as never)
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'setChannelAnswers'] } })
     fake = { ...fake, conversations: [dm, { ...channel, members: ['a1'], answers: 'lead', lead: 'a1' }, pair] }
     await act(async () => {
       draftFor('ch1').setItems([picture])
