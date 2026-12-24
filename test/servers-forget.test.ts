@@ -2,7 +2,7 @@
 // key ends on the server too, and whoever forgets one that doesn't confirm it
 // hears so.
 import {
-  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -82,8 +82,6 @@ beforeEach(() => {
   signOut.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
-  // Windows deletes no read-only file.
-  chmodSync(file(), 0o600);
   rmSync(dir, { force: true, recursive: true });
 });
 
@@ -177,7 +175,8 @@ describe("forgetting a server", () => {
     [
       "the list can't be saved",
       () => {
-        chmodSync(file(), 0o400);
+        // What it is written to before it takes the list's place.
+        mkdirSync(`${file()}.tmp`);
       },
     ],
   ])(

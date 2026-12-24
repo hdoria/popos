@@ -6,7 +6,7 @@
 // session (cookies, storage), apart from this app's and from the others'.
 import { BrowserWindow, dialog, session, shell, WebContentsView, type MenuItemConstructorOptions, type Session, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { L } from '../shared/lang'
@@ -105,8 +105,15 @@ export class Servers {
     }
   }
 
+  // Whole, or not at all: a full disk leaves the list as it was.
+  private write(list: Saved[]): void {
+    const temp = `${this.file()}.tmp`
+    writeFileSync(temp, JSON.stringify(list, null, 2), { mode: 0o600 })
+    renameSync(temp, this.file())
+  }
+
   private save(list: Saved[]): void {
-    writeFileSync(this.file(), JSON.stringify(list, null, 2), { mode: 0o600 })
+    this.write(list)
     this.deps.changed()
     this.deps.lent?.(this.lentLinks())
   }
@@ -498,7 +505,7 @@ export class Servers {
     const s = list.find((x) => x.id === id)
     if (!s || !!s.open === open) return
     s.open = open
-    writeFileSync(this.file(), JSON.stringify(list, null, 2), { mode: 0o600 })
+    this.write(list)
   }
 
   // Forgetting a server: its window, its cookie and storage, its saved access, and its key on the server. Settings
