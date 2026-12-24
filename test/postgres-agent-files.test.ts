@@ -363,6 +363,39 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     await expect(replyOf(after)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: true })
   }, 90_000)
 
+  it('counts someone suspended among those who read the channel, and not someone removed', async () => {
+    const fake = fakeService()
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const ana = await newcomer(queue)
+    const away = await newcomer(queue)
+    const gone = await newcomer(queue)
+    await queue.agents.create(FIXTURE.owner, { name: 'Waiting', handle: 'waiting' })
+    const conversationId = await queue.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-suspended', people: [ana] })
+    const share = async (): Promise<string> => {
+      await send(queue, ana, { conversationId, text: '@waiting look', images: [image('a.png')], shareFiles: true })
+      return await lastRequest(conversationId)
+    }
+
+    // Came in after the message and is only suspended: they come back to read the answer, and never see the file.
+    const held = await share()
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, away] })
+    await queue.admin.suspendPerson(FIXTURE.owner, away)
+    const first = await server(alpha, { service: fake.service })
+    await first.settle()
+    await expect(replyOf(held)).resolves.toStrictEqual({ status: 'refused', reason: 'revoked', shares_files: true })
+    expect(fake.bodies).toHaveLength(0)
+    await stopLast()
+
+    // Came in after the message too, and was removed: nobody is left to read the answer without the file.
+    const sent = await share()
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, away, gone] })
+    await queue.admin.removePerson(FIXTURE.owner, gone)
+    const second = await server(alpha, { service: fake.service })
+    await second.settle()
+    await expect(replyOf(sent)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: true })
+    expect(fake.bodies).toHaveLength(1)
+  }, 90_000)
+
   it('reads the files again when the call starts, and sends nothing once access or the files changed', async () => {
     const fake = fakeService()
     const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
