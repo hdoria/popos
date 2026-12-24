@@ -81,7 +81,7 @@ import { asReacted, forgetReactions, noteReactions, withReactions } from './reac
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -929,7 +929,7 @@ function apply(e: CoreEvent): void {
     // A revocation can change the audience without changing the document or question.
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
-    if (lost || e.type === 'docs' || e.type === 'agent_replies' || (e.type === 'inbox' && !e.inbox)) refreshInbox()
+    if (lost || e.type === 'docs' || (e.type === 'agent_replies' && !onlyStepsMoved(e)) || (e.type === 'inbox' && !e.inbox)) refreshInbox()
     if (e.type === 'inbox' && e.inbox) {
       inboxRead++
       trackExpiry(e.inbox)
