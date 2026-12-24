@@ -22,6 +22,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
@@ -281,6 +282,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
     ]);
+    await skipFirstSetup(owner);
     await owner.locator(FIELD).waitFor();
     const channel = owner.url();
 

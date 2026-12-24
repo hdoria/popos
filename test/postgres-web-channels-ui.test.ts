@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
+import { skipFirstSetup } from './helpers/first-setup'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -23,7 +24,7 @@ const BUILT = join(REPO, 'out', 'main', 'server.js')
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const SHOTS = process.env['CHANNELS_SHOTS']
 const FIELD = '.composer__field textarea'
-const SERVED = ['snapshot', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'editThreadSummary', 'channelSummary', 'editSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
+const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'editThreadSummary', 'channelSummary', 'editSummary', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'createChannel', 'openPair', 'renameChannel', 'setTopic', 'setThreads']
 const CHANNEL_SUMMARY = 'A equipe reservou o auditório para terça.'
 const SUMMARY = 'Reunião reservada na terça-feira.'
 const FIRST_LABEL = 'Comissão do projeto'
@@ -159,6 +160,7 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
     await owner.goto(`${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
 
     const people = new PostgresPeople(admin)

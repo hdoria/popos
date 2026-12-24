@@ -12,6 +12,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from 'playwrig
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { skipFirstSetup } from './helpers/first-setup'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -88,6 +89,12 @@ describe.skipIf(!ready)('suspending an account in the browser on PostgreSQL', ()
   const pairWith = async (page: Page, link: string): Promise<void> => {
     await page.goto(link)
     await Promise.all([page.waitForURL(`${url()}/`), page.locator('form[action="./pair"] button').click()])
+    // The owner's first time here, and nobody else's.
+    const setup = page.locator('.first-setup')
+    await setup.or(page.locator(FIELD)).waitFor()
+    if ((await setup.count()) > 0) {
+      await skipFirstSetup(page)
+    }
     await page.locator(FIELD).waitFor()
   }
   const card = (page: Page, title: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })

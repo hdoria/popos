@@ -4,6 +4,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- **On PostgreSQL, a new installation starts with its first agent.** The owner's first link opens on two questions: what the first agent does and who will talk to it, which says what AI to connect. The agent's conversation opens next, with questions to start from. It can be skipped and taken up again, and installations that have or had an agent or an AI don't see it. See [The first setup](docs/first-setup.md).
+
 ### Changed
 
 - **`docker-compose.yml` sets `TUCANO_PROXY_ELSEWHERE=1`.** With `TUCANO_TRUST_PROXY=1`, the server no longer reads the forwarded address of what connects from its own container. If your proxy shares that container's network (`network_mode: service:tucano`), set `TUCANO_PROXY_ELSEWHERE=0` in `.env`, or everyone counts as one visitor.
