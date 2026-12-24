@@ -2,7 +2,7 @@
 // The change holds the conversation's row, so it waits for a send, a summary or an answer in progress there, and they
 // see it once it commits. Whoever reads the message hears of it as it is now, after what was said there before.
 //
-// A deleted message keeps its row and loses its words and files. Nothing the installation made by itself still says
+// A deleted message keeps its row and loses its words, files and reactions. Nothing the installation made by itself still says
 // them: a summary that covers the message goes, and so do its unread marks and the answers still on their way to it.
 // What people copied on purpose, and what others wrote after reading it, stays.
 import type { Pool, PoolClient } from "pg";
@@ -31,6 +31,7 @@ import { conversationAt, conversationEvents } from "./chat";
 import type { ChatDelivery, PostgresChat } from "./chat";
 import { historyLimit, sees, threadSummaryColumn, toMessage } from "./opening";
 import type { MessageRow } from "./opening";
+import { withReactions } from "./reaction-store";
 import { Refusal } from "./refusal";
 
 // The message as its row has it now.
@@ -223,7 +224,7 @@ async function rewrite(
   };
 }
 
-// Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
+// Its words, files and reactions go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
 // asked, or proposed and nobody decided, is closed. Those rows stay, since what an agent looks up still tells its answer
 // from one that asks or proposes nothing, but without what they said. Undefined when it was deleted before.
 async function erase(
@@ -240,6 +241,9 @@ async function erase(
     [message.id, now]
   );
   await c.query("DELETE FROM message_attachments WHERE message_id = $1", [
+    message.id,
+  ]);
+  await c.query("DELETE FROM message_reactions WHERE message_id = $1", [
     message.id,
   ]);
   const unread = await c.query("DELETE FROM unread WHERE message_id = $1", [
@@ -352,8 +356,11 @@ async function asRead(
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]
   );
   const messages = new Map(rows.map((r) => [r.id, toMessage(r)]));
-  const complete = await withAttachments(c, [...messages.values()]);
-  const files = new Map(complete.map((m) => [m.id, m.attachments]));
+  const complete = await withReactions(
+    c,
+    await withAttachments(c, [...messages.values()])
+  );
+  const whole = new Map(complete.map((m) => [m.id, m]));
   const people = new Map(audience.map((q) => [q.id, q]));
   return rows.flatMap((row): ChatDelivery[] => {
     const message = toMessage(row);
@@ -361,11 +368,15 @@ async function asRead(
     if (!reader || !visibleAt(reader, conversation, message.at, limit)) {
       return [];
     }
-    const attachments = files.get(message.id);
+    const { attachments, reactions } = whole.get(message.id) ?? message;
     return [
       {
         event: {
-          message: { ...message, ...(attachments ? { attachments } : {}) },
+          message: {
+            ...message,
+            ...(attachments ? { attachments } : {}),
+            ...(reactions ? { reactions } : {}),
+          },
           type: "message_changed",
         },
         to: reader.id,

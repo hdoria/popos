@@ -9,6 +9,7 @@ import type { Answer, Decision } from './questions'
 import type { ToolProposalView } from './tool-approvals'
 import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
+import type { MessageReaction } from './reactions'
 import { L, locale, type Lang } from './lang'
 
 export type AgentColor = 'sky' | 'indigo' | 'violet' | 'rose' | 'amber' | 'green' | 'teal' | 'graphite'
@@ -699,6 +700,8 @@ export interface Message {
   // stays where it was, with its thread.
   editedAt?: number
   deletedAt?: number
+  // PostgreSQL: the reactions it has (src/shared/reactions.ts). None: it has no list.
+  reactions?: MessageReaction[]
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it

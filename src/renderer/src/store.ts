@@ -78,6 +78,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
+import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
@@ -581,7 +582,7 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
   const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
     .then(({ messages: page, since }) => {
       if (read !== conversationRevision(conversationId)) return
-      const messages = asChanged(page, started)
+      const messages = asReacted(asChanged(page, started), started)
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
         return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
@@ -608,7 +609,7 @@ export async function loadTasks(): Promise<void> {
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 export async function loadThread(rootId: string): Promise<void> {
   const read = historyClock
-  const list = asChanged(await call('threadMessages', { rootId }).catch((): Message[] => []), read)
+  const list = asReacted(asChanged(await call('threadMessages', { rootId }).catch((): Message[] => []), read), read)
   const id = list[0]?.conversationId
   if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
@@ -953,10 +954,16 @@ function apply(e: CoreEvent): void {
   if (e.type === 'message_changed') {
     historyClock += 1
     noteChanged(e.message, historyClock)
+    // It comes with the reactions it has now: none, once deleted.
+    noteReactions(e.message.id, e.message.reactions ?? [], historyClock)
     // What an agent still asked for on a deleted message is nobody's to decide any more.
     if (e.message.deletedAt !== undefined && serves('inbox')) {
       refreshInbox('keep')
     }
+  }
+  if (e.type === 'message_reactions') {
+    historyClock += 1
+    noteReactions(e.messageId, e.reactions, historyClock)
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
@@ -975,6 +982,11 @@ function apply(e: CoreEvent): void {
         const root = messageById(s, e.rootId, id)
         if (!conv || !root || !canReadThreadSummary(s, conv, root) || e.summary.at <= (root.threadSummary?.at ?? 0)) return s
         return { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), { ...root, threadSummary: e.summary }) } }
+      }
+      case 'message_reactions': {
+        const id = e.conversationId
+        const message = messageById(s, e.messageId, id)
+        return message ? { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), withReactions(message, e.reactions)) } } : s
       }
       case 'message': {
         if (e.attemptStart) thoughts.clear([e.message.id])
@@ -1306,6 +1318,7 @@ export async function start(): Promise<void> {
   historyOpening = ++historyClock
   removedAt.clear()
   forgetChanged()
+  forgetReactions()
   loadingOlder.clear()
   lastIndex.clear()
   live.clear()

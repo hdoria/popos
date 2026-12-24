@@ -19,6 +19,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | --- | --- | --- |
 | Texto | O novo no lugar do antigo, com "(editada)" e o horário. O antigo não fica guardado | Sai do banco. No lugar fica "Mensagem apagada", com a conversa que nasceu dela |
 | Fotos e arquivos da mensagem | Ficam | Saem do banco, também para quem tem o endereço deles |
+| Reações | Ficam | Saem do banco, e ninguém reage mais a ela |
 | Busca | Acha o texto novo | Não acha mais |
 | Não lidas | Não muda | Deixa de contar |
 | Páginas abertas de quem lê | Mudam, na ordem em que as coisas aconteceram na conversa | Igual |
@@ -80,7 +81,7 @@ A lista de citações de uma resposta de agente aponta para a mensagem. Quem abr
 
 ## No banco
 
-A migração `0069_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `messages`. Uma mensagem apagada mantém a linha, para a conversa que nasceu dela continuar no lugar, e o banco recusa que ela tenha texto. Duas colunas guardam o que a edição não deixaria mais saber: `sent_with_handles`, em `messages`, diz se a mensagem citava alguém quando foi enviada; `summary_through`, em `conversations`, diz até que mensagem a IA leu para fazer o resumo privado, e a migração a preenche nos resumos que já existiam. A migração também aceita sem texto uma pergunta cancelada (`agent_questions`) e sem o resumo criptográfico um recibo de envio (`message_receipts`).
+A migração `0070_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `messages`. Uma mensagem apagada mantém a linha, para a conversa que nasceu dela continuar no lugar, e o banco recusa que ela tenha texto. Duas colunas guardam o que a edição não deixaria mais saber: `sent_with_handles`, em `messages`, diz se a mensagem citava alguém quando foi enviada; `summary_through`, em `conversations`, diz até que mensagem a IA leu para fazer o resumo privado, e a migração a preenche nos resumos que já existiam. A migração também aceita sem texto uma pergunta cancelada (`agent_questions`) e sem o resumo criptográfico um recibo de envio (`message_receipts`).
 
 As páginas usam `editMessage` e `deleteMessage`. A mudança chega como `message_changed`, com a mensagem inteira como está agora, só a quem a lê.
 

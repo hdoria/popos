@@ -143,7 +143,8 @@ import { useDictation, VoiceButton } from './Dictation'
 import { ArtifactCard, ArtifactGallery, BrowserCard, ServiceCard, SidePanel, WidenButton } from './Panel'
 import { onComposerImages } from '../composer-attach'
 import { describeRoutine, when } from './Routines'
-import { Popover } from './Pages'
+import { Popover } from './Popover'
+import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reactions'
 import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
@@ -976,7 +977,7 @@ const backstageRow = (message: Message): ReactNode => <MessageRow message={messa
 // `plain`: as a thread's own heading, where a request reads whole.
 // `earlier`: the replies this one goes on from (continuations), shown in its activity instead of on their own.
 export const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, ask, askReplies, fold = false, earlier = NO_REPLIES }: { message: Message; grouped: boolean; replies?: Message[]; plain?: boolean; ask?: Message; askReplies?: Message[]; fold?: boolean; earlier?: Message[] }): ReactNode {
-  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen, mine } = useStore((s) => ({
+  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen, mine, reacts } = useStore((s) => ({
     me: s.me, team: teamMode(s), leve: isLeve(s),
     agent: message.author.kind === 'agent' ? agentById(s, message.author.id) : undefined,
     approval: message.run?.approvalId ? s.approvals.find((a) => a.id === message.run!.approvalId) : undefined,
@@ -984,7 +985,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     other: message.author.kind === 'person' && !isMine(s, message.author) ? personName(s, message.author.id) : undefined,
     liveBrowser: message.author.kind === 'agent' && liveBrowserOn(s, message),
     threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id,
-    mine: plain !== true && changeable(s, message)
+    mine: plain !== true && changeable(s, message),
+    reacts: reactable(s, message)
   }))
   const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
   const editing = mine && opened
@@ -1040,7 +1042,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // A shared source copies only a final message's text. The server checks access again at save time.
   const keepText = onPostgres() && serves('wikiKeepMessage') && where === 'open' && !!message.text.trim() &&
     (message.author.kind === 'person' || (message.author.kind === 'agent' && (!message.run || message.run.status === 'done')))
-  const hasFooter = keepText || (mine && !editing) || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
+  const hasFooter = keepText || (mine && !editing) || reacts || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
   const resumable = !!message.run && (message.run.status === 'paused' || (CUT.includes(message.run.status) && canContinue(message.run)))
   const retryable = !!message.run && (['failed', 'stopped', 'interrupted'].includes(message.run.status) || (message.run.status === 'limit_reached' && (!agent || !overMonthlyLimit(agent.used, agent.limit))))
 
@@ -1107,7 +1109,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               ))}
             </div>
           )}
-          {mine && !editing && (
+          {reacts && <LeveReactions message={message} end tools={mine && !editing ? <OwnMessageTools message={message} onEdit={edit} /> : undefined} />}
+          {!reacts && mine && !editing && (
             <span className="lvm__tools">
               <OwnMessageTools message={message} onEdit={edit} />
             </span>
@@ -1175,6 +1178,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               )}
             </div>
           )}
+          {reacts && <LeveReactions message={message} end={false} />}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
       </div>
@@ -1342,6 +1346,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         )}
         {/* (Not while what it handed on is still out: the line above says that, and the work isn't over.) */}
         {message.run && !quiet && <Activity message={message} earlier={earlier} quiet={quiet} ended={ended} />}
+        {reacts && <ReactionRow message={message} />}
         {(hasFooter || resumable || retryable) && (
           <div className="msg__meta">
             {resumable && (
@@ -1355,6 +1360,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               <span className="msg__tools">
                 {copyable && <CopyMarkdown text={message.text} />}
                 {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
+                {reacts && <ReactionTools message={message} end={isMe} />}
                 {mine && !editing && <OwnMessageTools message={message} onEdit={edit} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>

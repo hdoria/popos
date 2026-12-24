@@ -21008,6 +21008,136 @@ button.agent-card__now:hover {
   font-size: 11.5px;
 }
 
+/* The reactions to a message, under it: one chip each, with how many put it there, mine in the accent. */
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.msg--me .reactions,
+.lvm--me .reactions {
+  justify-content: flex-end;
+}
+.reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: var(--transition-ui);
+}
+.reaction:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.reaction[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.reaction:disabled {
+  cursor: default;
+}
+.reaction__emoji {
+  font-size: 15px;
+  line-height: 1;
+}
+.popover__panel.reaction-pop {
+  width: max-content;
+  min-width: 0;
+  max-width: min(280px, calc(100vw - 48px));
+  padding: 8px;
+  /* Under the last message, it scrolls in whole, its edge included. */
+  scroll-margin: 8px;
+}
+.reaction-pop::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  width: 1px;
+  height: 8px;
+}
+.reaction-pick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+}
+.reaction-pick button {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  font-size: 20px;
+  cursor: pointer;
+}
+.reaction-pick button:hover {
+  background: var(--hover);
+}
+.reaction-pick button[aria-pressed='true'] {
+  background: var(--accent-soft);
+}
+.reaction-who {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+.reaction-pick + .reaction-who {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.reaction-who li {
+  display: flex;
+  gap: 8px;
+  line-height: 1.35;
+}
+/* Open, its message draws over the ones below, as a note's does. */
+.messages .msg:has(.reaction-tools [aria-expanded='true']) {
+  content-visibility: visible;
+  position: relative;
+  z-index: 2;
+}
+.msg__tools:has([aria-expanded='true']) {
+  opacity: 1;
+}
+/* On a phone the panel opens from the start of the row, not from the button: there, it always fits. */
+@media (max-width: 760px) {
+  .msg__meta:has(.reaction-tools),
+  .lvm__reactions {
+    position: relative;
+  }
+  .reaction-tools .popover {
+    position: static;
+  }
+}
+@media (pointer: coarse) {
+  .reaction {
+    min-height: 36px;
+    padding: 0 12px;
+  }
+  .reaction-pick button {
+    min-width: 46px;
+    min-height: 46px;
+  }
+}
+
 /* What every approval says the same way, and why the router picked who it did: behind a "?". */
 .approval__help,
 .system-line__help {
@@ -22662,6 +22792,16 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .conversation .msg--agent:hover .msg__meta,
 .conversation .msg--agent .msg__meta:focus-within {
   opacity: 1;
+}
+/* What one of them opened stays in sight while it is open, wherever the pointer goes. */
+.conversation .msg--agent .msg__meta:has([aria-expanded='true']) {
+  opacity: 1;
+}
+/* A touch screen has no pointer to hover with: there, the footer is simply there. */
+@media (hover: none) {
+  .conversation .msg--agent .msg__meta {
+    opacity: 1;
+  }
 }
 /* It takes little room while hidden: no gap under every reply. */
 .conversation .msg--agent .msg__meta {

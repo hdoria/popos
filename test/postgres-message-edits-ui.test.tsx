@@ -292,6 +292,16 @@ const news = async (e: CoreEvent) => {
     emit(e);
   });
 };
+const reactButton = () => row(mine.id)!.querySelector(".reaction-tools button");
+// Noa reacts to my message.
+const reacted = async () => {
+  await news({
+    conversationId: room.id,
+    messageId: mine.id,
+    reactions: [{ emoji: "🎉", people: ["noa"] }],
+    type: "message_reactions",
+  });
+};
 const changed = async (message: Partial<Message>) => {
   await news({ type: "message_changed", message: { ...mine, ...message } });
 };
@@ -668,6 +678,65 @@ describe("an open search", () => {
       });
     }
   );
+});
+
+describe("its reactions", () => {
+  const served: Method[] = [...methods, "react"];
+  const reactions = [{ emoji: "👍", people: ["noa"] }];
+
+  it("stay with new words, beside the ways to change it, and go with a deleted message", async () => {
+    for (const light of [false, true]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page is shared: its steps go in order
+      await show([{ ...mine, reactions }], { light, served });
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await changed({ editedAt: 20, reactions, text: "On Tuesday" });
+      const line = reactButton()!.closest(
+        light ? ".lvm__reactions" : ".msg__tools"
+      );
+      expect(line!.contains(editButton()!)).toBeTruthy();
+      expect(line!.contains(deleteButton()!)).toBeTruthy();
+      expect(row(mine.id)!.querySelector(".reaction")).not.toBeNull();
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await changed({ deletedAt: 30, text: "" });
+      expect(row(mine.id)!.querySelector(".reaction")).toBeNull();
+      expect(reactButton()).toBeNull();
+    }
+  });
+
+  it("are the ones it has now, whatever a page on its way still brings", async () => {
+    const page = [{ ...mine, reactions }];
+    const read = async (then: () => Promise<void>) => {
+      await show([theirs], { served, since: 11 });
+      let arrive: (page: Message[]) => void = noop;
+      inThread.mockReturnValueOnce(
+        new Promise((resolve) => {
+          arrive = resolve;
+        })
+      );
+      let done: Promise<void> | undefined;
+      await act(async () => {
+        done = store.loadThread(mine.id);
+      });
+      await then();
+      await act(async () => {
+        arrive(page);
+        await done;
+      });
+      return row(mine.id)!;
+    };
+    const both = await read(async () => {
+      await changed({ editedAt: 20, reactions, text: "On Tuesday" });
+      await reacted();
+    });
+    expect(both.textContent).toContain("On Tuesday");
+    expect(both.querySelector(".reactions")!.textContent).toContain("🎉");
+    const none = await read(async () => {
+      await reacted();
+      await changed({ deletedAt: 20, text: "" });
+    });
+    expect(none.textContent).toContain(L("ui.ownMessage.deleted"));
+    expect(none.querySelector(".reactions")).toBeNull();
+  });
 });
 
 describe("what was read before the change", () => {

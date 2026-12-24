@@ -162,7 +162,7 @@ export const conversations = pgTable(
     agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
     summary: text('summary'),
     summaryAt: int8('summary_at'),
-    // 0069: the last message the AI service read for it. None: written by hand.
+    // 0070: the last message the AI service read for it. None: written by hand.
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
@@ -215,7 +215,7 @@ export const messages = pgTable(
     threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
     seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
-    // 0069: its author changed its words, or deleted it. A deleted one has none.
+    // 0070: its author changed its words, or deleted it. A deleted one has none.
     editedAt: int8('edited_at'),
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
@@ -477,7 +477,7 @@ export const messageReceipts = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull(),
     messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
-    // 0069: none once the message was edited or deleted.
+    // 0070: none once the message was edited or deleted.
     contentHash: text('content_hash'),
     at: int8('at').notNull()
   },
@@ -515,6 +515,22 @@ export const messageAttachments = pgTable(
     check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
     check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+// 0069: a person's reactions to a message (src/shared/reactions.ts).
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    emoji: text('emoji').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.personId, t.emoji] }),
+    check('message_reactions_emoji_check', sql.raw('((length(emoji) >= 1) AND (length(emoji) <= 16))')),
+    index('message_reactions_by_person').on(t.personId)
   ]
 )
 

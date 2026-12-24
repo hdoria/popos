@@ -87,6 +87,7 @@ export const NEEDS: Record<Method, Need> = {
   editMessage: 'anyone',
   deleteMessage: 'anyone',
   sendMessage: 'anyone',
+  react: 'anyone',
   typing: 'anyone',
   olderMessages: 'anyone',
   threadMessages: 'anyone',

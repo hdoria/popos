@@ -35,6 +35,7 @@ import { permissionsIn } from './administration'
 import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
+import { withReactions } from './reaction-store'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
 
@@ -190,8 +191,8 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const pages = await firstPages(db, ids, page, limit)
   const picked = await pagedMessages(db, pages, page, limited, limit, person.id)
   const cut = [...new Set(picked.filter((m) => m.hidden).map((m) => m.conversation_id))]
-  // Each with the details of its pictures and files, never their bytes (attachment-store.ts).
-  const messages = await withAttachments(db, picked.filter((m) => !m.hidden).map(toMessage))
+  // Each with its reactions and the details of its pictures and files, never their bytes (attachment-store.ts).
+  const messages = await withReactions(db, await withAttachments(db, picked.filter((m) => !m.hidden).map(toMessage)))
   const since: Record<string, number> = {}
   const shown = new Set(cut)
   for (const p of pages) {

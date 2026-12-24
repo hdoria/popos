@@ -2668,6 +2668,44 @@ button.lv-grow-row:hover {
     opacity: 1;
   }
 }
+/* Reactions: the ones it has always show; the button that puts one, when the message is pointed at, or always on a touch
+   screen. Without any, the row takes back most of the space it keeps, so the conversation stays as tight as it was. */
+.lvm__reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lvm__reactions .reactions {
+  margin-top: 0;
+}
+.lvm__reactions:not(.has-reactions) {
+  margin: -6px 0 -18px;
+}
+.lvm__reactions .lvm__tools {
+  margin: 0;
+}
+.lvm__reactions .reaction-tools {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.lvm:hover .reaction-tools,
+.lvm:focus-within .reaction-tools,
+.reaction-tools:has([aria-expanded='true']) {
+  opacity: 1;
+}
+.lvm:has(.reaction-tools [aria-expanded='true']) {
+  position: relative;
+  z-index: 2;
+}
+@media (hover: none) {
+  .lvm__reactions:not(.has-reactions) {
+    margin-bottom: 0;
+  }
+  .lvm__reactions .reaction-tools {
+    opacity: 1;
+  }
+}
 .lvm__note {
   margin: 0;
   color: var(--lv-ink-3);
