@@ -9,6 +9,7 @@ import type {
   AgentFileExport,
   AgentFileFinding,
   AgentFileImport,
+  AgentFileLeft,
   AgentFilePreview,
 } from "../../../shared/agent-transfer";
 import { L } from "../../../shared/lang";
@@ -96,6 +97,14 @@ const Choice = ({
   </>
 );
 
+const FOUND: Record<AgentFileFinding["kind"], string> = {
+  email: "ui.agentTransfer.found.email",
+  link: "ui.agentTransfer.found.link",
+  number: "ui.agentTransfer.found.number",
+  person: "ui.agentTransfer.found.person",
+  secret: "ui.agentTransfer.found.secret",
+};
+
 const Findings = ({ findings }: { findings: AgentFileFinding[] }): ReactNode =>
   findings.length > 0 && (
     <section className="note">
@@ -103,7 +112,7 @@ const Findings = ({ findings }: { findings: AgentFileFinding[] }): ReactNode =>
       <ul className="agent-transfer__list">
         {findings.map(({ kind, text, where }) => (
           <li key={`${kind} ${where} ${text}`}>
-            {L(`ui.agentTransfer.found.${kind}`)} · {where}: <code>{text}</code>
+            {L(FOUND[kind])} · {where}: <code>{text}</code>
           </li>
         ))}
       </ul>
@@ -287,7 +296,7 @@ export const PickAgentFile = ({
       // A character is one byte at least: this one is too long whatever it says.
       const text = file.size > AGENT_FILE.text * 4 ? null : await file.text();
       if (text === null || text.length > AGENT_FILE.text) {
-        setError(L("core.agentTransfer.tooLong"));
+        setError(L("shared.agentTransfer.tooLong"));
       } else {
         const preview = await call("previewAgentFile", { text });
         if (shown.current) {
@@ -327,6 +336,15 @@ export const PickAgentFile = ({
       <Failure error={error} />
     </div>
   );
+};
+
+const LEFT: Record<AgentFileLeft, string> = {
+  access: "ui.agentTransfer.left.access",
+  channels: "ui.agentTransfer.left.channels",
+  models: "ui.agentTransfer.left.models",
+  routines: "ui.agentTransfer.left.routines",
+  skills: "ui.agentTransfer.left.skills",
+  structure: "ui.agentTransfer.left.structure",
 };
 
 const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
@@ -392,7 +410,7 @@ const Entering = ({ preview }: { preview: AgentFilePreview }): ReactNode => (
         <strong>{L("ui.agentTransfer.left")}</strong>
         <ul className="agent-transfer__list">
           {preview.left.map((what) => (
-            <li key={what}>{L(`ui.agentTransfer.left.${what}`)}</li>
+            <li key={what}>{L(LEFT[what])}</li>
           ))}
         </ul>
       </section>

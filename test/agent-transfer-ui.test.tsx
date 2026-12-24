@@ -402,10 +402,10 @@ describe("agents in a file", () => {
     asked = [];
     const read = vi.fn<() => Promise<string>>();
     await pick({ size: 4_000_001, text: read });
-    expect(alert()).toBe(L("core.agentTransfer.tooLong"));
+    expect(alert()).toBe(L("shared.agentTransfer.tooLong"));
     expect(read).not.toHaveBeenCalled();
     await pick(fileOf("x".repeat(1_000_001)));
-    expect(alert()).toBe(L("core.agentTransfer.tooLong"));
+    expect(alert()).toBe(L("shared.agentTransfer.tooLong"));
     expect(calls()).toStrictEqual([]);
   });
 });

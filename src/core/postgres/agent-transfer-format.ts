@@ -59,7 +59,7 @@ const refuse = (
   key: string,
   values?: Record<string, number | string>
 ): never => {
-  throw new Refusal(L(key, values));
+  throw new Refusal(L(key, { ...values }));
 };
 const broken = (): never => refuse("core.agentTransfer.broken");
 const badAgent = (n: number, part: string): never =>
@@ -72,7 +72,7 @@ export const tooMany = (): never =>
     agents: AGENT_FILE.agents,
     skills: AGENT_FILE.skills,
   });
-export const tooLong = (): never => refuse("core.agentTransfer.tooLong");
+export const tooLong = (): never => refuse("shared.agentTransfer.tooLong");
 
 // ---------- Writing ----------
 

@@ -214,7 +214,7 @@ describe("what goes in the file", () => {
       record({ handle: `a${i}x`, id: `id-${i}`, instructions: long })
     );
     expect(() => writeAgentFile(agents, [])).toThrow(
-      L("core.agentTransfer.tooLong")
+      L("shared.agentTransfer.tooLong")
     );
   });
 });
@@ -332,7 +332,7 @@ describe("a file of ours", () => {
     expect(read(file({ skills: lots.slice(1) })).skills).toHaveLength(recipes);
     expect(refusedFile(file({ skills: lots }))).toBe(tooMany);
     expect(refused("x".repeat(AGENT_FILE.text + 1))).toBe(
-      L("core.agentTransfer.tooLong")
+      L("shared.agentTransfer.tooLong")
     );
     expect(refusedFile(file({ agents: [], skills: [] }))).toBe(
       L("core.agentTransfer.none")
