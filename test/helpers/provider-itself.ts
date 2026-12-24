@@ -60,7 +60,7 @@ export abstract class ProviderItself {
     await once(server, "listening");
   }
 
-  private async heard(
+  protected async heard(
     req: IncomingMessage,
     res: ServerResponse
   ): Promise<void> {

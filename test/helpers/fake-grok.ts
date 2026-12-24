@@ -60,20 +60,27 @@ const ask = async (what, body) => await (await fetch("BRAIN_URL/" + what, { meth
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const read = (f) => (existsSync(f) ? readFileSync(f, "utf-8") : "");
 const after = (flag) => args[args.indexOf(flag) + 1];
-const signedIn = () => read(file).length > 2;
-const renew = () => writeFileSync(file, read(file) + " renewed", { mode: 0o600 });
+const signedInAs = () => {
+  try {
+    return Object.values(JSON.parse(read(file)))[0]?.key ?? "";
+  } catch {
+    return "";
+  }
+};
+const signIn = (key) => writeFileSync(file, JSON.stringify({ "https://auth.x.ai::fixture": { key, refresh_token: "fixture" } }), { mode: 0o600 });
+const renew = () => signIn(signedInAs() + " renewed");
 if (args[0] === "logout") {
-  await ask("logout", read(file));
+  await ask("logout", signedInAs());
   rmSync(file, { force: true });
   process.exit(0);
 }
 if (args[0] === "models") {
-  const how = signedIn() ? await ask("look", {}) : "over";
+  const how = signedInAs() ? await ask("look", {}) : "none";
   // It says how the sign-in was before it renewed it.
-  const near = how === "renews" && !read(file).endsWith(" renewed");
+  const near = how === "renews" && !signedInAs().endsWith(" renewed");
   if (near) renew();
-  if (how === "over" && existsSync(file)) writeFileSync(file, "{}");
-  const said = near || how === "down" || how === "over" ? "You are not authenticated." : "You are logged in with grok.com.";
+  if (how === "over") writeFileSync(file, "{}");
+  const said = near || ["down", "none", "over"].includes(how) ? "You are not authenticated." : "You are logged in with grok.com.";
   process.stdout.write(said + "\n\nAvailable models:\n  * grok-4.6 (default)\n", () => process.exit(0));
   await new Promise(() => {});
 }
@@ -92,14 +99,14 @@ if (args[0] === "login") {
   }
   if (how === "no-file") process.exit(0);
   if (how === "cut") process.kill(process.pid, "SIGKILL");
-  writeFileSync(file, name, { mode: 0o600 });
+  signIn(name);
   if (how === "killed") process.kill(process.pid, "SIGKILL");
   process.stderr.write("Signed in as ana@example.com\n");
   process.exit(0);
 }
 const ends = (more) => say({ type: "result", subtype: "error_during_execution", is_error: true, ...more });
 const init = (more) => say({ type: "system", subtype: "init", permissionMode: after("--permission-mode"), skills: [], ...more });
-if (!signedIn()) {
+if (!signedInAs()) {
   init({ permissionMode: "default", tools: [], mcp_servers: [] });
   ends({ errors: ["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"] });
   process.exit(1);
@@ -114,7 +121,7 @@ if (url !== undefined) {
 const streamed = (type) => args.includes("--include-partial-messages") && say({ type: "stream_event", event: { type } });
 const turn = async () => {
   const answer = await ask("turn", {
-    account: read(file), args, env: process.env, tools, prompt: JSON.parse(read(after("--prompt-file"))),
+    account: signedInAs(), args, env: process.env, tools, prompt: JSON.parse(read(after("--prompt-file"))),
     files: { agent: read(after("--agent")), authorities: read(process.env.SSL_CERT_FILE), config },
   });
   if (answer.renews) renew();

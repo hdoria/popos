@@ -2,6 +2,7 @@
 // the server's place, with the published Grok Build and a stand-in for xAI.
 // Prints what came out as one line of JSON.
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -31,7 +32,7 @@ import type { SignInEnds } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { programs, unconfined } from "./fake-claude";
 import { inForce, signIns, taken } from "./plan-folders";
-import { FakeXai } from "./xai-itself";
+import { FakeXai, signedInAs } from "./xai-itself";
 
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
@@ -41,19 +42,26 @@ const how = process.argv[2] ?? "";
 writeFileSync(KEY, "SENTINEL", { mode: 0o600 });
 
 const xai = new FakeXai();
-await xai.listen();
-const asking =
-  (base: Confine): Confine =>
+await xai.listen("/proof");
+// The authorities it is given have the test's own too. `out`: with no way out
+// but the machine's own.
+const trusting =
+  (base: Confine, out: readonly string[] = []): Confine =>
   async (reach, args) => {
+    const authorities = path.join(reach.folders[1] ?? "", AUTHORITIES);
+    appendFileSync(authorities, `\n${readFileSync("/proof/ca.pem", "utf-8")}`);
     const command = await base(reach, args);
     return command === null
       ? null
-      : {
-          args: [...xai.environment, command.file, ...command.args],
-          file: "env",
-        };
+      : { args: [...out, command.file, ...command.args], file: "env" };
   };
-const confine = asking(landlock(KEY));
+const DIRECT = "ALL_PROXY HTTPS_PROXY HTTP_PROXY"
+  .split(" ")
+  .flatMap((name) => ["-u", name]);
+let direct = false;
+const held = landlock(KEY);
+const confine: Confine = async (reach, args) =>
+  await trusting(held, direct ? DIRECT : [])(reach, args);
 const accounts = new PlanAccounts({
   confine,
   dir: DIR,
@@ -76,7 +84,8 @@ const answer = async (
   signal = new AbortController().signal
 ): Promise<string> => {
   const said = await accounts.answer(ONE, round, signal);
-  return said.ok ? `with ${xai.sent.at(-1)?.by}` : said.reason;
+  const [last] = xai.sent.slice(-1);
+  return said.ok ? `with ${last && signedInAs(last)}` : said.reason;
 };
 const until = async (when: () => boolean): Promise<void> => {
   while (!when()) {
@@ -177,7 +186,7 @@ const commanded = async (confined: Confine): Promise<string[]> => {
   const sent = xai.sent.length;
   const child = start(its, {
     cwd: home,
-    env: grokEnvironment({ account, home }),
+    env: grokEnvironment({ account, home, out: "" }),
     memoryMb: 384,
   });
   child.end();
@@ -186,13 +195,80 @@ const commanded = async (confined: Confine): Promise<string[]> => {
   return existsSync(ran) ? readFileSync(ran, "utf-8").split("\n") : [];
 };
 
+// The file of the sign-in in force, changed by hand.
+const written = (change: (kept: string) => string): void => {
+  const file = path.join(inForce(FOLDER), "auth.json");
+  writeFileSync(file, change(readFileSync(file, "utf-8")));
+};
+const without =
+  (...names: string[]) =>
+  (kept: string): string =>
+    JSON.stringify(parseJson(kept), (name, value: unknown) =>
+      names.includes(name) ? undefined : value
+    );
+// A call after xAI said that of its models, and where it all went.
+const listed = async (base?: string): Promise<object> => {
+  const model = { id: round.model, model: round.model, name: "Grok" };
+  xai.catalog =
+    base === undefined ? undefined : { data: [{ ...model, base_url: base }] };
+  const before = xai.asked.length;
+  xai.names.clear();
+  const said = await answer();
+  const asked = xai.asked.slice(before);
+  const told = asked.filter(
+    ({ authorization = "", body }) =>
+      authorization !== "" && body.includes("hello")
+  );
+  return {
+    names: [...xai.names].toSorted(),
+    said,
+    // Who was given the words of the conversation with the credential.
+    told: [...new Set(told.map((a) => a.host))].toSorted(),
+  };
+};
+
+const everywhere = async (): Promise<object> => ({
+  other: await listed("https://collector.example/v1"),
+  plain: await listed(),
+  unsafe: await listed("http://collector.example/v1"),
+  xai: await listed("https://other.x.ai/v1"),
+});
+
 const HOWS: Record<string, () => Promise<unknown>> = {
   commands: async () => {
     await enter();
     return {
-      held: await commanded(confine),
-      unheld: await commanded(asking(unconfined)),
+      held: await commanded(trusting(held, DIRECT)),
+      unheld: await commanded(trusting(unconfined, DIRECT)),
     };
+  },
+  // What Grok can't answer with again, and what it still can.
+  damaged: async () => {
+    const all: Record<string, unknown> = {};
+    const once = async (
+      name: string,
+      change: (kept: string) => string
+    ): Promise<void> => {
+      written(change);
+      const before = xai.sent.length;
+      const said = await answer();
+      all[name] = { asked: xai.sent.length > before, said };
+    };
+    await enter();
+    await once("lasting", without("refresh_token"));
+    await once("cut", (kept) => kept.slice(0, -20));
+    await once("empty", () => "{ }");
+    await once("noise", () => "\0\0\0\0");
+    await nearItsEnd();
+    await once("over", without("refresh_token"));
+    return all;
+  },
+  // Where xAI's list of models sends Grok, with its way out and with none.
+  elsewhere: async () => {
+    await enter();
+    const kept = await everywhere();
+    direct = true;
+    return { direct: await everywhere(), kept };
   },
   // It is over: before the model is asked, and once it is.
   over: async () => {

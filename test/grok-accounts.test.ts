@@ -2,6 +2,7 @@
 // stand-in for the program: test/helpers/fake-grok.ts. What every program
 // shares is in claude-accounts.test.ts.
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -41,6 +42,7 @@ import type {
 } from "./helpers/fake-grok";
 import { Gate } from "./helpers/gate";
 import { inForce, signIns, taken } from "./helpers/plan-folders";
+import { ledTo } from "./helpers/way-out";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -176,6 +178,38 @@ describe.runIf(unix)("a call to Grok", () => {
     expect(existsSync(env.HOME ?? "/")).toBeFalsy();
     expect(files?.authorities).toContain("BEGIN CERTIFICATE");
     expect(readdirSync(folder)).toStrictEqual(["auth.json"]);
+  });
+
+  // xAI's list of models may name any address for one, and Grok would take the
+  // question and the account's credential there.
+  it("has a way out to the names it needs of xAI's and to no other", async () => {
+    await signIn(ONE, "one");
+    await host.answer(of(ONE), ROUND, never);
+    const {
+      ALL_PROXY,
+      HTTP_PROXY,
+      HTTPS_PROXY = "",
+      NO_PROXY,
+    } = fake.calls[0]?.env ?? {};
+    expect([ALL_PROXY, HTTP_PROXY]).toStrictEqual([HTTPS_PROXY, HTTPS_PROXY]);
+    // Our own list of tools is here.
+    expect(NO_PROXY).toBe("127.0.0.1");
+    for (const to of [
+      "collector.example:443",
+      "code.grok.com:443",
+      "api.x.ai:443",
+      "x.ai:443",
+      "a.auth.x.ai:443",
+      "auth.x.ai.collector.example:443",
+      "auth.x.ai:80",
+      "127.0.0.1:443",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(ledTo(HTTPS_PROXY, to)).resolves.toBe(403);
+    }
+    await expect(fetch(HTTPS_PROXY)).resolves.toHaveProperty("status", 403);
+    await host.close();
+    await expect(fetch(HTTPS_PROXY)).rejects.toThrow("fetch failed");
   });
 
   it("leaves Grok the two tools that reach ours, and nothing else of its own", async () => {
@@ -565,6 +599,66 @@ describe.runIf(unix)("a call to Grok", () => {
     });
   });
 
+  // Grok says the same of it as of one xAI can't renew just now, and leaves it.
+  it.each([
+    ["cut", (whole: string) => whole.slice(0, -20)],
+    ["no words of its own", () => "\0\0\0\0"],
+    ["a record of nobody", () => "{ }"],
+    ["a list", () => "[]"],
+    [
+      "nothing to renew it with",
+      (whole: string) => whole.replace("refresh_token", "other"),
+    ],
+    [
+      "an empty word to renew it with",
+      (whole: string) => whole.replace('"fixture"}', '""}'),
+    ],
+  ])(
+    "asks for another sign-in where the file has %s",
+    async (_what, damaged) => {
+      await signIn(ONE, "one");
+      const file = path.join(inForce(folderOf(ONE)), "auth.json");
+      const whole = readFileSync(file, "utf-8");
+      const left = damaged(whole);
+      expect(left).not.toBe(whole);
+      writeFileSync(file, left);
+      look = () => "down";
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+        ok: false,
+        reason: "signed-out",
+      });
+      expect(fake.calls).toHaveLength(0);
+      // It takes nothing from there: a new sign-in does.
+      expect(readFileSync(file, "utf-8")).toBe(left);
+    }
+  );
+
+  // Root reads it all the same.
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps an account whose file it can't read",
+    async () => {
+      await signIn(ONE, "one");
+      const file = path.join(inForce(folderOf(ONE)), "auth.json");
+      chmodSync(file, 0o000);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual(
+        UNASKED
+      );
+      chmodSync(file, 0o600);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: true,
+      });
+    }
+  );
+
+  it("answers with a sign-in that still works, whatever there is to renew it with", async () => {
+    await signIn(ONE, "one");
+    const file = path.join(inForce(folderOf(ONE)), "auth.json");
+    writeFileSync(file, JSON.stringify({ later: { key: "one" } }));
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
   it("asks for another sign-in once Grok let go of the one it had, then and at the server's start", async () => {
     await signIn(ONE, "one");
     await signIn(TWO, "two");
@@ -611,7 +705,7 @@ describe.runIf(unix)("the sign-in of a call to Grok that is stopped", () => {
     gate.open();
     const file = path.join(inForce(folderOf(ONE)), "auth.json");
     await vi.waitFor(() => {
-      expect(readFileSync(file, "utf-8")).toBe("one renewed");
+      expect(readFileSync(file, "utf-8")).toContain("one renewed");
     });
     respond = ({ account }) => ({ text: `from ${account}` });
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
@@ -648,7 +742,7 @@ describe.runIf(unix)("the sign-in of a call to Grok that is stopped", () => {
       gate.open();
       const file = path.join(inForce(folderOf(ONE)), "auth.json");
       await vi.waitFor(() => {
-        expect(readFileSync(file, "utf-8")).toBe("one renewed");
+        expect(readFileSync(file, "utf-8")).toContain("one renewed");
       });
     }
   );

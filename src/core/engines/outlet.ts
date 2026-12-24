@@ -1,7 +1,7 @@
 // The one way out a program is given: to its provider's own names, as a proxy
-// on this machine's own address. What a workspace sends can name another
-// address, and Codex asks things of it, with the account's credential, before
-// it can say that it was sent anything (docs/adr/0012).
+// on this machine's own address. What a workspace sends Codex, or xAI's list of
+// models tells Grok, can name another address, and the program asks things of
+// it with the account's credential before it says anything (docs/adr/0012).
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { Server } from "node:http";

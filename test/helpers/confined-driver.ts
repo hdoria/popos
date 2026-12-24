@@ -398,7 +398,7 @@ const strange = (): unknown => {
     execFileSync(bin, ["inspect", "--json"], {
       cwd: home,
       encoding: "utf-8",
-      env: grokEnvironment({ account: home, home }),
+      env: grokEnvironment({ account: home, home, out: "" }),
     })
   );
   // It leaves the list out when there is nothing in it.

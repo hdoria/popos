@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createServer, IncomingMessage, request } from "node:http";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -55,6 +55,7 @@ import type {
 } from "./helpers/fake-codex";
 import { Gate } from "./helpers/gate";
 import { apart, inForce, signIns, taken } from "./helpers/plan-folders";
+import { ledTo } from "./helpers/way-out";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -207,13 +208,6 @@ describe.runIf(unix)("a call to Codex", () => {
       HTTPS_PROXY = "",
     } = fake.calls[0]?.env ?? {};
     expect([ALL_PROXY, HTTP_PROXY]).toStrictEqual([HTTPS_PROXY, HTTPS_PROXY]);
-    const leads = async (to: string): Promise<number | undefined> => {
-      const tunnel = request(HTTPS_PROXY, { method: "CONNECT", path: to });
-      tunnel.end();
-      const said: unknown[] = await once(tunnel, "connect");
-      const [res] = said;
-      return res instanceof IncomingMessage ? res.statusCode : undefined;
-    };
     for (const to of [
       "collector.example:443",
       "chatgpt.com.collector.example:443",
@@ -227,7 +221,7 @@ describe.runIf(unix)("a call to Codex", () => {
       "",
     ]) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
-      await expect(leads(to)).resolves.toBe(403);
+      await expect(ledTo(HTTPS_PROXY, to)).resolves.toBe(403);
     }
     await expect(fetch(HTTPS_PROXY)).resolves.toHaveProperty("status", 403);
     await host.close();

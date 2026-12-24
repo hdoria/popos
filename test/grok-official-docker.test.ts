@@ -1,13 +1,16 @@
 // The published Grok Build, signed in to a made-up account in the server's
 // container, with a stand-in for xAI: a sign-in from its page to its record,
 // what is left of one given up, and one renewed as its reply is stopped. Needs
-// Docker, and runs only with CONFINED_PROOF=1 and GROK_PROGRAM, the path of
+// Docker and openssl, and runs only with CONFINED_PROOF=1 and GROK_PROGRAM, the path of
 // the published program for Linux. What a call may reach is in
 // plan-confined-docker.test.ts.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { certificates } from "./helpers/certificates";
 import { serverContainer } from "./helpers/server-container";
 import type { ServerContainer } from "./helpers/server-container";
+
+const NAMES = ["*.x.ai", "x.ai", "*.grok.com", "grok.com", "collector.example"];
 
 const { CONFINED_PROOF: proof, GROK_PROGRAM: grok = "" } = process.env;
 
@@ -17,11 +20,20 @@ describe.skipIf(proof !== "1" || grok === "")(
     let container: ServerContainer | undefined;
     const inside = (how: string): unknown =>
       JSON.parse(
-        container?.run([how], ["--volume", `${grok}:/program:ro`]) ?? "null"
+        container?.run(
+          [how],
+          [
+            "--volume",
+            `${grok}:/program:ro`,
+            "--volume",
+            `${container?.dir}/resolv.conf:/etc/resolv.conf:ro`,
+          ]
+        ) ?? "null"
       );
 
     beforeAll(async () => {
       container = await serverContainer("grok-official-driver.ts");
+      certificates(container.dir, NAMES);
     }, 60_000);
 
     afterAll(() => {
@@ -79,6 +91,40 @@ describe.skipIf(proof !== "1" || grok === "")(
         asked: { asked: true, said: "signed-out" },
         lost: ["one"],
         near: { asked: false, said: "signed-out" },
+      });
+    }, 180_000);
+
+    it("asks for another sign-in where the file is damaged, and answers while the one there works", () => {
+      const over = { asked: false, said: "signed-out" };
+      expect(inside("damaged")).toStrictEqual({
+        cut: over,
+        empty: over,
+        lasting: { asked: true, said: "with fixture-1-0" },
+        noise: over,
+        over,
+      });
+    }, 180_000);
+
+    // xAI's list of models may name an address for one, and Grok takes the
+    // question and the account's credential there. It sends what is said to
+    // code.grok.com besides. The first half is worth something only while the
+    // second holds.
+    it("goes nowhere but to the names it needs of xAI's", () => {
+      const model = "cli-chat-proxy.grok.com";
+      const nowhere = { names: [model], said: "unavailable", told: [] };
+      expect(inside("elsewhere")).toMatchObject({
+        direct: {
+          other: { told: ["code.grok.com", "collector.example"] },
+          plain: { told: [model, "code.grok.com"] },
+          unsafe: { names: [model, "code.grok.com", "collector.example"] },
+          xai: { told: ["code.grok.com", "other.x.ai"] },
+        },
+        kept: {
+          other: nowhere,
+          plain: { names: [model], said: "with fixture-1-0", told: [model] },
+          unsafe: { ...nowhere, said: "rejected" },
+          xai: nowhere,
+        },
       });
     }, 180_000);
 
