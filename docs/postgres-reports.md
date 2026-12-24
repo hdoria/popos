@@ -69,7 +69,7 @@ A call that waits its turn in a subscription holds its room while it waits. This
 
 `usage().limit.held` is the part of the count that is only room: of calls in progress, and of those that ended without a final count. The card shows it apart from the total. One person can fill the month this way, by sending large files and stopping each reply: a PDF of 8 MB holds about 420,000 tokens. The card shows that this happened but not who did it, and there is no limit per person yet.
 
-At the limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki and questions say the same to whoever asked. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
+At the limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki, questions and drafts of agents say the same to whoever asked. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
 
 The count belongs to the month in which the call left, by the server's clock. Deleting a conversation or purging a person doesn't lower it. If the count can't be read, nothing is sent and the call fails as `unavailable`. If it can't be corrected afterwards, the answer goes out and the whole room stays counted. A restored backup comes back with the limit and the count it had.
 

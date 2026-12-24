@@ -597,6 +597,30 @@ describe("making an agent on PostgreSQL", () => {
       expect(sent).toMatchObject([{ instructions: "Mine." }]);
     });
 
+    it("still leads back to a draft once the service is off and the description erased", async () => {
+      await describeJob();
+      await submit();
+      await type(field("ui.newAgent.describeLabel"), "");
+      await click(button("shared.agentTemplates.blank"));
+      await settle(() => {
+        setAgentAccess({ manage: true, service: "unavailable" });
+      });
+      await click(button("ui.newAgent.describe"));
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+    });
+
+    it("drops what the server said of the agent when another draft is asked for", async () => {
+      await describeJob();
+      await submit();
+      refusal = { error: "Full" };
+      await submit();
+      expect(alert()).toContain("Full");
+      await click(button("ui.newAgent.redraft"));
+      expect(alert()).toBeUndefined();
+    });
+
     it("writes it with the model picked for the agent", async () => {
       options = { accounts: [], default: null, providers: ["anthropic"] };
       await describeJob();
@@ -636,6 +660,12 @@ describe("making an agent on PostgreSQL", () => {
       await submit();
       expect(drafts).toHaveLength(2);
       expect(sent).toStrictEqual([]);
+      await settle(() => {
+        held?.();
+      });
+      // Typing over the description says it no more.
+      await type(field("ui.newAgent.describeLabel"), "Answers about pay");
+      expect(find('[role="status"]').textContent).toBe("");
     });
 
     it("asks for no other draft while the agent is being made", async () => {

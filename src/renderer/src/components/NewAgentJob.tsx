@@ -28,6 +28,8 @@ type Start = "described" | AgentTemplateId;
 interface Described {
   access: DraftAccess[];
   error: string | null;
+  // The draft just arrived, and nothing was written over the description since.
+  fresh: boolean;
   text: string;
 }
 
@@ -59,6 +61,7 @@ export const useJob = (available: boolean): Work => {
   const [described, setDescribed] = useState<Described>({
     access: [],
     error: null,
+    fresh: false,
     text: "",
   });
   const [drafting, setDrafting] = useState(false);
@@ -68,7 +71,7 @@ export const useJob = (available: boolean): Work => {
   const brief = described.text.trim().length < DRAFT_JOB.min;
   return {
     describe: (text) => {
-      setDescribed((was) => ({ ...was, error: null, text }));
+      setDescribed((was) => ({ ...was, error: null, fresh: false, text }));
     },
     described,
     draft: async (ai) => {
@@ -76,14 +79,14 @@ export const useJob = (available: boolean): Work => {
         return;
       }
       setDrafting(true);
-      setDescribed((was) => ({ ...was, error: null }));
+      setDescribed((was) => ({ ...was, error: null, fresh: false }));
       try {
         const { access, ...job } = await call("draftAgent", {
           job: described.text.trim(),
           ...(ai ? { ai } : {}),
         });
         setTyped((was) => ({ ...was, described: job }));
-        setDescribed((was) => ({ ...was, access }));
+        setDescribed((was) => ({ ...was, access, fresh: true }));
       } catch (error_) {
         const error = message(error_);
         setDescribed((was) => ({ ...was, error }));
@@ -93,7 +96,11 @@ export const useJob = (available: boolean): Work => {
     drafting,
     // In use, it outlives the service: taking it away would hide what was typed
     // there. A draft asked for meanwhile is refused with the reason.
-    drafts: available || start === "described" || described.text !== "",
+    drafts:
+      available ||
+      start === "described" ||
+      described.text !== "" ||
+      typed.described !== undefined,
     job: typed[start] ?? jobFrom(start === "described" ? "blank" : start),
     setJob: (job) => {
       setTyped((was) => ({ ...was, [start]: job }));
@@ -143,10 +150,12 @@ const Starts = ({
 
 const DescribeField = ({
   ai,
+  onChange,
   saving,
   work: { describe, described, draft, drafting, undrafted },
 }: {
   ai?: AiChoice | null;
+  onChange: () => void;
   saving: boolean;
   work: Work;
 }): ReactNode => (
@@ -171,10 +180,7 @@ const DescribeField = ({
     </label>
     <span className="sr-only" role="status">
       {drafting && L("ui.newAgent.drafting")}
-      {!drafting &&
-        !undrafted &&
-        described.error === null &&
-        L("ui.newAgent.drafted")}
+      {!drafting && described.fresh && L("ui.newAgent.drafted")}
     </span>
     {described.error !== null && (
       <p className="field__error" role="alert">
@@ -189,6 +195,7 @@ const DescribeField = ({
           aria-disabled={drafting}
           disabled={saving || described.text.trim().length < DRAFT_JOB.min}
           onClick={() => {
+            onChange();
             void draft(ai);
           }}
           type="button"
@@ -282,7 +289,14 @@ export const JobStep = ({
         }}
         work={work}
       />
-      {fromText && <DescribeField ai={ai} saving={saving} work={work} />}
+      {fromText && (
+        <DescribeField
+          ai={ai}
+          onChange={onChange}
+          saving={saving}
+          work={work}
+        />
+      )}
       {fromText && !undrafted && <AccessNeeded access={described.access} />}
       {!undrafted && (
         <JobFields

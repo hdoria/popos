@@ -314,7 +314,7 @@ While agents are paused:
 - The routine clock runs nothing and leaves each deadline in place.
 - Approving what an agent proposed is refused. The proposal keeps waiting until it expires, and refusing it still works. An approved call to a connected service that has not left yet ends as `revoked`, even if agents work again before it would. One that has left runs to its end.
 
-The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents.
+The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents, a draft of an agent.
 
 Resuming sends nothing again. The person who asked can [try again](#trying-again-and-continuing-an-answer). A routine whose time passed during the pause runs once if it is up to 12 hours late, as [after downtime](postgres-routines.md#dispatch-and-recovery).
 
