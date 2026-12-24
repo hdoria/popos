@@ -1,5 +1,6 @@
-// The tables in 0078_team_board.sql (team-board.ts). As in schema.ts, checks
-// use PostgreSQL's spelling so the catalog test compares them exactly.
+// The tables in 0078_team_board.sql and 0079_team_card_comments.sql
+// (team-board.ts). As in schema.ts, checks use PostgreSQL's spelling so the
+// catalog test compares them exactly.
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -84,5 +85,26 @@ export const teamCards = pgTable(
       t.columnId,
       sql`${sql.identifier(t.position.name)}`
     ),
+  ]
+);
+
+export const teamCardComments = pgTable(
+  "team_card_comments",
+  {
+    cardId: text("card_id")
+      .notNull()
+      .references(() => teamCards.id, { onDelete: "cascade" }),
+    createdAt: int8("created_at").notNull(),
+    editedAt: int8("edited_at"),
+    id: text("id").primaryKey(),
+    personId: text("person_id").references(() => people.id),
+    text: text("text").notNull(),
+  },
+  (t) => [
+    check(
+      "team_card_comments_text_check",
+      sql.raw("((length(text) >= 1) AND (length(text) <= 2000))")
+    ),
+    index("team_card_comments_by_card").on(t.cardId, t.createdAt, t.id),
   ]
 );

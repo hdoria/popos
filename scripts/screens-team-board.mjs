@@ -1,8 +1,8 @@
 // A team's board on PostgreSQL (docs/postgres-team-board.md): the columns and
-// their cards, a card open at the side, one dragged with the mouse, the window
-// that edits the columns, someone who may not change them, and a phone. The
-// fake server keeps the board and applies each change, so what is on the screen
-// is what it answered. Made-up people.
+// their cards, a card open at the side with what was said on it, one dragged
+// with the mouse, the window that edits the columns, someone who may not change
+// them, and a phone. The fake server keeps the board and applies each change, so
+// what is on the screen is what it answered. Made-up people.
 import assert from "node:assert/strict";
 
 import {
@@ -18,7 +18,8 @@ import {
 /** @typedef {import("./screens/lib.mjs").ScreenMeasurement} Measured */
 /** @typedef {import("../src/shared/team-board").TeamBoard} TeamBoard */
 /** @typedef {import("../src/shared/team-board").TeamBoardRight} Right */
-/** @typedef {import("../src/shared/team-board").TeamCard} TeamCard */
+/** @typedef {import("../src/shared/team-board").TeamBoardCard} TeamCard */
+/** @typedef {import("../src/shared/team-board").TeamCardComment} Comment */
 /** @typedef {(event: { id: string; type: string }) => void} Tell */
 /** @typedef {{ before?: string; column: string; id: string }} Move */
 /** @typedef {{ language: string; theme: string }} Prefs */
@@ -60,8 +61,8 @@ const card = (id, columnId, title, more = {}) => ({
 const boardFor = (right) => ({
   cards: [
     card("quote", "todo", "Enviar a proposta revisada para a padaria", {
+      comments: 3,
       dueAt: midday(4),
-      notes: "Usar a tabela nova de preços e mandar por e-mail.",
       personId: "ana",
     }),
     card("visit", "todo", "Marcar a visita ao depósito"),
@@ -93,39 +94,88 @@ const news = (tell) => {
   tell({ id: "sales", type: "team_board" });
 };
 
-/** @type {(board: TeamBoard) => Parameters<typeof withApp>[0]["calls"]} */
-const serverOf = (board) => ({
-  /** @type {(asked: Move, tell: Tell) => void} */
-  moveTeamCard: ({ before, column, id }, tell) => {
-    const cards = board.cards.filter((c) => c.id !== id);
-    const at = cards.findIndex((c) => c.id === before);
-    const moved = board.cards.filter((c) => c.id === id);
-    cards.splice(
-      at === -1 ? cards.length : at,
-      0,
-      ...moved.map((c) => ({ ...c, columnId: column }))
-    );
-    board.cards = cards;
-    news(tell);
-  },
-  removeTask: () => null,
-  removeTeamCard: () => null,
-  saveTask: () => null,
-  /** @type {(asked: { card: { title: string } }, tell: Tell) => TeamCard} */
-  saveTeamCard: ({ card: { title } }, tell) => {
-    const added = card("new", "todo", title);
-    board.cards = [added, ...board.cards];
-    news(tell);
-    return added;
-  },
-  setTeamColumns: () => board.columns,
-  tasks: () => [],
-  teamBoard: () => board,
-  teamBoards: () => [
-    { id: "ops", name: "Operações" },
-    { id: "sales", name: "Vendas" },
-  ],
+/** @type {(id: string, personId: string, minutes: number, text: string, more?: Partial<Comment>) => Comment} */
+const comment = (id, personId, minutes, text, more = {}) => ({
+  createdAt: Date.now() - minutes * 60_000,
+  id,
+  personId,
+  text,
+  ...more,
 });
+
+/** @type {() => Comment[]} */
+const talk = () => [
+  comment(
+    "ask",
+    "maria",
+    64 * 60,
+    "A padaria pediu o preço por quilo.\nDá pra mandar as duas contas?"
+  ),
+  comment("answer", "reader", 90, "Dá. Vou pôr uma embaixo da outra.", {
+    editedAt: Date.now(),
+  }),
+  comment("last", "bruno", 5, "Já deixei a tabela na pasta de Vendas."),
+];
+
+/** @type {(board: TeamBoard) => Parameters<typeof withApp>[0]["calls"]} */
+const serverOf = (board) => {
+  const said = talk();
+  return {
+    /** @type {(asked: Move, tell: Tell) => void} */
+    moveTeamCard: ({ before, column, id }, tell) => {
+      const cards = board.cards.filter((c) => c.id !== id);
+      const at = cards.findIndex((c) => c.id === before);
+      const moved = board.cards.filter((c) => c.id === id);
+      cards.splice(
+        at === -1 ? cards.length : at,
+        0,
+        ...moved.map((c) => ({ ...c, columnId: column }))
+      );
+      board.cards = cards;
+      news(tell);
+    },
+    removeTask: () => null,
+    removeTeamCard: () => null,
+    removeTeamCardComment: () => null,
+    saveTask: () => null,
+    /** @type {(asked: { card: { title: string } }, tell: Tell) => TeamCard} */
+    saveTeamCard: ({ card: { title } }, tell) => {
+      const added = card("new", "todo", title);
+      board.cards = [added, ...board.cards];
+      news(tell);
+      return added;
+    },
+    /** @type {(asked: { card: string; text: string }, tell: Tell) => Comment} */
+    saveTeamCardComment: ({ card: on, text }, tell) => {
+      const added = comment("new", "reader", 0, text);
+      said.push(added);
+      board.cards = board.cards.map((c) =>
+        c.id === on ? { ...c, comments: said.length } : c
+      );
+      news(tell);
+      return added;
+    },
+    setTeamColumns: () => board.columns,
+    tasks: () => [],
+    // Everything said is on one card, and the notes too.
+    /** @type {(asked: { card?: string }) => TeamBoard} */
+    teamBoard: ({ card: id }) =>
+      id === "quote"
+        ? {
+            ...board,
+            open: {
+              comments: said,
+              id,
+              notes: "Usar a tabela nova de preços e mandar por e-mail.",
+            },
+          }
+        : board,
+    teamBoards: () => [
+      { id: "ops", name: "Operações" },
+      { id: "sales", name: "Vendas" },
+    ],
+  };
+};
 
 /** @type {(right: Right, prefs: Prefs, capture: Capture) => Promise<void>} */
 const open = async (right, prefs, capture) => {
@@ -169,13 +219,34 @@ const frame = async (page, name, selector) => {
   rows.push({ ...row, frame: file });
 };
 
+// One of mine being changed, then a new one, at the foot of the open card.
+/** @type {(page: Page, theme: string) => Promise<void>} */
+const comments = async (page, theme) => {
+  const mine = page.locator('[data-comment="answer"]');
+  await mine.getByRole("button", { exact: true, name: "Editar" }).click();
+  await until(page, '[data-comment="answer"] textarea');
+  await frame(page, `comment-changed-${theme}`, ".tb-talk");
+  await mine.getByRole("button", { exact: true, name: "Cancelar" }).click();
+
+  const field = page.getByLabel("Novo comentário");
+  await field.fill("Mandei as duas contas agora.");
+  await field.press("Control+Enter");
+  await until(page, '[data-comment="new"]');
+  assert.equal(await field.inputValue(), "");
+  const count = page.locator('[data-card="quote"] .tb-count');
+  assert.equal(await count.textContent(), "4");
+  await field.scrollIntoViewIfNeeded();
+  await frame(page, `comments-${theme}`, ".tb-talk");
+};
+
 /** @type {(theme: string) => Promise<void>} */
 const inTheme = async (theme) => {
   await open("columns", { language: "pt", theme }, async (page) => {
     await frame(page, `board-${theme}`, ".tb-columns");
     await page.locator('[data-card="quote"]').click();
-    await until(page, ".bd-side");
+    await until(page, '[data-comment="last"]');
     await frame(page, `card-${theme}`, ".bd-side");
+    await comments(page, theme);
     await page.keyboard.press("Escape");
     await page.locator(".bd-side").waitFor({ state: "detached" });
   });
@@ -226,8 +297,10 @@ const phone = async (page) => {
   await page.setViewportSize({ height: 844, width: 390 });
   await frame(page, "phone-board", ".tb-columns");
   await page.locator('[data-card="quote"]').click();
-  await until(page, ".bd-side");
+  await until(page, '[data-comment="last"]');
   await frame(page, "phone-card", ".bd-side");
+  await page.getByLabel("Novo comentário").scrollIntoViewIfNeeded();
+  await frame(page, "phone-comments", ".tb-talk");
 };
 
 // Whatever the window, a column scrolls down to its last card.

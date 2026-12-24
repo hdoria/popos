@@ -79,6 +79,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tb-count {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
 .tb-clash p {
   margin: 0;
 }
@@ -93,6 +99,70 @@
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.tb-talk {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bd-line);
+  outline: none;
+}
+.bd .tb-talk h3 {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.tb-talk ol {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tb-talk li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 10px;
+}
+.tb-said-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.tb-said-by b {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tb-talk li p {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tb-said-acts {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.bd .tb-say {
+  gap: 0;
+  margin-top: 14px;
+}
+.bd li .tb-say {
+  margin-top: 6px;
+}
+.tb-say textarea {
+  min-height: 64px;
+}
+.tb-say .bd-acts {
+  margin-top: 8px;
 }
 .tb-edit ol {
   display: flex;

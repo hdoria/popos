@@ -15,7 +15,9 @@ import type { PostgresChatPages } from "./postgres-chat";
 type BoardMethod =
   | "moveTeamCard"
   | "removeTeamCard"
+  | "removeTeamCardComment"
   | "saveTeamCard"
+  | "saveTeamCardComment"
   | "setTeamColumns"
   | "teamBoard";
 
@@ -47,8 +49,8 @@ export const serveTeamBoards = (
     async ({ person }) => await boards.boards(person.id)
   );
   pages.register("teamBoard", async ({ params, person }) => {
-    const { team } = checked("teamBoard", params);
-    return await boards.board(person.id, team);
+    const { card, team } = checked("teamBoard", params);
+    return await boards.board(person.id, team, card);
   });
   pages.register("saveTeamCard", async ({ now, params, person }) => {
     const p = checked("saveTeamCard", params);
@@ -61,6 +63,14 @@ export const serveTeamBoards = (
   pages.register("removeTeamCard", async ({ params, person }) => {
     const p = checked("removeTeamCard", params);
     told(p.team, await boards.removeCard(person.id, p));
+  });
+  pages.register("saveTeamCardComment", async ({ now, params, person }) => {
+    const p = checked("saveTeamCardComment", params);
+    return told(p.team, await boards.saveComment(person.id, p, now));
+  });
+  pages.register("removeTeamCardComment", async ({ params, person }) => {
+    const p = checked("removeTeamCardComment", params);
+    told(p.team, await boards.removeComment(person.id, p));
   });
   pages.register("setTeamColumns", async ({ params, person }) => {
     const p = checked("setTeamColumns", params);

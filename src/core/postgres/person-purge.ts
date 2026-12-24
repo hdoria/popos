@@ -8,7 +8,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, teamCards, toolApprovals, unread
+  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -50,6 +50,8 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   // So do the cards of a team's board, without who was on them or wrote them.
   await db.update(teamCards).set({ personId: null }).where(eq(teamCards.personId, id))
   await db.update(teamCards).set({ createdBy: null }).where(eq(teamCards.createdBy, id))
+  // And what they said on those cards, without their name.
+  await db.update(teamCardComments).set({ personId: null }).where(eq(teamCardComments.personId, id))
   await db.delete(documentArrivals).where(eq(documentArrivals.personId, id))
   await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))

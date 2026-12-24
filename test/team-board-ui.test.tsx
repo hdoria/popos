@@ -12,7 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { L, setLang } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { TeamBoard, TeamCard } from "../src/shared/team-board";
+import type {
+  TeamBoard,
+  TeamBoardCard,
+  TeamCardComment,
+} from "../src/shared/team-board";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -20,6 +24,15 @@ const { document, window } = parseHTML(
 );
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
+// What a text area starts with, which linkedom doesn't have.
+Object.defineProperty(window.HTMLTextAreaElement.prototype, "defaultValue", {
+  get(this: HTMLElement) {
+    return this.textContent;
+  },
+  set(this: HTMLElement, text: string) {
+    this.textContent = text;
+  },
+});
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -70,6 +83,12 @@ vi.mock(import("../src/renderer/src/store"), async (original) => ({
   },
 }));
 
+// Whoever is asked if they are sure is.
+vi.mock(import("../src/renderer/src/components/Dialogs"), async (original) => ({
+  ...(await original()),
+  confirmDialog: async () => await Promise.resolve(true),
+}));
+
 const { createRoot } = await import("react-dom/client");
 const { BoardPicker } =
   await import("../src/renderer/src/components/BoardPicker");
@@ -86,8 +105,10 @@ const METHODS: Method[] = [
   "moveTeamCard",
   "removeTask",
   "removeTeamCard",
+  "removeTeamCardComment",
   "saveTask",
   "saveTeamCard",
+  "saveTeamCardComment",
   "setTeamColumns",
   "tasks",
   "teamBoard",
@@ -98,7 +119,7 @@ const PEOPLE = [
   { about: "", id: "bia", name: "Bia Lopes", role: "member" as const },
 ];
 
-const card = (id: string, columnId: string, title: string): TeamCard => ({
+const card = (id: string, columnId: string, title: string): TeamBoardCard => ({
   columnId,
   createdAt: 1,
   createdBy: "bia",
@@ -107,7 +128,7 @@ const card = (id: string, columnId: string, title: string): TeamCard => ({
 });
 const start = (): TeamBoard => ({
   cards: [
-    { ...card("quote", "todo", "Send the quote"), notes: "By email" },
+    card("quote", "todo", "Send the quote"),
     card("call", "todo", "Call back"),
     card("sign", "doing", "Sign the contract"),
   ],
@@ -123,8 +144,25 @@ const start = (): TeamBoard => ({
 });
 
 let root: Root;
-// The server's board now.
+// The server's board now, and what it gives only of the card that is open.
 let board = start();
+let notes: Record<string, string | undefined> = {};
+let talk: Record<string, TeamCardComment[] | undefined> = {};
+const read = (opened?: string): TeamBoard => {
+  const found = board.cards.find((c) => c.id === opened);
+  return structuredClone({
+    ...board,
+    cards: board.cards.map((c) => ({ ...c, comments: talk[c.id]?.length })),
+    open:
+      found === undefined
+        ? undefined
+        : {
+            comments: talk[found.id] ?? [],
+            id: found.id,
+            notes: notes[found.id],
+          },
+  });
+};
 
 const settle = async (what: () => void): Promise<void> => {
   await act(async () => {
@@ -178,7 +216,7 @@ const type = async (el: Element, value: string): Promise<void> => {
   }
   await settle(() => {
     // React writes the value itself, so the new one goes in under it.
-    Reflect.set(window.HTMLInputElement.prototype, "value", value, el);
+    Reflect.set(Reflect.getPrototypeOf(el) ?? el, "value", value, el);
     send(el, "input");
   });
 };
@@ -197,6 +235,9 @@ const press = async (words: string): Promise<void> => {
   }
   await fire(button, "click");
 };
+const notYours = (): never => {
+  throw new Refused("Not yours", "not-allowed");
+};
 const asked = (method: Method): unknown[] =>
   calls.filter(([m]) => m === method).map(([, p]) => p);
 
@@ -211,12 +252,22 @@ describe("a team's board on the page", () => {
   beforeEach(async () => {
     setLang("en");
     board = start();
+    notes = { quote: "By email" };
+    talk = {
+      quote: [
+        { createdAt: 1, id: "hers", personId: "bia", text: "To <b>whom</b>?" },
+        { createdAt: 2, id: "mine", personId: "me", text: "The bakery" },
+      ],
+    };
     answers = {
       moveTeamCard: ({ before, column: to, id }) => {
         board = withMoved(board, id, to, before);
       },
       removeTeamCard: ({ id }) => {
         board = { ...board, cards: board.cards.filter((c) => c.id !== id) };
+      },
+      removeTeamCardComment: ({ card: on, id }) => {
+        talk[on] = talk[on]?.filter((c) => c.id !== id);
       },
       saveTeamCard: ({ card: { id, ...changes } }) => {
         if (id === undefined) {
@@ -225,7 +276,20 @@ describe("a team's board on the page", () => {
           return made;
         }
         board = withChanges(board, id, changes);
-        return board.cards.find((c) => c.id === id)!;
+        notes[id] =
+          changes.notes === undefined
+            ? notes[id]
+            : (changes.notes ?? undefined);
+        return { ...board.cards.find((c) => c.id === id)!, notes: notes[id] };
+      },
+      saveTeamCardComment: ({ card: on, id, text }) => {
+        const now = talk[on] ?? [];
+        const made = { createdAt: 3, id: id ?? "new", personId: "me", text };
+        talk[on] =
+          id === undefined
+            ? [...now, made]
+            : now.map((c) => (c.id === id ? { ...made, editedAt: 4 } : c));
+        return made;
       },
       setTeamColumns: () => board.columns,
       snapshot: () =>
@@ -250,7 +314,7 @@ describe("a team's board on the page", () => {
           }
         ),
       tasks: () => [],
-      teamBoard: () => structuredClone(board),
+      teamBoard: ({ card: opened }) => read(opened),
       teamBoards: () => [{ id: "sales", name: board.name }],
     };
     await store.start();
@@ -393,10 +457,8 @@ describe("a team's board on the page", () => {
     await open("sales");
     await fire(find('[data-card="quote"]'), "click");
     await type(find(".title-in"), "Send two quotes");
-    board = withChanges(board, "quote", {
-      notes: "By post",
-      title: "Send it now",
-    });
+    board = withChanges(board, "quote", { title: "Send it now" });
+    notes.quote = "By post";
     await news();
     // What I am typing stays over what arrives.
     expect(typed(".title-in")).toBe("Send two quotes");
@@ -538,6 +600,182 @@ describe("a team's board on the page", () => {
     ]);
     expect(said).toStrictEqual(["Gone"]);
     expect(column(1)).toStrictEqual(["Sign the contract"]);
+  });
+
+  it("shows how many comments a card has, and what was said as plain text", async () => {
+    await open("sales");
+    const counted = L("ui.teamBoard.commentCount", { comments: 2 });
+    expect(find('[data-card="quote"]').getAttribute("aria-label")).toContain(
+      counted
+    );
+    expect(find('[data-card="quote"] .tb-count').textContent).toBe("2");
+    expect(document.querySelector('[data-card="call"] .tb-count')).toBeNull();
+    // Of a card nobody opened, the page has neither the notes nor the words.
+    expect(asked("teamBoard")).toStrictEqual([
+      { card: undefined, team: "sales" },
+    ]);
+    await fire(find('[data-card="quote"]'), "click");
+    expect(asked("teamBoard").at(-1)).toStrictEqual({
+      card: "quote",
+      team: "sales",
+    });
+    expect(typed(".bd-side textarea")).toBe("By email");
+    expect(find('[data-comment="hers"] p').textContent).toBe("To <b>whom</b>?");
+    expect(document.querySelector('[data-comment="hers"] p b')).toBeNull();
+    expect(find('[data-comment="hers"] .tb-said-by').textContent).toContain(
+      "Bia Lopes"
+    );
+    // Someone else's news brings what they said to the card that is open.
+    talk.quote?.push({ createdAt: 5, id: "last", text: "Done" });
+    await news();
+    expect(find('[data-comment="last"]').textContent).toContain(
+      L("ui.store.someone")
+    );
+  });
+
+  it("sends a comment once, and keeps it when it is refused or the card is closed", async () => {
+    await open("sales");
+    await fire(find('[data-card="call"]'), "click");
+    const { saveTeamCardComment } = answers;
+    answers.saveTeamCardComment = () => {
+      throw new Refused("Full", "limit");
+    };
+    await type(find(".tb-say textarea"), " At noon ");
+    await fire(find(".tb-say"), "submit");
+    expect(said).toStrictEqual(["Full"]);
+    expect(typed(".tb-say textarea")).toBe(" At noon ");
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="quote"]'), "click");
+    expect(typed(".tb-say textarea")).toBe("");
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="call"]'), "click");
+    expect(typed(".tb-say textarea")).toBe(" At noon ");
+
+    answers.saveTeamCardComment = saveTeamCardComment;
+    calls.length = 0;
+    await settle(() => {
+      send(find(".tb-say"), "submit");
+      send(find(".tb-say"), "submit");
+    });
+    expect(asked("saveTeamCardComment")).toStrictEqual([
+      {
+        card: "call",
+        id: undefined,
+        team: "sales",
+        text: " At noon ",
+        was: undefined,
+      },
+    ]);
+    expect(find('[data-comment="new"] p').textContent).toBe(" At noon ");
+    expect(typed(".tb-say textarea")).toBe("");
+    // Empty, nothing goes.
+    await fire(find(".tb-say"), "submit");
+    expect(asked("saveTeamCardComment")).toHaveLength(1);
+  });
+
+  it("changes only my own words, sent with the ones they replace", async () => {
+    board = { ...board, right: "cards" };
+    await open("sales");
+    await fire(find('[data-card="quote"]'), "click");
+    const buttons = (id: string): string[] =>
+      [...find(`[data-comment="${id}"]`).querySelectorAll("button")].map(
+        (b) => b.textContent
+      );
+    expect(buttons("hers")).toStrictEqual([]);
+    expect(buttons("mine")).toStrictEqual([
+      L("ui.teamBoard.edit"),
+      L("ui.board.delete"),
+    ]);
+    await press(L("ui.teamBoard.edit"));
+    expect(typed('[data-comment="mine"] textarea')).toBe("The bakery");
+    await type(find('[data-comment="mine"] textarea'), "The café");
+    // Changed on another of my screens meanwhile: what I had read is what goes.
+    talk.quote = talk.quote?.map((c) =>
+      c.id === "mine" ? { ...c, text: "The shop" } : c
+    );
+    await news();
+    await fire(find('[data-comment="mine"] form'), "submit");
+    expect(asked("saveTeamCardComment")).toStrictEqual([
+      {
+        card: "quote",
+        id: "mine",
+        team: "sales",
+        text: "The café",
+        was: "The bakery",
+      },
+    ]);
+    expect(document.querySelector('[data-comment="mine"] form')).toBeNull();
+    expect(find('[data-comment="mine"]').textContent).toContain(
+      L("ui.messageMenu.edited")
+    );
+    await press(L("ui.teamBoard.edit"));
+    await press(L("ui.board.cancel"));
+    expect(find('[data-comment="mine"] p').textContent).toBe("The café");
+    expect(asked("saveTeamCardComment")).toHaveLength(1);
+  });
+
+  it("lets whoever manages the team delete anyone's words", async () => {
+    await open("sales");
+    await fire(find('[data-card="quote"]'), "click");
+    const hers = find('[data-comment="hers"]').querySelectorAll("button");
+    expect([...hers].map((b) => b.textContent)).toStrictEqual([
+      L("ui.board.delete"),
+    ]);
+    await fire(hers[0]!, "click");
+    expect(asked("removeTeamCardComment")).toStrictEqual([
+      { card: "quote", id: "hers", team: "sales" },
+    ]);
+    expect(document.querySelector('[data-comment="hers"]')).toBeNull();
+    expect(find('[data-comment="mine"]').textContent).toContain("The bakery");
+  });
+
+  it("says once that the board isn't mine any more, also when it was a change that found out", async () => {
+    await open("sales");
+    await fire(find('[data-card="quote"]'), "click");
+    await type(find(".tb-say textarea"), "Too late");
+    answers.saveTeamCardComment = notYours;
+    answers.teamBoard = notYours;
+    await fire(find(".tb-say"), "submit");
+    expect(said).toStrictEqual(["Not yours"]);
+    expect(store.getState().view).toStrictEqual({ kind: "board" });
+  });
+
+  it("brings the notes of the card that is open now, also after a change that began on another", async () => {
+    await open("sales");
+    await fire(find('[data-card="call"]'), "click");
+    let refused = noop;
+    answers.moveTeamCard = async () => {
+      await new Promise((_resolve, reject) => {
+        refused = () => {
+          reject(new Refused("Gone", "not-found"));
+        };
+      });
+    };
+    await pick(find(".bd-form select"), "doing");
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="quote"]'), "click");
+    // Not read yet: nothing can be written over what isn't known.
+    expect(find(".title-in").hasAttribute("readOnly")).toBeTruthy();
+    expect(document.querySelector(".tb-talk")).toBeNull();
+    await settle(refused);
+    expect(find(".title-in").hasAttribute("readOnly")).toBeFalsy();
+    expect(typed(".bd-side textarea")).toBe("By email");
+  });
+
+  it("offers to try again on a card whose notes could not be read", async () => {
+    await open("sales");
+    const { teamBoard } = answers;
+    answers.teamBoard = () => {
+      throw new Error("offline");
+    };
+    await fire(find('[data-card="quote"]'), "click");
+    expect(find(".bd-side [role='alert']").textContent).toContain(
+      L("ui.peopleRoles.couldntLoad")
+    );
+    answers.teamBoard = teamBoard;
+    await fire(find(".bd-side [role='alert'] button"), "click");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(typed(".bd-side textarea")).toBe("By email");
   });
 
   it("closes a card someone else took away, and says so", async () => {

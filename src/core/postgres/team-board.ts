@@ -1,7 +1,7 @@
 // A team's board on PostgreSQL (docs/postgres-team-board.md), with the rules of
-// src/shared/team-board.ts: its columns, and cards with a person on them and a
-// due date. The to-dos of one person (tasks.ts) are another list, which nobody
-// else reads, and nothing here touches them.
+// src/shared/team-board.ts: its columns, cards with a person on them and a due
+// date, and what people say on each card. The to-dos of one person (tasks.ts)
+// are another list, which nobody else reads, and nothing here touches them.
 //
 // Whoever acts is read again, with their place in the team, in the transaction
 // that reads or writes. A team they are not in, one that was deleted and one
@@ -13,6 +13,10 @@
 // own lock, so two people moving, adding and deleting take turns. Words and
 // columns come with what whoever changed them had read: if someone else changed
 // them meanwhile nothing is written ('changed').
+//
+// A comment is read and written through its card, and a card through its team,
+// so it is seen by whoever sees the board and by no one else. Nothing here is
+// written in the installation's history.
 import { randomUUID } from "node:crypto";
 
 import { and, asc, eq, inArray, min, sql } from "drizzle-orm";
@@ -26,17 +30,27 @@ import {
   teamBoardRight,
 } from "../../shared/team-board";
 import type {
+  OpenTeamCard,
   TeamBoard,
+  TeamBoardCard,
   TeamBoardRight,
   TeamCard,
+  TeamCardComment,
   TeamColumn,
 } from "../../shared/team-board";
 import { shareAdministration } from "./administration";
 import type { Tx } from "./drizzle";
 import { drizzleOn } from "./drizzle";
 import { Refusal } from "./refusal";
-import { people, teamCards, teamColumns, teamPeople, teams } from "./schema";
-import { dueOf, KEEP, notesOf, TASK_LIMITS, titleOf } from "./tasks";
+import {
+  people,
+  teamCardComments,
+  teamCards,
+  teamColumns,
+  teamPeople,
+  teams,
+} from "./schema";
+import { cleanText, dueOf, KEEP, notesOf, TASK_LIMITS, titleOf } from "./tasks";
 import { transaction } from "./transaction";
 
 const READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
@@ -53,6 +67,8 @@ const unavailable = (): never =>
 const cardGone = (): never => refuse("shared.teamBoard.cardGone", "not-found");
 const columnGone = (): never =>
   refuse("core.postgresTeamBoard.columnGone", "not-found");
+const commentGone = (): never =>
+  refuse("core.postgresTeamBoard.commentGone", "not-found");
 const changed = (): never =>
   refuse("core.postgresTeamBoard.changed", "changed");
 
@@ -130,6 +146,7 @@ const openBoard = async (
 
 type ColumnRow = typeof teamColumns.$inferSelect;
 type CardRow = typeof teamCards.$inferSelect;
+type CommentRow = typeof teamCardComments.$inferSelect;
 
 const columnsOf = async (db: Tx, teamId: string): Promise<ColumnRow[]> =>
   await db
@@ -146,21 +163,99 @@ const toColumn = (row: ColumnRow): TeamColumn => ({
 
 // Whoever is on a card is named only while they see the board. Someone who left
 // the team or is suspended is on it again if they come back.
-const toCard = (
-  row: CardRow,
+const listed = (
+  row: Omit<CardRow, "notes">,
   seers: ReadonlyMap<string, unknown>
-): TeamCard => ({
+): TeamBoardCard => ({
   columnId: row.columnId,
   createdAt: row.createdAt,
   id: row.id,
   title: row.title,
   ...(row.createdBy === null ? {} : { createdBy: row.createdBy }),
   ...(row.dueAt === null ? {} : { dueAt: row.dueAt }),
-  ...(row.notes === null ? {} : { notes: row.notes }),
   ...(row.personId !== null && seers.has(row.personId)
     ? { personId: row.personId }
     : {}),
 });
+
+const toCard = (
+  row: CardRow,
+  seers: ReadonlyMap<string, unknown>
+): TeamCard => ({
+  ...listed(row, seers),
+  ...(row.notes === null ? {} : { notes: row.notes }),
+});
+
+const toComment = (row: CommentRow): TeamCardComment => ({
+  createdAt: row.createdAt,
+  id: row.id,
+  text: row.text,
+  ...(row.editedAt === null ? {} : { editedAt: row.editedAt }),
+  ...(row.personId === null ? {} : { personId: row.personId }),
+});
+
+// The cards of a board, from the first column to the last and inside each from
+// top to bottom, without the notes: a board has up to hundreds of them, and a
+// page shows those of one card at a time.
+const cardsOf = async (db: Tx, open: Open): Promise<TeamBoardCard[]> => {
+  const rows = await db
+    .select({
+      columnId: teamCards.columnId,
+      comments: db.$count(
+        teamCardComments,
+        eq(teamCardComments.cardId, teamCards.id)
+      ),
+      createdAt: teamCards.createdAt,
+      createdBy: teamCards.createdBy,
+      dueAt: teamCards.dueAt,
+      id: teamCards.id,
+      personId: teamCards.personId,
+      position: teamCards.position,
+      teamId: teamCards.teamId,
+      title: teamCards.title,
+    })
+    .from(teamCards)
+    .innerJoin(teamColumns, eq(teamColumns.id, teamCards.columnId))
+    .where(eq(teamCards.teamId, open.teamId))
+    .orderBy(
+      asc(teamColumns.position),
+      asc(teamColumns.id),
+      asc(teamCards.position),
+      asc(teamCards.id)
+    );
+  return rows.map(({ comments, ...row }) => ({
+    ...listed(row, open.rights),
+    ...(comments === 0 ? {} : { comments }),
+  }));
+};
+
+// The card a page has open, unless it is not on this board (any more).
+const openCard = async (
+  db: Tx,
+  teamId: string,
+  id: unknown
+): Promise<OpenTeamCard | undefined> => {
+  if (!isId(id)) {
+    return undefined;
+  }
+  const [card] = await db
+    .select({ id: teamCards.id, notes: teamCards.notes })
+    .from(teamCards)
+    .where(and(eq(teamCards.id, id), eq(teamCards.teamId, teamId)));
+  if (card === undefined) {
+    return undefined;
+  }
+  const comments = await db
+    .select()
+    .from(teamCardComments)
+    .where(eq(teamCardComments.cardId, card.id))
+    .orderBy(asc(teamCardComments.createdAt), asc(teamCardComments.id));
+  return {
+    comments: comments.map(toComment),
+    id: card.id,
+    ...(card.notes === null ? {} : { notes: card.notes }),
+  };
+};
 
 const cardAt = async (
   db: Tx,
@@ -174,6 +269,33 @@ const cardAt = async (
         .where(and(eq(teamCards.id, id), eq(teamCards.teamId, teamId)))
     : [];
   return row ?? cardGone();
+};
+
+const commentAt = async (
+  db: Tx,
+  cardId: string,
+  id: unknown
+): Promise<CommentRow> => {
+  const [row] = isId(id)
+    ? await db
+        .select()
+        .from(teamCardComments)
+        .where(
+          and(eq(teamCardComments.id, id), eq(teamCardComments.cardId, cardId))
+        )
+    : [];
+  return row ?? commentGone();
+};
+
+// Never cut short: what doesn't fit is refused, and stays with whoever wrote it.
+const commentText = (v: unknown): string => {
+  const text = typeof v === "string" ? cleanText(v, v.length) : invalid();
+  if (text === "") {
+    return refuse("core.postgresTeamBoard.writeAComment", "invalid");
+  }
+  return text.length > TEAM_BOARD_LIMITS.comment
+    ? refuse("core.postgresTeamBoard.commentLong", "limit")
+    : text;
 };
 
 // The words as sent, and as whoever wrote them had read them.
@@ -342,31 +464,28 @@ export class PostgresTeamBoards {
     );
   }
 
-  async board(actorId: string, teamId: unknown): Promise<TeamBoard> {
+  // `card`: the one the page has open, read in the same moment as the rest.
+  async board(
+    actorId: string,
+    teamId: unknown,
+    card?: unknown
+  ): Promise<TeamBoard> {
     return await transaction(
       this.pool,
       async (c) => {
         const db = drizzleOn(c);
         const open = await openBoard(db, actorId, teamId);
         const columns = await columnsOf(db, open.teamId);
-        const cards = await db
-          .select({ card: teamCards })
-          .from(teamCards)
-          .innerJoin(teamColumns, eq(teamColumns.id, teamCards.columnId))
-          .where(eq(teamCards.teamId, open.teamId))
-          .orderBy(
-            asc(teamColumns.position),
-            asc(teamColumns.id),
-            asc(teamCards.position),
-            asc(teamCards.id)
-          );
+        const cards = await cardsOf(db, open);
+        const opened = await openCard(db, open.teamId, card);
         return {
-          cards: cards.map(({ card }) => toCard(card, open.rights)),
+          cards,
           columns: columns.map(toColumn),
           id: open.teamId,
           name: open.name,
           people: [...open.rights.keys()],
           right: open.right,
+          ...(opened === undefined ? {} : { open: opened }),
         };
       },
       READ
@@ -462,6 +581,78 @@ export class PostgresTeamBoards {
     return await this.change(actorId, p.team, async (db, open) => {
       const card = await cardAt(db, open.teamId, p.id);
       await db.delete(teamCards).where(eq(teamCards.id, card.id));
+    });
+  }
+
+  // Something said on a card or, with an `id`, one's own words changed: nobody
+  // puts words in someone else's mouth, whatever they may do on the board.
+  // `was`: the text as it was read, for a change.
+  async saveComment(
+    actorId: string,
+    p: {
+      card: unknown;
+      id?: unknown;
+      team: unknown;
+      text: unknown;
+      was?: unknown;
+    },
+    now = Date.now()
+  ): Promise<TeamBoardChange<TeamCardComment>> {
+    const id = maybeId(p.id);
+    const text = commentText(p.text);
+    return await this.change(actorId, p.team, async (db, open) => {
+      const card = await cardAt(db, open.teamId, p.card);
+      if (id === undefined) {
+        const held = await db.$count(
+          teamCardComments,
+          eq(teamCardComments.cardId, card.id)
+        );
+        if (held >= TEAM_BOARD_LIMITS.comments) {
+          refuse("core.postgresTeamBoard.tooManyComments", "limit");
+        }
+        const [made] = await db
+          .insert(teamCardComments)
+          .values({
+            cardId: card.id,
+            createdAt: now,
+            id: randomUUID(),
+            personId: actorId,
+            text,
+          })
+          .returning();
+        return toComment(made ?? commentGone());
+      }
+      const prev = await commentAt(db, card.id, id);
+      if (prev.personId !== actorId) {
+        refuse("core.postgresTeamBoard.notYourComment", "not-allowed");
+      }
+      if (prev.text === text) {
+        return toComment(prev);
+      }
+      const [row] = await db
+        .update(teamCardComments)
+        .set({ editedAt: now, text: unlessChanged(prev.text, text, p.was) })
+        .where(eq(teamCardComments.id, prev.id))
+        .returning();
+      return toComment(row ?? commentGone());
+    });
+  }
+
+  // One's own or, for whoever manages the team, anyone's: also of someone who
+  // left and can't take it back.
+  async removeComment(
+    actorId: string,
+    p: { card: unknown; id: unknown; team: unknown }
+  ): Promise<TeamBoardChange<void>> {
+    return await this.change(actorId, p.team, async (db, open) => {
+      const card = await cardAt(db, open.teamId, p.card);
+      const comment = await commentAt(db, card.id, p.id);
+      if (comment.personId !== actorId && open.right !== "columns") {
+        refuse("core.postgresTeamBoard.notYoursToDelete", "not-allowed");
+      }
+      await db
+        .delete(teamCardComments)
+        .where(eq(teamCardComments.id, comment.id));
     });
   }
 

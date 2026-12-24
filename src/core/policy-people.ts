@@ -448,6 +448,8 @@ export const NEEDS: Record<Method, Need> = {
   saveTeamCard: 'anyone',
   moveTeamCard: 'anyone',
   removeTeamCard: 'anyone',
+  saveTeamCardComment: 'anyone',
+  removeTeamCardComment: 'anyone',
   setTeamColumns: 'anyone',
   aiSettings: 'anyone',
   aiOptions: 'anyone',
