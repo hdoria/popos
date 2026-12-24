@@ -27,19 +27,23 @@ O Docker demora cada vez mais, até um minuto, para religar um contêiner que te
 
 O programa que segura a caixa é root, com três capacidades: trocar de usuário, trocar de grupo e encerrar processos. O código roda como outro usuário, sem nenhuma. O sistema de arquivos é só de leitura, menos `/work`, `/tmp` e `/dev/shm`. Valem os perfis padrão do Docker de seccomp e AppArmor.
 
-Memória, CPU, processos e disco têm teto. O disco é memória, então o teto de memória cobre os dois. Se a memória acaba, o kernel encerra o código, e não o programa que segura a caixa. Um comando que passa do prazo morre com tudo o que ele abriu.
+Memória, CPU, processos e disco têm teto. O disco é memória, então o teto de memória cobre os dois. Se a memória acaba, o kernel encerra primeiro o código. Um código feito para isso ainda consegue que o programa que segura a caixa seja encerrado junto. O ambiente dele termina, e a caixa volta vazia. Um comando que passa do prazo morre com tudo o que ele abriu.
 
 Ler e gravar arquivos da caixa acontece **como o usuário do código**. Um atalho que o código deixou apontando para outro lugar só chega aonde ele mesmo já chegava.
 
 ## Uma caixa aberta não é usada
 
-A configuração pode ser mudada por engano. Por isso, antes de cada ambiente, uma sonda roda na caixa como o código rodaria e tenta sair. O elo julga o que ela achou. **Porta aberta, ou porta sobre a qual a sonda não disse nada, recusa a caixa.**
+A configuração pode ser mudada por engano. Por isso, antes de cada ambiente, uma sonda roda na caixa como o código rodaria e tenta sair. O elo julga o que ela achou. **Porta aberta, ou porta sobre a qual a sonda não disse nada, recusa a caixa.** Isso inclui qualquer pasta que não seja da própria caixa: um volume em `/work` levaria os arquivos de um ambiente para o outro.
+
+Também recusa a caixa a máquina que manda as falhas de programa para outro programa, como fazem o Apport do Ubuntu e o systemd-coredump. O kernel roda esse programa como root, fora da caixa, com dados que o código escolhe.
 
 A sonda pega erro de configuração, não uma falha nova do kernel.
 
 ## O que fica de risco
 
 Um contêiner divide o kernel com a máquina. Uma falha do kernel que o seccomp do Docker não barre pode deixar o código sair. O que diminui o risco: nenhuma rede, nenhuma capacidade, nenhum namespace novo e o kernel em dia. Quem não aceita esse risco põe o executor numa máquina só dele.
+
+Quem repete muito o ataque à memória faz o Docker demorar até um minuto para religar a caixa, porque ela morre sem esperar os 10 segundos. As caixas usam o mesmo usuário, então dividem alguns limites que o kernel conta por usuário, como os avisos de mudança em arquivo (inotify). As duas coisas atrasam ou atrapalham outros ambientes, mas não abrem nada.
 
 A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo do processador e a memória total da máquina.
 

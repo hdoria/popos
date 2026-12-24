@@ -16,14 +16,34 @@ import {
   ranOf,
 } from "../src/runner/protocol.ts";
 
+const mount = (at: string): Record<string, unknown> => ({
+  at,
+  bounded: true,
+  source: "tmpfs",
+  type: "tmpfs",
+  writable: true,
+});
+
 const CLOSED = {
   capabilities: "0000000000000000",
+  ceiling: "00000000000000e0",
+  crashes: "core",
   filtered: true,
   interfaces: ["lo"],
   leaves: false,
   limits: { cpu: "100000", memory: "1073741824", processes: "256", swap: "0" },
+  mounts: [
+    { at: "/", bounded: false, type: "overlay", writable: false },
+    mount("/work"),
+    mount("/tmp"),
+    mount("/link"),
+    { ...mount("/dev/shm"), source: "shm" },
+    { at: "/etc/hosts", bounded: false, type: "ext4", writable: false },
+    { at: "/proc/kcore", bounded: true, type: "tmpfs", writable: true },
+  ],
   namespaces: false,
   privileges: false,
+  profile: "docker-default (enforce)",
   reads: [],
   signals: false,
   sockets: [],
@@ -51,6 +71,12 @@ describe("a box's doors", () => {
     [{ sockets: ["/var/run/docker.sock"] }, "the container engine"],
     [{ capabilities: "00000000a80425fb" }, "capabilities"],
     [{ user: 0 }, "root"],
+    [{ ceiling: "00000000a80425fb" }, "capabilities"],
+    [
+      { crashes: "|/usr/share/apport/apport" },
+      "a crash handler of the machine's",
+    ],
+    [{ profile: "unconfined" }, "files AppArmor would keep from it"],
     [{ filtered: false }, "every system call"],
     [{ signals: true }, "a way to stop the box"],
     [{ writes: ["/etc"] }, "the system's files"],
@@ -58,6 +84,24 @@ describe("a box's doors", () => {
     [{ limits: { ...CLOSED.limits, swap: "max" } }, "unlimited swap"],
   ])("name the one left open: %j", (found, door) => {
     expect(openDoors({ ...CLOSED, ...found })).toStrictEqual([door]);
+  });
+
+  it("may have no AppArmor where the machine has none", () => {
+    expect(openDoors({ ...CLOSED, profile: "" })).toStrictEqual([]);
+  });
+
+  it.each([
+    { ...mount("/work"), type: "ext4" },
+    { ...mount("/work"), bounded: false },
+    mount("/dev/shm"),
+    { at: "/", bounded: false, type: "overlay", writable: true },
+    { at: "/host", bounded: false, type: "ext4", writable: false },
+    { at: "/run/user/1000/docker.sock", type: "tmpfs", writable: false },
+    {},
+  ])("name a folder that isn't its own: %j", (more) => {
+    expect(
+      openDoors({ ...CLOSED, mounts: [...CLOSED.mounts, more] })
+    ).toStrictEqual(["a folder that isn't the box's own"]);
   });
 
   it.each(Object.keys(CLOSED))("count as open when nothing says %s", (key) => {
@@ -83,7 +127,8 @@ describe("a request to a box", () => {
 
   it("keeps only what it knows", () => {
     expect(boxRequest({ ...run, user: 0 })).toStrictEqual(run);
-    expect(boxRequest({ env: "a", op: "close" })).toStrictEqual({
+    expect(boxRequest({ env: "a", op: "close", path: "x" })).toStrictEqual({
+      env: "a",
       op: "close",
     });
   });
@@ -99,6 +144,7 @@ describe("a request to a box", () => {
     { ...run, timeoutMs: BOX_LIMITS.runMs + 1 },
     { ...run, timeoutMs: "1000" },
     { ...run, op: "exec" },
+    { op: "close" },
     { env: "a", lifeMs: BOX_LIMITS.lifeMs + 1, op: "open" },
     { env: "a", op: "put", path: "x", size: -1 },
     { env: "a", op: "put", path: "x", size: BOX_LIMITS.file + 1 },
@@ -119,9 +165,10 @@ describe("a box's answer", () => {
   };
 
   it("isn't trusted to be one", () => {
-    expect(ranOf({ ...ran, more: 1 })).toStrictEqual(ran);
-    expect(ranOf({ ...ran, code: "0" })).toBeUndefined();
-    expect(ranOf({ ...ran, stdout: ["hi"] })).toBeUndefined();
+    expect(ranOf({ ...ran, more: 1 }, 10)).toStrictEqual(ran);
+    expect(ranOf({ ...ran, code: "0" }, 10)).toBeUndefined();
+    expect(ranOf({ ...ran, stdout: ["hi"] }, 10)).toBeUndefined();
+    expect(ranOf({ ...ran, stdout: "x".repeat(1000) }, 10)).toBeUndefined();
   });
 
   it("is read a line at a time, whatever the pieces", async () => {

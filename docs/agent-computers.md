@@ -15,7 +15,18 @@ Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl an
 
 ## Build and check
 
-You need Docker with Compose, on Linux with cgroup v2. From the root of the repository:
+You need Docker with Compose, on Linux with cgroup v2.
+
+On the machine, crashes can't go to another program. Ubuntu and some other systems send them to one that runs as root, outside the box, with data the code chooses. The check refuses the boxes until you turn that off:
+
+```sh
+echo 'kernel.core_pattern=core' | sudo tee /etc/sysctl.d/60-popos-runner.conf
+sudo sysctl --system
+```
+
+If the value comes back after a restart, disable the service that sets it. On Ubuntu that is `apport`.
+
+Then, from the root of the repository:
 
 ```sh
 docker build --file docker/runner/Dockerfile --target link --tag popos-runner-link .
@@ -31,7 +42,7 @@ code 1: closed
 code 2: it reaches: a way to the network, network interfaces
 ```
 
-A box that isn't closed is never used.
+A box that isn't closed is never used. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it.
 
 ## Limits
 

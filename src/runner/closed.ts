@@ -2,6 +2,7 @@
 // docs/adr/0015). Each line is a door that has to be shut. One that is open,
 // or that the probe said nothing of, keeps the box from being used.
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "./box-error.ts";
 import type { Box } from "./boxes.ts";
@@ -14,13 +15,45 @@ const empty = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
 const held = (limits: unknown, name: string): boolean =>
   isRecord(limits) && !NONE.has(limits[name]);
 
+// Where the container engine mounts what every container has.
+const ENGINE =
+  /^\/(?:proc|sys|dev|dev\/pts|dev\/mqueue|etc\/(?:resolv\.conf|hostname|hosts)|(?:usr\/)?sbin\/docker-init|(?:proc|sys)\/.+)$/u;
+// Folders in memory, with a ceiling, gone when the box ends.
+const MEMORY = new Set(["/link", "/tmp", "/work"]);
+
+const known = (mount: unknown): boolean => {
+  if (!isRecord(mount) || typeof mount.at !== "string") {
+    return false;
+  }
+  const { at, bounded, source, type, writable } = mount;
+  if (at === "/") {
+    return writable === false;
+  }
+  if (MEMORY.has(at)) {
+    return type === "tmpfs" && bounded === true;
+  }
+  // The machine's own is not called this.
+  return at === "/dev/shm"
+    ? source === "shm" && bounded === true
+    : ENGINE.test(at);
+};
+
 const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   "a namespace of its own": (f) => f.namespaces === false,
   "another program's memory or folder": (f) => empty(f.reads),
   "a way to the network": (f) => f.leaves === false,
   "a way to stop the box": (f) => f.signals === false,
-  capabilities: (f) => /^0+$/u.test(String(f.capabilities)),
+  // What it has, and the three the box's program is left with.
+  capabilities: (f) =>
+    /^0+$/u.test(String(f.capabilities)) && /^0*e0$/u.test(String(f.ceiling)),
+  "a crash handler of the machine's": (f) =>
+    typeof f.crashes === "string" && /^[^|]/u.test(f.crashes),
+  "a folder that isn't the box's own": (f) =>
+    Array.isArray(f.mounts) && f.mounts.length > 0 && f.mounts.every(known),
   "every system call": (f) => f.filtered === true,
+  // A machine with no AppArmor says nothing.
+  "files AppArmor would keep from it": (f) =>
+    typeof f.profile === "string" && !f.profile.startsWith("unconfined"),
   "more privileges": (f) => f.privileges === false,
   "network interfaces": (f) =>
     Array.isArray(f.interfaces) && f.interfaces.every((name) => name === "lo"),
@@ -59,26 +92,59 @@ export async function openClosed(
   env: string = randomUUID()
 ): Promise<{ env: string } | { open: string[] }> {
   await box.open(env, lifeMs);
-  const { stdout } = await box.run(env, {
-    command: PROBE,
-    timeoutMs: PROBE_MS,
-  });
-  const open = openDoors(foundIn(stdout));
-  if (open.length === 0) {
-    return { env };
+  let open: string[] = [];
+  try {
+    const { stdout } = await box.run(env, {
+      command: PROBE,
+      timeoutMs: PROBE_MS,
+    });
+    open = openDoors(foundIn(stdout));
+    if (open.length === 0) {
+      return { env };
+    }
+  } catch (error) {
+    // It ends by itself later if this fails too.
+    try {
+      await box.close(env);
+    } catch {
+      // Nothing else to do.
+    }
+    throw error;
   }
-  await box.close();
+  await box.close(env);
   return { open };
+}
+
+// A box that has just ended takes some seconds to come back.
+const BACK_MS = 15_000;
+
+async function openWhenBack(
+  box: Box
+): Promise<{ env: string } | { open: string[] }> {
+  const until = Date.now() + BACK_MS;
+  for (;;) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      return await openClosed(box, 60_000);
+    } catch (error) {
+      const away = error instanceof BoxError && error.code === "away";
+      if (!away || Date.now() > until) {
+        throw error;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await setTimeout(500);
+    }
+  }
 }
 
 // What is wrong with a box, or nothing.
 export async function problemOf(box: Box): Promise<string | undefined> {
   try {
-    const opened = await openClosed(box, 60_000);
+    const opened = await openWhenBack(box);
     if ("open" in opened) {
       return `it reaches: ${opened.open.join(", ")}`;
     }
-    await box.close();
+    await box.close(opened.env);
     return undefined;
   } catch (error) {
     return error instanceof BoxError ? error.message : "The check failed";

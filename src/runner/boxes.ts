@@ -1,7 +1,13 @@
 // The link's side of a box (docs/adr/0015): it opens an environment in one,
 // runs commands there and moves files in and out. Whatever a box answers may
 // have been written by the code it ran, so it is checked and bounded here too.
-import { readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readdirSync,
+} from "node:fs";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import path from "node:path";
@@ -31,6 +37,31 @@ const GRACE_MS = 10_000;
 const SHORT_MS = 10_000;
 const FILE_MS = 60_000;
 
+// Only names a file, without opening it. Node has no name for it.
+const O_PATH = 0x20_00_00;
+
+// The box writes in the folder its socket is in, so what is there may be a way
+// to another box's. This dials the very socket that was looked at.
+function dial(socket: string): Socket {
+  let at: number | undefined;
+  try {
+    // Two flags, each a bit of its own.
+    at = openSync(socket, O_PATH + constants.O_NOFOLLOW);
+  } catch {
+    throw new BoxError("away");
+  }
+  const here = at;
+  if (!fstatSync(here).isSocket()) {
+    closeSync(here);
+    throw new BoxError("broken");
+  }
+  const link = connect({ allowHalfOpen: true, path: `/proc/self/fd/${here}` });
+  link.once("close", () => {
+    closeSync(here);
+  });
+  return link;
+}
+
 export class Box {
   readonly kind: BoxKind;
   readonly name: string;
@@ -42,6 +73,8 @@ export class Box {
     this.socket = socket;
   }
 
+  // Whether the box is closed is not known here: openClosed (closed.ts) is how
+  // an environment is opened for an agent.
   async open(env: string, lifeMs: number): Promise<void> {
     await this.call({ env, lifeMs, op: "open" }, SHORT_MS);
   }
@@ -62,7 +95,7 @@ export class Box {
       timeoutMs + GRACE_MS,
       { signal }
     );
-    const ran = ranOf(said.ran);
+    const ran = ranOf(said.ran, output);
     if (ran === undefined) {
       throw new BoxError("broken");
     }
@@ -108,8 +141,8 @@ export class Box {
   }
 
   // The box exits, and comes back empty.
-  async close(): Promise<void> {
-    await this.call({ op: "close" }, SHORT_MS);
+  async close(env: string): Promise<void> {
+    await this.call({ env, op: "close" }, SHORT_MS);
   }
 
   private async call(
@@ -121,7 +154,10 @@ export class Box {
       signal?: AbortSignal;
     } = {}
   ): Promise<Record<string, unknown>> {
-    const link = connect({ allowHalfOpen: true, path: this.socket });
+    // One that already stopped would never say so again, and nothing would
+    // end the call.
+    o.signal?.throwIfAborted();
+    const link = dial(this.socket);
     const late = AbortSignal.timeout(ms);
     const over = AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]);
     const stop = (): void => {

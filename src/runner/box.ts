@@ -7,9 +7,11 @@
 // with its folders empty, so nothing of one environment is left for the next.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, readFileSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
+import type { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { Output } from "./output.ts";
@@ -22,7 +24,8 @@ import {
 } from "./protocol.ts";
 import type { BoxRefusal, BoxRequest, Ran } from "./protocol.ts";
 
-const SOCKET = "/link/box.sock";
+const DOOR = "/link";
+const SOCKET = `${DOOR}/box.sock`;
 const WORK = "/work";
 // The user the code runs as. The link and this program are other ones.
 const CODE = 10_002;
@@ -39,11 +42,14 @@ const ENV = {
   TMPDIR: "/tmp",
 };
 
-// Out of memory, the kernel takes the code and not this program, which also
-// goes before it for the CPU.
+// Out of memory, the kernel takes the code before this program, which also goes
+// before it for the CPU. Code that sets out to can still have the box ended.
 const HELD =
   'echo 1000 >/proc/self/oom_score_adj; ulimit -c 0; cd /work && exec nice -n 10 "$@"';
-const PUT = 'mkdir -p -- "$(dirname -- "$1")" && exec cat >"$1"';
+// 3: there is nowhere to put it.
+const NOWHERE = 3;
+const PUT =
+  '{ mkdir -p -- "$(dirname -- "$1")" && { [ ! -e "$1" ] || [ -f "$1" ]; } && : >"$1"; } || exit 3; exec cat >"$1"';
 // What it is and its size, from the file it already opened, then its bytes.
 const GET =
   '[ -f "$1" ] && exec 3<"$1" && stat -L -c "%F|%s" /dev/fd/3 && exec cat <&3';
@@ -136,26 +142,64 @@ async function run(
   };
 }
 
+// Room for more, or nobody left to take it.
+async function drained(
+  stdin: Writable,
+  over: Promise<number | null>
+): Promise<void> {
+  try {
+    await Promise.race([once(stdin, "drain"), over]);
+  } catch {
+    // It closed.
+  }
+}
+
+// Takes in the whole file even when there is nowhere to put it: whoever sends
+// it hears why only after its last byte.
 async function put(
   { path: to, size }: Extract<BoxRequest, { op: "put" }>,
   link: Socket
 ): Promise<BoxRefusal | undefined> {
   const child = started([PUT, "bash", to], "pipe");
   const over = ended(child);
-  const timer = setTimeout(endAll, FILE_MS);
-  const counted = new Counted(size);
-  let whole = false;
-  try {
-    if (child.stdin !== null) {
-      await pipeline(link, counted, child.stdin);
-      whole = counted.left === 0;
-    }
-  } catch {
+  const timer = setTimeout(() => {
     endAll();
+    link.destroy();
+  }, FILE_MS);
+  const { stdin } = child;
+  // Its exit says what happened.
+  stdin?.on("error", () => {
+    // Nothing more goes in.
+  });
+  let left = size;
+  try {
+    for await (const chunk of link.iterator({ destroyOnReturn: false })) {
+      if (!Buffer.isBuffer(chunk)) {
+        break;
+      }
+      left -= chunk.length;
+      if (left < 0) {
+        break;
+      }
+      if (stdin?.writable === true && !stdin.write(chunk)) {
+        await drained(stdin, over);
+      }
+    }
+  } finally {
+    if (left !== 0) {
+      endAll();
+    }
+    stdin?.end();
   }
   const code = await over;
   clearTimeout(timer);
-  return code === 0 && whole ? undefined : "missing";
+  if (left !== 0) {
+    return "invalid";
+  }
+  if (code === 0) {
+    return undefined;
+  }
+  return code === NOWHERE ? "missing" : "no-room";
 }
 
 // Reads as the code would, so a link it left leads nowhere it can't go.
@@ -165,7 +209,10 @@ async function get(
 ): Promise<BoxRefusal | undefined> {
   const child = started([GET, "bash", from]);
   const over = ended(child);
-  const timer = setTimeout(endAll, FILE_MS);
+  const timer = setTimeout(() => {
+    endAll();
+    link.destroy();
+  }, FILE_MS);
   let told = false;
   try {
     if (child.stdout === null) {
@@ -182,7 +229,8 @@ async function get(
     }
     told = true;
     link.write(lineOf({ ok: true, size }));
-    await pipeline(child.stdout, new Counted(size), link);
+    // Its end is said once the box is free again.
+    await pipeline(child.stdout, new Counted(size), link, { end: false });
     return undefined;
   } catch {
     if (!told) {
@@ -195,6 +243,9 @@ async function get(
     clearTimeout(timer);
     endAll();
     await over;
+    if (told) {
+      link.end();
+    }
   }
 }
 
@@ -218,10 +269,6 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
   const refuse = (error: BoxRefusal): void => {
     link.end(lineOf({ error, ok: false }));
   };
-  if (request.op === "close") {
-    link.end(lineOf({ ok: true }), leave);
-    return;
-  }
   if (request.op === "open") {
     if (environment !== undefined) {
       refuse("taken");
@@ -234,6 +281,11 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
   }
   if (request.env !== environment) {
     refuse("not-open");
+    return;
+  }
+  if (request.op === "close") {
+    link.end(lineOf({ ok: true }));
+    leave();
     return;
   }
   if (busy) {
@@ -281,7 +333,10 @@ async function serve(link: Socket): Promise<void> {
   }
 }
 
-rmSync(SOCKET, { force: true });
+// The folder outlives the box while the link holds it.
+for (const name of readdirSync(DOOR)) {
+  rmSync(`${DOOR}/${name}`, { force: true, recursive: true });
+}
 server.on("connection", (link) => {
   void serve(link);
 });

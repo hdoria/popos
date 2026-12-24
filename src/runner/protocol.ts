@@ -20,7 +20,7 @@ export const BOX_LIMITS = {
 } as const;
 
 export type BoxRequest =
-  | { op: "close" }
+  | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
   | { op: "open"; env: string; lifeMs: number }
   | { op: "put"; env: string; path: string; size: number }
@@ -38,6 +38,8 @@ export type BoxRefusal =
   | "invalid"
   // No such file, or not one that can be read or written there.
   | "missing"
+  // It has no room left for the file.
+  | "no-room"
   // Not the environment it was opened for.
   | "not-open"
   | "taken"
@@ -48,6 +50,7 @@ const REFUSALS: ReadonlySet<unknown> = new Set<BoxRefusal>([
   "busy",
   "invalid",
   "missing",
+  "no-room",
   "not-open",
   "taken",
   "timeout",
@@ -83,11 +86,11 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
     return undefined;
   }
   const { command, env, lifeMs, most, op, output, path, size, timeoutMs } = v;
-  if (op === "close") {
-    return { op };
-  }
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
+  }
+  if (op === "close") {
+    return { env, op };
   }
   if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
     return { env, lifeMs, op };
@@ -111,17 +114,24 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
     : undefined;
 }
 
-// What a run answered, from a box that is not trusted. Undefined: not an answer.
-export function ranOf(v: unknown): Ran | undefined {
+// What the line that stands for what was left out may add to an output.
+const CUT_LINE = 100;
+
+// What a run that could say so much answered, from a box that is not trusted.
+// Undefined: not an answer.
+export function ranOf(v: unknown, output: number): Ran | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
   const { code, cut, stderr, stdout, timedOut } = v;
+  const most = output + CUT_LINE;
   return (code === null || whole(code, 0, 255)) &&
     typeof cut === "boolean" &&
     typeof timedOut === "boolean" &&
     typeof stderr === "string" &&
-    typeof stdout === "string"
+    typeof stdout === "string" &&
+    stderr.length <= most &&
+    stdout.length <= most
     ? { code, cut, stderr, stdout, timedOut }
     : undefined;
 }

@@ -47,6 +47,9 @@ jobs:
         env:
           RUNNER_PROOF: "1"
         run: |
+          # As docs/agent-computers.md asks of the machine.
+          cat /proc/sys/kernel/core_pattern
+          sudo sysctl kernel.core_pattern=core
           uname -r
           docker info --format '{{.SecurityOptions}}'
           npx vitest run --reporter=verbose test/runner-docker.test.ts

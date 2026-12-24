@@ -73,7 +73,9 @@ const inLink = (body: string): unknown =>
 import { boxesAt } from "/opt/runner/boxes.ts";
 const [box, other] = boxesAt("/boxes");
 const problem = async (work) => { try { await work; return "none"; } catch (e) { return e.code ?? e.name; } };
+let now;
 const opened = async (which, env, life = 120_000) => {
+  if (which === box) now = env;
   for (let n = 0; ; n += 1) {
     const wrong = await problem(which.open(env, life));
     if (wrong === "none") return;
@@ -83,7 +85,7 @@ const opened = async (which, env, life = 120_000) => {
 };
 const sh = async (env, command, timeoutMs = 30_000) => await box.run(env, { command, timeoutMs });
 const answer = await (async () => { ${body} })();
-await problem(box.close());
+await problem(box.close(now));
 console.log(JSON.stringify(answer));`,
         }
       )
@@ -164,19 +166,23 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
     expect(said.code).toBe(0);
   }, 120_000);
 
-  it("are refused when one has a network or no ceiling", () => {
+  it("are refused when a setting opens one", () => {
     const project = `${PROJECT}-open`;
-    const override = path.join(REPO, "test/fixtures/runner-open.yaml");
     const o = { project };
-    const files = ["--file", override];
+    const files = ["--file", "test/fixtures/runner-open.yaml"];
+    const boxes = Array.from({ length: 6 }, (_, i) => `code-${i + 1}`);
     try {
-      must(compose([...files, "up", "--detach", "code-1", "code-2"], o));
+      must(compose([...files, "up", "--detach", ...boxes], o));
       const said = compose([...files, "run", "--rm", "-T", "link"], o);
-      const [first, second] = said.stdout.trim().split("\n");
-      expect(first).toMatch(/reaches:.*a way to the network/u);
-      expect(first).toMatch(/network interfaces/u);
-      expect(second).toMatch(/reaches:.*unlimited memory/u);
-      expect(second).toMatch(/unlimited processes/u);
+      const lines = said.stdout.trim().split("\n");
+      expect(lines).toStrictEqual([
+        "code 1: it reaches: a way to the network, network interfaces",
+        "code 2: it reaches: unlimited memory, unlimited processes, unlimited swap",
+        "code 3: it reaches: a folder that isn't the box's own",
+        "code 4: it reaches: a folder that isn't the box's own",
+        "code 5: it reaches: a folder that isn't the box's own",
+        "code 6: it reaches: capabilities, files AppArmor would keep from it",
+      ]);
       expect(said.code).toBe(1);
     } finally {
       compose([...files, "down", "--volumes", "--timeout", "2"], o);
@@ -270,10 +276,54 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
       const from = Date.now();
       const { code, timedOut } = await sh("time", "(setsid nohup sleep 300 >/dev/null 2>&1 &); trap '' TERM; while :; do :; done", 1500);
       const took = Date.now() - from;
-      const left = (await sh("time", "ps -e -o comm= | grep -c -e sleep -e bash; true")).stdout.trim();
+      const left = (await sh("time", "pgrep -c sleep; true")).stdout.trim();
       return { code, timedOut, soon: took < 5000, left };`);
-    // The one bash left is the command that counts.
-    expect(said).toMatchObject({ code: null, soon: true, timedOut: true });
+    expect(said).toStrictEqual({
+      code: null,
+      left: "0",
+      soon: true,
+      timedOut: true,
+    });
+  }, 60_000);
+
+  it("leave nothing running after a command, nor when they are closed", () => {
+    const said = inLink(`await opened(box, "after");
+      const from = Date.now();
+      await sh("after", "setsid sleep 300 >/dev/null 2>&1 & echo started");
+      const left = (await sh("after", "pgrep -c sleep; true")).stdout.trim();
+      const cut = sh("after", "sleep 60");
+      await new Promise((r) => setTimeout(r, 300));
+      const stranger = await problem(box.close("before"));
+      const still = await problem(sh("after", "true"));
+      await box.close("after");
+      const { code, timedOut } = await cut;
+      const inside = await problem(box.open("early", 1000));
+      return { code, inside, left, soon: Date.now() - from < 5000, still, stranger, timedOut };`);
+    expect(said).toStrictEqual({
+      code: null,
+      // Closed before its ten seconds, it waits them out with nobody in.
+      inside: "away",
+      left: "0",
+      soon: true,
+      still: "busy",
+      stranger: "not-open",
+      timedOut: false,
+    });
+  }, 60_000);
+
+  it("give the code no more than its own three folders to write in", () => {
+    const said = inLink(`await opened(box, "disk");
+      const wrote = await sh("disk", "{ find / -xdev -writable -not -path '/proc/*' -not -type l 2>/dev/null; for m in $(cut -d' ' -f5 /proc/self/mountinfo | sort -u); do [ -d $m ] && [ -w $m ] && echo $m; done; } | sort -u; grep -E 'CapEff|CapBnd|Groups' /proc/self/status");
+      return wrote.stdout.trim().split("\\n");`);
+    expect(said).toStrictEqual([
+      "/dev/mqueue",
+      "/dev/shm",
+      "/tmp",
+      "/work",
+      "Groups:\t ",
+      "CapEff:\t0000000000000000",
+      "CapBnd:\t00000000000000e0",
+    ]);
   }, 60_000);
 
   it("go on after the code takes all the memory, processes and disk", () => {
@@ -306,7 +356,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         stranger: await problem(box.run("second", { command: "cat /work/left", timeoutMs: 1000 })),
         reading: await problem(box.get("second", "left")),
       };
-      await box.close();
+      await box.close("first");
       await opened(box, "second");
       return {
         ...refused,
@@ -328,7 +378,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         const from = Date.now();
         await opened(box, "quick");
         waits.push(Date.now() - from);
-        await box.close();
+        await box.close("quick");
       }
       return Math.max(...waits);`);
     expect(said).toBeLessThan(13_000);
@@ -368,16 +418,44 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         big: await problem(box.get("files", "big", 4999)),
         empty: (await box.get("files", "empty")).length,
         got: [...new Set(Object.values(got))],
-        outside: await problem(box.put("files", "/etc/passwd", Buffer.from("x"))),
+        outside: await problem(box.put("files", "/etc/passwd", Buffer.alloc(5_000_000))),
+        pipe: await problem(box.put("files", "pipe", Buffer.from("x"))),
+        full: await problem((async () => {
+          await sh("files", "head -c 2G /dev/zero > filler; true");
+          await box.put("files", "more", Buffer.alloc(5_000_000));
+        })()),
+        after: await problem(sh("files", "rm filler")),
         same: bytes.equals(await box.get("files", "in/some file.bin")),
       };`);
     expect(said).toStrictEqual({
       big: "too-big",
       empty: 0,
+      full: "no-room",
       got: ["missing"],
+      after: "none",
       outside: "missing",
+      pipe: "missing",
       same: true,
     });
+  }, 60_000);
+
+  it("aren't used for a command that was already stopped", () => {
+    const said = inLink(`await opened(box, "stopped");
+      const wrong = await problem(box.run("stopped", { command: "echo x > ran", signal: AbortSignal.abort(), timeoutMs: 5000 }));
+      return { ran: await problem(box.get("stopped", "ran")), wrong };`);
+    expect(said).toStrictEqual({ ran: "missing", wrong: 20 });
+  }, 60_000);
+
+  it("can't be taken for one another", () => {
+    // As the box's own program would, were it taken over.
+    must(
+      compose(
+        "exec -T code-1 ln -sf /boxes/code/2/box.sock /link/box.sock".split(" ")
+      )
+    );
+    const said = inLink(`return await problem(box.open("mistaken", 1000));`);
+    must(compose(["restart", "code-1"]));
+    expect(said).toBe("broken");
   }, 60_000);
 
   it("work on a large sheet and convert it", () => {

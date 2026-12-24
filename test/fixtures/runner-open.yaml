@@ -1,8 +1,44 @@
-# Two boxes left open on purpose, over deploy/runner.yaml: the runner has to refuse them.
+# Boxes with one door left open each, over deploy/runner.yaml, where its paths start: the runner has to refuse them.
+x-door: &door
+  driver_opts:
+    type: tmpfs
+    device: tmpfs
+    o: size=64k,nr_inodes=16,uid=0,gid=10001,mode=2750
+
 services:
+  link:
+    volumes:
+      - code-3:/boxes/code/3
+      - code-4:/boxes/code/4
+      - code-5:/boxes/code/5
+      - code-6:/boxes/code/6
   code-1:
     network_mode: bridge
   code-2:
     mem_limit: !reset null
     memswap_limit: !reset null
     pids_limit: !reset null
+  # The machine's folder.
+  code-3:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-3:/link", "/etc:/host:ro"]
+  # Files that outlive the environment.
+  code-4:
+    extends: { file: runner.yaml, service: code-1 }
+    ipc: host
+    volumes: !override ["code-4:/link"]
+  code-5:
+    extends: { file: runner.yaml, service: code-1 }
+    read_only: false
+    volumes: !override ["code-5:/link"]
+  code-6:
+    extends: { file: runner.yaml, service: code-1 }
+    cap_drop: !reset []
+    security_opt: !override ["no-new-privileges:true", "apparmor=unconfined"]
+    volumes: !override ["code-6:/link"]
+
+volumes:
+  code-3: *door
+  code-4: *door
+  code-5: *door
+  code-6: *door
