@@ -148,7 +148,9 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean }): Agent
+  // `testing`: only whoever manages agents sees it until releaseAgent gives it to the team.
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean; testing?: boolean }): Agent
+  releaseAgent: (p: { id: string }) => void
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent

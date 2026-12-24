@@ -39,7 +39,7 @@ export function visibleAgentIds(p: Who | undefined, agents: AgentNode[]): Set<st
   return ids
 }
 
-export const seesAgent = (p: Who | undefined, agents: AgentNode[], id: string): boolean => visibleAgentIds(p, agents)?.has(id) ?? true
+export const seesAgent = (p: Who | undefined, agents: AgentNode[], id: string): boolean => p?.access?.hidden?.includes(id) !== true && (visibleAgentIds(p, agents)?.has(id) ?? true)
 
 // What several people see together, for one reply that all of them read: only what every one of
 // them sees. Undefined when none of them is restricted. A sector counts as its agents, as the tree is now.

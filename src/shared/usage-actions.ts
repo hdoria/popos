@@ -328,6 +328,7 @@ export const COUNTED: Record<Method, boolean> = {
   // Only PopOS's PostgreSQL server answers these, and it keeps no usage data.
   react: false,
   createAgent: false,
+  releaseAgent: false,
   updateAgent: false,
   cancelAgentReply: false,
   pauseAgents: false,

@@ -112,6 +112,7 @@ export const NEEDS: Record<Method, Need> = {
   deleteConversation: 'target', // one's DM; a channel, admins
   openDm: 'anyone',
   createAgent: 'anyone', // PostgreSQL only: the core refuses them
+  releaseAgent: 'anyone',
   draftAgent: 'anyone',
   updateAgent: 'anyone',
   cancelAgentReply: 'anyone',

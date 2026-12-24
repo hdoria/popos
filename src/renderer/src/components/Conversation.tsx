@@ -108,6 +108,7 @@ import {
   type Delegation,
   type DelegationRef,
   type Message,
+  isReleased,
   isTeam,
   isMac,
   amAdmin,
@@ -161,6 +162,7 @@ import { useReadThread } from './InboxNotices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
+import { AgentInTest } from './AgentTest'
 import { StarterQuestions } from './StarterQuestions'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
@@ -452,6 +454,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           </div>
         ) : (
           <>
+          {dmAgent && <AgentInTest agent={dmAgent} />}
           <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
           <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
@@ -4408,7 +4411,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
-  const allAgents = useStore((s) => s.agents.filter(isTeam))
+  const allAgents = useStore((s) => s.agents.filter(isReleased))
   const isDm = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.kind === 'dm')
   // A closed channel or a conversation between two people: only its people can be called there.
   const readers = useStore((s) => s.conversations.find((c) => c.id === conversationId)?.people?.map((p) => p.id).join(' '))
