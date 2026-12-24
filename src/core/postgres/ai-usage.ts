@@ -1,4 +1,4 @@
-// What a call to an AI service outside an agent's answer spent (0064,
+// What a call to an AI service outside an agent's answer spent (0065,
 // docs/postgres-reports.md). An agent's answers keep their own receipts
 // (reply-receipts.ts).
 import type { Pool } from "pg";

@@ -7,9 +7,11 @@ import type { ReactNode } from "react";
 import type { AiAccountOption } from "../../../shared/ai-accounts";
 import { modelOf } from "../../../shared/ai-providers";
 import type { AiChoice, AiOptions } from "../../../shared/ai-providers";
+import type { AgentEffort } from "../../../shared/effort";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
 import { useStore } from "../store";
+import { AgentEffortField } from "./AgentEffort";
 import { AiModelSelect, isGone, modelName } from "./AiModelSelect";
 
 function takes(choice: AiChoice): string | undefined {
@@ -47,10 +49,14 @@ function warningOf(account: AiAccountOption): string | undefined {
 }
 
 export function AgentAiField({
+  effort,
   onChange,
+  onEffort,
   value,
 }: {
+  effort: AgentEffort;
   onChange: (choice: AiChoice | null) => void;
+  onEffort: (effort: AgentEffort) => void;
   value: AiChoice | null;
 }): ReactNode {
   const rev = useStore((s) => s.aiRev);
@@ -94,32 +100,38 @@ export function AgentAiField({
   }
   const gone = value !== null && isGone(value, options);
   const used = value ?? options.default;
+  const model = used ? modelOf(used) : undefined;
   const account = options.accounts.find((a) => a.id === used?.account);
   const warning = gone ? L("ui.agentAi.gone") : account && warningOf(account);
   const note = warning ?? (used && takes(used));
   return (
-    <label className="field">
-      <span className="field__label">{L("ui.agentAi.label")}</span>
-      <AiModelSelect
-        accounts={options.accounts}
-        describedBy={hint}
-        none={
-          options.default === null
-            ? L("ui.agentAi.noDefault")
-            : L("ui.agentAi.default", {
-                model: nameWithAccount(options.default, options.accounts),
-              })
-        }
-        onChange={onChange}
-        providers={options.providers}
-        value={value}
-      />
-      <span
-        className={warning === undefined ? "hint" : "hint hint--warn"}
-        id={hint}
-      >
-        {note}
-      </span>
-    </label>
+    <>
+      <label className="field">
+        <span className="field__label">{L("ui.agentAi.label")}</span>
+        <AiModelSelect
+          accounts={options.accounts}
+          describedBy={hint}
+          none={
+            options.default === null
+              ? L("ui.agentAi.noDefault")
+              : L("ui.agentAi.default", {
+                  model: nameWithAccount(options.default, options.accounts),
+                })
+          }
+          onChange={onChange}
+          providers={options.providers}
+          value={value}
+        />
+        <span
+          className={warning === undefined ? "hint" : "hint hint--warn"}
+          id={hint}
+        >
+          {note}
+        </span>
+      </label>
+      {model !== undefined && (
+        <AgentEffortField model={model} onChange={onEffort} value={effort} />
+      )}
+    </>
   );
 }

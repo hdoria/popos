@@ -4,6 +4,7 @@
 // program keeps nothing between calls and runs no tool: the server does, with
 // the checks it makes for every provider.
 import type { AgentFileKind } from "../../shared/agent-files";
+import type { AgentEffort } from "../../shared/effort";
 import type { Quota } from "../../shared/types";
 
 export interface PlanTurn {
@@ -27,6 +28,8 @@ export interface PlanLookup {
 
 export interface PlanRound {
   model: string;
+  // How much it may think.
+  effort: AgentEffort;
   system: string;
   turns: readonly PlanTurn[];
   lookups: readonly PlanLookup[];
@@ -38,6 +41,9 @@ export interface PlanRound {
   // it starts when it waits for none. Nothing is sent without a yes: the round
   // may have waited long for its turn.
   still: () => Promise<boolean>;
+  // Told when the round starts to wait for its turn, and when it gets it: the
+  // time another answer takes is not this one's.
+  waits?: (waiting: boolean) => void;
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own

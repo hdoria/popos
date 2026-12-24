@@ -44,6 +44,7 @@ import { SERVICE_LIMITS } from "../src/shared/agent-service-tools";
 import type { AgentLimits } from "../src/shared/agents";
 import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
+import type { AgentEffort } from "../src/shared/effort";
 import { L } from "../src/shared/lang";
 import type { ToolLimits } from "../src/shared/tool-approvals";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
@@ -136,6 +137,10 @@ const propose = (
     service,
     tool,
   });
+const thoughtful: Step = async () => {
+  await delay(3500);
+  return { text: "Thought through" };
+};
 const say =
   (words: string): Step =>
   () => ({ text: words });
@@ -286,6 +291,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       s: Server,
       o: {
         connected?: Record<string, string>;
+        effort?: AgentEffort;
         fake?: FakeRemote;
         level?: "none" | "read" | "write";
         wiki?: "none" | "read";
@@ -298,6 +304,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const actor = await joins(s);
       const handle = `desk-${(serial += 1)}`;
       const agent = await s.agents.create(owner, {
+        effort: o.effort,
         handle,
         name: `Desk ${serial}`,
         wiki: o.wiki ?? "none",
@@ -1013,6 +1020,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         d.ask([read(), say("It did not answer")])
       ).resolves.toMatchObject({ status: "done" });
       expect(s.sent.at(-1)).toMatch(/unreachable|protocol/u);
+    }, 60_000);
+
+    it("gives an agent that thinks more longer with a service too, up to a limit", async () => {
+      const fake = await service();
+      const s = await server({
+        limits: { serviceTimeoutMs: 2500, timeoutMs: 2000 },
+        provider: "anthropic",
+      });
+      const d = await desk(s, { effort: "high", fake });
+      await expect(d.ask([read(), thoughtful])).resolves.toMatchObject({
+        status: "done",
+      });
+
+      // Four times 2 seconds in all, not four times 2.5.
+      fake.answers[READ.name] = silent;
+      const started = Date.now();
+      await expect(d.ask([read()])).resolves.toMatchObject({
+        reason: "timeout",
+        status: "failed",
+      });
+      expect(Date.now() - started).toBeLessThan(9500);
     }, 60_000);
 
     it("cuts a giant answer and refuses one without an end", async () => {
