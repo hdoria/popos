@@ -299,7 +299,7 @@ it('preserves desktop imports, linked skills, metrics and saves without a server
   expect(el.querySelector('input[type=file]')?.getAttribute('accept')).toBe('.skill,.zip,.md')
   expect(text()).toContain('not read yet')
   await open()
-  expect(text()).toContain('Performance')
+  expect(el.querySelector('[title=Performance]')?.textContent).toBe('not read yet')
   await click('Edit')
   await click('Save')
   expect(call).toHaveBeenLastCalledWith('saveSkill', { skill: expect.objectContaining({ id: skill.id }) })

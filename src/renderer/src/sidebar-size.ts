@@ -3,7 +3,7 @@
 // different ones. The rail of icons on its left has a width of its own (rail.css --rail-w), wider on
 // a touch screen; this is the one with a mouse.
 export const RAIL_WIDTH = 52
-export const SIDEBAR_DEFAULT = 248
+export const SIDEBAR_DEFAULT = 260
 export const SIDEBAR_MIN = 200
 export const SIDEBAR_MAX = 480
 const KEY = 'tucano.sidebar-width'

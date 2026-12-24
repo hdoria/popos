@@ -170,7 +170,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       testing: true,
       who: async (dialog) => {
         await dialog.locator('.swatch.c-teal').click()
-        await dialog.getByRole('button', { name: 'Feltro' }).click()
+        await dialog.getByRole('button', { name: 'Pelúcia' }).click()
         await dialog.getByText('chamam com @lia').waitFor()
         await shot(owner, 'owner-new-agent-who-1280')
       },

@@ -7,8 +7,8 @@ import { safeUrl } from '../../links'
 import remarkGfm from 'remark-gfm'
 import { archiveSkill, saveSkill, type Skill, type SkillReport } from '../../store'
 import { onPostgres, serves } from '../../served'
-import { InHub } from '../hub-context'
 import { RECOMMENDED_SKILL_BODY_LENGTH, skillLengthNote } from '../../../../shared/skills'
+import { InHub } from '../hub-context'
 import { Sheet } from '../Pages'
 import { ago } from '../ui'
 import { Who, AgentPicker } from './SkillPeople'
@@ -27,6 +27,12 @@ export const from = (k: Skill): string => {
   if (!origin) return L('ui.skills.skillPage.changedAgo', { ago: ago(k.updatedAt) })
   const who = origin === 'codex' ? 'Codex' : origin === 'claude' ? 'Claude Code' : 'Hermes'
   return L('ui.skills.skillPage.fromYourWho', { who })
+}
+
+// The recipe without a first heading that only says the skill's name again: the page has just said it.
+export const bodyOf = (k: Pick<Skill, 'name' | 'body'>): string => {
+  const first = /^\s*#\s+(.+?)\s*(?:\n|$)/.exec(k.body)
+  return first && first[1]!.trim().toLowerCase() === k.name.trim().toLowerCase() ? k.body.slice(first[0].length) : k.body
 }
 
 // One skill as a page: when to use it, who does, how it's going, the recipe and its history.
@@ -57,46 +63,33 @@ export function SkillPage({ skill: k, admin, stat, onBack, onEdit }: { skill: Sk
         )
       }
     >
-      {pg && hub && (
-        <header>
-          <h2>{k.name}</h2>
-          <p className="phead__lede">{k.description}</p>
+      {/* Inside Conhecimento the page's head is the hub's: the skill says its own name and use here. */}
+      {hub && (
+        <header className="skill-head">
+          <h1>{k.name}</h1>
+          <p>{k.description}</p>
         </header>
       )}
       {pg && <p className="hint">{L('ui.skills.teamSharing')}</p>}
-      <dl className="skill-facts">
-        <div>
-          <dt>{L('ui.skills.skillPage.assignedAgents')}</dt>
-          <dd>
-            <Who ids={k.agents} />
-            {admin && (
-              <button className="text-btn" onClick={pg ? onEdit : () => setPicking(!picking)}>
-                {picking ? L('ui.skills.skillPage.done') : L('ui.skills.skillPage.change')}
-              </button>
-            )}
-          </dd>
-        </div>
+      <div className="skill-strip">
+        <span className="skill-strip__who" title={L('ui.skills.skillPage.assignedAgents')}>
+          <Who ids={k.agents} />
+          {admin && (
+            <button className="text-btn" onClick={pg ? onEdit : () => setPicking(!picking)}>
+              {picking ? L('ui.skills.skillPage.done') : L('ui.skills.skillPage.change')}
+            </button>
+          )}
+        </span>
         {!pg && (
           <>
-            <div>
-              <dt>{L('ui.skills.skillPage.performance')}</dt>
-              <dd>
-                {result(stat)}
-                {changed && (
-                  <span className="muted">
-                    {' '}
-                    · {L('ui.skills.skillPage.sinceTheLastChange')}, {pct(stat.before!)} → {pct(stat.since!)}
-                  </span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{L('ui.skills.skillPage.source')}</dt>
-              <dd>{k.source ? <span title={k.source}>{L('ui.skills.skillPage.readFromTheFileFromWhatYou', { from: from(k) })}</span> : L('ui.skills.skillPage.writtenHereFrom', { from: from(k) })}</dd>
-            </div>
+            <span title={L('ui.skills.skillPage.performance')}>
+              {result(stat)}
+              {changed && ` · ${L('ui.skills.skillPage.sinceTheLastChange')}, ${pct(stat.before!)} → ${pct(stat.since!)}`}
+            </span>
+            <span title={k.source || L('ui.skills.skillPage.source')}>{k.source ? L('ui.skills.skillPage.readFromTheFileFromWhatYou', { from: from(k) }) : L('ui.skills.skillPage.writtenHereFrom', { from: from(k) })}</span>
           </>
         )}
-      </dl>
+      </div>
       {picking && !pg && (
         <div className="skill-pick">
           <AgentPicker value={k.agents} onChange={setAgents} />
@@ -111,7 +104,7 @@ export function SkillPage({ skill: k, admin, stat, onBack, onEdit }: { skill: Sk
               urlTransform={pg ? (url) => isOutsideLink(url) || url.startsWith('#') ? url : undefined : safeUrl}
               disallowedElements={pg ? ['img'] : undefined}
               remarkPlugins={[remarkGfm]}
-            >{k.body}</Markdown>
+            >{hub ? bodyOf(k) : k.body}</Markdown>
           </article>
         ) : (
           <p className="read-empty">{L('ui.skills.skillPage.recipeIsReadFromSourceOn', { source: k.source })}</p>

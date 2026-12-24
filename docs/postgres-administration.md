@@ -20,9 +20,11 @@ Joining, editing a profile and naming an agent share the same name lock. A perso
 
 Choose the interface language under People, next to the theme. The available languages are English and Portuguese. The choice applies to the current account on this installation. It does not change the language of the server's own messages or set a language for agent replies.
 
+**Colors and landscape** holds eight looks, each with a light and a dark side: Forest, Beach, Ipe, Backlands, Highlands, City, Olinda and Paper. All but Paper draw a place over the sidebar. `setMySkin` saves the choice for the account, and whoever never picked one sees Paper. A server without the method hides the picker. [Branding](branding.md#colors-light-and-dark) says how a look and a company's colors share the page.
+
 The sidebar remembers the Channels, People and Agents sections, plus the list of archived agents. That list starts closed, so its stored mark means open. Other groups keep their state in the current tab. Older servers without these methods keep all folds in the tab and hide the language picker.
 
-`setMyLanguage` accepts a catalog code. `setMyFold` sets or clears one of four marks, without replacing the other sections. The server uses only the named preference and derives the person from the session. The same row and revision order these changes, the theme and profile edits. Only that person's pages receive the updated settings.
+`setMyLanguage` accepts a catalog code. `setMyFold` sets or clears one of four marks, without replacing the other sections. The server uses only the named preference and derives the person from the session. The same row and revision order these changes, the theme, the look and profile edits. Only that person's pages receive the updated settings.
 
 People also has **Show when I'm writing**. Turned off, `setMyTyping` keeps [who is writing](postgres-typing.md) from being told of you. It is saved like the choices above.
 

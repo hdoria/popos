@@ -7,7 +7,7 @@ import inventory from './fixtures/tucano-rpc.json'
 // Having a handler with the same name does not prove that every use of it works.
 it('accounts for each Tucano RPC exactly once and separates fork additions', () => {
   const inherited = Object.values(inventory.areas).flat()
-  expect(inherited).toHaveLength(322)
+  expect(inherited).toHaveLength(329)
   expect(new Set(inherited).size).toBe(inherited.length)
   // Retired SQLite operations remain in the upstream inventory.
   const absent = ['revealArtifact', 'saveArtifact', ...inventory.areas.recovery]

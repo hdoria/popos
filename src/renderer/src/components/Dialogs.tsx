@@ -3,9 +3,11 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
+import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
+import { WorkspacePage } from './WorkspacePage'
 import { Modal } from './Modal'
 import { NewAgentDialog } from './NewAgent'
 import { AgentEditor, talkTo } from './PostgresAgents'
@@ -15,7 +17,7 @@ import { STORE } from '../../../shared/store'
 import { useDesktopLayout } from './DesktopBar'
 import { onPostgres, serves } from '../served'
 import { call } from '../rpc'
-import type { MessageHit } from '../../../shared/types'
+import type { MessageHit, Person } from '../../../shared/types'
 
 const message = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '') : String(e))
 
@@ -76,7 +78,7 @@ function ConfirmBody({ ask }: { ask: Ask }): ReactNode {
     answer(true)
   }
   return (
-    <Modal title={ask.title} onClose={() => answer(false)}>
+    <Modal usage="confirm" title={ask.title} onClose={() => answer(false)}>
       {ask.body?.split('\n\n').map((p, i) => (
         <p key={i} className="small modal__lead">
           {p}
@@ -105,7 +107,12 @@ function DialogBody(): ReactNode {
   const dialog = useStore((s) => s.dialog)
   const conv = useStore((s) => (s.dialog && 'id' in s.dialog ? s.conversations.find((c) => c.id === (s.dialog as { id: string }).id) : undefined))
   const close = (): void => openDialog(null)
-  if (dialog?.kind === 'workspaces') return <WorkspaceManager onClose={close} create={dialog.create} />
+  if (dialog?.kind === 'workspaces') {
+    const { edit, copy } = dialog
+    if (edit) return <WorkspacePage key={edit} id={edit} onClose={close} />
+    // Not copying after all goes back to the workspace it was asked from.
+    return <WorkspaceManager onClose={copy ? () => openDialog({ kind: 'workspaces', edit: copy }) : close} create={dialog.create} copy={copy} />
+  }
   if (dialog?.kind === 'shortcuts') return <Shortcuts onClose={close} />
   if (dialog?.kind === 'search') return <Search key={dialog.conversationId} conversationId={dialog.conversationId} onClose={close} />
   if (dialog?.kind === 'archived') return <Archived onClose={close} />
@@ -177,7 +184,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   ]
   const title = !conv ? L('ui.dialogs.newChannel') : channel ? L('ui.dialogs.nameSettings', { name: conv.name }) : L('ui.dialogs.conversationWithTheAgent', { dmName, hasDmName: dmName != null })
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal usage="channel" title={title} onClose={onClose}>
       {channel && (
         <label className="field">
           <span className="field__label">{L('ui.dialogs.name')}</span>
@@ -316,7 +323,7 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
       if (!aside) navigate(completoStart(getState()))
     }, fail)
   return (
-    <Modal title={L('ui.dialogs.whoReadsName', { name: conv.name })} onClose={onClose}>
+    <Modal usage="channel_people" title={L('ui.dialogs.whoReadsName', { name: conv.name })} onClose={onClose}>
       <p className="muted small modal__lead">
         {conv.people
           ? L('ui.dialogs.onlyThePeoplePickedReadThis')
@@ -399,7 +406,7 @@ function MembersDialog({ id, name, members, onClose }: { id: string; name: strin
   // Archived agents can't be shown, so they don't show up in the count either (they stay picked: saving keeps them in the channel).
   const inRoom = picked.filter((a) => agents.some((x) => x.id === a))
   return (
-    <Modal title={L('ui.dialogs.agentsInName', { name })} onClose={onClose}>
+    <Modal usage="channel_agents" title={L('ui.dialogs.agentsInName', { name })} onClose={onClose}>
       <p className="muted small modal__lead">{L('ui.dialogs.whoeverIsInTheChannelReads')}</p>
       <div className="member-list">
         {agents.map((a) => {
@@ -470,7 +477,7 @@ function OAuthDialog({ id, url, onClose }: { id: string; url: string; onClose: (
     )
   }
   return (
-    <Modal title={L('ui.dialogs.connectName', { name })} onClose={onClose}>
+    <Modal usage="sign_in" title={L('ui.dialogs.connectName', { name })} onClose={onClose}>
       <p className="small modal__lead">
         {L('ui.dialogs.n1OpenTheAuthorizationPage')}
       </p>
@@ -527,7 +534,7 @@ function Archived({ onClose }: { onClose: () => void }): ReactNode {
   const agents = useStore((s) => s.agents.filter((a) => a.archived && !a.deleted))
   const admin = useStore(amAdmin)
   return (
-    <Modal title={L('ui.dialogs.archivedAgents')} onClose={onClose}>
+    <Modal usage="archived_agents" title={L('ui.dialogs.archivedAgents')} onClose={onClose}>
       <p className="muted small modal__lead">{L('ui.dialogs.theyDontReplyDontRunRoutines')}</p>
       {agents.length === 0 ? (
         <p className="muted small">{L('ui.dialogs.noArchivedAgents')}</p>
@@ -571,7 +578,7 @@ function Archived({ onClose }: { onClose: () => void }): ReactNode {
 // ---------- ⌘K: go anywhere by typing ----------
 
 // `group`: the heading over a run of hits (the messages found).
-type Hit = { key: string; label: string; detail: string; icon?: IconName; agent?: string; go: () => void; group?: string }
+type Hit = { key: string; label: string; detail: string; icon?: IconName; agent?: string; person?: Person; go: () => void; group?: string }
 
 const fold = (s: string): string =>
   s
@@ -616,6 +623,7 @@ export const PAGES = (admin = !onPostgres() || reportAdmin(getState())): { label
   ]
 }
 
+const ABOUT_SHOWN = 60
 function hits(s: State): Hit[] {
   const agents = serves('openDm') ? s.agents.filter(isTeam) : []
   return [
@@ -624,6 +632,12 @@ function hits(s: State): Hit[] {
       detail: c.topic ?? L('ui.dialogs.channel'), icon: 'hash', go: () => navigate({ kind: 'conversation', id: c.id })
     })),
     ...agents.map((a): Hit => ({ key: `dm-${a.id}`, label: a.name, detail: `${L('ui.dialogs.conversation')}${a.role ? ` · ${a.role}` : ''}`, agent: a.id, go: () => talkTo(a.id) })),
+    // In a team, everyone else here: our conversation, made the first time.
+    ...s.people.filter((p) => p.id !== s.you && (serves('openPair') || s.conversations.some((c) => pairOther(s, c) === p.id))).map((p): Hit => ({ key: `person-${p.id}`, label: p.name, detail: [L('ui.dialogs.conversation'), p.about.split('\n')[0]!.slice(0, ABOUT_SHOWN)].filter(Boolean).join(' · '), person: p, go: () => void openPair(p.id) })),
+    // And what was said with someone no longer here, to read.
+    ...s.conversations
+      .filter((c) => c.pair && !s.people.some((p) => p.id === pairOther(s, c)))
+      .map((c): Hit => ({ key: c.id, label: personName(s, pairOther(s, c) ?? ''), detail: L('ui.dialogs.conversation'), icon: 'user', go: () => navigate({ kind: 'conversation', id: c.id }) })),
     ...(serves('saveAgent') ? agents : []).map((a): Hit => ({ key: `agent-${a.id}`, label: L('ui.dialogs.nameSettings2', { name: a.name }), detail: `@${a.handle}`, icon: 'edit', go: () => navigate({ kind: 'agent', id: a.id }) })),
     ...PAGES(reportAdmin(s)).map((p): Hit => ({ key: p.label, label: p.label, detail: L('ui.dialogs.page'), icon: p.icon, go: () => navigate(p.view) })),
     // Making agents is the admins'.
@@ -730,7 +744,7 @@ function Shortcuts({ onClose }: { onClose: () => void }): ReactNode {
     }
   ]
   return (
-    <Modal title={L('ui.desktop.keys')} onClose={onClose}>
+    <Modal usage="shortcuts" title={L('ui.desktop.keys')} onClose={onClose}>
       <div className="desk-keys">
         {groups.map((g, gi) => (
           <section key={g.label} className="desk-keys__group">
@@ -768,7 +782,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   const quick: Hit[] = [
     ...(serves('createChannel') ? [{ key: 'new-channel', label: L('ui.dialogs.newChannel'), detail: shortcut(state.platform, 'N'), icon: 'plus' as const, go: () => openDialog({ kind: 'new-channel' }) }] : []),
     ...(active ? [{ key: 'find', label: L('ui.desktop.find'), detail: shortcut(state.platform, 'F'), icon: 'search' as IconName, go: () => openDialog({ kind: 'search', conversationId: active }) }] : []),
-    ...(desktop ? [{ key: 'activity', label: L('ui.desktop.activity'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-activity')) }] : []),
+    ...(desktop ? [{ key: 'notices', label: L('ui.notices.notifications'), detail: '', icon: 'bell' as const, go: () => window.dispatchEvent(new CustomEvent('tucano:open-notices')) }] : []),
     { key: 'keys', label: L('ui.desktop.keys'), detail: shortcut(state.platform, '/'), icon: 'keyboard', go: () => openDialog({ kind: 'shortcuts' }) }
   ]
   const recent = state.recents.flatMap((id): Hit[] => {
@@ -787,8 +801,16 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
   useLayoutEffect(() => {
     document.getElementById('hit-' + at)?.scrollIntoView?.({ block: 'nearest' })
   }, [at, q, list.length])
+  // How the search ended, once it does: led somewhere, matched nothing, or was given up on (usage.ts).
+  const ended = useRef<Parameters<typeof searchClosed>[0]>('empty')
+  if (ended.current !== 'picked') ended.current = !q.trim() ? 'empty' : !list.length && !pending ? 'nothing' : 'left'
+  useEffect(() => {
+    used('search_open')
+    return () => searchClosed(ended.current)
+  }, [])
   const pick = (h: Hit | undefined): void => {
     if (!h) return
+    ended.current = 'picked'
     onClose()
     h.go()
   }
@@ -809,7 +831,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
             ref={input}
             role="combobox" aria-expanded="true" aria-controls="results" aria-activedescendant={list[at] ? 'hit-' + at : undefined}
             value={q}
-            placeholder={scopeId ? L('ui.desktop.scope') : L('ui.dialogs.goToAChannelAgentPageWiki')}
+            placeholder={scopeId ? L('ui.desktop.scope') : L('ui.dialogs.goToAChannelAgentPageWiki', { team: teamMode(state) })}
             onChange={(e) => {
               setQ(e.target.value)
               setAt(0)
@@ -835,7 +857,7 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
               <Fragment key={h.key}>
                 {head && <div className="search__group">{head}</div>}
                 <button id={'hit-' + i} role="option" aria-selected={i === at} tabIndex={-1} className={`search__hit ${i === at ? 'is-on' : ''}`} onMouseEnter={() => setAt(i)} onClick={() => pick(h)}>
-                  {agent ? <AgentAvatar agent={agent} size={18} /> : <Icon name={h.icon ?? 'hash'} size={15} />}
+                  {agent ? <AgentAvatar agent={agent} size={18} /> : h.person ? <MeAvatar initials={initials(h.person.name)} picture={h.person.picture} size={18} /> : <Icon name={h.icon ?? 'hash'} size={15} />}
                   <span className="grow">{h.label}</span>
                   <span className="muted small">{h.detail}</span>
                 </button>
@@ -860,6 +882,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   useEffect(() => {
     if (!menu) return
+    used('context_menu')
     // Keep it on screen.
     const r = ref.current?.getBoundingClientRect()
     setPos({ x: Math.min(menu.x, window.innerWidth - (r?.width ?? 220) - 8), y: Math.min(menu.y, window.innerHeight - (r?.height ?? 200) - 8) })
