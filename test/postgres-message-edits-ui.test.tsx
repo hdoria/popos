@@ -296,8 +296,18 @@ const changed = async (message: Partial<Message>) => {
   await news({ type: "message_changed", message: { ...mine, ...message } });
 };
 // What it asks before deleting my message in this conversation.
-const askedIn = async (conversation: Conversation) => {
-  await show([{ ...mine, conversationId: conversation.id }], { conversation });
+const askedIn = async (conversation: Conversation, aside = false) => {
+  const message = { ...mine, conversationId: conversation.id };
+  const opening = { ...message, id: "m-opening" };
+  await show(
+    aside ? [opening, { ...message, threadId: opening.id }] : [message],
+    { conversation }
+  );
+  if (aside) {
+    await act(async () => {
+      store.openPanel({ id: opening.id, kind: "thread" });
+    });
+  }
   await click(deleteButton());
   const asked = dialog()!.textContent;
   await click(within(dialog(), L("ui.conversation.cancel")));
@@ -549,13 +559,14 @@ describe("deleting", () => {
     expect(row(theirs.id)!.textContent).toContain(theirs.text);
   });
 
-  it("closes its picture, large or at the side, and leaves another's open", async () => {
+  it("closes its picture, large or at the side, and leaves another's open, as an edit does its own", async () => {
     const other = { ...photo, id: "photo-2", messageId: theirs.id };
     const messages = [
       { ...mine, attachments: [photo] },
       { ...theirs, attachments: [other] },
     ];
-    const open = async (file: Artifact) => {
+    const deleted = { deletedAt: 20, text: "" };
+    const open = async (file: Artifact, change: Partial<Message>) => {
       await show(messages);
       await act(async () => {
         store.openLightbox(
@@ -564,12 +575,14 @@ describe("deleting", () => {
         );
         store.openPanel({ kind: "artifact", id: file.id });
       });
-      await changed({ deletedAt: 20, text: "" });
+      await changed(change);
       const { lightbox, panel } = store.getState();
       return [lightbox !== null, panel !== null];
     };
-    await expect(open(photo)).resolves.toStrictEqual([false, false]);
-    await expect(open(other)).resolves.toStrictEqual([true, true]);
+    await expect(open(photo, deleted)).resolves.toStrictEqual([false, false]);
+    await expect(open(other, deleted)).resolves.toStrictEqual([true, true]);
+    const edited = { attachments: [photo], editedAt: 20, text: "On Tuesday" };
+    await expect(open(photo, edited)).resolves.toStrictEqual([true, true]);
   });
 
   it("is said where its first words were, under what it answered", async () => {
@@ -583,14 +596,22 @@ describe("deleting", () => {
     expect(lastReply()).toContain(L("ui.ownMessage.deleted"));
   });
 
-  it.each([true, false])(
-    "is not a new reply under the message it answered (light view: %s)",
-    async (light) => {
+  it.each([
+    { kind: "person", light: true },
+    { kind: "person", light: false },
+    { kind: "routine", light: false },
+  ] as const)(
+    "is not a new reply under the message it answered (from a $kind, light view: $light)",
+    async ({ kind, light }) => {
       const dot = () =>
         document.querySelector(
           light ? ".lvt-replies-link .lv-dot" : ".thread-link__dot"
         );
-      const opening = { ...mine, id: "m-opening" };
+      const opening = {
+        ...mine,
+        author: { ...mine.author, kind },
+        id: "m-opening",
+      };
       const reply = { ...theirs, id: "m-reply", threadId: opening.id };
       await show([opening, reply], {
         conversation: { ...room, threads: true },
@@ -612,6 +633,8 @@ describe("deleting", () => {
     await expect(askedIn({ ...summary, summary: "" })).resolves.not.toContain(
       tooLate
     );
+    // The summary is of what isn't in a thread.
+    await expect(askedIn(summary, true)).resolves.not.toContain(tooLate);
   });
 });
 

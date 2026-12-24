@@ -38,6 +38,7 @@ import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
+import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Snapshot } from "../src/shared/rpc";
 import type {
@@ -1246,7 +1247,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(replyTo(request)).resolves.toMatchObject({
           status: "done",
         });
-        // The next answer goes with what stands, and no empty turn in the place of the one deleted.
+        // The next answer goes with what stands, however many were deleted after it: those take no room.
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, deleted_at)
+             SELECT gen_random_uuid(), $1, 'person', $2, '', $3, $3 FROM generate_series(1, $4)`,
+          [dm, owner.id, Date.now(), AGENT_LIMITS.contextMessages]
+        );
         await send(boss, dm, "Now make it shorter");
         const after = await called(4);
         expect(JSON.parse(after.sent)).toHaveProperty("input.length", 4);
