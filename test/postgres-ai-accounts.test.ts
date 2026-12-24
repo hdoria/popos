@@ -770,22 +770,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("starts one of two sign-ins asked for at once", async () => {
       const s = await server();
+      const { accounts } = s.ai;
+      const provider = "anthropic";
       await besideOwner(async () => {
-        const asked = [owner, member].map(
-          async (id, i) =>
-            await refusal(
-              s.ai.accounts.connect(id, {
-                name: `Claude ${i}`,
-                provider: "anthropic",
-              })
-            )
+        // The first one's account is written, and its sign-in not started yet.
+        const reached = new Gate();
+        const gate = new Gate();
+        const load = s.ai.load.bind(s.ai);
+        vi.spyOn(s.ai, "load").mockImplementationOnce(async () => {
+          reached.open();
+          await gate.passed();
+          await load();
+        });
+        const first = refusal(
+          accounts.connect(owner, { name: "Claude Hugo", provider })
         );
-        const said = await Promise.all(asked);
-        expect(said.toSorted()).toStrictEqual(
-          [L("core.ai.signInElsewhere"), "ok"].toSorted()
-        );
+        await reached.passed();
+        await expect(
+          refusal(accounts.connect(member, { name: "Claude Lia", provider }))
+        ).resolves.toBe(L("core.ai.signInElsewhere"));
+        gate.open();
+        await expect(first).resolves.toBe("ok");
       });
-      await expect(names(s)).resolves.toHaveLength(1);
+      await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
     }, 60_000);
 
     // The code to type at OpenAI's page would sign another person's plan in.
