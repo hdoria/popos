@@ -374,6 +374,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               args: [],
               env: {},
               input: [],
+              system: { mode: 0, text: "" },
               tools: [],
             },
             n
@@ -390,6 +391,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               args: [],
               env: {},
               input: [],
+              system: { mode: 0, text: "" },
               tools: [],
             },
             n
