@@ -14,9 +14,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  ADMINISTRATION_LOCK,
+  PostgresAdministration,
+} from "../src/core/postgres/administration";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { Refusal } from "../src/core/postgres/refusal";
@@ -420,6 +423,48 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([
         { created_by: null, person_id: null, title: "Da Dani" },
       ]);
+    });
+
+    it("waits for someone being taken out of the team, and then sees them gone", async () => {
+      const [ana, bia] = [await newcomer("Ana"), await newcomer("Bia")];
+      const team = await teamOf(ana, bia);
+      const card = await add(ana, team, { title: "Como estava" });
+      const holder = await outside.connect();
+      try {
+        // As administration.ts changes who is on a team, not yet committed.
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock($1)", [
+          ADMINISTRATION_LOCK,
+        ]);
+        await holder.query(
+          "DELETE FROM team_people WHERE team_id = $1 AND person_id = $2",
+          [team, bia]
+        );
+        const asked = Promise.all([
+          why(boards.saveCard(bia, { card: { title: "Tarde" }, team })),
+          why(boards.removeCard(bia, { id: card.id, team })),
+          why(
+            boards.saveCard(ana, { card: { id: card.id, personId: bia }, team })
+          ),
+        ]);
+        await vi.waitFor(async () => {
+          const { rowCount } = await outside.query(
+            "SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          expect(rowCount).toBe(3);
+        });
+        await holder.query("COMMIT");
+        await expect(asked).resolves.toStrictEqual([
+          UNAVAILABLE,
+          UNAVAILABLE,
+          "Pick someone who sees this board.",
+        ]);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      const { cards } = await boards.board(ana, team);
+      expect(cards).toStrictEqual([card]);
     });
 
     it("goes with its team, cards and all, and leaves the others as they were", async () => {
