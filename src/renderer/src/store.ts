@@ -91,7 +91,7 @@ import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, answerCame, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToThread, hashToView, viewToHash } from './address'
 
@@ -227,7 +227,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't); 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -1050,6 +1050,9 @@ function apply(e: CoreEvent): void {
     }
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
+  if (e.type === 'message') {
+    answerCame(e.message)
+  }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
   set((s) => {

@@ -96,19 +96,30 @@ Releasing it gives it to everyone who sees every agent. A person who picks agent
 
 ## An agent's page
 
-Whoever holds `manage_agents` opens it from **View full profile** in the agent's card, at `#/agent/<id>`. It lists what surrounds the agent, and each row opens the screen where that is set.
+Whoever holds `manage_agents` changes an agent on its page, at `#/agent/<id>`. The gear in the sidebar, the agent's menu, the top of its conversation and **View full profile** in its card all open it. There is no separate window to edit an agent. An archived agent has nothing to change, so they open the window that [brings it back or deletes it](#archiving-and-restoring-an-agent) instead.
 
-The page adds no server method. It asks what those screens ask, so the server applies the same access rules:
+The top has the look, the name, the role, the `@handle` and the button to message it. Below are the tabs:
+
+- **Profile**: the instructions, the model and the reasoning effort.
+- **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set.
+- **Tools and documents**: its connectors, WhatsApp numbers and folders, and the switch that lets it read the wiki.
+- **People**: who can call it, for the owner and administrators.
+
+Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, or when someone else signs in there. A save the server refuses keeps what was typed and says why.
+
+The address of an archived agent shows it as it is, with the button to reactivate it.
+
+The page adds no server method. It asks what the other screens ask, so the server applies the same access rules:
 
 - **The owner and administrators** also see who can call the agent, its connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name. Nobody can call an archived agent, so its page says that in place of the people.
 - **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
 - **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
 
-The code is in `src/renderer/src/components/PostgresAgentPage.tsx`.
+The code is in `src/renderer/src/components/PostgresAgentPage.tsx` and `AgentProfile.tsx`, and what is not saved in `src/renderer/src/agent-edits.ts`. `test/postgres-agent-page-ui.test.tsx`, `test/postgres-agent-identity-ui.test.tsx` and `test/agent-edits.test.ts` cover them without a database, and `test/postgres-web-agents-ui.test.ts` in Chromium.
 
 ## Archiving and restoring an agent
 
-Open the agent’s settings and choose **Archive**. To restore it, expand **Archived** in the sidebar, open its settings and choose **Reactivate**. Both actions ask for confirmation. An archived agent without a DM opens the confirmation directly from its row. Anyone who already has a DM can still read their own history, including threads and attachments. Sending a new message there or opening a new DM requires an active agent.
+Open the **…** menu on the agent’s page and choose **Archive**. To restore it, expand **Archived** in the sidebar and choose its gear, or choose **Reactivate** on its page. Both actions ask for confirmation. An archived agent without a DM opens the confirmation directly from its row. Anyone who already has a DM can still read their own history, including threads and attachments. Sending a new message there or opening a new DM requires an active agent.
 
 The server checks `manage_agents` and the caller’s current visibility of the agent inside the transaction. Repeating a completed change has no effect. Archiving keeps the agent’s identity, name and handle, instructions, channel memberships and grants. Only active agents count toward the installation limit of 100. Restoring checks capacity and keeps the original handle, even if someone with a matching first name joined in the meantime. A manager must reactivate the agent before editing it.
 
@@ -118,7 +129,7 @@ Open pages receive the agent’s new state only if their person can see it. Only
 
 ## Deleting an archived agent
 
-An owner or administrator can open the archived agent’s settings and choose **Delete for good**. The page asks for the agent’s name before enabling **Delete permanently**. The server checks the current role and archive state again. A member with `manage_agents` can still reactivate the agent but cannot delete it.
+An owner or administrator can choose the archived agent’s gear and then **Delete for good**. The page asks for the agent’s name before enabling **Delete permanently**. The server checks the current role and archive state again. A member with `manage_agents` can still reactivate the agent but cannot delete it.
 
 Deletion removes instructions, wiki and folder access, channel pins and routines, including reminders and their linked dates. Board cards keep their destinations and lose their assignee. The agent’s ID stays on restricted skill assignments. Removing the last ID would share the skill with every agent. Administrators can edit those assignments.
 
@@ -180,8 +191,8 @@ The owner and administrators connect providers in **People and roles**, under **
 
 - **The key** is checked with the provider before it is kept, with a request that generates nothing. A refused key, a provider that doesn't answer within 15 seconds and a check the provider has retired each get their own message. Nothing is kept for someone [suspended](postgres-suspension.md) during the check, even if their account was reactivated before it ended. The key is then encrypted under the server's own `server.key`. No page gets it back: the list shows its last four characters.
 - **The default** answers for agents with no choice of their own, and for channel summaries, the wiki, questions about documents and drafts of agents. The summary of a DM, or of a thread in one, goes through the model of its own agent. The first provider connected becomes the default when nothing else answers.
-- **An agent's model** is picked in its editor by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
-- **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The editor offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the editor says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki, questions about documents and drafts of agents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
+- **An agent's model** is picked on its page by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
+- **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The page offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the page says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki, questions about documents and drafts of agents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
 - **A provider that is removed**, waits for a check after a restore, or has a key the server can't read stops its agents with `provider-unavailable`. They keep their choice and never move to another provider by themselves.
 - **The month's limit**, set in Usage, covers keys and subscriptions alike. A call that doesn't fit in it isn't sent: a reply ends as `spending-limit`, with a note from the agent. [What counts toward it](postgres-reports.md#monthly-limit).
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
@@ -203,7 +214,7 @@ The server has one sign-in under way at a time, since each keeps a program runni
 
 ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
-There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer, except for Grok, which tells neither that nor the plan's name. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs. A Grok account has Grok 4.6 and Grok 4.5, also with images and no PDFs.
+There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer, except for Grok, which tells neither that nor the plan's name. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's page lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs. A Grok account has Grok 4.6 and Grok 4.5, also with images and no PDFs.
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). The one exception is Grok's: when Grok says nobody is signed in, the server reads the file to tell whether it could still be renewed. The credential isn't in the database, the log or a backup.
 - **The account's e-mail address** reaches the model of a Claude account, because Claude Code itself puts it in every request. Codex and Grok tell their models nothing of the account. The address isn't in the database or on the page. For all three, the server adds that such details belong to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
@@ -243,7 +254,7 @@ The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`,
 
 Approving an action calls no model.
 
-Anyone else gets a refusal. In a conversation the reply ends as `account-private`, with a note from the agent. It says neither whose account it is, nor its name, plan or state. Agents don't change accounts by themselves. The agent's editor and the installation's default warn when the account answers only one person.
+Anyone else gets a refusal. In a conversation the reply ends as `account-private`, with a note from the agent. It says neither whose account it is, nor its name, plan or state. Agents don't change accounts by themselves. The agent's page and the installation's default warn when the account answers only one person.
 
 An account answers only while its person is here:
 
@@ -271,7 +282,7 @@ Pictures and files attached to a message stay in the chat. A person can send a m
 
 ## Reading the wiki and documents
 
-By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading in an agent's editor. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. See the [access decision](adr/0006-leitura-pelos-agentes.md).
+By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading on an agent's page. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. See the [access decision](adr/0006-leitura-pelos-agentes.md).
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
@@ -468,7 +479,7 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
