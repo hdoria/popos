@@ -90,10 +90,10 @@ export class PostgresTyping {
     });
   }
 
-  // Whether they were just heard there.
+  // Whether they were just heard there. A clock set back forgets what it heard ahead.
   private again(where: string, now: number): boolean {
     for (const [key, at] of this.heard) {
-      if (now - at < GAP_MS) {
+      if (Math.abs(now - at) < GAP_MS) {
         break;
       }
       this.heard.delete(key);

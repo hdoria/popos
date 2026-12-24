@@ -416,9 +416,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await at(start + GAP, owner);
       await at(start + GAP + 1, owner);
       await at(start + GAP + 1, owner, elsewhere);
+      // The server's clock was set back.
+      await at(start - 60_000, owner);
       await after(boss, id, other);
       await after(boss, elsewhere, other);
-      expect(heard(other, id).map((e) => e.at - start)).toStrictEqual([0, GAP]);
+      expect(heard(other, id).map((e) => e.at - start)).toStrictEqual([
+        0,
+        GAP,
+        -60_000,
+      ]);
       expect(heard(other, elsewhere).map((e) => e.at - start)).toStrictEqual([
         0,
         GAP + 1,
