@@ -273,6 +273,7 @@ export class GrokOutput {
   private readonly offered: ReadonlySet<string>;
   private started = false;
   private tokens = 0;
+  private text = "";
   // The model has begun, and isn't asked again before it ends.
   answering = false;
 
@@ -291,8 +292,12 @@ export class GrokOutput {
         return event.subtype === "init" ? this.opened(event) : undefined;
       }
       case "stream_event": {
-        this.answering =
-          isRecord(event.event) && event.event.type !== "message_stop";
+        if (isRecord(event.event)) {
+          this.answering = event.event.type !== "message_stop";
+          this.streamed(event.event);
+        } else {
+          this.answering = false;
+        }
         return undefined;
       }
       case "assistant": {
@@ -313,6 +318,31 @@ export class GrokOutput {
       default: {
         return undefined;
       }
+    }
+  }
+
+  // The text so far, without the start of what stands for an at sign.
+  get said(): string {
+    const text = this.whole(this.text);
+    const mark = text.lastIndexOf(this.at.charAt(0));
+    return mark !== -1 && this.at.startsWith(text.slice(mark))
+      ? text.slice(0, mark)
+      : text;
+  }
+
+  private streamed(event: Record<string, unknown>): void {
+    if (event.type === "message_start") {
+      this.text = "";
+    }
+    const { delta } = event;
+    if (
+      this.started &&
+      event.type === "content_block_delta" &&
+      isRecord(delta) &&
+      delta.type === "text_delta" &&
+      typeof delta.text === "string"
+    ) {
+      this.text += delta.text;
     }
   }
 
