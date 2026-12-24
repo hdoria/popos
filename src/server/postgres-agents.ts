@@ -12,7 +12,8 @@
 //   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
 //   those who manage agents.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
-//   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
+//   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed. With
+//   them, for whoever chooses a channel's lead, what keeps it from answering there (channel-routing.ts).
 // - cancelAgentReply: whoever asked stops their own reply while it waits or is with the service, in a conversation
 //   they still read; anyone else's id is not found. Only their pages hear it, after the commit.
 // - pauseAgents: the owner or an administrator stops every agent at once, or lets them work again

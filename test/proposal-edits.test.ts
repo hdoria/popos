@@ -22,6 +22,7 @@ import {
 import type {
   ChannelProposal,
   Proposal,
+  RoutineProposal,
   ServiceProposal,
   TaskProposal,
 } from "../src/shared/tool-approvals";
@@ -245,6 +246,19 @@ describe("the words a person changes in a proposal", () => {
     expect(
       approvedWith(many(EDITABLE_TEXTS + 1), { "/rows/0": "x" })
     ).toBeUndefined();
+  });
+
+  it("aren't offered in a routine, and none is taken for one", () => {
+    const routine: RoutineProposal = {
+      args: {
+        name: "Prices",
+        prompt: "Compare the prices",
+        schedule: { days: [1], time: "09:00" },
+      },
+      tool: "create_routine",
+    };
+    expect(editableOf(routine)).toBeUndefined();
+    expect(approvedWith(routine, { name: "Costs" })).toBeUndefined();
   });
 
   it("show on the card as they run", () => {

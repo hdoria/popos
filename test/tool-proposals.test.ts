@@ -1,7 +1,9 @@
-// The channel and the to-do an agent proposes, without a database (src/shared/tool-approvals.ts): each tool as the
+// The channel, the to-do and the routine an agent proposes, without a database (src/shared/tool-approvals.ts): each tool as the
 // Responses API takes it, what a structured call may say, what the card reads, and what the agent is told became of it.
 import { describe, expect, it } from "vitest";
 
+import { cleanRoutine } from "../src/core/postgres/routine-rules";
+import { AGENT_LIMITS } from "../src/shared/agents";
 import type { ProposalStatus } from "../src/shared/tool-approvals";
 import {
   momentOf,
@@ -13,7 +15,7 @@ import {
   TOOL_SPECS,
   toolSpecs,
 } from "../src/shared/tool-approvals";
-import { MAX_TASK_NOTES, MAX_TASK_TITLE } from "../src/shared/types";
+import { MAX_TASK_NOTES, MAX_TASK_TITLE, MAX_TIMES } from "../src/shared/types";
 
 const read = (args: unknown): ReturnType<typeof proposalOf> =>
   proposalOf(
@@ -299,6 +301,232 @@ describe("the to-do an agent proposes", () => {
       "failed",
     ] as const) {
       expect(became(status)).toMatch(/^To-do .+ Nothing was created\.$/u);
+    }
+  });
+});
+
+// Thursday.
+const NOW = new Date(2026, 11, 24, 11, 5).getTime();
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+// A routine asked for as a service writes it, on Mondays at nine but for what is given.
+const readRoutine = (
+  given: Record<string, unknown>,
+  now = NOW
+): ReturnType<typeof proposalOf> =>
+  proposalOf(
+    [
+      {
+        arguments: JSON.stringify({
+          date: null,
+          month_day: null,
+          name: "Prices",
+          request: "Compare the prices",
+          times: ["09:00"],
+          weekdays: [1],
+          ...given,
+        }),
+        name: "create_routine",
+      },
+    ],
+    ["create_task", "create_routine"],
+    now
+  );
+const scheduleIn = (given: Record<string, unknown>): unknown => {
+  const proposal = readRoutine(given);
+  return proposal?.tool === "create_routine"
+    ? proposal.args.schedule
+    : undefined;
+};
+const routineView = (status: ProposalStatus): ReturnType<typeof proposalView> =>
+  proposalView(
+    {
+      args: {
+        name: 'Prices "A"',
+        prompt: "Compare\nthe prices",
+        schedule: { days: [1], time: "09:00" },
+      },
+      channelId: null,
+      createdAt: 1,
+      decidedAt: status === "pending" ? null : 5,
+      expiresAt: 10,
+      id: "p3",
+      status,
+      tool: "create_routine",
+    },
+    5
+  );
+
+describe("the routine an agent proposes", () => {
+  it("is asked for with every property required, and says what time it is and where", () => {
+    expect(TOOL_SPECS.create_routine).toMatchObject({
+      parameters: {
+        additionalProperties: false,
+        required: ["name", "request", "times", "weekdays", "month_day", "date"],
+      },
+      strict: true,
+    });
+    const [spec] = toolSpecs(["create_routine"], NOW);
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    expect(spec?.description).toContain(
+      `Today is Thursday, 2026-12-24, and it is 11:05 in ${timeZone}, where the times count.`
+    );
+  });
+
+  it("runs on days of the week, on a day of the month or once, exactly as the server keeps it", () => {
+    const cases: [Record<string, unknown>, unknown][] = [
+      [{}, { days: [1], time: "09:00" }],
+      [
+        { times: ["17:30", " 09:00 ", "17:30"], weekdays: [5, 1, 5, 0] },
+        { days: [0, 1, 5], time: "09:00", times: ["09:00", "17:30"] },
+      ],
+      [
+        { month_day: 31, weekdays: null },
+        { days: EVERY_DAY, monthDay: 31, time: "09:00" },
+      ],
+      [
+        { month_day: 1, times: ["08:00", "12:00"], weekdays: [] },
+        {
+          days: EVERY_DAY,
+          monthDay: 1,
+          time: "08:00",
+          times: ["08:00", "12:00"],
+        },
+      ],
+      [
+        { date: "2026-12-24", times: ["11:06"], weekdays: null },
+        { date: "2026-12-24", days: [4], once: true, time: "11:06" },
+      ],
+    ];
+    for (const [given, schedule] of cases) {
+      const proposal = readRoutine(given);
+      expect(proposal).toStrictEqual({
+        args: { name: "Prices", prompt: "Compare the prices", schedule },
+        tool: "create_routine",
+      });
+      // The editor's own rule changes nothing in it.
+      expect(
+        cleanRoutine(
+          {
+            agentId: "a",
+            conversationId: "dm",
+            enabled: true,
+            name: "Prices",
+            prompt: "Compare the prices",
+            // oxlint-disable-next-line no-unsafe-type-assertion -- read above
+            schedule: schedule as Parameters<
+              typeof cleanRoutine
+            >[0]["schedule"],
+          },
+          NOW
+        ).schedule
+      ).toStrictEqual(schedule);
+    }
+  });
+
+  it("carries its words cleaned and cut, which the person reads before approving", () => {
+    expect(
+      readRoutine({
+        name: "  Weekly\n \u202Eprices ",
+        request: "\r\nCompare:\r\n\t- the price\u0000\u200B \n",
+      })?.args
+    ).toMatchObject({
+      name: "Weekly prices",
+      prompt: "Compare:\n - the price",
+    });
+    expect(
+      readRoutine({ name: "n".repeat(81), request: "r".repeat(5000) })?.args
+    ).toMatchObject({
+      name: `${"n".repeat(TOOL_LIMITS.routineName - 1)}…`,
+      prompt: `${"r".repeat(AGENT_LIMITS.input - 1)}…`,
+    });
+  });
+
+  it("proposes nothing without a name, a request or one time it will run, or with anything else in it", () => {
+    const hours = Array.from(
+      { length: MAX_TIMES + 1 },
+      (_, n) => `${String(n).padStart(2, "0")}:00`
+    );
+    for (const given of [
+      { name: " " },
+      { name: null },
+      { request: "" },
+      { request: 7 },
+      { times: [] },
+      { times: "09:00" },
+      { times: null },
+      { times: ["9h"] },
+      { times: ["09:00", "24:00"] },
+      { times: ["09:00", 10] },
+      { times: hours },
+      { weekdays: null },
+      { weekdays: [] },
+      { weekdays: [7] },
+      { weekdays: [1, "2"] },
+      { weekdays: [1.5] },
+      { month_day: 3 },
+      { month_day: 0, weekdays: null },
+      { month_day: 32, weekdays: null },
+      { month_day: "3", weekdays: null },
+      { date: "2027-01-15" },
+      { date: "2027-02-30", weekdays: null },
+      { date: "2027-01-15", times: ["09:00", "10:00"], weekdays: null },
+      // Its time was a minute ago, or is now.
+      { date: "2026-12-24", times: ["11:04"], weekdays: null },
+      { date: "2026-12-24", times: ["11:05"], weekdays: null },
+      { agent: "other" },
+      { conversationId: "general" },
+    ]) {
+      expect({ given, read: readRoutine(given) }).toStrictEqual({
+        given,
+        read: undefined,
+      });
+    }
+    expect(scheduleIn({ times: hours.slice(1) })).toMatchObject({
+      time: "01:00",
+    });
+    const call = { arguments: "{}", name: "create_routine" };
+    expect(proposalOf([call], ["create_routine"])).toBeUndefined();
+  });
+
+  it("shows whole on the card, and tells the agent how it ended", () => {
+    expect(routineView("pending")).toMatchObject({
+      name: 'Prices "A"',
+      prompt: "Compare\nthe prices",
+      schedule: { days: [1], time: "09:00" },
+      state: "pending",
+      tool: "create_routine",
+    });
+    expect(
+      proposalNote(
+        {
+          args: {
+            name: "Prices",
+            prompt: "Compare",
+            schedule: { days: [1], time: "09:00" },
+          },
+          tool: "create_routine",
+        },
+        true
+      )
+    ).toContain("Prices");
+    const ended = (status: ProposalStatus): string | undefined => {
+      const proposal = routineView(status);
+      return proposal.tool === "create_routine"
+        ? outcomeLine(proposal)
+        : undefined;
+    };
+    expect(ended("done")).toBe(
+      String.raw`Routine "Prices \"A\"": they approved it and it went to their routines.`
+    );
+    expect(ended("failed")).toContain("all the routines you may run");
+    for (const status of [
+      "pending",
+      "refused",
+      "expired",
+      "revoked",
+      "failed",
+    ] as const) {
+      expect(ended(status)).toMatch(/^Routine .+ Nothing was created\.$/u);
     }
   });
 });

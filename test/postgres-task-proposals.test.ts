@@ -1,8 +1,8 @@
-// A to-do an agent proposes on PostgreSQL (docs/postgres-agents.md#tools-and-approvals), through signed-in pages: what
-// the card shows is what the board keeps, only once whoever asked approves it, once however many decide, and by the
-// board's own rule. Nobody else reads it, the team's history says who approved it without its words, and it goes with
-// the person. The AI service is the test's own: nothing reaches the network. Real PostgreSQL in Docker: only with
-// POSTGRES_PROOF=1.
+// A to-do and a routine an agent proposes on PostgreSQL (docs/postgres-agents.md#tools-and-approvals), through signed-in
+// pages: what the card shows is what the board or the routines keep, only once whoever asked approves it, once however
+// many decide, and by the rule of the screen that makes the same. Nobody else reads it, the team's history says who
+// approved it without its words, and it goes with the person. The AI service is the test's own: nothing reaches the
+// network. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
 import { once } from "node:events";
@@ -28,8 +28,14 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { momentOf } from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
-import { MAX_TASK_TITLE } from "../src/shared/types";
-import type { ActivityEntry, Agent, Person, Task } from "../src/shared/types";
+import { MAX_AGENT_ROUTINES, MAX_TASK_TITLE } from "../src/shared/types";
+import type {
+  ActivityEntry,
+  Agent,
+  Person,
+  Routine,
+  Task,
+} from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -72,11 +78,14 @@ interface Asked {
   tools?: { description: string; name: string }[];
 }
 
-const proposing = (args: unknown): Record<string, unknown> => ({
+const proposing = (
+  args: unknown,
+  name = "create_task"
+): Record<string, unknown> => ({
   arguments: JSON.stringify(args),
   call_id: "call_1",
   id: "fc_1",
-  name: "create_task",
+  name,
   status: "completed",
   type: "function_call",
 });
@@ -85,6 +94,14 @@ const TASK = {
   due: "2027-01-15",
   notes: "Ask about:\n- the price\n- the date",
   title: "Call the supplier",
+};
+const ROUTINE = {
+  date: null,
+  month_day: null,
+  name: "Prices",
+  request: "Compare the supplier's prices",
+  times: ["17:30", "09:00"],
+  weekdays: [5, 1],
 };
 
 async function refusal(p: Promise<unknown>): Promise<string> {
@@ -105,6 +122,15 @@ function proposed(
   return p;
 }
 
+function proposedRoutine(
+  p: ToolProposalView | undefined
+): Extract<ToolProposalView, { tool: "create_routine" }> {
+  if (p?.tool !== "create_routine") {
+    throw new Error("No routine was proposed");
+  }
+  return p;
+}
+
 const decide = async (
   page: Page,
   id: string,
@@ -121,11 +147,11 @@ const decideWith = async (
 ): Promise<string> =>
   await refusal(page.call("decideApproval", { decision, id, texts }));
 
-const boards = (page: Page): number =>
-  page.events().filter((e) => e.type === "tasks").length;
+const heard = (page: Page, type: "routines_changed" | "tasks"): number =>
+  page.events().filter((e) => e.type === type).length;
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
-  "a to-do an agent proposes on PostgreSQL",
+  "a to-do and a routine an agent proposes on PostgreSQL",
   () => {
     let alpha: ProofInstallation;
     let root = "";
@@ -147,8 +173,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       one.http.close();
     };
 
-    // A server whose AI service proposes `task` to whoever asks for one, and says something to anyone else.
-    const server = async (task: unknown = TASK) => {
+    // A server whose AI service proposes `args` to whoever asks for it, and says something to anyone else.
+    const server = async (
+      args: unknown = TASK,
+      tool: "create_routine" | "create_task" = "create_task"
+    ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
       const asked: Asked[] = [];
@@ -156,9 +185,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // oxlint-disable-next-line no-unsafe-type-assertion -- the server's own request
         const request = JSON.parse(body) as Asked;
         asked.push(request);
-        const wants = JSON.stringify(request.input.at(-1)).includes("a to-do");
+        const wants = /a (?:to-do|routine)/u.test(
+          JSON.stringify(request.input.at(-1))
+        );
         const output = wants
-          ? proposing(task)
+          ? proposing(args, tool)
           : {
               content: [{ text: "Noted", type: "output_text" }],
               type: "message",
@@ -203,6 +234,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       return {
         asked,
+        idle: settle,
         page: async (who: Person): Promise<Page> => {
           const page = await openPage(`http://127.0.0.1:${port}`, {
             "x-person": who.id,
@@ -278,6 +310,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await stop(one);
       }
       await sql.query("DELETE FROM tasks");
+      await sql.query("DELETE FROM routines");
       await permit(MEMBER_DEFAULTS);
     }, 60_000);
 
@@ -321,10 +354,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         title: card.title,
       });
       expect(kept).not.toHaveProperty("conversationId");
-      await waitFor("the news of the board", () => boards(page) === 1);
+      await waitFor("the news of the board", () => heard(page, "tasks") === 1);
       // Asked last, so that news on its way would be here by now.
       await expect(boss.call("tasks")).resolves.toStrictEqual([]);
-      expect(boards(boss)).toBe(0);
+      expect(heard(boss, "tasks")).toBe(0);
 
       // The team's history: who approved what of which agent, never its words.
       const entries = await boss.call<ActivityEntry[]>("activity", {
@@ -569,6 +602,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const first = proposed(await s.say(page, dm, "note a to-do"));
       expect(s.asked[0]?.tools?.map((t) => t.name)).toStrictEqual([
         "create_task",
+        "create_routine",
         "ask_question",
       ]);
       await decide(page, first.id);
@@ -609,6 +643,141 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [leaver.id]
       );
       expect(rows).toStrictEqual([{ n: 0 }]);
+    }, 90_000);
+
+    it("keeps in their routines exactly what the card showed, once approved, and runs that", async () => {
+      const s = await server(ROUTINE, "create_routine");
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const card = proposedRoutine(await s.say(page, dm, "make me a routine"));
+      expect(card).toMatchObject({
+        name: ROUTINE.name,
+        prompt: ROUTINE.request,
+        schedule: { days: [1, 5], time: "09:00", times: ["09:00", "17:30"] },
+        status: "pending",
+      });
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.routineProposed", { name: ROUTINE.name })
+      );
+      await expect(page.call("listRoutines")).resolves.toStrictEqual([]);
+
+      const again = await s.page(member);
+      const answers = await Promise.all(
+        [page, again].map(async (p) => await decide(p, card.id))
+      );
+      expect(answers.toSorted()).toStrictEqual(
+        ["ok", L("core.toolApprovals.decided")].toSorted()
+      );
+      const [kept, ...rest] = await page.call<Routine[]>("listRoutines");
+      expect(rest).toStrictEqual([]);
+      expect(kept).toMatchObject({
+        agentId: agent.id,
+        conversationId: dm,
+        enabled: true,
+        name: card.name,
+        prompt: card.prompt,
+        schedule: card.schedule,
+        scope: "me",
+      });
+      expect(kept?.nextAt).toBeGreaterThan(Date.now());
+      await waitFor(
+        "the news of the routines",
+        () => heard(page, "routines_changed") === 1
+      );
+      // Asked last, so that news on its way would be here by now.
+      await expect(boss.call("listRoutines")).resolves.toStrictEqual([]);
+      expect(heard(boss, "routines_changed")).toBe(0);
+
+      // The team's history: that she made one of hers, and nothing of it.
+      const entries = await boss.call<ActivityEntry[]>("activity", {
+        personId: member.id,
+      });
+      expect(entries[0]).toMatchObject({
+        detail: { scope: "me" },
+        kind: "routine.created",
+      });
+      const { rows } = await sql.query(
+        "SELECT * FROM activity WHERE detail::text LIKE '%create_routine%' OR detail::text LIKE '%Prices%'"
+      );
+      expect(rows).toStrictEqual([]);
+
+      // The agent hears what became of it. A run reads the request alone, and proposes nothing.
+      await s.say(page, dm, "thanks");
+      expect(s.asked.at(-1)?.instructions).toContain(
+        `Routine "${ROUTINE.name}": they approved it and it went to their routines.`
+      );
+      await page.call("runRoutine", { id: kept?.id });
+      await s.idle();
+      expect(s.asked.at(-1)?.input).toHaveLength(1);
+      expect(JSON.stringify(s.asked.at(-1)?.input)).toContain(ROUTINE.request);
+      expect(s.asked.at(-1)?.tools ?? []).toStrictEqual([]);
+    }, 90_000);
+
+    it("proposes no routine in a channel, even when the service sends one back", async () => {
+      const s = await server(ROUTINE, "create_routine");
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent } = await desk(boss, page);
+      const { general } = FIXTURE;
+      await expect(
+        s.say(page, general, `@${agent.handle} make me a routine`)
+      ).resolves.toBeUndefined();
+      expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
+        "create_channel",
+        "create_task",
+      ]);
+      const { rows } = await sql.query(
+        "SELECT 1 FROM tool_approvals WHERE tool = 'create_routine' AND conversation_id = $1",
+        [general]
+      );
+      expect(rows).toStrictEqual([]);
+    }, 90_000);
+
+    it("follows the editor's limit and its times when they approve, and none refused is kept", async () => {
+      const day = new Date(Date.now() + 86_400_000).toLocaleDateString("sv-SE");
+      const s = await server(
+        { ...ROUTINE, date: day, times: ["09:00"], weekdays: null },
+        "create_routine"
+      );
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+
+      const refused = proposedRoutine(await s.say(page, dm, "a routine"));
+      await decide(page, refused.id, "refused");
+      // Its day went by while the card waited.
+      const late = proposedRoutine(await s.say(page, dm, "a routine again"));
+      await sql.query(
+        `UPDATE tool_approvals SET args = jsonb_set(args, '{schedule,date}', '"2020-01-15"') WHERE id = $1`,
+        [late.id]
+      );
+      await expect(decide(page, late.id)).resolves.toBe("ok");
+      await expect(status(late.id)).resolves.toBe("failed");
+      await expect(page.call("listRoutines")).resolves.toStrictEqual([]);
+
+      for (let n = 1; n <= MAX_AGENT_ROUTINES; n += 1) {
+        await page.call("saveRoutine", {
+          routine: {
+            agentId: agent.id,
+            conversationId: dm,
+            enabled: true,
+            name: `Busy ${n}`,
+            prompt: "Look",
+            schedule: { days: [1], time: "09:00" },
+          },
+        });
+      }
+      const full = proposedRoutine(await s.say(page, dm, "one more a routine"));
+      await expect(decide(page, full.id)).resolves.toBe("ok");
+      await expect(status(full.id)).resolves.toBe("failed");
+      await expect(page.call("listRoutines")).resolves.toHaveLength(
+        MAX_AGENT_ROUTINES
+      );
+      await s.say(page, dm, "and now?");
+      expect(s.asked.at(-1)?.instructions).toContain(
+        "all the routines you may run"
+      );
     }, 90_000);
   }
 );

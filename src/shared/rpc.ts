@@ -10,7 +10,7 @@ import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, Co
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
-import type { MiniApp } from './types'
+import type { ChannelAnswers, MiniApp } from './types'
 
 // What a mini-app's call comes back as (src/core/mini-apps.ts callMiniApp).
 export type MiniAppCallResult = { ok: true; result: unknown } | { ok: false; error: string; confirm?: true }
@@ -146,6 +146,8 @@ export interface Api {
   deleteAgent(p: { id: string }): void // an archived agent, for good: its messages stay under its name, struck out; the rest goes
   setTopic(p: { id: string; topic: string }): void
   setChannelMembers(p: { id: string; agentIds: string[] }): void
+  // PostgreSQL: who answers there when a message mentions no one; agentId: the lead, one of its agents.
+  setChannelAnswers: (p: { id: string; answers: ChannelAnswers; agentId?: string }) => void
   deleteConversation(p: { id: string }): void // a channel or a DM, with its messages and routines
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
