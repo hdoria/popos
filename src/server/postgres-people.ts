@@ -13,6 +13,7 @@
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
+import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
 import type { InviteEmails } from '../core/postgres/invite-email'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresTeams } from '../core/postgres/teams'
@@ -243,6 +244,12 @@ export function servePeople(
   })
   on('setMyTyping', async (person, { hidden }) => {
     await saveDisplay(person.id, { typingHidden: hidden })
+  })
+
+  // What a new installation still lacks, for its owner (src/shared/first-setup.ts).
+  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available'))
+  on('putOffFirstSetup', async (person, { later }) => {
+    await putOffFirstSetup(pool, person.id, later)
   })
 }
 

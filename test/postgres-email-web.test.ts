@@ -15,6 +15,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeMail, FakeSmtp } from "./helpers/fake-smtp";
+import { withoutFirstSetup } from "./helpers/first-setup";
 import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -202,6 +203,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     server = await builtServer("Pomar");
     server.command("owner", "Ana Prado");
     await server.start(settings());
+    await withoutFirstSetup(server.admin);
     browser = await chromium.launch({ headless: true });
   }, 300_000);
 
