@@ -386,11 +386,11 @@ Who may see what is checked again before each call and before the answer is publ
 A model may ask for several lookups in one answer, with every [provider](#ai-providers). The server decides which it makes, and the next request carries one result for each call, tied to it by its id. A call that isn't made gets the reason as its result, and the others go on. The rules are in `src/core/postgres/reply-lookups.ts`.
 
 - **What can't be made** (a tool that isn't offered, arguments that make no sense, a service that fails) loses only itself.
-- **One source.** The first lookup says whether the answer reads the team's own or one connected service. The calls to any other in the same round aren't made.
+- **One source.** The first lookup says whether the answer reads the team's own or one connected service, even if it then finds nothing. The calls to any other in the same round aren't made.
 - **Notes and earlier threads** keep going alone: next to another lookup, whichever came first is made.
 - **The same call twice** in a round is made and counted once, and both calls get its result.
 - **The limit of lookups** counts each one made. Those past it aren't made, in the order the model asked.
-- **A proposal or a question next to a lookup** isn't made: the lookup is, and the model may ask for the other alone once it knows. Two proposals or questions and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
+- **A proposal or a question next to a lookup** isn't made: the lookup is, and the model may ask for the other alone after, if its tool is still offered. Two proposals or questions and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
 - **An id missing, malformed or repeated**, in the round or from an earlier one of the answer, ends the reply as `incomplete`: a result could reach the wrong call. Nothing of the round is made.
 
 The team's own are read one after another, under the locks and in the transaction of the next request, so one answer holds one database connection for all of them. A connected service gets up to 3 readings of an answer at a time. The next begins only while there is time left for it and for the answer; those that never begin get that as their result and don't count. If someone stops the answer, or whoever asked can no longer call the agent, the readings under way are dropped and no other begins.

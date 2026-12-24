@@ -25,6 +25,7 @@ import { isRecord, records } from "../src/core/ai/service";
 import type { AgentService, ReplyRequest } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { ConnectorUse } from "../src/core/postgres/connector-use";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { sealer } from "../src/core/postgres/sealing";
@@ -385,6 +386,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [fig?.id, expect.stringContaining("one_at_a_time")],
         [medlar?.id, expect.stringContaining("one_at_a_time")],
       ]);
+      // Having looked nothing up, it may still do all it could.
+      expect(offeredIn(d.sent[3])).toStrictEqual(offeredIn(d.sent[2]));
+      expect(offeredIn(d.sent[3])).toContain("ask_question");
       expect(both).toMatchObject({ reason: "incomplete", status: "failed" });
       expect(both).not.toHaveProperty("proposal");
       expect(d.sent).toHaveLength(4);
@@ -451,8 +455,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           }
           return late ? undefined : text("Too late");
         };
+        const began = performance.now();
         const reply = await d.ask(five);
         await Promise.all(released);
+        // Let go, not waited for: a reading may take 20 seconds.
+        expect(performance.now() - began).toBeLessThan(12_000);
         expect(d.tracker.calls).toHaveLength(3);
         expect(d.sent).toHaveLength(1);
         await expect(d.said()).resolves.toBe(before);
@@ -484,6 +491,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.ask(five)).resolves.toMatchObject(revoked);
       expect(d.tracker.calls.length).toBeLessThanOrEqual(3);
       expect(d.sent).toHaveLength(2);
+      await expect(d.said()).resolves.toBe(before);
+    }, 60_000);
+
+    it("lets go of the other readings when one breaks, and begins no more", async () => {
+      const d = await setup();
+      const released: Promise<unknown>[] = [];
+      d.tracker.answers[FIND.name] = (_, res) => {
+        released.push(once(res, "close"));
+      };
+      const broken = vi
+        .spyOn(ConnectorUse.prototype, "serve")
+        .mockImplementationOnce(async () => {
+          await until(() => released.length === 2);
+          throw new Error("The database went away");
+        });
+      const before = await d.said();
+      const began = performance.now();
+      try {
+        await expect(
+          d.ask(all(...["1", "2", "3", "4", "5"].map(find)))
+        ).resolves.toMatchObject({ reason: "interrupted", status: "failed" });
+      } finally {
+        broken.mockRestore();
+      }
+      await Promise.all(released);
+      expect(performance.now() - began).toBeLessThan(12_000);
+      expect(d.tracker.calls).toHaveLength(2);
+      expect(d.sent).toHaveLength(1);
       await expect(d.said()).resolves.toBe(before);
     }, 60_000);
 
@@ -587,6 +622,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(asked[3]?.input)).not.toContain("7741");
       expect(asked[3]?.reads).toStrictEqual(asked[2]?.reads);
       expect(asked[3]?.reads?.[0]?.results).toHaveLength(2);
+      // Nor does each count twice: it may still look more up.
+      expect(asked[3]?.tools).toStrictEqual(asked[2]?.tools);
       expect(d.tracker.calls).toHaveLength(2);
     }, 60_000);
   }

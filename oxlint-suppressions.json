@@ -9376,7 +9376,7 @@
       "count": 5
     },
     "unicorn/switch-case-braces": {
-      "count": 3
+      "count": 2
     }
   },
   "src/core/postgres/agent-questions.ts": {

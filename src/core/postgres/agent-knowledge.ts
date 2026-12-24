@@ -329,7 +329,9 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
     switch (call.name) {
       case 'list_skills': case 'read_skill': return await recipeResult(db, scope, call)
       case 'wiki_index': case 'wiki_search': case 'wiki_read': return await wikiResult(db, call)
-      default: return await documentResult(db, folders, call)
+      case 'docs_list': case 'docs_search': case 'docs_read': { return await documentResult(db, folders, call) }
+      // Answered above, and never next to another.
+      default: { throw new Error(`${call.name} goes alone`) }
     }
   }
   const results: KnowledgeRead[] = []

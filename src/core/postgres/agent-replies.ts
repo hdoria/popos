@@ -69,9 +69,9 @@ import {
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
 import { callLimit, CallTime, waitLimit } from '../ai/call-time'
-import { READ_TOOLS } from '../../shared/agent-knowledge-tools'
+import { READ_TOOLS, readCall } from '../../shared/agent-knowledge-tools'
 import type { ServiceAction, ServiceCall } from '../../shared/agent-service-tools'
-import { LOOKUP_TOOLS, SERVICE_TOOLS } from '../../shared/agent-service-tools'
+import { LOOKUP_TOOLS, SERVICE_TOOLS, serviceCall } from '../../shared/agent-service-tools'
 import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questionOf, type QuestionLimits } from '../../shared/agent-questions'
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
@@ -878,12 +878,17 @@ export class AgentReplies implements ChatAgents {
         }
       }
     }
-    try {
-      await Promise.all(Array.from({ length: Math.min(SERVICES_AT_ONCE, waiting.length) }, work))
-    } finally {
-      // One that threw takes the others with it too.
-      stop.abort()
-    }
+    const working = Array.from({ length: Math.min(SERVICES_AT_ONCE, waiting.length) }, async () => {
+      try {
+        await work()
+      } catch (error) {
+        stop.abort()
+        throw error
+      }
+    })
+    // One that threw takes the others with it, and is told only once they ended.
+    await Promise.allSettled(working)
+    await Promise.all(working)
     return ended ?? round.lookups.flatMap(l => uses.get(l.callId) ?? [])
   }
 
@@ -962,7 +967,10 @@ export class AgentReplies implements ChatAgents {
         ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.looked.length, services: dispatched.services })
         : undefined
       if (receipt) {
-        const invalid = receipt.tool && !round && !proposal && !question
+        // Valid arguments, whether or not the answer can go on with them.
+        const asked = round ? madeIn(round).length > 0
+          : calls !== undefined && (readCall(calls, dispatched.reads) ?? serviceCall(calls, dispatched.services)) !== undefined
+        const invalid = receipt.tool && !asked && !proposal && !question
         try {
           await recordReplyReceipt(this.pool, {
             replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
