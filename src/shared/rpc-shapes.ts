@@ -3,6 +3,7 @@
 // an error instead of a handler working on garbage. Kept in step with rpc.ts by test/rpc-fuzz.test.ts.
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
+import { DRAFT_JOB } from './agent-draft'
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
@@ -56,6 +57,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?' },
+  draftAgent: { job: 's', ai: 'o|null?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -438,6 +440,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   suggestSpecialtyTopics: { area: 200, role: 300, instructions: 20_000 },
   applyProposal: { instructions: 20_000 },
   draftAgentFromJob: { job: 2_000 },
+  draftAgent: { job: DRAFT_JOB.max },
   addToSpecialty: { text: 2_000 },
   addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
   specializeAgent: { area: 200 },

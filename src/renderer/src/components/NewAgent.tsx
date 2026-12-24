@@ -1,23 +1,15 @@
 // Making an agent on PostgreSQL, in two steps: who it is (name and look), then
-// what it does (a template or a blank page, with the technical choices folded).
+// what it does (a draft an AI service writes from a sentence, a template or a
+// blank page, with the technical choices folded).
 // Nothing reaches the server before the last button, which opens the agent's
 // conversation. Editing one is AgentEditor (PostgresAgents.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
-import { AGENT_TEMPLATES, jobFrom } from "../../../shared/agent-templates";
-import type {
-  AgentJob,
-  AgentTemplateId,
-} from "../../../shared/agent-templates";
 import { AGENT_LIMITS, HANDLE, handleFrom } from "../../../shared/agents";
 import type { AgentLook } from "../../../shared/agents";
 import type { AiChoice } from "../../../shared/ai-providers";
 import type { AgentEffort } from "../../../shared/effort";
-import {
-  instructionLengthNote,
-  RECOMMENDED_INSTRUCTION_LENGTH,
-} from "../../../shared/instructions";
 import { L } from "../../../shared/lang";
 import { cleanName } from "../../../shared/names";
 import { useAgentAccess } from "../postgres-agents";
@@ -26,10 +18,11 @@ import { Refused } from "../rpc-errors";
 import { serves } from "../served";
 import { getState, navigate, openDm, toast, useStore } from "../store";
 import { AgentAiField } from "./AgentAi";
-import { AgentRoleField, lookOf, newLook } from "./AgentIdentityFields";
+import { lookOf, newLook } from "./AgentIdentityFields";
 import { message } from "./Invite";
 import { ColorPicker, LookPicker } from "./LookPicker";
 import { Modal } from "./Modal";
+import { JobStep, useJob } from "./NewAgentJob";
 import { AgentAvatar } from "./ui";
 
 import "../postgres-agents.css";
@@ -176,64 +169,6 @@ const WhoStep = ({
   );
 };
 
-const JobStep = ({
-  job,
-  onJob,
-  onTemplate,
-  template,
-}: {
-  job: AgentJob;
-  onJob: (job: AgentJob) => void;
-  onTemplate: (id: AgentTemplateId) => void;
-  template: AgentTemplateId;
-}): ReactNode => (
-  <>
-    <div aria-label={L("ui.newAgent.startFrom")} className="field" role="group">
-      <span className="field__label">{L("ui.newAgent.startFrom")}</span>
-      <div className="new-agent__templates">
-        {AGENT_TEMPLATES.map(({ id, label }) => (
-          <button
-            aria-pressed={id === template}
-            className={`btn btn--sm ${id === template ? "btn--primary" : ""}`}
-            key={id}
-            onClick={() => {
-              onTemplate(id);
-            }}
-            type="button"
-          >
-            {L(label)}
-          </button>
-        ))}
-      </div>
-    </div>
-    <label className="field">
-      <span className="field__label">{L("ui.newAgent.whatItDoes")}</span>
-      <textarea
-        autoFocus
-        maxLength={AGENT_LIMITS.instructions}
-        onChange={(event) => {
-          onJob({ ...job, instructions: event.target.value });
-        }}
-        placeholder={L("ui.postgresAgents.instructionsPlaceholder")}
-        rows={6}
-        value={job.instructions}
-      />
-      <span className="hint">{L("ui.postgresAgents.instructionsHint")}</span>
-      {job.instructions.length > RECOMMENDED_INSTRUCTION_LENGTH && (
-        <span className="hint hint--warn">
-          {instructionLengthNote(job.instructions.length)}
-        </span>
-      )}
-    </label>
-    <AgentRoleField
-      onChange={(role) => {
-        onJob({ ...job, role });
-      }}
-      value={job.role}
-    />
-  </>
-);
-
 // Folded, until the model it would answer through leaves someone without an answer.
 const MoreOptions = ({
   onChange,
@@ -294,13 +229,8 @@ export const NewAgentDialog = ({
   const agents = useStore((s) => s.agents);
   const [step, setStep] = useState<"who" | "job">("who");
   const [who, setWho] = useState<Who>(() => ({ look: newLook(), name: "" }));
-  const [template, setTemplate] = useState<AgentTemplateId>("blank");
-  // What was typed over each template stays with it, so trying another one
-  // never costs the text.
-  const [typed, setTyped] = useState<
-    Partial<Record<AgentTemplateId, AgentJob>>
-  >({});
   const [options, setOptions] = useState<Options>({ wiki: false });
+  const work = useJob(access?.service === "available" && serves("draftAgent"));
   const [handleField, setHandleField] = useState<HandleState>("closed");
   const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -323,7 +253,7 @@ export const NewAgentDialog = ({
     return null;
   }
 
-  const job = typed[template] ?? jobFrom(template);
+  const { job } = work;
   const named = cleanName(who.name) !== "";
 
   const advance = (): void => {
@@ -375,6 +305,15 @@ export const NewAgentDialog = ({
     }
   };
 
+  const drafts = step === "job" && work.undrafted;
+  const writes = step === "job" && work.writing;
+  let mainLabel = "ui.postgresAgents.create";
+  if (step === "who") {
+    mainLabel = "ui.newAgent.continue";
+  } else if (drafts) {
+    mainLabel = work.drafting ? "ui.newAgent.drafting" : "ui.newAgent.draft";
+  }
+
   return (
     <Modal
       className="agent-editor new-agent"
@@ -385,11 +324,13 @@ export const NewAgentDialog = ({
         className="new-agent__form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!named) {
+          if (!named || (step === "job" && work.waits)) {
             return;
           }
           if (step === "who") {
             advance();
+          } else if (drafts) {
+            void work.draft(options.ai);
           } else {
             void create();
           }
@@ -416,13 +357,12 @@ export const NewAgentDialog = ({
             ) : (
               <>
                 <JobStep
-                  job={job}
-                  onJob={(value) => {
-                    setTyped({ ...typed, [template]: value });
+                  ai={options.ai}
+                  onChange={() => {
                     setError(null);
                   }}
-                  onTemplate={setTemplate}
-                  template={template}
+                  saving={saving}
+                  work={work}
                 />
                 <MoreOptions
                   onChange={(change) => {
@@ -468,7 +408,11 @@ export const NewAgentDialog = ({
           </button>
           <button
             className="btn btn--primary btn--sm"
-            disabled={saving || !named}
+            // Focusable while a draft is written: what it does then is nothing.
+            aria-disabled={writes}
+            disabled={
+              saving || !named || (step === "job" && work.waits && !writes)
+            }
             onClick={(event) => {
               if (isRepeat(event)) {
                 event.preventDefault();
@@ -476,11 +420,7 @@ export const NewAgentDialog = ({
             }}
             type="submit"
           >
-            {L(
-              step === "who"
-                ? "ui.newAgent.continue"
-                : "ui.postgresAgents.create"
-            )}
+            {L(mainLabel)}
           </button>
         </footer>
       </form>

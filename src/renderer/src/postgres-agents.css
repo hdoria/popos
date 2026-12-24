@@ -104,6 +104,38 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+/* Only groups what a draft being written disables. */
+.new-agent__job {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agent-editor .new-agent__describe {
+  min-height: 0;
+}
+.new-agent__redraft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 14px;
+}
+.new-agent__redraft .hint {
+  margin: 0;
+}
+.new-agent .btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+.new-agent__access ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .new-agent__more summary {
   padding: 6px 0;
   font-size: 13px;

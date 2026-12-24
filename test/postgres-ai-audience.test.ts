@@ -25,6 +25,7 @@ import {
 import type { SignInEnds } from "../src/core/engines/plan-accounts";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
+import { AgentDrafts } from "../src/core/postgres/agent-drafts";
 import { PostgresAgents } from "../src/core/postgres/agents";
 import type { PlanPrograms } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
@@ -111,6 +112,7 @@ const asked = async (p: Promise<unknown>): Promise<string> => {
 };
 const REFUSED = "account-private: said";
 const LIMIT = "core.ai.spendingLimit";
+const DRAFTED = "Answers about leave";
 
 // In the place of the providers' programs: every sign-in works at once, and while
 // `holding`, an answer waits for `release` or for its end.
@@ -311,6 +313,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
     type Server = Awaited<ReturnType<typeof server>>;
+    const agentIds = async (): Promise<unknown[]> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM agents ORDER BY id"
+      );
+      return rows;
+    };
     // Whom an account answers now, or undefined once it is gone.
     const answersOf = async (s: Server, id: string) => {
       const { accounts } = await s.ai.settings(owner);
@@ -402,6 +410,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         run: async (s, person) => {
           const { id } = await s.agent(null);
           return replied(await s.ask(person, id));
+        },
+      },
+      "a draft of an agent": {
+        no: L(PAGE),
+        purpose: "agent-draft",
+        run: async (s, person) => {
+          programs.text = '{"role":"Helper","instructions":"Help."}';
+          return await asked(
+            new AgentDrafts(s.pool, s.ai).draft(person, { job: DRAFTED })
+          );
         },
       },
       "a DM's summary": {
@@ -547,6 +565,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    it("drafts an agent for whoever manages them, and saves none", async () => {
+      const s = await server();
+      const standing = await s.connect("everyone");
+      const picked = await s.connect("everyone", owner, "Claude Pomar");
+      const drafts = new AgentDrafts(s.pool, s.ai);
+      const before = await agentIds();
+      await expect(
+        refusal(drafts.draft(member, { job: DRAFTED }))
+      ).resolves.not.toBe("ok");
+      await expect(refusal(drafts.draft(owner, { job: "HR" }))).resolves.toBe(
+        L("core.agentDrafts.short")
+      );
+      expect(programs.asked).toStrictEqual([]);
+
+      programs.text = "No.";
+      await expect(
+        refusal(drafts.draft(owner, { job: DRAFTED }))
+      ).resolves.toBe(L("core.agentDrafts.failed"));
+
+      // One at a time for each person, through the provider they chose.
+      programs.text = '{"role":"Helper","instructions":"Help."}';
+      programs.holding = true;
+      const first = drafts.draft(owner, { ai: through(picked), job: DRAFTED });
+      await expect(
+        refusal(drafts.draft(owner, { job: DRAFTED }))
+      ).resolves.toBe(L("core.agentDrafts.busy"));
+      await vi.waitFor(() => {
+        expect(programs.asked).toStrictEqual([standing, picked]);
+      });
+      programs.release();
+      await expect(first).resolves.toStrictEqual({
+        access: [],
+        instructions: "Help.",
+        role: "Helper",
+      });
+      await expect(agentIds()).resolves.toStrictEqual(before);
+    }, 60_000);
+
+    it("sends no description of who stopped managing agents meanwhile", async () => {
+      const s = await server();
+      await s.connect("everyone", owner, "Claude Pomar");
+      programs.holding = true;
+      const pending = refusal(
+        new AgentDrafts(s.pool, s.ai).draft(ana, { job: DRAFTED })
+      );
+      await vi.waitFor(() => {
+        expect(programs.asked).toHaveLength(1);
+      });
+      await sql.query("UPDATE people SET role = 'member' WHERE id = $1", [ana]);
+      programs.release();
+      await expect(pending).resolves.not.toBe("ok");
+      expect(programs.sent).toStrictEqual([]);
+    }, 60_000);
 
     // The limit itself: postgres-ai-limit.
     it.each(Object.entries(PATHS))(
