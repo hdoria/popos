@@ -165,6 +165,7 @@ import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
 import { StarterQuestions } from './StarterQuestions'
+import { ArrivalCard, useArrivalHere } from './ArrivalCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { BackstageLine, WorkLine, lineOf, partsOfDelegations, partsOfSteps, useMine } from './Backstage'
@@ -437,6 +438,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           : <SummaryPanel conv={conv} messages={timeline} onClose={() => setSummaryFor(null)} />
         )}
 
+        {pgChannel && <ArrivalCard conversationId={id} />}
         <MessageList messages={timeline} replies={chat ? undefined : replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
@@ -656,6 +658,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     return c?.kind === 'dm' && c.members[0] ? agentById(s, c.members[0]) : undefined
   })
   const dmName = dmAgent?.name
+  const received = useArrivalHere(conversationId) && lead === undefined
 
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
   // later, from further back. Folded into a routine's line, the line opens on it and is what flashes.
@@ -778,6 +781,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     return () => cancelAnimationFrame(frame)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // The card over it (ArrivalCard.tsx) already says where to start.
+  if (messages.length === 0 && received) {
+    return <div className="messages" />
+  }
 
   if (messages.length === 0 && empty && !lead) {
     return (

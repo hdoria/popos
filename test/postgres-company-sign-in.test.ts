@@ -612,6 +612,23 @@ describe.skipIf(!PROOF)("signing in with the company's account", () => {
       LATE
     );
 
+    it.each([
+      ["unauthorized_client", "client"],
+      ["invalid_scope", "client"],
+      ["temporarily_unavailable", "unreachable"],
+    ])(
+      "tells a provider's %s from a no",
+      async (error, problem) => {
+        const { url, visit } = gone(await company.leave(undefined));
+        const { state } = await visiting(url);
+        const said = { code: null, error, issuer: null, state };
+        await expect(
+          company.back({ label: LABEL, me: undefined, said, visit })
+        ).resolves.toStrictEqual({ problem, status: "failed" });
+      },
+      LATE
+    );
+
     it(
       "opens nothing once the provider was turned off or changed meanwhile",
       async () => {

@@ -337,7 +337,18 @@ function pageLang(req: IncomingMessage, picked: unknown): Lang {
   return first ? langOf(first) : lang()
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: (await company?.offered()) === true, emails: emails?.signIn, langOf: pageLang })
+// The other ways in don't need the database to be shown: without it, this one just isn't offered.
+async function companyOffered(): Promise<boolean> {
+  try {
+    return (await company?.offered()) === true
+  } catch {
+    // oxlint-disable-next-line no-console -- the server's log is its output
+    console.error('[server] could not read whether the company sign-in is on')
+    return false
+  }
+}
+
+const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')

@@ -339,6 +339,8 @@ export const COUNTED: Record<Method, boolean> = {
   draftAgent: false,
   firstSetup: false,
   putOffFirstSetup: false,
+  arrival: false,
+  endArrival: false,
   readNotices: false,
   listRoutines: false,
   channelSummary: false,

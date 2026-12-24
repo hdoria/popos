@@ -60,6 +60,7 @@ The board follows the person's own requests in DMs and channels. A card opens th
 - **Where it goes**: the agent's DM when `conversationId` is unset, empty or `null`. Otherwise a channel, as in "Sending to a channel": one the caller does not read, or that is not there, gets "That channel isn't available to you."; a DM or a conversation between two people gets "Pick a channel, or leave it in the agent’s DM."; an agent not fixed in it gets "That agent isn’t in that channel.".
 - **Due date**: milliseconds since the epoch, rounded, up to the last millisecond a `Date` holds. `0` or `null` clears it. A negative number, or a value that is not a number, is refused.
 - **Position**: the to-do's place in the list, smallest first. A new to-do without a position goes on top: one less than the smallest position on the list, or `0` on an empty list. A page moves a to-do by sending a position between its neighbours. Positions beyond ±10^15, and values that are not finite numbers, are refused.
+- An agent can [propose a to-do](postgres-agents.md#a-to-do-for-the-persons-board). It reaches the list only when the person approves it, by these same rules.
 - A field left out keeps its value. The server sets `id`, `owner` and `createdAt`; values a page sends for them are ignored.
 - A list holds at most 500 to-dos. A new one past that gets "There are too many already. Remove one first.".
 - A shape that is not an object, a title that is not text and fields of the wrong type get "That request isn't valid.".
