@@ -82,6 +82,8 @@ beforeEach(() => {
   signOut.mockReset().mockResolvedValue(true);
 });
 afterEach(() => {
+  // Windows deletes no read-only file.
+  chmodSync(file(), 0o600);
   rmSync(dir, { force: true, recursive: true });
 });
 
