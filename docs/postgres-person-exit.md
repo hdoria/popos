@@ -16,6 +16,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 - Personal document folders and files, including trash. Moving a file to a team folder can leave [private versions and events](postgres-documents.md) on the shared file. A purge deletes those rows and the person's individual folder grants.
 - Personal routines, including those that target a channel. A shared channel routine stays.
 - Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
+- What agents [keep](postgres-agent-memories.md) of those conversations, and what was proposed to them to keep, wherever they asked for it.
 - Requests to change something in a [connected service](postgres-connectors.md#approve-a-change), with their arguments, including those asked in channels.
 - The topic of a channel that an agent proposed to them, wherever they asked for it. The proposal and the channel's name stay, and so does the channel they approved, with its topic.
 - Their name on what the AI spent for them outside an agent's reply. [The totals](postgres-reports.md#behind-the-scenes) stay.
@@ -23,7 +24,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 
 ## What stays
 
-Channel history and conversations between two people keep their messages, authors and attachments. Team documents, their shared revisions, published wiki copies, agents and audit entries remain. A published answer may contain words from a private instruction.
+Channel history and conversations between two people keep their messages, authors and attachments. What an agent keeps of a channel stays too, with who approved it. Team documents, their shared revisions, published wiki copies, agents and audit entries remain. A published answer may contain words from a private instruction.
 
 The account keeps its ID and name for attribution, along with its base role, creation time and original `removed_at`. [Migration 0036](../db/migrations/0036_person_purge.sql) adds `purged_at`. A purged account must remain removed. A second purge cannot change either timestamp.
 

@@ -1,9 +1,12 @@
-// The channel and the to-do an agent proposes, without a database (src/shared/tool-approvals.ts): each tool as the
+// The channel, the to-do and the memory an agent proposes, without a database (src/shared/tool-approvals.ts): each tool as the
 // Responses API takes it, what a structured call may say, what the card reads, and what the agent is told became of it.
 import { describe, expect, it } from "vitest";
 
+import { AGENT_MEMORY_LIMITS } from "../src/shared/agent-memories";
 import type { ProposalStatus } from "../src/shared/tool-approvals";
 import {
+  answerWithNote,
+  memoryText,
   momentOf,
   outcomeLine,
   proposalNote,
@@ -300,5 +303,96 @@ describe("the to-do an agent proposes", () => {
     ] as const) {
       expect(became(status)).toMatch(/^To-do .+ Nothing was created\.$/u);
     }
+  });
+});
+
+const readMemory = (args: unknown): ReturnType<typeof proposalOf> =>
+  proposalOf(
+    [{ arguments: JSON.stringify(args), name: "remember" }],
+    ["create_task", "remember"]
+  );
+const memoryBecame = (status: ProposalStatus): string | undefined => {
+  const row = proposalView(
+    {
+      args: { text: "Invoices leave on the 5th" },
+      channelId: null,
+      createdAt: 1,
+      decidedAt: status === "pending" ? null : 5,
+      expiresAt: 10,
+      id: "p1",
+      status,
+      tool: "remember",
+    },
+    5
+  );
+  return row.tool === "remember" ? outcomeLine(row) : undefined;
+};
+
+describe("the memory an agent proposes", () => {
+  it("is asked for as its text alone, in one strict call", () => {
+    expect(TOOL_SPECS.remember).toMatchObject({
+      parameters: { additionalProperties: false, required: ["text"] },
+      strict: true,
+    });
+  });
+
+  it("is kept as it is read on the card, with nothing hidden in it", () => {
+    expect(
+      readMemory({ text: " Ana decided:\r\n\t- the \u202E5th\u0000\u200B \n" })
+    ).toStrictEqual({
+      args: { text: "Ana decided:\n - the 5th" },
+      tool: "remember",
+    });
+    const long = "x".repeat(AGENT_MEMORY_LIMITS.text);
+    expect(memoryText(long)).toBe(long);
+    expect(memoryText(`${long}y`)).toBe(`${long.slice(1)}…`);
+  });
+
+  it("proposes nothing without words or with anything else in it", () => {
+    for (const args of [
+      {},
+      { text: " \n\u200B" },
+      { text: null },
+      { text: 7 },
+      { text: ["Ana decided"] },
+      { agent: "all", text: "Ana decided" },
+    ]) {
+      expect(readMemory(args)).toBeUndefined();
+    }
+    const call = { arguments: '{"text":"Ana decided"}', name: "remember" };
+    expect(proposalOf([call], ["create_task"])).toBeUndefined();
+    expect(proposalOf([call, call], ["remember"])).toBeUndefined();
+  });
+
+  it("says its words on the card alone, and leaves the answer before its note", () => {
+    const proposal = {
+      args: { text: "Invoices leave on the 5th" },
+      tool: "remember",
+    } as const;
+    for (const dm of [true, false]) {
+      const note = proposalNote(proposal, dm);
+      expect(note).not.toContain("Invoices");
+      expect(answerWithNote(" Noted. ", note, 1000)).toBe(`Noted.\n\n${note}`);
+      expect(answerWithNote(" ", note, 1000)).toBe(note);
+      const cut = answerWithNote("🚀".repeat(600), note, 1000);
+      expect(cut.length).toBeLessThanOrEqual(1000);
+      expect(cut).toContain(`🚀…\n\n${note}`);
+    }
+  });
+
+  it("tells the agent how it ended without its words", () => {
+    expect(memoryBecame("done")).toBe("A note to remember: they approved it.");
+    for (const status of [
+      "pending",
+      "refused",
+      "expired",
+      "revoked",
+      "failed",
+    ] as const) {
+      expect(memoryBecame(status)).toMatch(
+        /^A note to remember: .*Nothing was kept/u
+      );
+    }
+    expect(memoryBecame("refused")).toContain("do not propose it again");
   });
 });

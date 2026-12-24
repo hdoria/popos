@@ -20,6 +20,8 @@
 // - decideApproval: whoever asked approves or refuses what an agent's answer proposed (a closed channel with only
 //   them in it, src/core/postgres/tool-approvals.ts), as it rides on their reply. Nothing is approved for good
 //   (`always`, `askEach`): each proposal is decided once, by that person alone. Their pages hear it after the commit.
+// - agentMemories, editAgentMemory, removeAgentMemory: what agents keep of the conversations this person reads
+//   (src/core/postgres/agent-memories.ts). One deleted takes its words from the card of whoever approved it.
 // - The opening's `postgres.agents` and the `agent_access` event: whether agents answer on this server, and whether
 //   the person manages them. A page uses them to offer what the server would allow, never to decide.
 //
@@ -29,6 +31,7 @@
 // or key, and none of its errors reach a page.
 import type { Pool } from 'pg'
 import { permissionsIn } from '../core/postgres/administration'
+import { AgentMemories } from '../core/postgres/agent-memories'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import { type PostgresAgents, presentPerson } from '../core/postgres/agents'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -42,7 +45,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'pauseAgents', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'pauseAgents', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion', 'agentMemories', 'editAgentMemory', 'removeAgentMemory'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -80,7 +83,17 @@ export class PostgresAgentPages {
   // The methods a page calls, each checked for its shape before the domain checks who may.
   methods(): [Method, Answer][] {
     const { agents, replies, tools } = this.o
+    const memories = new AgentMemories(this.pool)
     return [
+      ['agentMemories', async ({ person, params }) => await memories.list(person.id, checked('agentMemories', params).agentId)],
+      ['editAgentMemory', async ({ person, params, now }) => {
+        const p = checked('editAgentMemory', params)
+        await memories.edit(person.id, p.id, p.text, now)
+      }],
+      ['removeAgentMemory', async ({ person, params, now }) => {
+        const { conversationId, keptBy } = await memories.remove(person.id, checked('removeAgentMemory', params).id, now)
+        this.changed(keptBy, conversationId)
+      }],
       ['openDm', async ({ person, params, now }) => (await agents.openDm(person.id, checked('openDm', params).agentId, now)).id],
       [
         'createAgent',

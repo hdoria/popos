@@ -272,11 +272,11 @@ Published answers remain in chat history and can become part of later conversati
 
 ## Tools and approvals
 
-An agent can propose three actions: `create_channel` and `create_task`, described here, and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). The server creates the channel or saves the to-do only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`. Migration `0009_tool_approvals.sql` stores the proposals and `0077_task_proposals.sql` lets them hold a to-do.
+An agent can propose four actions: `create_channel` and `create_task`, described here, `remember`, a note it [keeps of that conversation](postgres-agent-memories.md), and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). The server creates the channel, saves the to-do or keeps the note only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`. Migration `0009_tool_approvals.sql` stores the proposals `0077_task_proposals.sql` lets them hold a to-do and `0078_agent_memories.sql` a memory.
 
-- The request offers `create_channel` only when that person holds `create_channels` at dispatch, and `create_task` to everyone who may call the agent. Each goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
+- The request offers `create_channel` only when that person holds `create_channels` at dispatch, and `create_task` and `remember` to everyone who may call the agent, the last one not with files. Each goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
 - The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call to an offered tool. A channel takes a `name` and, when the person said what the channel is for, a `topic`. The channel name must still be valid after normalization. The topic becomes one line of up to 200 characters, cut there, with no control characters or hidden text, and the card shows it before the decision.
-- With a proposal, the agent posts a fixed note instead of the model's text. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again for a channel. Each reply holds at most one proposal.
+- With a proposal, the agent posts a fixed note instead of the model's text, or after it for a memory. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again for a channel. Each reply holds at most one proposal.
 - Only the person who asked can decide, through `decideApproval`. "Always" is refused. The decision transaction locks the proposal and checks its expiry (24 hours). It then checks the person, their access to the source conversation and to the calling message, their permission to call the agent there and, for a channel, `create_channels`. It creates the channel through `makeChannel`, the same rule as `createChannel`: closed, with only that person. The channel or the to-do and the decision commit together. The events for what was made and for the updated reply go out after the commit, only to that person.
 - A second decision, or two decisions in a race, finds the proposal decided and changes nothing. A lost permission or access, or leaving and rejoining the channel, ends the proposal as `revoked`. A name taken in a channel the person reads, or a full board, ends it as `failed`. Nothing is created in either case.
 - A proposal nobody decided ends as `expired`. The server ends the late ones when it starts and once a minute, and a page left open hears it. Until then, reads and decisions check the time. A sweep skips a proposal that is being decided at that moment.
@@ -295,7 +295,7 @@ An agent can propose three actions: `create_channel` and `create_task`, describe
 
 Current limits:
 
-- `create_channel` and `create_task` are the only tools that change the workspace. A channel takes no agents or other people, and a to-do goes only to the board of the person who asked. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
+- `create_channel`, `create_task` and `remember` are the only tools that change the workspace. A channel takes no agents or other people, and a to-do goes only to the board of the person who asked. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
 - Deciding a proposal does not call the agent. The outcome of a request to a connected service stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
@@ -399,7 +399,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `pauseAgents({ paused })` | Stops every agent, or lets them work again, as described in [Pausing every agent](#pausing-every-agent) | Owner or administrator |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |
 | `continueAgentReply({ id })` | Continue a truncated answer | the requester |
-| `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel, or saves its to-do, in the same transaction | the person who asked |
+| `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel, saves its to-do or keeps its memory, in the same transaction | the person who asked |
+| `agentMemories({ agentId? })`, `editAgentMemory({ id, text })`, `removeAgentMemory({ id })` | [What agents keep](postgres-agent-memories.md#changing-and-deleting) of the conversations this person reads | see there |
 
 Talking to an agent, and answering its question, needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
 
@@ -422,7 +423,7 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-task-proposals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-task-proposals.test.ts test/postgres-agent-memories.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
 npx vitest run test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/postgres-agent-pause-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 

@@ -462,7 +462,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -556,9 +556,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0078: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -585,6 +585,31 @@ export const toolApprovals = pgTable(
     check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
     check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),
     index('tool_approvals_by_person').on(t.requestedBy, t.conversationId)
+  ]
+)
+
+// 0078: what an agent keeps of a conversation, once a person there approved it (agent-memories.ts).
+export const agentMemories = pgTable(
+  'agent_memories',
+  {
+    id: text('id').primaryKey(),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    readAt: int8('read_at').notNull(),
+    readSeq: int8('read_seq'),
+    keptBy: text('kept_by').notNull().references(() => people.id),
+    keptAt: int8('kept_at').notNull(),
+    editedBy: text('edited_by').references(() => people.id),
+    editedAt: int8('edited_at')
+  },
+  (t) => [
+    check('agent_memories_body_check', sql.raw('((length(body) >= 1) AND (length(body) <= 500))')),
+    check('agent_memories_check', sql.raw('((edited_by IS NULL) = (edited_at IS NULL))')),
+    index('agent_memories_by_agent').on(t.agentId, t.conversationId),
+    index('agent_memories_by_conversation').on(t.conversationId),
+    index('agent_memories_by_message').on(t.messageId)
   ]
 )
 

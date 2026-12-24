@@ -2,7 +2,7 @@
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
 // again, and the card says what it heard: done (with the new channel, or the board a to-do went to), refused, expired,
-// not run or failed; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// not run or failed; a memory shows whole, as the agent would keep it; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
@@ -38,6 +38,13 @@ const TASK_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.taskDone',
   failed: 'ui.toolApprovals.taskFailed'
 }
+const MEMORY_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.memoryDone',
+  expired: 'ui.toolApprovals.memoryExpired',
+  failed: 'ui.toolApprovals.memoryFailed',
+  refused: 'ui.toolApprovals.memoryRefused',
+  revoked: 'ui.toolApprovals.memoryRevoked'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -50,7 +57,7 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   reconnected: 'ui.toolApprovals.serviceReconnected'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_task: TASK_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -76,6 +83,19 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
 function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
     return <ProposedTask agent={agent} proposal={proposal} />
+  }
+  if (proposal.tool === 'remember') {
+    return (
+      <>
+        <h3 className="approval__title" tabIndex={-1}>
+          {L('ui.toolApprovals.remember', { agent: agent ?? L('ui.pages.agent') })}
+        </h3>
+        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.memoryWords')}>
+          {proposal.text}
+        </p>
+        {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.memoryHere')}</p>}
+      </>
+    )
   }
   if (proposal.tool === 'service_propose') {
     return (
@@ -160,6 +180,20 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
               }}
             >
               {L('ui.toolApprovals.openBoard')}
+            </button>
+          </>
+        )}
+        {proposal.tool === 'remember' && ended === 'done' && serves('agentMemories') && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                navigate({ kind: 'memory' })
+              }}
+            >
+              {L('ui.toolApprovals.openMemory')}
             </button>
           </>
         )}

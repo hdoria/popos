@@ -422,6 +422,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const first = proposed(await s.say(page, dm, "note a to-do"));
       expect(s.asked[0]?.tools?.map((t) => t.name)).toStrictEqual([
         "create_task",
+        "remember",
         "ask_question",
       ]);
       await decide(page, first.id);

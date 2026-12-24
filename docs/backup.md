@@ -170,7 +170,7 @@ A list made by a checkout from before teams can't say whether a team still exist
 
 ### What is not repeated
 
-- Documents, messages and wiki pages deleted after the backup are back. Delete them again.
+- Documents, messages, wiki pages and [what agents keep](postgres-agent-memories.md) deleted after the backup are back. Delete them again.
 - A document moved to a narrower folder after the backup is in the folder it was in, and whoever sees that folder sees it. Move it again before sending links.
 - A closed channel handed to someone who joined it after the backup is with its earlier keeper again, if they are still in it: the restore lets nobody into a channel. Hand it on again.
 - Channels closed with everyone still in them, and closed channels handed on, before the server had this version. The registry didn't record those yet.

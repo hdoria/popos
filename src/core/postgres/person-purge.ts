@@ -7,7 +7,7 @@ import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
-  agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  agentMemories, agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
@@ -24,6 +24,8 @@ export async function clearPrivateContext(c: PoolClient, id: string): Promise<vo
   await db.update(conversations).set({ summary: null, summaryAt: null, summaryThrough: null }).where(ownDms(id))
   await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
     FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
+  // What agents keep of what they said in private.
+  await db.delete(agentMemories).where(inArray(agentMemories.conversationId, db.select({ id: conversations.id }).from(conversations).where(ownDms(id))))
   await clearPersonalItems(db, id)
 }
 
@@ -56,12 +58,13 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
-  // In channels the private direction for a retry goes, and what they were asked to approve in a service or for their
-  // board, whose words only they could read. Published answers stay.
+  // In channels the private direction for a retry goes, and what they were asked to approve in a service, for their
+  // board or for an agent to remember, whose words only they could read. Published answers stay, and so does what an
+  // agent keeps there, which is the channel's.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task'])))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'remember'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))

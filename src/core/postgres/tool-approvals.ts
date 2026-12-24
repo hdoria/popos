@@ -1,23 +1,24 @@
 // Tools an agent proposes on PostgreSQL and the decision of whoever asked (src/shared/tool-approvals.ts, migration
 // 0009): create_channel, a closed channel with only that person in it, create_task, a to-do on their board (tasks.ts,
-// migration 0077), and service_propose, one call that changes something in a connected service (connector-use.ts,
+// migration 0077), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0078), and service_propose, one call that changes something in a connected service (connector-use.ts,
 // migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
-//   (create_channels; a board everyone has), read in the call's own transaction (AgentReplies.run).
+//   (create_channels; a board everyone has; a memory of where they are talking), read in the call's own transaction (AgentReplies.run).
 // - Proposed: an answer with one valid call leaves one pending proposal, written with the agent's message in its
 //   transaction, after it checked again that whoever called may still have the answer and still holds what it takes
 //   (insertProposal). Nothing runs then.
 // - Decided: only by whoever asked, with their sign-in (decide). In one transaction: the proposal locked, its time,
 //   whoever asked as they are now (here, reading the conversation it came from and the message that called, allowed
 //   to call the agent there, seeing the agent, holding what the tool takes), then what it makes by the rule of the
-//   screen that makes the same (makeChannel, addTask) and the decision written with it. A decision already taken, a
-//   second click or a page racing another page, finds it decided and changes nothing: one channel or to-do at most.
+//   screen that makes the same (makeChannel, addTask, keepMemory) and the decision written with it. A decision already taken, a
+//   second click or a page racing another page, finds it decided and changes nothing: one channel, to-do or memory at most.
 //   Events go out after the commit, to whoever asked only: the new channel (theirs alone) or their board, and their
-//   replies there. The team's history says who approved a to-do of which agent, never its words: no role reads a board.
+//   replies there. The team's history says who approved a to-do or a memory of which agent, never its words: no role
+//   reads a board, and a memory is for who reads its conversation.
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
-// channel they read, or a board that is full: failed, and nothing is made. Past its time: expired, written by a sweep
+// channel they read, a board that is full, or an agent that keeps no more of that conversation: failed, and nothing is made. Past its time: expired, written by a sweep
 // (expire) or by whoever decides first.
 //
 // A service's call can't run inside the decision: the network is outside any transaction. The decision claims it as
@@ -32,6 +33,7 @@ import { momentOf, outcomeLine, type Proposal, type ProposalStatus, proposalView
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import { keepMemory } from './agent-memories'
 import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
@@ -48,7 +50,7 @@ import { transaction } from './transaction'
 
 // The tools a call to the AI service may carry for this person now: none they couldn't run.
 export async function offeredTools(c: PoolClient, personId: string): Promise<ToolName[]> {
-  return (await permissionsIn(c, personId)).includes('create_channels') ? ['create_channel', 'create_task'] : ['create_task']
+  return (await permissionsIn(c, personId)).includes('create_channels') ? ['create_channel', 'create_task', 'remember'] : ['create_task', 'remember']
 }
 
 // A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
@@ -58,7 +60,8 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
     .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
 }
 
-// A proposal whose request was deleted has no arguments left (message-edits.ts): nobody reads it any more.
+// A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was: nobody
+// reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
@@ -68,7 +71,7 @@ export async function proposalsOn(c: PoolClient, personId: string, conversationI
   return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now)]))
 }
 
-// What became of the channels and to-dos that these messages of the agent proposed to whoever asks now, by message: what
+// What became of the channels, to-dos and memories that these messages of the agent proposed to whoever asks now, by message: what
 // its next answer in their DM is told (AgentReplies.request).
 export async function proposalOutcomes(c: PoolClient, a: Asked, messageIds: string[], now: number): Promise<Map<string, string>> {
   const rows = await drizzleOn(c)
@@ -96,6 +99,9 @@ type Row = typeof toolApprovals.$inferSelect
 function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   if ('connectorId' in args) {
     return { args, tool: 'service_propose' }
+  }
+  if ('text' in args) {
+    return { args, tool: 'remember' }
   }
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
@@ -138,17 +144,25 @@ interface Decided extends Partial<Made> {
 }
 
 // What an approved proposal makes, in the decision's transaction: by createChannel's rule, a closed channel with only
-// whoever asked in it; by the board's, a to-do at the top of their list.
+// whoever asked in it; by the board's, a to-do at the top of their list; or what the agent keeps of that conversation.
 async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' }>, now: number): Promise<Made> {
   const who = row.requestedBy
   if (proposal.tool === 'create_channel') {
     const { events, id } = await makeChannel(c, { id: who }, { ...proposal.args, people: [] }, now)
     return { channelId: id, events }
   }
+  const said = async (): Promise<void> => {
+    const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
+    await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool }, kind: 'agent.proposal', target: row.agentId })
+  }
+  if (proposal.tool === 'remember') {
+    await keepMemory(c, row, proposal.args.text, now)
+    await said()
+    return { events: [] }
+  }
   const { byAgent, due, notes, title } = proposal.args
   await addTask(c, who, { title, ...(notes === undefined ? {} : { notes }), ...(due === undefined ? {} : { dueAt: momentOf(due) }), ...(byAgent ? { agentId: row.agentId } : {}) }, now)
-  const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
-  await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool }, kind: 'agent.proposal', target: row.agentId })
+  await said()
   return { events: [{ event: { for: who, type: 'tasks' }, to: who }] }
 }
 
@@ -264,7 +278,7 @@ export class ToolApprovals {
         return { row: await end(may, { decidedBy: actorId }), events: [] }
       }
       if (!asked || !(await offeredTools(c, actorId)).includes(proposal.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
-      // What the screen's own rule refuses (a name taken in a channel they read, a board that is full) leaves nothing
+      // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full) leaves nothing
       // of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: Made
