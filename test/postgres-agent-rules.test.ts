@@ -8,6 +8,7 @@ import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
 import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { agentsMentioned, failureNote, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { FACE } from '../src/shared/felt'
 import { inLang, LANGS } from '../src/shared/lang'
 
 const KEY = 'test-key-not-real-0000'
@@ -66,8 +67,17 @@ describe('an agent as a page reads it', () => {
     expect(toAgent(record, false).color).toBe(seen.color)
   })
 
+  it('shows its role and look to everyone who sees it, and the color made from its id until someone chooses', () => {
+    const plain = toAgent(record, false)
+    expect(plain.role).toBe('')
+    expect(plain).not.toHaveProperty('avatar')
+    const chosen = toAgent({ ...record, look: { avatar: FACE, avatarFinish: 'felt', color: 'rose' }, role: 'Answers suppliers' }, false)
+    expect(chosen).toMatchObject({ avatar: FACE, avatarFinish: 'felt', color: 'rose', role: 'Answers suppliers' })
+    expect(toAgent({ ...record, deleted: true, role: 'Answers suppliers' }, true).role).toBe('')
+  })
+
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }

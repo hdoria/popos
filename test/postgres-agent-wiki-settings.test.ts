@@ -56,6 +56,9 @@ describe('an agent’s wiki reading as pages and the server read it', () => {
       { method: 'update', p: { name: 'Desk' } },
       { method: 'update', p: { wiki: 'none' } }
     ])
+    // A null role says nothing, as null instructions do.
+    await answer.get('updateAgent')!({ person, params: { id: 'a1', instructions: null, role: null }, now: 1 })
+    expect(seen.pop()).toStrictEqual({ method: 'update', p: {} })
     // Not a string: the method's shape refuses it before the store hears of it.
     await expect(answer.get('updateAgent')!({ person, params: { id: 'a1', wiki: 1 }, now: 1 })).rejects.toThrow()
     expect(seen).toHaveLength(4)

@@ -6,7 +6,7 @@
 // - openDm: the person's own DM with an agent they see, the same one every time.
 // - deleteAgent: remove an archived agent permanently, for the owner or an administrator.
 // - archiveAgent: set an agent aside or restore it, leaving its history in place.
-// - createAgent, updateAgent: name, @handle, instructions and whether it reads the team wiki (`wiki`: 'none' or
+// - createAgent, updateAgent: name, @handle, role, look (null: the one made from its id), instructions and whether it reads the team wiki (`wiki`: 'none' or
 //   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
 //   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
 //   those who manage agents.
@@ -75,14 +75,14 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
+          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
         }
       ],
       [
         'updateAgent',
         async ({ person, params, now }) => {
           const p = checked('updateAgent', params)
-          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
+          return agents.update(person.id, p.id, { ...(p.name != null ? { name: p.name } : {}), ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
         }
       ],
       ['archiveAgent', async ({ person, params, now }) => {
