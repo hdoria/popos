@@ -423,6 +423,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.asked[0]?.tools?.map((t) => t.name)).toStrictEqual([
         "create_task",
         "ask_question",
+        "make_file",
       ]);
       await decide(page, first.id);
       await expect(page.call("tasks")).resolves.toHaveLength(1);

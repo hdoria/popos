@@ -205,7 +205,8 @@ const STEP_KEYS: Record<Exclude<ReplyStep['kind'], 'service'>, string> = {
   documents: 'ui.postgresAgents.stepDocuments',
   skills: 'ui.postgresAgents.stepSkills',
   memories: 'ui.postgresAgents.stepMemories',
-  threads: 'ui.postgresAgents.stepThreads'
+  threads: 'ui.postgresAgents.stepThreads',
+  file: 'ui.postgresAgents.stepFile'
 }
 
 // What a reply being written is doing. A page open since before an update may not know the step: it is writing.

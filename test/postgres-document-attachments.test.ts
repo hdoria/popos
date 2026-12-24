@@ -11,6 +11,7 @@ import { readAttachments } from '../src/core/postgres/attachments'
 import { PostgresChannels } from '../src/core/postgres/channels'
 import { PostgresChat } from '../src/core/postgres/chat'
 import { PostgresDocuments } from '../src/core/postgres/documents'
+import { madeFile } from '../src/core/postgres/made-files'
 import { Refusal } from '../src/core/postgres/refusal'
 import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveDocuments } from '../src/server/postgres-documents'
@@ -97,6 +98,25 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeping chat attachments
     await docs.purge(member, doc.id)
     expect(await link(member, file.id)).toBeUndefined()
     expect((await docs.saveFromArtifact(member, params)).id).not.toBe(doc.id)
+  })
+
+  it('keeps a file an agent made as it does one a person sent, for whoever reads the answer', async () => {
+    const make = async (conversationId: string) => {
+      const { file } = await madeFile({ format: 'docx', message: 'Here it is.', name: 'Plan' }, 'Start on Monday.', { cut: false, limit: 8000 })
+      const message = await chat.agentMessage({ conversationId, agentId: 'maker', text: 'Here it is.', attachments: [file!] }, { allowed: async () => true, written: async () => {} })
+      return { artifactId: message!.attachments![0]!.id, data: file!.data }
+    }
+    const folderId = await personal(member)
+    const { artifactId, data } = await make(await room('made-for-both'))
+    const doc = await docs.saveFromArtifact(member, { artifactId, folderId, consent: true })
+    expect(doc).toMatchObject({ name: 'Plan.docx', createdBy: `person:${member}` })
+    await expect(docs.file(member, doc.id)).resolves.toMatchObject({ data })
+    await expect(link(member, artifactId)).resolves.toMatchObject({ docId: doc.id })
+
+    const alone = await new PostgresChannels(pool, chat).createChannel({ id: owner }, { name: 'made-for-the-owner', people: [] })
+    const other = await make(alone)
+    await expect(docs.saveFromArtifact(member, { artifactId: other.artifactId, folderId, consent: true })).rejects.toThrow(L('core.docs.thatFileIsNoLongerAvailable'))
+    await expect(docs.saveFromArtifact(owner, { artifactId: other.artifactId, folderId: await personal(owner), consent: true })).resolves.toMatchObject({ name: 'Plan.docx' })
   })
 
   it('keeps private copies separate even from the owner and keeps both files after the message goes', async () => {

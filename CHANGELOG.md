@@ -7,6 +7,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 ### Added
 
 - **On PostgreSQL, a new installation starts with its first agent.** The owner's first link opens on two questions: what the first agent does and who will talk to it, which says what AI to connect. The agent's conversation opens next, with questions to start from. It can be skipped and taken up again, and installations that have or had an agent or an AI don't see it. See [The first setup](docs/first-setup.md).
+- **On PostgreSQL, an agent hands over a file.** Ask for a document, a PDF or a spreadsheet and it comes attached to the answer. Whoever reads the answer opens it, and **Keep in Documents** puts a copy in a folder. See [Files the agent makes](docs/postgres-agents.md#files-the-agent-makes).
 
 ### Changed
 

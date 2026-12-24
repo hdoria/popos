@@ -6,6 +6,7 @@
 // service_read runs while the agent answers. service_propose never runs: it
 // leaves a request for whoever asked (src/shared/tool-approvals.ts).
 import { READ_TOOLS } from "./agent-knowledge-tools";
+import { FILE_SPEC, FILE_TOOL } from "./agent-made-files";
 import type { FunctionTool, ToolCall } from "./tool-approvals";
 
 export const SERVICE_LIMITS = {
@@ -83,10 +84,11 @@ export const SERVICE_TOOLS: Record<ServiceTool, FunctionTool> = {
   ),
 };
 
-// Every tool whose result goes back to the model for another round.
+// Every tool whose result goes back to the model for another round: a file is written in the round after its call.
 export const LOOKUP_TOOLS: Readonly<Record<string, FunctionTool>> = {
   ...READ_TOOLS,
   ...SERVICE_TOOLS,
+  [FILE_TOOL]: FILE_SPEC,
 };
 
 export type ServiceArguments = Record<string, unknown>;

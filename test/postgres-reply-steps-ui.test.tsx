@@ -117,9 +117,11 @@ describe("what an agent is doing, over the field", () => {
     ["en", "skills", "Desk is reading a skill."],
     ["en", "memories", "Desk is looking through memories."],
     ["en", "threads", "Desk is reading earlier threads."],
+    ["en", "file", "Desk is writing the file."],
     ["pt", "documents", "Desk está lendo documentos."],
+    ["pt", "file", "Desk está escrevendo o arquivo."],
     ["tr", "documents", "Desk belgeleri okuyor."],
-  ] as const)("says in %s that it reads %s", async (lang, kind, words) => {
+  ] as const)("says in %s what it is at: %s", async (lang, kind, words) => {
     setLang(lang);
     await hears(reply({ step: { kind } }));
     expect(line()).toBe(words);

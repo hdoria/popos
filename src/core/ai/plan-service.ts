@@ -2,6 +2,7 @@
 // every provider's module takes, handed to the subscription's own program one
 // round at a time. What comes back goes through the rules every provider's
 // answer does (service.ts).
+import { FILE_TOOL } from "../../shared/agent-made-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import { modelOf } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
@@ -34,7 +35,12 @@ function onlyCall(
   const reads = calls.every(
     (c) => c.name !== "service_propose" && Object.hasOwn(LOOKUP_TOOLS, c.name)
   );
-  return reads ? calls.slice(0, 1) : calls;
+  if (!reads) {
+    return calls;
+  }
+  // A file is the last thing an answer makes: what it asked to read first goes before.
+  const first = calls.findIndex((c) => c.name !== FILE_TOOL);
+  return calls.slice(Math.max(first, 0), Math.max(first, 0) + 1);
 }
 
 function outcomeOf(

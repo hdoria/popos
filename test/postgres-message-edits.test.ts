@@ -1673,7 +1673,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         (await turn(2))?.();
         const go = await turn(3);
         const offered = () => asked.map((r) => r.tools?.map((t) => t.name));
-        expect(offered()[2]).toStrictEqual(["read_thread"]);
+        expect(offered()[2]).toStrictEqual(["read_thread", "make_file"]);
         await remove(page, secret);
         go?.();
         const again = await turn(4);

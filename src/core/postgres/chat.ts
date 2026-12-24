@@ -152,7 +152,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -402,12 +402,12 @@ export class PostgresChat {
   // An agent's message in a conversation, written as a person's is: blank text writes nothing, and a `threadId` that
   // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
   // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the message written.
-  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+  agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }) }
+      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }) }
     })
   }
 
@@ -612,10 +612,12 @@ export class PostgresChat {
         const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
           everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id
         })
-        if (w.by === 'person') {
-          if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
+        if (w.by !== 'routine') {
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
+        }
+        if (w.by === 'person') {
+          if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           // File-only DMs still require permission to talk privately to that agent. Files asked to go need someone to go to.
           if (message.text || conv.kind === 'dm' || w.shareFiles) {
             const team = at.everyone.length > 1
