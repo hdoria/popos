@@ -166,7 +166,7 @@ describe('a proposal over the field on PostgreSQL', () => {
     await flush()
     const said = (): (string | null)[] => [...(taskCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
     // The day it says, wherever the reader is: never the one before.
-    const about = ['- the price\n- <b>the date</b>', L('ui.toolApprovals.taskDue', { day: '15 de janeiro de 2027' }), L('ui.toolApprovals.taskByAgent', { agent: 'Desk' })]
+    const about = ['- the price\n- <b>the date</b>', L('ui.toolApprovals.taskDue', { day: 'sexta-feira, 15 de janeiro de 2027' }), L('ui.toolApprovals.taskByAgent', { agent: 'Desk' })]
     expect(taskCard()?.querySelector('strong')?.textContent).toBe('Call the supplier')
     expect(said()).toStrictEqual([...about, L('ui.toolApprovals.taskOnlyYou')])
     expect(taskCard()?.querySelectorAll('button')).toHaveLength(2)

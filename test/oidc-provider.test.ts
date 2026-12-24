@@ -304,6 +304,14 @@ describe("the provider's own document", () => {
     });
   });
 
+  it("isn't compared when its name is too long to be one", async () => {
+    const issuer = `${provider.issuer}${"/".repeat(600)}`;
+    provider.lies = { document: { issuer } };
+    await expect(providers.ask(provider.issuer)).rejects.toMatchObject({
+      problem: "stranger",
+    });
+  });
+
   it("keeps the ending slash some providers sign with", async () => {
     provider.lies = {
       claims: (c) => ({ ...c, iss: `${provider.issuer}/` }),
