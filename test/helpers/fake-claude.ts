@@ -41,7 +41,8 @@ export interface FakeAnswer {
   // Leaves a process behind in a session of its own, holding its output open.
   // With "hang" or "drips", one that has none of its environment either.
   leaves?: boolean;
-  // With "leaves", that one goes on writing, a little at a time.
+  // With "leaves", that one goes on writing, a little at a time, even once
+  // nobody reads it.
   drips?: boolean;
   // With "leaves", that one is a program nobody may read.
   sealed?: boolean;
@@ -106,7 +107,7 @@ if (answer.leaves) {
     chmodSync(sealed, 0o111);
   }
   const [run, ...its] = answer.sealed ? [sealed, "-c", "while :; do /bin/sleep 1; done"] : answer.drips
-    ? ["/bin/sh", "-c", "while :; do echo drip; sleep 0.1; done"]
+    ? ["/bin/sh", "-c", "trap '' PIPE; while :; do echo drip; sleep 0.1; done"]
     : ["/bin/sleep", "300"];
   const child = spawn(run, its, { detached: true, env: answer.hang || answer.drips ? {} : process.env, stdio: ["ignore", "inherit", "inherit"] });
   child.unref();
