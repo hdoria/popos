@@ -42,6 +42,7 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
+import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -848,6 +849,7 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
+  serveMessageEdits(postgresChat, pool)
   servePeople(postgresChat, pool, pairing, service.accounts)
   signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {

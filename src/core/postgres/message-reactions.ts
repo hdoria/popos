@@ -78,8 +78,12 @@ export class PostgresMessageReactions {
         return gone();
       }
       const limit = await historyLimit(c);
-      const message = await c.query<{ at: string; author_kind: string }>(
-        "SELECT at, author_kind FROM messages WHERE id = $1",
+      const message = await c.query<{
+        at: string;
+        author_kind: string;
+        deleted: boolean;
+      }>(
+        "SELECT at, author_kind, deleted_at IS NOT NULL AS deleted FROM messages WHERE id = $1",
         [p.messageId]
       );
       const [said] = message.rows;
@@ -90,6 +94,10 @@ export class PostgresMessageReactions {
         return gone();
       }
       if (p.on) {
+        // Its author deleted it (message-edits.ts): the reactions it had went with its words.
+        if (said?.deleted === true) {
+          return gone();
+        }
         // Nobody else reads a private conversation with an agent, and a line of the system or a routine's order is
         // nobody's words.
         if (

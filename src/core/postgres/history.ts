@@ -41,7 +41,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run'
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at'
 
 // Who reads, as the database has them now.
 interface Reader {

@@ -1961,17 +1961,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       expect(claude.calls).toHaveLength(1);
+      const once = await counted();
+      expect(once).toBeGreaterThan(0);
+      expect(JSON.stringify(claude.calls[0]?.input)).toContain("Hello?");
+      // Nothing had gone out: what goes is what the message says by now.
+      await expect(
+        waiting(
+          "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1 AND $2 <> ''"
+        )
+      ).resolves.toMatchObject({ status: "done" });
+      expect(claude.calls).toHaveLength(2);
+      expect(JSON.stringify(claude.calls[1]?.input)).toContain("Taken back");
+      expect(JSON.stringify(claude.calls[1]?.input)).not.toContain("Hello?");
+      // Made up again, it is one call for the month's limit too.
       const before = await counted();
-      expect(before).toBeGreaterThan(0);
-      for (const change of [
-        "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1 AND $2 <> ''",
-        "UPDATE agents SET archived_at = 1 WHERE $1 <> '' AND id = $2",
-      ]) {
-        await expect(waiting(change)).resolves.toMatchObject({
-          reason: "revoked",
-          status: "refused",
-        });
-      }
+      expect(before).toBeGreaterThan(once);
+      await expect(
+        waiting("UPDATE agents SET archived_at = 1 WHERE $1 <> '' AND id = $2")
+      ).resolves.toMatchObject({ reason: "revoked", status: "refused" });
       // Given another account meanwhile, or none that answers.
       const other = await s.connect("Claude Popcode");
       await expect(
@@ -2000,7 +2007,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         reason: "provider-unavailable",
         status: "failed",
       });
-      expect(claude.calls).toHaveLength(1);
+      expect(claude.calls).toHaveLength(2);
       await expect(counted()).resolves.toBe(before);
     }, 60_000);
 

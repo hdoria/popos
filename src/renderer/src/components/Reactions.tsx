@@ -21,10 +21,11 @@ const channelOf = (s: State, message: Message) =>
     (c) => c.id === message.conversationId && c.kind === "channel"
   );
 
-// Whether this message takes reactions here: from a person or an agent, where other people read it.
+// Whether this message takes reactions here: from a person or an agent, not deleted, where other people read it.
 export const reactable = (s: State, message: Message): boolean =>
   onPostgres() &&
   serves("react") &&
+  message.deletedAt === undefined &&
   (message.author.kind === "person" || message.author.kind === "agent") &&
   channelOf(s, message) !== undefined;
 
@@ -178,11 +179,14 @@ export function ReactionTools({
   );
 }
 
-// In the light mode: the ones it has and the button that puts one, side by side under the message.
+// In the light mode: the ones it has and the button that puts one, side by side under the message, with whatever else
+// the message offers (`children`).
 export function LeveReactions({
+  children,
   end,
   message,
 }: {
+  children?: ReactNode;
   end: boolean;
   message: Message;
 }): ReactNode {
@@ -191,6 +195,7 @@ export function LeveReactions({
     <div className={`lvm__reactions ${has ? "has-reactions" : ""}`}>
       <ReactionRow message={message} />
       <ReactionTools message={message} end={end} />
+      {children}
     </div>
   );
 }

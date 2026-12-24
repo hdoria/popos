@@ -430,6 +430,7 @@ export class People {
       case 'skills_changed':
       case 'thread_summary':
       case 'message_reactions':
+      case 'message_changed':
       case 'agent_replies':
       case 'agent_access':
       case 'ai':

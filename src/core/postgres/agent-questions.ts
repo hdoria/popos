@@ -169,10 +169,11 @@ export async function answeredBy(c: PoolClient, messageId: string, agentId: stri
   return row?.status === 'answered' || row?.status === 'declined' ? row.status : undefined
 }
 
-// The questions on this person's replies in a conversation, by reply, as they read them.
+// The questions on this person's replies in a conversation, by reply, as they read them. One whose request was deleted
+// has no words left (message-edits.ts), and is not there.
 export async function questionsOn(c: PoolClient, personId: string, conversationId: string, now: number): Promise<Map<string, AgentQuestionView>> {
   const { rows } = await c.query<QuestionRow>(
-    `SELECT id, reply_id, question, choices, decisions, answers, status, message_id, answer_id, created_at, expires_at, closed_at FROM agent_questions WHERE requested_by = $1 AND conversation_id = $2`,
+    `SELECT id, reply_id, question, choices, decisions, answers, status, message_id, answer_id, created_at, expires_at, closed_at FROM agent_questions WHERE requested_by = $1 AND conversation_id = $2 AND question <> ''`,
     [personId, conversationId]
   )
   return new Map(

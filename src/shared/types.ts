@@ -699,6 +699,10 @@ export interface Message {
   attachments?: Artifact[]
   // PostgreSQL: the reactions it has (src/shared/reactions.ts). None: it has no list.
   reactions?: MessageReaction[]
+  // PostgreSQL: when its author last changed its words, or deleted it. A deleted message has no words and no files, and
+  // stays where it was, with its thread.
+  editedAt?: number
+  deletedAt?: number
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it

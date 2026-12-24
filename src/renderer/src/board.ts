@@ -249,7 +249,7 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
     out.push({
       id: `reply:${m.id}:${r.agentId}`, agentId: r.agentId, conversationId: m.conversationId, requestId: m.id,
       ...(r.threadId ? { threadId: r.threadId } : {}),
-      by: asker(m), title: titleOf(m.text), at: m.at, column, state, parts: [],
+      by: asker(m), title: m.deletedAt === undefined ? titleOf(m.text) : L('ui.ownMessage.deleted'), at: m.at, column, state, parts: [],
       replies: last ? [last] : [], ...(last ? { last } : {}), ...(endedAt !== undefined ? { endedAt } : {})
     })
   }

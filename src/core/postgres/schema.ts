@@ -162,6 +162,8 @@ export const conversations = pgTable(
     agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
     summary: text('summary'),
     summaryAt: int8('summary_at'),
+    // 0071: the last message the AI service read for it. None: written by hand.
+    summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
     owner: text('owner').references(() => people.id),
@@ -171,6 +173,7 @@ export const conversations = pgTable(
   (t) => [
     check('conversations_archived_check', sql.raw(`((NOT archived) OR ((kind = 'channel'::text) AND closed AND (NOT pair)))`)),
     check('conversations_agent_ids_check', sql.raw(`((cardinality(agent_ids) = 0) OR ((kind = 'channel'::text) AND (NOT pair)))`)),
+    check('conversations_summary_through', sql.raw('((summary_through IS NULL) OR (summary IS NOT NULL))')),
     check('conversations_dm_summary', sql.raw(`(((summary IS NULL) AND (summary_at IS NULL)) OR ((kind = 'dm'::text) AND (summary IS NOT NULL) AND (summary_at IS NOT NULL) AND (length(summary) <= 20000)))`)),
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
     check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
@@ -211,9 +214,15 @@ export const messages = pgTable(
     threadSummaryUntil: int8('thread_summary_until'),
     threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
-    seq: int8('seq').notNull().generatedAlwaysAsIdentity()
+    seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
+    // 0071: its author changed its words, or deleted it. A deleted one has none.
+    editedAt: int8('edited_at'),
+    deletedAt: int8('deleted_at'),
+    // Whether it named an agent when it was sent, from its first edit on.
+    sentWithHandles: boolean('sent_with_handles')
   },
   (t) => [
+    check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -468,7 +477,8 @@ export const messageReceipts = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull(),
     messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
-    contentHash: text('content_hash').notNull(),
+    // 0071: none once the message was edited or deleted.
+    contentHash: text('content_hash'),
     at: int8('at').notNull()
   },
   (t) => [
@@ -623,7 +633,7 @@ export const agentQuestions = pgTable(
   },
   (t) => [
     unique('agent_questions_reply_id_key').on(t.replyId),
-    check('agent_questions_question_check', sql.raw('((length(question) >= 1) AND (length(question) <= 300))')),
+    check('agent_questions_question_check', sql.raw(`(((length(question) >= 1) AND (length(question) <= 300)) OR ((question = ''::text) AND (status = 'cancelled'::text)))`)),
     check('agent_questions_choices_check', sql.raw(`((jsonb_typeof(choices) = 'array'::text) AND (jsonb_array_length(choices) <= 4))`)),
     check('agent_questions_decisions_check', sql.raw(`((jsonb_typeof(decisions) = 'array'::text) AND ((jsonb_array_length(decisions) >= 1) AND (jsonb_array_length(decisions) <= 4)))`)),
     check('agent_questions_answers_check', sql.raw(`((answers IS NULL) OR ((decisions IS NOT NULL) AND (jsonb_typeof(answers) = 'array'::text) AND (jsonb_array_length(answers) = jsonb_array_length(decisions))))`)),

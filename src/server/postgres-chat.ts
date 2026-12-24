@@ -672,7 +672,7 @@ export class PostgresChatPages {
 
 // Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
-  (e.type === 'message' && e.message.conversationId === conversationId) ||
+  ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
   ((e.type === 'agent_replies' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 

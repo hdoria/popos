@@ -48,6 +48,7 @@ import { transaction } from "../src/core/postgres/transaction";
 import { serveAi } from "../src/server/postgres-ai";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { isAiLimit, LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
@@ -595,15 +596,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // A server with its pages, whose AI service answers from `outputs`, each
     // held until the test lets it go when `hold` says so.
     const server = async (outputs: Output[] = [], tokens = 30) => {
-      const calls: { go: () => void }[] = [];
+      const calls: { go: () => void; sent: string }[] = [];
       const o = { hold: false };
-      const transport: Transport = async (_url, { signal }) => {
+      const transport: Transport = async (_url, { body, signal }) => {
         const gate = new EventTarget();
         const output = outputs.shift() ?? words("Noted.");
         calls.push({
           go: () => {
             gate.dispatchEvent(new Event("go"));
           },
+          sent: body,
         });
         if (o.hold) {
           await once(gate, "go", { signal });
@@ -642,6 +644,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       serveAi(pages, ai);
       serveTeamHistory(pages, pool);
       serveChannels(pages, pool);
+      serveMessageEdits(pages, pool);
       await pages.start();
       const http: Server = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -895,8 +898,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("sends nothing when its access ends while it waits for its room", async () => {
-      const s = await server();
+    // What came of a question when `change` ran while its call waited for its room.
+    const changedWaiting = async (
+      s: Running,
+      change: (o: {
+        agent: Agent;
+        boss: Page;
+        question: string;
+      }) => Promise<unknown>
+    ) => {
       const boss = await s.page(owner);
       const agent = await agentOf(boss);
       const dm = await boss.call<string>("openDm", { agentId: agent.id });
@@ -910,15 +920,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           );
           return rows.length > 0;
         });
-        await sql.query(
-          "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1",
+        const { rows } = await sql.query<{ id: string }>(
+          "SELECT id FROM messages WHERE conversation_id = $1",
           [dm]
         );
+        await change({ agent, boss, question: rows[0]?.id ?? "" });
         await lock.query("COMMIT");
       } finally {
         lock.release(true);
       }
-      await expect(last(s, dm)).resolves.toMatchObject({
+      return await last(s, dm);
+    };
+
+    it("sends nothing when its access ends while it waits for its room", async () => {
+      const s = await server();
+      await expect(
+        changedWaiting(
+          s,
+          async ({ agent }) =>
+            await sql.query("UPDATE agents SET archived_at = 1 WHERE id = $1", [
+              agent.id,
+            ])
+        )
+      ).resolves.toMatchObject({
         reason: "revoked",
         receipts: [],
         said: [],
@@ -926,6 +950,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(s.calls).toStrictEqual([]);
       await expect(used()).resolves.toBe(0);
+      await expect(held()).resolves.toBe(0);
+    }, 60_000);
+
+    it("counts one call when an edit has it made up again while it waits for its room", async () => {
+      const s = await server();
+      await expect(
+        changedWaiting(s, async ({ boss, question }) => {
+          await boss.call("editMessage", {
+            messageId: question,
+            text: "Goodbye?",
+          });
+        })
+      ).resolves.toMatchObject({
+        receipts: [{ round: 1, tokens: 30 }],
+        said: ["Noted."],
+        status: "done",
+      });
+      expect(s.calls).toHaveLength(1);
+      expect(s.calls[0]?.sent).toContain("Goodbye?");
+      expect(s.calls[0]?.sent).not.toContain("Hello?");
+      await expect(used()).resolves.toBe(30);
+      await expect(held()).resolves.toBe(0);
+    }, 60_000);
+
+    it("holds the call an edit had made up again to the limit there is by then", async () => {
+      const s = await server();
+      await expect(
+        changedWaiting(s, async ({ boss, question }) => {
+          await boss.call("editMessage", {
+            messageId: question,
+            text: "Goodbye?",
+          });
+          await limitTo(1000);
+        })
+      ).resolves.toMatchObject(STOPPED);
+      expect(s.calls).toStrictEqual([]);
+      await expect(used()).resolves.toBe(0);
+      await expect(held()).resolves.toBe(0);
+    }, 60_000);
+
+    it("sends nothing for a question deleted while it waits for its room", async () => {
+      const s = await server();
+      await expect(
+        changedWaiting(s, async ({ boss, question }) => {
+          await boss.call("deleteMessage", { messageId: question });
+        })
+      ).resolves.toMatchObject({
+        receipts: [],
+        said: [],
+        status: "cancelled",
+      });
+      expect(s.calls).toStrictEqual([]);
+      // The answer ends before its call has given the room back.
+      await waitFor("its room", async () => (await used()) === 0);
       await expect(held()).resolves.toBe(0);
     }, 60_000);
 
