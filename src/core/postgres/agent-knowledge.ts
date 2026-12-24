@@ -29,7 +29,6 @@ import { wikiPages } from './wiki-schema'
 const SKILLS: ReadTool[] = ['list_skills', 'read_skill']
 const WIKI: ReadTool[] = ['wiki_index', 'wiki_search', 'wiki_read']
 const DOCS: ReadTool[] = ['docs_list', 'docs_search', 'docs_read']
-export const MAX_READS = 3
 const ITEMS = 16
 const TEXT = 8000
 
