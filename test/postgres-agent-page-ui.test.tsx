@@ -17,6 +17,7 @@ import type {
   Routine,
   Skill,
 } from "../src/shared/types";
+import { ALL_CHATS } from "../src/shared/whatsapp";
 
 const { document, window } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -168,6 +169,14 @@ const answers: Record<string, object> = {
         name: "Sales",
       },
       { access: [], chats: [], id: "other", name: "Other number" },
+      {
+        access: [
+          { agentId: "a1", chat: ALL_CHATS, level: "read", send: "ask" },
+        ],
+        chats: [],
+        id: "support",
+        name: "Support",
+      },
     ],
   },
 };
@@ -206,6 +215,7 @@ Object.assign(window, { tucano: { connect: arrive } });
 
 let you = "owner";
 let docsRev = 0;
+let desk: Partial<Agent> = {};
 const navigate = vi.fn<(view: object) => void>();
 const openDialog = vi.fn<(dialog: object | null) => void>();
 vi.mock(import("../src/renderer/src/store"), async (original) => {
@@ -224,8 +234,12 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
     useStore: (select) =>
       select({
         ...real.getState(),
-        agents: [agentOf("a1", "Desk"), agentOf("a2", "Books")],
-        conversations: [channel("buying", ["a1"]), channel("money", ["a2"])],
+        agents: [{ ...agentOf("a1", "Desk"), ...desk }, agentOf("a2", "Books")],
+        conversations: [
+          channel("buying", ["a1"]),
+          channel("money", ["a2"]),
+          { ...channel("closed", ["a1"]), archived: true },
+        ],
         docsRev,
         people,
         routines: [
@@ -287,6 +301,7 @@ describe("an agent's page", () => {
     asked = [];
     broken = new Set();
     you = "owner";
+    desk = {};
     docsRev += 1;
     navigate.mockClear();
     openDialog.mockClear();
@@ -327,6 +342,7 @@ describe("an agent's page", () => {
     ]);
     expect(rowsOf("WhatsApp")).toStrictEqual([
       `Sales${L("ui.agentPage.conversations", { count: 2 })}`,
+      `Support${L("ui.whatsAppParts.everyConversation")}`,
     ]);
     expect(rowsOf(L("ui.hubs.documents"))).toStrictEqual([
       "Folder contracts",
@@ -378,6 +394,19 @@ describe("an agent's page", () => {
     expect(document.body.textContent).toContain(
       L("ui.agentPage.onlySeenMember")
     );
+  });
+
+  it("says nobody can call an archived agent, and names no one", async () => {
+    desk = { archived: true, wiki: "none" };
+    await open();
+
+    expect(asked).not.toContain("peopleAndRoles");
+    expect(document.body.textContent).toContain(
+      L("ui.agentPage.archivedPeople")
+    );
+    expect(document.body.textContent).not.toContain("Person all");
+    expect(document.body.textContent).not.toContain(L("ui.agentCard.message"));
+    expect(document.body.textContent).toContain(L("ui.agentPage.noWiki"));
   });
 
   it("says when a part didn't load, and asks for it again", async () => {

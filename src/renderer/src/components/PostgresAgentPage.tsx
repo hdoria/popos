@@ -143,17 +143,28 @@ const Waiting = ({
     </p>
   );
 
+// Three cards open the same screen: `of` tells them apart to who only hears.
 const Settle = ({
+  of,
   onClick,
   to,
 }: {
+  of?: string;
   onClick: () => void;
   to: string;
-}): ReactNode => (
-  <button className="btn btn--ghost btn--sm" onClick={onClick} type="button">
-    {L("ui.agentPage.open", { place: to })}
-  </button>
-);
+}): ReactNode => {
+  const label = L("ui.agentPage.open", { place: to });
+  return (
+    <button
+      aria-label={of === undefined ? label : `${label}: ${of}`}
+      className="btn btn--ghost btn--sm"
+      onClick={onClick}
+      type="button"
+    >
+      {label}
+    </button>
+  );
+};
 
 const toPeople = (): void => {
   navigate({ kind: "people" });
@@ -180,7 +191,13 @@ const PeopleOfAgent = ({
   );
   return (
     <Card
-      action={<Settle onClick={toPeople} to={L("ui.peopleRoles.title")} />}
+      action={
+        <Settle
+          of={L("ui.peopleRoles.people")}
+          onClick={toPeople}
+          to={L("ui.peopleRoles.title")}
+        />
+      }
       lead={L("ui.agentPage.peopleLead")}
       title={L("ui.peopleRoles.people")}
     >
@@ -204,6 +221,22 @@ const PeopleOfAgent = ({
     </Card>
   );
 };
+
+// The server calls no archived agent, whoever sees it.
+const WhoCalls = ({
+  agent,
+  people,
+}: {
+  agent: Agent;
+  people: Person[];
+}): ReactNode =>
+  agent.archived ? (
+    <Card title={L("ui.peopleRoles.people")}>
+      <p className="muted small">{L("ui.agentPage.archivedPeople")}</p>
+    </Card>
+  ) : (
+    <PeopleOfAgent agent={agent} people={people} />
+  );
 
 const ServicesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   const answer = useAnswer(
@@ -232,7 +265,13 @@ const ServicesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   });
   return (
     <Card
-      action={<Settle onClick={toPeople} to={L("ui.peopleRoles.title")} />}
+      action={
+        <Settle
+          of={L("ui.connections.title")}
+          onClick={toPeople}
+          to={L("ui.peopleRoles.title")}
+        />
+      }
       title={L("ui.connections.title")}
     >
       {answer.value === undefined || answer.failed ? (
@@ -267,7 +306,13 @@ const NumbersOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   });
   return (
     <Card
-      action={<Settle onClick={toPeople} to={L("ui.peopleRoles.title")} />}
+      action={
+        <Settle
+          of="WhatsApp"
+          onClick={toPeople}
+          to={L("ui.peopleRoles.title")}
+        />
+      }
       title="WhatsApp"
     >
       {answer.value === undefined || answer.failed ? (
@@ -471,7 +516,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
           {L(runs ? "ui.agentPage.onlySeen" : "ui.agentPage.onlySeenMember")}
         </p>
         {runs && serves("peopleAndRoles") && (
-          <PeopleOfAgent agent={agent} people={people} />
+          <WhoCalls agent={agent} people={people} />
         )}
         {runs && serves("connections") && <ServicesOfAgent agent={agent} />}
         {runs && serves("whatsappState") && <NumbersOfAgent agent={agent} />}

@@ -24,7 +24,7 @@ Whoever holds `manage_agents` opens it from **View full profile** in the agent's
 
 The page adds no server method. It asks what those screens ask, so the server applies the same access rules:
 
-- **The owner and administrators** also see who can call the agent, its connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name.
+- **The owner and administrators** also see who can call the agent, its connectors and its WhatsApp numbers. A conversation there is a count, never a contact's name. Nobody can call an archived agent, so its page says that in place of the people.
 - **A member with `manage_agents`** sees the folders, skills, channels and routines they can already see.
 - **Closed channels and other people's routines** are absent for anyone who can't see them, administrators included. The page says so and gives no count.
 
