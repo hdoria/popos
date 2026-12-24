@@ -150,7 +150,7 @@ export class PostgresMyEmail {
     if (before !== email && (await emailTaken(c, email))) {
       return { status: "taken" };
     }
-    await setEmail(c, personId, email, now);
+    const confirmedAt = await setEmail(c, personId, email, now);
     await revokeInvitesFor(c, email, {
       actor: personId,
       now,
@@ -176,7 +176,7 @@ export class PostgresMyEmail {
         says: { device: "" },
       });
     }
-    return { confirmedAt: now, email, status: "done" };
+    return { confirmedAt, email, status: "done" };
   }
 
   // One row per person and device, so asking again replaces it.

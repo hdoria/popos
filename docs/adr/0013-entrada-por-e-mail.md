@@ -9,9 +9,11 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **Só a própria pessoa define o e-mail da conta dela.** Ela digita o endereço nas configurações e confirma com o código que chega nele. Enquanto não confirma, nada muda.
 - **Um administrador nunca escreve o e-mail de uma conta que já existe.** Se pudesse, bastaria pôr o próprio endereço na conta de um colega para entrar como ele.
 - **O convite pode levar um e-mail.** Ele só serve para criar uma pessoa nova. Quem prova que lê aquela caixa aceita o convite, sem precisar do link. Quem entra pelo link continua não precisando provar e-mail nenhum, e nesse caso a conta nasce sem e-mail.
-- **Um endereço que já é de alguém não tem convite aberto.** Quando a pessoa confirma o endereço, ou entra por um convite feito para ele, os outros convites do mesmo endereço são cancelados, inclusive os vencidos, que poderiam ser renovados. Quando ela é removida ou sai, também. Sem isso, um segundo convite esquecido a traria de volta sozinha, no papel que ele desse. Os cancelamentos ficam no histórico da equipe. Se o convite foi aceito por link e a pessoa nunca confirmou o endereço, o servidor não sabe que ele é dela: um convite feito depois para esse endereço continua valendo.
+- **Um endereço que já é de alguém não tem convite aberto.** Quando a pessoa confirma o endereço, ou entra por um convite feito para ele, os outros convites do mesmo endereço são cancelados, inclusive os vencidos, que poderiam ser renovados. Quando ela é removida ou sai, também. Sem isso, um segundo convite esquecido a traria de volta sozinha, no papel que ele desse. Os cancelamentos ficam no histórico da equipe.
+- **Quem entra por link só cancela o que o autor do link poderia cancelar.** Abrir um link não prova o endereço. Se cancelasse tudo, um membro que pode convidar faria outro convite para o mesmo endereço, abriria o próprio link e derrubaria o convite de administrador feito pelo dono. Esse convite continua aberto até alguém provar o endereço ou o dono cancelar.
+- **O servidor só conhece o endereço confirmado agora.** Se a pessoa entrou por link e nunca confirmou o e-mail, um convite aberto para ele, feito antes ou depois, continua valendo quando ela é removida. O mesmo vale para o endereço antigo de quem trocou de e-mail: um convite feito para ele depois da troca não é cancelado. Nos dois casos ela pode voltar por esse convite, no papel que ele der. Aceitamos esse risco. **Ao remover alguém, confira os convites abertos e cancele os que forem para um endereço dessa pessoa.**
 - **Um endereço, uma pessoa.** Ele é guardado em minúsculas e só com caracteres ASCII, para que duas letras parecidas não virem a mesma conta. Pontos e sufixos (`ana+x@`) não são mexidos, porque cada provedor os trata de um jeito.
-- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Um aparelho que estava fechado, ou que ainda não tinha aberto esta versão, avisa quando abrir. Quem fez a mudança e quem entrou depois dela não recebem aviso. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
+- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Um aparelho que estava fechado, ou que ainda não tinha aberto esta versão, avisa quando abrir. Quem fez a mudança e quem entrou depois dela não recebem aviso. Confirmar de novo o mesmo endereço não é troca: a data continua a mesma, e ninguém é avisado. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
 - **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
 - Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
 
@@ -49,7 +51,7 @@ Quando o servidor de e-mail recusa ou não responde, só fica sabendo quem está
 | Um estranho, por rede | 40 em 15 minutos |
 | Todos os estranhos, por e-mail | 30 por hora, 60 por dia |
 | Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
-| Todos esses navegadores, por e-mail | 40 por dia |
+| Todos esses navegadores, por e-mail | 40 por dia, e depois contam como estranhos |
 | Quem confirma o próprio e-mail | 5 por hora, 15 por dia |
 | Códigos de entrada que saem pelo servidor de e-mail | 3000 por hora |
 
@@ -59,7 +61,7 @@ O teto geral conta só a mensagem que vai mesmo sair, na hora de entregá-la ao 
 
 Um estranho consegue no máximo 60 códigos por dia de um e-mail. Com 5 tentativas em cada um, são 300 palpites em um milhão de códigos: 0,03% de chance por dia. Quem também tiver um navegador que já entrou com aquele e-mail soma outros 40 códigos: 100 códigos, 500 palpites, 0,05% por dia.
 
-**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
+**O que ainda dá para fazer.** Quem pede de 6 ou mais redes consegue gastar o limite de um e-mail. Enquanto isso, essa pessoa não entra num aparelho novo com código. Os aparelhos dela continuam conectados, um navegador que ela já usou continua pedindo código, e um link sempre abre. Quem ficou com um navegador que já entrou com aquele e-mail pode gastar os 40 do dia. Os outros navegadores conhecidos passam então para os limites de estranho, e só param se esses também acabarem. O app de mesa não tem a prova do navegador conhecido: conta como estranho. Quem souber o endereço de muita gente da equipe também pode gastar a cota diária do servidor de e-mail, que costuma ser menor do que o teto daqui.
 
 ## O app de mesa
 

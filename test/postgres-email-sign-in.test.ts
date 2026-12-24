@@ -19,6 +19,7 @@ import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
 import { EmailSignIn } from "../src/core/postgres/email-sign-in";
+import { rememberBrowser } from "../src/core/postgres/known-browsers";
 import { PostgresMyEmail } from "../src/core/postgres/my-email";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
@@ -780,6 +781,87 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "opened by its link undoes only what whoever made it could take back",
+      async () => {
+        const { person: inviter } = await newcomer();
+        const { role } = await admin.createRole(FIXTURE.owner, {
+          name: "Convida",
+          permissions: ["invite_members"],
+        });
+        await admin.setPersonRoles(FIXTURE.owner, inviter.id, [role.id]);
+        const email = address();
+        const owners = await admin.createInvite(FIXTURE.owner, {
+          email,
+          role: "admin",
+        });
+        const plain = await invited(email);
+        await expect(
+          admin.revokeInvite(inviter.id, owners.id)
+        ).rejects.toMatchObject({ code: "owner-only" });
+        const { code } = await admin.createInvite(inviter.id, {
+          email,
+          role: "member",
+        });
+        count += 1;
+        const joined = await people.join(code, `Pessoa Ficticia ${count}`);
+        if ("error" in joined) {
+          throw new Error(joined.error);
+        }
+        await expect(revokedFor(plain.id)).resolves.toHaveLength(1);
+        await expect(revokedFor(owners.id)).resolves.toHaveLength(0);
+        // Whoever reads that mailbox may still accept it.
+        const flow = await ask(email);
+        await expect(
+          signIn.use(flow, lastCode(email), "x")
+        ).resolves.toMatchObject({ status: "join" });
+        // Once the address is proved, it goes too, and brings nobody back.
+        await mine.ask(confirming(joined.person, email));
+        await emptied();
+        await mine.confirm(confirming(joined.person, email), lastCode(email));
+        await expect(revokedFor(owners.id)).resolves.toStrictEqual([
+          { detail: { reason: "address-in-use" }, person_id: joined.person.id },
+        ]);
+        await admin.removePerson(FIXTURE.owner, joined.person.id);
+        mails = [];
+        await ask(email, Date.now() + MINUTE);
+        expect(mailsTo(email)).toHaveLength(0);
+        // The owner's own link undoes one for an admin.
+        const another = address();
+        const twin = await admin.createInvite(FIXTURE.owner, {
+          email: another,
+          role: "admin",
+        });
+        const link = await invited(another);
+        count += 1;
+        await people.join(link.code, `Pessoa Ficticia ${count}`);
+        await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
+        // So does whoever proves the address, whatever invite they accept.
+        const proved = address();
+        const higher = await admin.createInvite(FIXTURE.owner, {
+          email: proved,
+          role: "admin",
+        });
+        await admin.createInvite(
+          inviter.id,
+          { email: proved, role: "member" },
+          Date.now() + 1000
+        );
+        const asked = await ask(proved);
+        const used = await signIn.use(asked, lastCode(proved), "x");
+        count += 1;
+        await expect(
+          signIn.join(
+            used.status === "join" ? used.flow : undefined,
+            `Pessoa Ficticia ${count}`,
+            { label: "x", lang: "en" }
+          )
+        ).resolves.toMatchObject({ person: { role: "member" } });
+        await expect(revokedFor(higher.id)).resolves.toHaveLength(1);
+      },
+      LATE
+    );
+
+    it(
       "never brings back a person who was removed, or who left",
       async () => {
         for (const leaves of [false, true]) {
@@ -1022,6 +1104,42 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "keeps its date when confirmed again, so no other device hears of a change",
+      async () => {
+        const { person } = await newcomer();
+        const start = Date.now();
+        const [email, next] = [address(), address()];
+        const dates = [];
+        for (const [at, to] of [email, email, next].entries()) {
+          const now = start + at * 2 * MINUTE;
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await mine.ask(confirming(person, to), now);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await emptied();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const done = await mine.confirm(
+            confirming(person, to),
+            lastCode(to),
+            now
+          );
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const read = await mine.read(confirming(person, to, "d_other"), now);
+          dates.push([
+            "confirmedAt" in done && done.confirmedAt,
+            read.confirmedAt,
+          ]);
+        }
+        const changed = start + 4 * MINUTE;
+        expect(dates).toStrictEqual([
+          [start, start],
+          [start, start],
+          [changed, changed],
+        ]);
+      },
+      LATE
+    );
+
+    it(
       "is free again once its person is removed",
       async () => {
         const { email, person } = await resident();
@@ -1105,6 +1223,45 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "counts known browsers as strangers once their day is spent, up to a hundred codes a day in all",
+      async () => {
+        const { email, person } = await resident();
+        const { known: left } = await browserOf(email, person);
+        const { known } = await browserOf(email, person);
+        await pool.query("DELETE FROM email_limits");
+        const start = Date.now();
+        // One that signed out goes on asking, as much as one browser may.
+        const spent = [];
+        for (let quarter = 0; quarter < 4; quarter += 1) {
+          const now = start + quarter * 16 * MINUTE;
+          const same = Array.from({ length: 10 }, () => ({
+            ...network(),
+            known: left,
+          }));
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          spent.push(await sentAt(now, email, same));
+        }
+        expect(spent).toStrictEqual([10, 10, 10, 10]);
+        const second = start + 64 * MINUTE;
+        const here = { ...network(), known };
+        await expect(sentAt(second, email, [here])).resolves.toBe(1);
+        const later = [];
+        for (const now of [second, second + 61 * MINUTE]) {
+          const strangers = Array.from({ length: 32 }, network);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          later.push(await sentAt(now, email, strangers));
+        }
+        expect(later).toStrictEqual([29, 30]);
+        // The day's hundred went. The known browsers' day is over first.
+        await expect(
+          signIn.ask(request(email, here), undefined, second + 122 * MINUTE)
+        ).resolves.toStrictEqual({ retryAt: start + DAY, status: "limited" });
+        await emptied();
+      },
+      LATE
+    );
+
+    it(
       "knows a browser until another device disconnects it, or its person is suspended or removed",
       async () => {
         const { email, person } = await resident();
@@ -1147,6 +1304,53 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await new PostgresDevices(pool).remove(person.id, device);
         const late = await signIn.remember(key, undefined);
         await expect(countsApart(email, late)).resolves.toBeFalsy();
+      },
+      LATE
+    );
+
+    it(
+      "remembers no browser of someone removed, before or beside",
+      async () => {
+        const rowsOf = async (person: Person): Promise<number | null> => {
+          const { rowCount } = await pool.query(
+            "SELECT 1 FROM known_browsers WHERE person_id = $1",
+            [person.id]
+          );
+          return rowCount;
+        };
+        const before = await resident();
+        const { key } = await browserOf(before.email, before.person);
+        await admin.removePerson(FIXTURE.owner, before.person.id);
+        await signIn.remember(key, undefined);
+        await expect(rowsOf(before.person)).resolves.toBe(0);
+        // A removal that comes while the browser is being written waits for it.
+        const beside = await newcomer();
+        const c = await pool.connect();
+        let removed = false;
+        try {
+          await c.query("BEGIN");
+          await rememberBrowser(c, {
+            before: undefined,
+            key: beside.key,
+            now: Date.now(),
+            secret: randomUUID(),
+          });
+          const removing = (async () => {
+            await admin.removePerson(FIXTURE.owner, beside.person.id);
+            removed = true;
+          })();
+          await waitFor("the removal waiting, or done", async () => {
+            const { rowCount } = await pool.query(
+              "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            );
+            return removed || rowCount === 1;
+          });
+          await c.query("COMMIT");
+          await removing;
+        } finally {
+          c.release();
+        }
+        await expect(rowsOf(beside.person)).resolves.toBe(0);
       },
       LATE
     );

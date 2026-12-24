@@ -281,11 +281,14 @@ export class PostgresPeople {
       const meant = made?.email
       const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
       if (spent.rowCount !== 1) return 'invalid'
-      // By its link too, where nobody proves the address: whoever it was for is in.
+      // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
+      // member could undo the owner's invite by opening one of their own.
       if (typeof meant === 'string') {
-        await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use' })
+        await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
       }
-      await setEmail(c, id, email, now)
+      if (email !== undefined) {
+        await setEmail(c, id, email, now)
+      }
       await keepKey(c, key, { label: more.label, now, personId: id })
       await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
       return {
