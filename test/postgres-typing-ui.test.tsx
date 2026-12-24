@@ -247,9 +247,9 @@ const type = async (text: string, field = 0) => {
   });
 };
 
-const sends = async (text: string) => {
+const sends = async (text: string, threadId?: string) => {
   await act(async () => {
-    await store.sendMessage("room", text);
+    await store.sendMessage("room", text, [], threadId);
   });
 };
 
@@ -332,6 +332,7 @@ describe("who else is writing", () => {
     await arrives({ threadId: opening.id });
     await writes("noa", { at, threadId: opening.id });
     expect(lines()).toStrictEqual([undefined, undefined]);
+    await arrives({ author: { kind: "person", id: "bia" } });
     await writes("noa", { at });
     expect(lines()).toStrictEqual(["Noa is writing…", undefined]);
   });
@@ -358,7 +359,7 @@ describe("someone who leaves while they write", () => {
       emit({ people: people.filter((p) => p.id !== "noa"), type: "people" });
     });
     expect(lines()).toStrictEqual(["Bia and Rui are writing…"]);
-    const here = ["me", "rui"].map((id) => ({ at: START, id }));
+    const here = ["me", "rui"].map((id) => ({ id, since: START }));
     await act(async () => {
       emit({ conversation: { ...room, people: here }, type: "conversation" });
     });
@@ -416,6 +417,22 @@ describe("when I am writing", () => {
     expect(
       typing.mock.calls.filter(([where]) => where.threadId === undefined)
     ).toHaveLength(2);
+  });
+
+  it("says it sooner only where the message went", async () => {
+    await show([["room"], ["room", opening.id]]);
+    await type("On my way");
+    await type("Fine", 1);
+    await sends("Fine", opening.id);
+    await pass(TYPING.nextMs);
+    await type("On my way!");
+    expect(typing).toHaveBeenCalledTimes(2);
+    await type("N", 1);
+    expect(typing).toHaveBeenCalledTimes(3);
+    expect(typing).toHaveBeenLastCalledWith({
+      conversationId: "room",
+      threadId: opening.id,
+    });
   });
 
   it("waits a little even after my message, as the server would not tell it again", async () => {

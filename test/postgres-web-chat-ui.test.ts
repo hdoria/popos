@@ -207,7 +207,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines', 'listSkills']
+    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines', 'listSkills']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

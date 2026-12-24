@@ -337,7 +337,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const dm = await boss.call<string>("openDm", { agentId: agent.id });
       const second = await s.page(owner);
+      const turns = vi.spyOn(s.pages.chat, "changeChannel");
       await writes(boss, dm);
+      // Nor does it hold up what the agent answers there.
+      expect(turns).not.toHaveBeenCalled();
+      turns.mockRestore();
       await after(boss, FIXTURE.general, second, other);
       for (const page of [boss, second, other]) {
         expect(heard(page, dm)).toStrictEqual([]);
@@ -463,19 +467,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("tells nobody late, when the conversation's turn took long to come", async () => {
       const id = await room();
-      const typing = new PostgresTyping(s.pool, s.pages.chat);
-      const clock = vi.spyOn(performance, "now");
-      const now = performance.now();
-      // The turn comes this long after it was said.
+      const { chat } = s.pages;
+      const typing = new PostgresTyping(s.pool, chat);
+      // Whole, so what is added to it comes back exact.
+      const now = Math.round(performance.now());
+      let late = 0;
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => now + late);
+      const turn = chat.changeChannel.bind(chat);
+      const queue = vi.spyOn(chat, "changeChannel");
+      // The turn comes this long after it was asked for.
       const said = async (who: Person, waited: number) => {
-        let read = 0;
-        clock.mockImplementation(() =>
-          (read += 1) === 1 ? now : now + waited
-        );
+        late = 0;
+        queue.mockImplementationOnce(async (conversationId, change) => {
+          late = waited;
+          await turn(conversationId, change);
+        });
         await typing.typing(who.id, { conversationId: id }, Date.now());
       };
       await said(owner, TYPING.shownMs);
       await said(member, TYPING.shownMs - 1);
+      queue.mockRestore();
       clock.mockRestore();
       await waitFor("the member's news", () => heard(boss, id).length === 1);
       await after(boss, id, other);
