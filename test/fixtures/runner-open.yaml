@@ -1,0 +1,8 @@
+# Two boxes left open on purpose, over deploy/runner.yaml: the runner has to refuse them.
+services:
+  code-1:
+    network_mode: bridge
+  code-2:
+    mem_limit: !reset null
+    memswap_limit: !reset null
+    pids_limit: !reset null

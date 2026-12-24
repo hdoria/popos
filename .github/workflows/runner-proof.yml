@@ -1,0 +1,52 @@
+# What an agent's code can reach and use up in the runner's boxes (docs/adr/0015): the real images and the published
+# Compose file, on an ordinary Linux kernel with Docker's own seccomp and AppArmor profiles.
+name: Runner proof
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - ".github/workflows/runner-proof.yml"
+      - "deploy/runner.yaml"
+      - "docker/runner/**"
+      - "src/runner/**"
+      - "test/fixtures/runner-open.yaml"
+      - "test/runner-docker.test.ts"
+      - "package-lock.json"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-proof-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  boxes:
+    name: Boxes agents run code in (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Beside the newest kernel, the one of the servers it runs on today.
+        os: [ubuntu-latest, ubuntu-22.04]
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Try every door
+        env:
+          RUNNER_PROOF: "1"
+        run: |
+          uname -r
+          docker info --format '{{.SecurityOptions}}'
+          npx vitest run --reporter=verbose test/runner-docker.test.ts

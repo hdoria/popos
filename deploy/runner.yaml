@@ -1,0 +1,71 @@
+# The runner: where a company's agents run code (docs/agent-computers.md, docs/adr/0015). Nothing in it holds the
+# container engine's socket. A box has no network at all: the link reaches it through a folder only the two share, and
+# a box can only answer. Each box ends with the environment it was opened for, and Docker starts it again empty.
+name: ${POPOS_RUNNER:-popos-runner}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 1m
+    max-file: "2"
+
+x-code: &code
+  image: ${POPOS_RUNNER_CODE_IMAGE:-popos-runner-code}
+  # Takes in what the code leaves behind. The box refuses to start without it.
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 2s
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  # To run the code as another user and to end it. None of them reaches the code.
+  cap_add: [KILL, SETGID, SETUID]
+  security_opt: ["no-new-privileges:true"]
+  cpus: ${POPOS_CODE_CPUS:-1}
+  # When the machine is busy, the chat and the database go first.
+  cpu_shares: 128
+  # The folders below are memory too, so this is all a box can take.
+  mem_limit: ${POPOS_CODE_MEMORY:-1g}
+  memswap_limit: ${POPOS_CODE_MEMORY:-1g}
+  oom_score_adj: 500
+  pids_limit: 256
+  tmpfs:
+    - /work:size=${POPOS_CODE_DISK:-512m},uid=10002,gid=10002,mode=0700,exec
+    - /tmp:size=128m,mode=1777
+  logging: *logging
+
+services:
+  link:
+    image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    depends_on: [code-1, code-2]
+    volumes:
+      - code-1:/boxes/code/1
+      - code-2:/boxes/code/2
+    logging: *logging
+
+  code-1:
+    <<: *code
+    volumes: ["code-1:/link"]
+
+  code-2:
+    <<: *code
+    volumes: ["code-2:/link"]
+
+# One small folder in memory for each box, with room for its socket and nothing else. What is made there takes the
+# link's group (2750), and only the box's own program can write in it.
+x-door: &door
+  driver_opts:
+    type: tmpfs
+    device: tmpfs
+    o: size=64k,nr_inodes=16,uid=0,gid=10001,mode=2750
+
+volumes:
+  code-1: *door
+  code-2: *door

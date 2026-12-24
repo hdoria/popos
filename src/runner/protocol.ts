@@ -1,0 +1,207 @@
+// What the runner's link and its boxes say to each other over a box's socket
+// (docs/adr/0015): one request a connection, a line of JSON, then the file's
+// bytes when there is one. Only the link calls. A box can answer, never ask.
+import { once } from "node:events";
+import { Transform } from "node:stream";
+import type { Readable } from "node:stream";
+
+export const BOX_LIMITS = {
+  command: 64_000,
+  // Bytes of a file going in or out.
+  file: 32 * 1024 * 1024,
+  // A line of JSON, with the most a command may say in it.
+  line: 1_000_000,
+  // How long an environment may last, whatever the link does.
+  lifeMs: 30 * 60_000,
+  // Characters of a command's output, of each of its two streams.
+  output: 30_000,
+  path: 1000,
+  runMs: 10 * 60_000,
+} as const;
+
+export type BoxRequest =
+  | { op: "close" }
+  | { op: "get"; env: string; path: string; most: number }
+  | { op: "open"; env: string; lifeMs: number }
+  | { op: "put"; env: string; path: string; size: number }
+  | {
+      op: "run";
+      env: string;
+      command: string;
+      output: number;
+      timeoutMs: number;
+    };
+
+export type BoxRefusal =
+  // Something else is running in it.
+  | "busy"
+  | "invalid"
+  // No such file, or not one that can be read or written there.
+  | "missing"
+  // Not the environment it was opened for.
+  | "not-open"
+  | "taken"
+  | "timeout"
+  | "too-big";
+
+const REFUSALS: ReadonlySet<unknown> = new Set<BoxRefusal>([
+  "busy",
+  "invalid",
+  "missing",
+  "not-open",
+  "taken",
+  "timeout",
+  "too-big",
+]);
+
+export const isBoxRefusal = (v: unknown): v is BoxRefusal => REFUSALS.has(v);
+
+export interface Ran {
+  // Null when a signal ended it.
+  code: number | null;
+  // Whether something was left out of the middle of what it said.
+  cut: boolean;
+  stderr: string;
+  stdout: string;
+  timedOut: boolean;
+}
+
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const text = (v: unknown, most: number): v is string =>
+  typeof v === "string" && v !== "" && v.length <= most && !v.includes("\0");
+
+const whole = (v: unknown, least: number, most: number): v is number =>
+  Number.isSafeInteger(v) && Number(v) >= least && Number(v) <= most;
+
+const ENVIRONMENT = /^[\w-]{1,64}$/u;
+
+// Undefined: not a request a box takes.
+export function boxRequest(v: unknown): BoxRequest | undefined {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const { command, env, lifeMs, most, op, output, path, size, timeoutMs } = v;
+  if (op === "close") {
+    return { op };
+  }
+  if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
+    return undefined;
+  }
+  if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
+    return { env, lifeMs, op };
+  }
+  if (
+    op === "run" &&
+    text(command, BOX_LIMITS.command) &&
+    whole(output, 1, BOX_LIMITS.output) &&
+    whole(timeoutMs, 1, BOX_LIMITS.runMs)
+  ) {
+    return { command, env, op, output, timeoutMs };
+  }
+  if (!text(path, BOX_LIMITS.path)) {
+    return undefined;
+  }
+  if (op === "put" && whole(size, 0, BOX_LIMITS.file)) {
+    return { env, op, path, size };
+  }
+  return op === "get" && whole(most, 0, BOX_LIMITS.file)
+    ? { env, most, op, path }
+    : undefined;
+}
+
+// What a run answered, from a box that is not trusted. Undefined: not an answer.
+export function ranOf(v: unknown): Ran | undefined {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const { code, cut, stderr, stdout, timedOut } = v;
+  return (code === null || whole(code, 0, 255)) &&
+    typeof cut === "boolean" &&
+    typeof timedOut === "boolean" &&
+    typeof stderr === "string" &&
+    typeof stdout === "string"
+    ? { code, cut, stderr, stdout, timedOut }
+    : undefined;
+}
+
+export const lineOf = (v: unknown): string => `${JSON.stringify(v)}\n`;
+
+const NEWLINE = 10;
+
+// Something to read, or its end.
+async function readable(stream: Readable): Promise<void> {
+  if (stream.destroyed || stream.readableEnded) {
+    throw new Error("The line ended before it was whole");
+  }
+  const seen = new AbortController();
+  const { signal } = seen;
+  try {
+    await Promise.race(
+      ["readable", "end", "close"].map(async (event) => {
+        await once(stream, event, { signal });
+      })
+    );
+  } finally {
+    seen.abort();
+  }
+}
+
+// The first line. What came after it goes back to the stream.
+export async function firstLine(
+  stream: Readable,
+  most: number = BOX_LIMITS.line
+): Promise<string> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const chunk: unknown = stream.read();
+    if (Buffer.isBuffer(chunk)) {
+      const at = chunk.indexOf(NEWLINE);
+      const part = at === -1 ? chunk : chunk.subarray(0, at);
+      size += part.length;
+      if (size > most) {
+        throw new Error("The line is too long");
+      }
+      parts.push(part);
+      if (at !== -1) {
+        if (at + 1 < chunk.length) {
+          stream.unshift(chunk.subarray(at + 1));
+        }
+        return Buffer.concat(parts).toString("utf-8");
+      }
+    } else {
+      // oxlint-disable-next-line no-await-in-loop -- one part after the other
+      await readable(stream);
+    }
+  }
+}
+
+export async function readLine(stream: Readable): Promise<unknown> {
+  const said: unknown = JSON.parse(await firstLine(stream));
+  return said;
+}
+
+// Passes bytes on, up to a size it was told. More than that ends it.
+export class Counted extends Transform {
+  left: number;
+
+  constructor(size: number) {
+    super();
+    this.left = size;
+  }
+
+  override _transform(
+    chunk: Buffer,
+    _encoding: BufferEncoding,
+    done: (error?: Error | null, data?: Buffer) => void
+  ): void {
+    this.left -= chunk.length;
+    if (this.left < 0) {
+      done(new Error("More bytes than it said"));
+    } else {
+      done(null, chunk);
+    }
+  }
+}

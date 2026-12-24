@@ -1,0 +1,181 @@
+// The link's side of a box (docs/adr/0015): it opens an environment in one,
+// runs commands there and moves files in and out. Whatever a box answers may
+// have been written by the code it ran, so it is checked and bounded here too.
+import { readdirSync } from "node:fs";
+import { connect } from "node:net";
+import type { Socket } from "node:net";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+import { BoxError } from "./box-error.ts";
+import {
+  BOX_LIMITS,
+  Counted,
+  isBoxRefusal,
+  isRecord,
+  lineOf,
+  ranOf,
+  readLine,
+} from "./protocol.ts";
+import type { BoxRequest, Ran } from "./protocol.ts";
+
+// Each kind has boxes of its own: code never runs where a browser keeps
+// somebody's sign-ins. The link knows a box's kind by where its socket is
+// mounted, never by what the box says.
+export const BOX_KINDS = ["code"] as const;
+export type BoxKind = (typeof BOX_KINDS)[number];
+
+// What a call may take past the time the box itself gives it.
+const GRACE_MS = 10_000;
+const SHORT_MS = 10_000;
+const FILE_MS = 60_000;
+
+export class Box {
+  readonly kind: BoxKind;
+  readonly name: string;
+  private readonly socket: string;
+
+  constructor(kind: BoxKind, name: string, socket: string) {
+    this.kind = kind;
+    this.name = name;
+    this.socket = socket;
+  }
+
+  async open(env: string, lifeMs: number): Promise<void> {
+    await this.call({ env, lifeMs, op: "open" }, SHORT_MS);
+  }
+
+  // Ends with everything the command started, also when `signal` stops it.
+  async run(
+    env: string,
+    o: {
+      command: string;
+      output?: number;
+      signal?: AbortSignal;
+      timeoutMs: number;
+    }
+  ): Promise<Ran> {
+    const { command, output = BOX_LIMITS.output, signal, timeoutMs } = o;
+    const said = await this.call(
+      { command, env, op: "run", output, timeoutMs },
+      timeoutMs + GRACE_MS,
+      { signal }
+    );
+    const ran = ranOf(said.ran);
+    if (ran === undefined) {
+      throw new BoxError("broken");
+    }
+    return ran;
+  }
+
+  async put(env: string, to: string, data: Uint8Array): Promise<void> {
+    if (data.length > BOX_LIMITS.file) {
+      throw new BoxError("too-big");
+    }
+    await this.call(
+      { env, op: "put", path: to, size: data.length },
+      FILE_MS + GRACE_MS,
+      { data }
+    );
+  }
+
+  async get(
+    env: string,
+    from: string,
+    most: number = BOX_LIMITS.file
+  ): Promise<Buffer> {
+    let file: Buffer | undefined;
+    await this.call({ env, most, op: "get", path: from }, FILE_MS + GRACE_MS, {
+      rest: async (said, link) => {
+        const { size } = said;
+        if (typeof size !== "number" || !(size >= 0 && size <= most)) {
+          throw new BoxError("broken");
+        }
+        const counted = new Counted(size);
+        const parts: Buffer[] = [];
+        counted.on("data", (part: Buffer) => {
+          parts.push(part);
+        });
+        await pipeline(link, counted);
+        file = counted.left === 0 ? Buffer.concat(parts) : undefined;
+      },
+    });
+    if (file === undefined) {
+      throw new BoxError("broken");
+    }
+    return file;
+  }
+
+  // The box exits, and comes back empty.
+  async close(): Promise<void> {
+    await this.call({ op: "close" }, SHORT_MS);
+  }
+
+  private async call(
+    request: BoxRequest,
+    ms: number,
+    o: {
+      data?: Uint8Array;
+      rest?: (said: Record<string, unknown>, link: Socket) => Promise<void>;
+      signal?: AbortSignal;
+    } = {}
+  ): Promise<Record<string, unknown>> {
+    const link = connect({ allowHalfOpen: true, path: this.socket });
+    const late = AbortSignal.timeout(ms);
+    const over = AbortSignal.any([late, ...(o.signal ? [o.signal] : [])]);
+    const stop = (): void => {
+      link.destroy();
+    };
+    over.addEventListener("abort", stop, { once: true });
+    let there = false;
+    link.once("connect", () => {
+      there = true;
+    });
+    // Told by the reading below, which ends with it.
+    link.on("error", stop);
+    try {
+      link.write(lineOf(request));
+      if (o.data !== undefined) {
+        Readable.from([o.data]).pipe(link);
+      }
+      const said = await readLine(link);
+      if (!isRecord(said)) {
+        throw new BoxError("broken");
+      }
+      if (said.ok !== true) {
+        throw new BoxError(isBoxRefusal(said.error) ? said.error : "broken");
+      }
+      await o.rest?.(said, link);
+      return said;
+    } catch (error) {
+      o.signal?.throwIfAborted();
+      if (late.aborted) {
+        throw new BoxError("timeout");
+      }
+      if (error instanceof BoxError) {
+        throw error;
+      }
+      throw new BoxError(there ? "broken" : "away");
+    } finally {
+      over.removeEventListener("abort", stop);
+      link.destroy();
+    }
+  }
+}
+
+// The boxes mounted under `root`, each at <kind>/<name>/box.sock.
+export function boxesAt(root: string): Box[] {
+  return BOX_KINDS.flatMap((kind) => {
+    const folder = path.join(root, kind);
+    let names: string[] = [];
+    try {
+      names = readdirSync(folder).toSorted();
+    } catch {
+      return [];
+    }
+    return names.map(
+      (name) => new Box(kind, name, path.join(folder, name, "box.sock"))
+    );
+  });
+}
