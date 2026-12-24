@@ -203,6 +203,23 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(choice()).toBeNull()
   })
 
+  // The server calls no one with the files there, and would refuse the message (channel-routing.ts).
+  it('is offered only with an @ where someone chose who answers', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'setChannelAnswers'] } })
+    fake = { ...fake, conversations: [dm, { ...channel, members: ['a1'], answers: 'lead', lead: 'a1' }, pair] }
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+      draftFor('ch1').setText('what does it say?')
+    })
+    await render('ch1', [lia])
+    expect(choice()).toBeNull()
+    await type('@lia what does it say?')
+    expect(choice()?.checked).toBeFalsy()
+    fake = { ...fake, conversations: [dm, { ...channel, members: ['a1'], answers: 'mention' }, pair] }
+    await type('what does it say?')
+    expect(choice()).toBeNull()
+  })
+
   it('is not offered between two people, on SQLite, or when agents don’t answer here', async () => {
     await act(async () => {
       draftFor('par').setItems([picture])

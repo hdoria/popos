@@ -9,13 +9,15 @@
 import type { ReadTool } from './agent-knowledge-tools'
 import type { ServiceAction, ServiceTool } from './agent-service-tools'
 import { shownArguments } from './agent-service-tools'
+import { AGENT_LIMITS } from './agents'
 import { L } from './lang'
-import type { ApprovalResult, ApprovalState } from './types'
-import { channelName, MAX_TASK_NOTES, MAX_TASK_TITLE } from './types'
+import type { ApprovalResult, ApprovalState, Schedule } from './types'
+import { channelName, cleanTimes, dateAt, MAX_TASK_NOTES, MAX_TASK_TITLE, MAX_TIMES, nextRun, validTime } from './types'
 
 // The tools an agent may propose. create_channel: a closed channel with only whoever asked in it. create_task: a to-do
-// on their board, which only they read.
-export const TOOL_NAMES = ['create_channel', 'create_task'] as const
+// on their board, which only they read. create_routine: a routine of theirs that this agent runs in their own
+// conversation with it, the only place it is offered.
+export const TOOL_NAMES = ['create_channel', 'create_task', 'create_routine'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]
 
 export const TOOL_LIMITS = {
@@ -23,6 +25,8 @@ export const TOOL_LIMITS = {
   channelName: 80, // characters of a channel's name as the agent sends it
   // And of its topic, which the server cuts.
   channelTopic: 200,
+  // And of a routine's name.
+  routineName: 80,
   // How long an approved call to a service has, from the server's first word to it.
   runMs: 45_000
 } as const
@@ -73,17 +77,42 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
       additionalProperties: false
     },
     strict: true
+  },
+  create_routine: {
+    type: 'function',
+    name: 'create_routine',
+    description:
+      'Proposes one routine of the person who asked: at the times they set, you answer the same request on your own, here in this conversation. Nothing runs until that person approves the proposal in the app. Each run starts from the request alone, with no earlier messages, files or lookups. Use it only when they ask you for something at a later time or again and again; never more than once per answer.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: `A short name for it, of up to ${TOOL_LIMITS.routineName} characters and in their language.` },
+        request: { type: 'string', description: `What you do each time, written as a request to you that stands on its own, in plain text of up to ${AGENT_LIMITS.input} characters and in their language.` },
+        times: { type: 'array', items: { type: 'string' }, description: `The times of the day it runs, as HH:MM from 00:00 to 23:59: from one to ${MAX_TIMES}, and only one when there is a date.` },
+        weekdays: { type: ['array', 'null'], items: { type: 'integer' }, description: 'The days of the week it runs, from 0, Sunday, to 6, Saturday; all seven for every day. null when it runs on a day of the month or on a date.' },
+        month_day: { type: ['integer', 'null'], description: 'The day of every month it runs, from 1 to 31, or null.' },
+        date: { type: ['string', 'null'], description: 'The one day it runs, as YYYY-MM-DD, or null when it repeats.' }
+      },
+      required: ['name', 'request', 'times', 'weekdays', 'month_day', 'date'],
+      additionalProperties: false
+    },
+    strict: true
   }
 }
 
 // What a call carries of the tools offered in it. An agent knows no date of its own: a to-do's tool says which day it
-// is where the server runs, or "next Friday" would be a guess.
+// is where the server runs, or "next Friday" would be a guess. A routine's says the time too, and in which zone it runs.
 export const toolSpecs = (offered: readonly ToolName[], now: number): FunctionTool[] =>
   offered.map((name) => {
     const spec = TOOL_SPECS[name]
-    const today = new Date(now)
-    // sv-SE writes a day as YYYY-MM-DD.
-    return name === 'create_task' ? { ...spec, description: `${spec.description} Today is ${today.toLocaleDateString('en-US', { weekday: 'long' })}, ${today.toLocaleDateString('sv-SE')}.` } : spec
+    if (name === 'create_channel') {
+      return spec
+    }
+    const at = new Date(now)
+    // sv-SE writes a day as YYYY-MM-DD and a time as HH:MM.
+    const today = `Today is ${at.toLocaleDateString('en-US', { weekday: 'long' })}, ${at.toLocaleDateString('sv-SE')}`
+    const clock = name === 'create_routine' ? `, and it is ${at.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })} in ${Intl.DateTimeFormat().resolvedOptions().timeZone}, where the times count` : ''
+    return { ...spec, description: `${spec.description} ${today}${clock}.` }
   })
 
 // A function call as the AI service sent it back: its name and its arguments as a JSON string.
@@ -107,8 +136,13 @@ export interface TaskProposal {
   tool: 'create_task'
   args: { title: string; notes?: string; due?: string; byAgent?: true }
 }
+// As the routine itself is kept (src/core/postgres/routines.ts), run by the agent that proposed it.
+export interface RoutineProposal {
+  tool: 'create_routine'
+  args: { name: string; prompt: string; schedule: Schedule }
+}
 // What an agent proposes by a tool of its own.
-export type ToolProposal = ChannelProposal | TaskProposal
+export type ToolProposal = ChannelProposal | TaskProposal | RoutineProposal
 export type Proposal = ToolProposal | ServiceProposal
 
 // What nobody sees in a text, but for the joiners and marks that emoji and some scripts need.
@@ -170,9 +204,50 @@ function taskOf({ title: what, notes: about, due: day, agent_does_it: agent, ...
   return { args: { title, ...(notes === '' ? {} : { notes }), ...(due === '' ? {} : { due }), ...(agent === true ? { byAgent: true } : {}) }, tool: 'create_task' }
 }
 
+const none = (v: unknown): boolean => v === undefined || v === null || v === '' || v === 'null'
+const whole = (v: unknown, from: number, to: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= from && v <= to
+
+// When a routine runs, in the shape the server keeps: on days of the week, on a day of the month or once on a date
+// still to come. Undefined when it says none of them, more than one or a time that isn't one.
+function scheduleOf({ date: on, month_day: monthDay, times: at, weekdays: week }: Record<string, unknown>, now: number): Schedule | undefined {
+  const given: unknown[] = Array.isArray(at) ? at : []
+  const said = given.map((t) => (typeof t === 'string' ? t.trim() : ''))
+  const times = cleanTimes(said)
+  const [time] = times
+  if (time === undefined || !said.every(validTime) || times.length > MAX_TIMES) {
+    return undefined
+  }
+  const days: unknown[] = Array.isArray(week) ? week : [week].filter((d) => !none(d))
+  const date = dayOf(on)
+  const kinds = [days.length > 0, !none(monthDay), date !== '']
+  if (date === undefined || kinds.filter(Boolean).length !== 1) {
+    return undefined
+  }
+  const many = times.length > 1 ? { times } : {}
+  if (date !== '') {
+    const once: Schedule = { date, days: [new Date(dateAt(date, '12:00')).getDay()], once: true, time }
+    return times.length === 1 && nextRun(once, now) !== undefined ? once : undefined
+  }
+  if (days.length === 0) {
+    return whole(monthDay, 1, 31) ? { days: [0, 1, 2, 3, 4, 5, 6], monthDay, time, ...many } : undefined
+  }
+  const weekdays = days.filter((d) => whole(d, 0, 6))
+  return weekdays.length === days.length ? { days: [...new Set(weekdays)].toSorted((a, b) => a - b), time, ...many } : undefined
+}
+
+// A routine without a name, without a request or without a time it will run: no proposal. Its texts and its times are
+// already as the server keeps them (src/core/postgres/routine-rules.ts), so what runs is what the person read.
+function routineOf({ name: what, request: about, ...when }: Record<string, unknown>, now: number): RoutineProposal | undefined {
+  const known = Object.keys(when).every((key) => ['date', 'month_day', 'times', 'weekdays'].includes(key))
+  const name = textOf(what, TOOL_LIMITS.routineName, oneLine) ?? ''
+  const prompt = textOf(about, AGENT_LIMITS.input, manyLines) ?? ''
+  const schedule = known ? scheduleOf(when, now) : undefined
+  return name === '' || prompt === '' || schedule === undefined ? undefined : { args: { name, prompt, schedule }, tool: 'create_routine' }
+}
+
 // The one proposal an answer carries, or none: exactly one call, of a tool offered in that call, with arguments that
 // make sense. Two calls, a tool not offered or extra arguments: no proposal.
-export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolName[]): ToolProposal | undefined {
+export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolName[], now = Date.now()): ToolProposal | undefined {
   if (calls.length !== 1) return undefined
   const call = calls[0]!
   const tool = offered.find((name) => name === call.name)
@@ -184,12 +259,16 @@ export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolNam
     return undefined
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
+  if (tool === 'create_routine') {
+    return routineOf({ ...args }, now)
+  }
   return tool === 'create_task' ? taskOf(args) : channelOf(args)
 }
 
 // Where a proposal ended. done: approved and run; failed: approved, and it did not go through (the name was taken, the
-// board was full, or the service refused it or could not be reached); revoked: whoever asked, or the agent, no longer
-// had what it takes when they approved; expired: past its time. Of a service's call only, running: approved and with the service;
+// board was full, the agent had no room for a routine or its date had passed, or the service refused it or could not be
+// reached); revoked: whoever asked, or the agent, no longer had what it takes when they approved; expired: past its
+// time. Of a service's call only, running: approved and with the service;
 // changed: the service no longer offers the tool as it was asked for, so it did not run; unknown: sent, and no answer
 // says whether it happened. It is never sent again. reconnected: someone signed in to the service again since it was
 // asked, maybe with another account, so it did not run, decided or not.
@@ -210,6 +289,8 @@ export type ToolProposalView = {
   | { tool: 'create_channel'; channelName: string; channelTopic?: string; channelId?: string }
   // Exactly what goes to the board. byAgent: whoever proposed it is picked to do it.
   | { tool: 'create_task'; title: string; notes?: string; due?: string; byAgent?: true; channelName?: undefined; channelId?: undefined }
+  // Exactly the routine that would run.
+  | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
   // call: the service's own name for the tool. arguments: exactly what it runs with, as text.
   | { tool: 'service_propose'; service: string; call: string; arguments: string; channelName?: undefined; channelId?: undefined }
 )
@@ -231,7 +312,10 @@ function proposed(r: ProposalRow, done: boolean) {
   if (r.tool === 'service_propose') {
     return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool }
   }
-  return r.tool === 'create_task'
+  if (r.tool === 'create_task') {
+    return { tool: r.tool, ...r.args }
+  }
+  return r.tool === 'create_routine'
     ? { tool: r.tool, ...r.args }
     : { channelName: r.args.name, tool: r.tool, ...(r.args.topic === undefined ? {} : { channelTopic: r.args.topic }), ...(done && r.channelId ? { channelId: r.channelId } : {}) }
 }
@@ -258,6 +342,10 @@ export const proposalNote = (p: ToolProposal, dm: boolean): string => {
   if (p.tool === 'create_task') {
     return dm ? L('shared.toolApprovals.taskProposed', { title: p.args.title }) : L('shared.toolApprovals.taskProposedInChannel')
   }
+  // Only ever proposed in a DM.
+  if (p.tool === 'create_routine') {
+    return L('shared.toolApprovals.routineProposed', { name: p.args.name })
+  }
   return dm
     ? `I can create the closed channel #${p.args.name}, with only you in it. Approve or refuse it below; nothing is created until you approve.`
     : 'I proposed a new closed channel to whoever asked for it. Only they can approve it, and only they will be in it.'
@@ -279,11 +367,22 @@ const TASK_OUTCOMES: Partial<Record<ProposalStatus, string>> = {
   failed: 'they approved it, but their board is full. Nothing was created.'
 }
 
+// The same of a routine: whether it is still on is in their own list.
+const ROUTINE_OUTCOMES: Partial<Record<ProposalStatus, string>> = {
+  ...OUTCOMES,
+  done: 'they approved it and it went to their routines.',
+  failed: 'they approved it, but you already have all the routines you may run or its date had passed. Nothing was created.'
+}
+
 // `channel`: the name the channel it made has now, while they still read it and have not set it aside.
 export const outcomeLine = (p: Extract<ToolProposalView, { tool: ToolName }>, channel?: string): string | undefined => {
   if (p.tool === 'create_task') {
     const became = TASK_OUTCOMES[p.status]
     return became === undefined ? undefined : `To-do ${JSON.stringify(p.title)}: ${became}`
+  }
+  if (p.tool === 'create_routine') {
+    const became = ROUTINE_OUTCOMES[p.status]
+    return became === undefined ? undefined : `Routine ${JSON.stringify(p.name)}: ${became}`
   }
   const created = channel === undefined ? 'they approved it and the channel was created, but it is no longer in their list of channels.' : `they approved it and the channel was created.${channel === p.channelName ? '' : ` Its name is #${channel}.`}`
   const outcome = p.status === 'done' ? created : OUTCOMES[p.status]
