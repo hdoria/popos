@@ -254,6 +254,23 @@ export const unread = pgTable(
   (t) => [primaryKey({ columns: [t.personId, t.messageId] }), index('unread_by_message').on(t.messageId)]
 )
 
+// 0072: a message that calls a person by name, or answers in a thread they follow (notices.ts).
+export const messageNotices = pgTable(
+  'message_notices',
+  {
+    personId: text('person_id').notNull().references(() => people.id),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    why: text('why', { enum: ['mention', 'reply'] }).notNull(),
+    readAt: int8('read_at')
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.messageId] }),
+    check('message_notices_why_check', sql.raw(`(why = ANY (ARRAY['mention'::text, 'reply'::text]))`)),
+    index('message_notices_by_message').on(t.messageId),
+    index('message_notices_unread').on(t.personId).where(sql.raw('(read_at IS NULL)'))
+  ]
+)
+
 export const routines = pgTable(
   'routines',
   {

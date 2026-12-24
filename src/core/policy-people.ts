@@ -397,6 +397,7 @@ export const NEEDS: Record<Method, Need> = {
   connectHarness: 'owner', // the desktop's: its config files are the owner's
   harnessNoticeSeen: 'anyone',
   joinedNoticeSeen: 'anyone',
+  readNotices: 'anyone',
   removePerson: 'target',
   setRole: 'target',
   setPersonEmail: 'target', // admins write members' (the owner, admins' too), never the owner's

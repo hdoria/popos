@@ -151,6 +151,7 @@ import { FoldToggle } from './Fold'
 import { TypingLine } from './TypingLine'
 import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedStepsCard } from './Decisions'
 import { AskStrip } from './AskStrip'
+import { useReadThread } from './Notices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
 import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
@@ -2315,6 +2316,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     seeThread(rootId)
     return () => seeThread(rootId)
   }, [rootId, latest])
+  useReadThread(rootId, root?.conversationId === conv.id)
   // Esc closes it, unless something on top (a menu, a window) takes the key first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

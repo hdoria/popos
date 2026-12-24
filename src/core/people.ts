@@ -6,9 +6,8 @@ import { randomUUID } from 'node:crypto'
 import { accountEmail } from '../shared/account-email'
 import { isLang, L, type Lang } from '../shared/lang'
 import { entryOf } from '../shared/connector-catalog'
-import { MENTION } from '../shared/mention-text'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
-import { CODE_SPANS, scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Invite, type InviteInfo, type Memory, type Message, type MiniApp, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, proposalsOf } from '../shared/types'
+import { scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Invite, type InviteInfo, type Memory, type Message, type MiniApp, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, proposalsOf } from '../shared/types'
 import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
 import { maskSecrets } from './step-text'
@@ -19,6 +18,7 @@ import { requesterDecides } from '../shared/actions'
 import { cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles } from './people-rules'
 
 export { isAdmin }
+export { mentionedPeople, toPeopleOnly } from './person-mentions'
 // The rules both this service and the PostgreSQL server read live in people-rules.ts, with no database behind them.
 export { channelEditError, cleanName, dmOwner, hashSecret, INVITE_DAYS, JOINED_NOTICE_DAYS, MAX_NAME, mayEditChannel, nameKey, nameLongError, nameTakenError, newInviteCode, newKey, personHandles, stripInvisible } from './people-rules'
 
@@ -156,50 +156,6 @@ export function promptPeople(db: Db, settings: Pick<Settings, 'workspaceName'>, 
   const owner = db.ownerId()
   return db.people({ removed }).map((p) => (p.id === owner && settings.workspaceName ? { ...p, name: settings.workspaceName } : p))
 }
-
-// The people a message calls with @name. An agent's handle is never a person: an agent named like
-// someone keeps the @ (people are told apart by their full name then).
-// A whole name typed out after the @ ("@Ana Teste") is that person, the longest name that fits
-// winning: with "Ana" and "Ana Teste" both here, "@Ana Teste" is Ana Teste and "@Ana" is Ana.
-export function mentionedPeople(text: string, people: Person[], agents: Pick<Agent, 'handle'>[]): Person[] {
-  const agentHandles = new Set(agents.map((a) => a.handle.toLowerCase()))
-  const handles = people.map((p) => ({ p, ...personHandles(p), words: plainWords(p.name) }))
-  const found: Person[] = []
-  const plain = text.replace(CODE_SPANS, ' ')
-  for (const m of plain.matchAll(MENTION)) {
-    const h = m[2]!.toLowerCase()
-    if (agentHandles.has(h)) continue
-    const start = m.index + m[1]!.length + 1
-    const after = fold(plain.slice(start, start + 200)).replace(/[ \t]+/g, ' ')
-    const spelled = handles
-      .filter((x) => x.words.length > 1 && after.startsWith(x.words.join(' ')) && !/[a-z0-9_-]/.test(after[x.words.join(' ').length] ?? ''))
-      .sort((a, b) => b.words.length - a.words.length)[0]
-    // A handle two people share (names from before they had to differ) calls neither: no guessing.
-    const fulls = handles.filter((x) => x.full === h)
-    const firsts = handles.filter((x) => x.first === h)
-    const hit = spelled ?? (fulls.length === 1 ? fulls[0] : !fulls.length && firsts.length === 1 ? firsts[0] : undefined)
-    if (hit && !found.includes(hit.p)) found.push(hit.p)
-  }
-  return found
-}
-// Whether the message's @mentions name a person (anyone, even one who left, or a first name two
-// people share) and no agent: it's written to people, whoever ends up told.
-export function toPeopleOnly(text: string, everyone: Pick<Person, 'name'>[], agents: Pick<Agent, 'handle'>[]): boolean {
-  const agentHandles = new Set(agents.map((a) => a.handle.toLowerCase()))
-  const handles = everyone.map((p) => ({ ...personHandles(p), words: plainWords(p.name) }))
-  const plain = text.replace(CODE_SPANS, ' ')
-  let person = false
-  for (const m of plain.matchAll(MENTION)) {
-    const h = m[2]!.toLowerCase()
-    if (agentHandles.has(h)) return false
-    const start = m.index + m[1]!.length + 1
-    const after = fold(plain.slice(start, start + 200)).replace(/[ \t]+/g, ' ')
-    if (handles.some((x) => x.first === h || x.full === h || (x.words.length > 1 && after.startsWith(x.words.join(' '))))) person = true
-  }
-  return person
-}
-const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-const plainWords = (s: string): string[] => fold(s).split(/\s+/).filter(Boolean)
 
 // How long a question answered for someone stays in their "Pra você", said so (they may be typing).
 export const ANSWERED_SHOWN_MS = 30 * 60_000

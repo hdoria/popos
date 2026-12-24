@@ -22,6 +22,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | [Reações](postgres-message-reactions.md) | Ficam | Saem do banco e das páginas abertas. Ninguém reage mais a ela |
 | Busca | Acha o texto novo | Não acha mais |
 | Não lidas | Não muda | Deixa de contar |
+| [Avisos em "Pra você"](postgres-notices.md#quando-a-mensagem-muda) | Ficam, com o trecho do texto novo. Acrescentar ou tirar um `@nome` não cria nem desfaz aviso | Saem do banco e das páginas abertas |
 | Páginas abertas de quem lê | Mudam, na ordem em que as coisas aconteceram na conversa | Igual |
 | Chamada de agente | Nenhum agente é chamado de novo, nem se o texto novo citar um | A resposta que estava na fila ou em andamento é cancelada |
 | Ação já aprovada ou recusada | Não muda | Não muda. A aprovada que ainda não saiu para o serviço é retirada |

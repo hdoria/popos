@@ -2,8 +2,9 @@
 // The change holds the conversation's row, so it waits for a send, a summary or an answer in progress there, and they
 // see it once it commits. Whoever reads the message hears of it as it is now, after what was said there before.
 //
-// A deleted message keeps its row and loses its words, files and reactions. Nothing the installation made by itself still says
-// them: a summary that covers the message goes, and so do its unread marks and the answers still on their way to it.
+// A deleted message keeps its row and loses its words, files and reactions. Nothing the installation made by itself still
+// says them: a summary that covers the message goes, and so do its unread marks, its notices (notices.ts) and the answers
+// still on their way to it.
 // What people copied on purpose, and what others wrote after reading it, stays.
 import type { Pool, PoolClient } from "pg";
 
@@ -244,6 +245,9 @@ async function erase(
     message.id,
   ]);
   await c.query("DELETE FROM message_reactions WHERE message_id = $1", [
+    message.id,
+  ]);
+  await c.query("DELETE FROM message_notices WHERE message_id = $1", [
     message.id,
   ]);
   const unread = await c.query("DELETE FROM unread WHERE message_id = $1", [

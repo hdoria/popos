@@ -618,7 +618,22 @@ export interface Inbox {
   harness?: { name: string; text: string; at: number }[] // what my harnesses changed over MCP since I last looked ("Claude Code criou 3 agentes")
   documents?: InboxDoc[] // documents waiting for this person to approve
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up
+  // Messages of channels that call me, or answer in a thread I follow, not read yet, newest first (PostgreSQL).
+  notices?: InboxNotice[]
+  // Older ones than those, not listed.
+  moreNotices?: true
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
+}
+
+// A message to read: nothing to decide. `id`: the message's. `text`: its first words, none when it brought only files.
+export interface InboxNotice {
+  id: string
+  conversationId: string
+  threadId?: string
+  author: Message['author']
+  why: 'mention' | 'reply'
+  text: string
+  at: number
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.
