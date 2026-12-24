@@ -217,7 +217,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
       expect(sidebar, who).toContain('Conhecimento')
       expect(sidebar, who).toContain('Operação')
-      expect(await page.locator('.stack__add, .messages--empty button').count(), who).toBe(0)
+      expect(await page.locator('.in-room__add, .messages--empty button').count(), who).toBe(0)
       for (const word of absent) expect(sidebar, `${who}: ${word}`).not.toContain(word)
       expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
       // Pictures and files go with messages on PostgreSQL (test/postgres-message-attachments-web.test.ts).

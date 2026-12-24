@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
-import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
+import { Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
@@ -26,13 +26,16 @@ import { Hub, hubTab } from './components/Hubs'
 import { CoachLayer } from './components/Coach'
 import { Dialogs } from './components/Dialogs'
 import { AgentCardLayer } from './components/AgentCard'
+import { LooksWindow } from './components/Looks'
 import { WhatsNew } from './components/Update'
-import { UsageAsk } from './components/UsageSetting'
+import { UsageInvite } from './components/UsageSetting'
+import { startUsage } from './usage'
 import { CoreDown, Toasts } from './components/Toast'
 import { BOOT_SLOW_MS, bootScreen } from '../../shared/boot-screen'
 import { Icon } from './components/ui'
 import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
+import { useSkin } from './skin'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { onPostgres, serves } from './served'
@@ -64,6 +67,7 @@ export function App(): ReactNode {
   const omarchy = useOmarchy()
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
+  useEffect(startUsage, [])
   useEffect(() => { layout.hide() }, [view])
   // Save once per tab, even if the person moved to another screen before the reload.
   useEffect(() => {
@@ -89,6 +93,13 @@ export function App(): ReactNode {
   }, [mac])
 
   useEffect(() => paintOmarchy(omarchy, theme), [omarchy, theme])
+
+  // The look (skins.css) is Completo's: the introduction and Leve have their own. Before the first frame is painted.
+  const skin = useSkin()
+  useLayoutEffect(() => {
+    if (intro || leve) delete document.documentElement.dataset['skin']
+    else document.documentElement.dataset['skin'] = skin ?? 'desktop'
+  }, [skin, intro, leve])
 
   // Christmas: the hat and the red come from styles.css under this mark.
   const holiday = useHoliday()
@@ -207,7 +218,6 @@ export function App(): ReactNode {
       <SidebarResize />
       <main className="main">
         {view.kind !== 'conversation' && <DesktopCornerControls />}
-        {!layout.focus && <HolidayLights />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
@@ -247,9 +257,10 @@ export function App(): ReactNode {
       <Dialogs />
       <InviteDialogs />
       <NameModal />
-      {/* Both are settled with updateSettings: not offered where it doesn't answer (served.ts). */}
+      {/* Settled with updateSettings: not offered where it doesn't answer (served.ts). */}
+      {serves('updateSettings') && <LooksWindow />}
       {serves('updateSettings') && <WhatsNew />}
-      {serves('updateSettings') && <UsageAsk />}
+      {serves('updateSettings') && <UsageInvite />}
       <Lightbox />
       <ImageMenu />
       {!onPostgres() && <JoinedNotice />}

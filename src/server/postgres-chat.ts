@@ -58,6 +58,7 @@ import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
 import { isPersonPictureContent } from '../shared/person-picture'
+import { isSkin } from '../shared/skins'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { openEventStream } from './event-stream'
@@ -728,9 +729,9 @@ function release(line: Line): void {
 const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGINE_IDS.map((e) => [e, { installed: false, loggedIn: false, off: true }])) as Record<EngineId, EngineStatus>
 
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
-// the installation, in the person's own language and theme when they chose one.
+// the installation, in the person's own language, theme and look when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
-  const { typingHidden } = o.prefs
+  const { typingHidden, skin } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
@@ -746,6 +747,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     defaultLimit: 0,
     approvalTtlHours: 24,
     theme,
+    ...(isSkin(skin) ? { skin } : {}),
     language,
     ...(folded.length ? { folded } : {}),
     ...(typingHidden === true ? { typingHidden } : {}),
