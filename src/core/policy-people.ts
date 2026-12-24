@@ -85,6 +85,7 @@ export const NEEDS: Record<Method, Need> = {
   snapshot: 'anyone',
   artifactText: 'anyone',
   sendMessage: 'anyone',
+  react: 'anyone',
   typing: 'anyone',
   olderMessages: 'anyone',
   threadMessages: 'anyone',

@@ -15,6 +15,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { openPage } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -262,16 +263,23 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     if ('error' in joined) throw new Error(joined.error)
     const outsiderKey = await keyFor(joined.person.id)
     expect((await get(path, outsiderKey)).status).toBe(200) // the general channel is everyone's
-    await admin.query('UPDATE conversations SET closed = true WHERE id = $1', [shown.conversation_id])
-    await admin.query('INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ($1, $2, 0), ($1, $3, 0)', [shown.conversation_id, ownerPerson.id, memberId])
-    expect((await get(path, outsiderKey)).status).toBe(404)
-    expect((await get(downloadUrl, outsiderKey)).status).toBe(404)
-    expect((await get(path, memberKey)).status).toBe(200)
-    await admin.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND person_id = $2', [shown.conversation_id, memberId])
-    expect((await get(path, memberKey)).status).toBe(404)
-    expect((await get(downloadUrl, memberKey)).status).toBe(404)
-    await admin.query('DELETE FROM conversation_people WHERE conversation_id = $1', [shown.conversation_id])
-    await admin.query('UPDATE conversations SET closed = false WHERE id = $1', [shown.conversation_id])
+    const ownerKey = await keyFor(ownerPerson.id)
+    const line = await openPage(url(), { cookie: `tucano=${ownerKey}` })
+    const room = await line.call<string>('createChannel', { name: 'sala' })
+    await line.call('sendMessage', { conversationId: room, text: '', images: [{ name: 'quadro.png', mime: 'image/png', data: PNG.toString('base64') }] })
+    const { rows: [drawing] } = await admin.query<{ id: string }>('SELECT a.id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.conversation_id = $1', [room])
+    const roomPath = `/artifact/${drawing?.id}/quadro.png`
+    const statuses = async (key: string): Promise<number[]> => [(await get(roomPath, key)).status, (await get(`${roomPath}?download=1`, key)).status]
+    await expect(statuses(outsiderKey)).resolves.toStrictEqual([200, 200])
+    // Open to everyone until here.
+    await line.call('setChannelPeople', { id: room, people: [memberId] })
+    await expect(statuses(outsiderKey)).resolves.toStrictEqual([404, 404])
+    await expect(statuses(memberKey)).resolves.toStrictEqual([200, 200])
+    await line.call('setChannelPeople', { id: room, people: [joined.person.id] })
+    await expect(statuses(memberKey)).resolves.toStrictEqual([404, 404])
+    await expect(statuses(outsiderKey)).resolves.toStrictEqual([200, 200])
+    await expect(statuses(ownerKey)).resolves.toStrictEqual([200, 200])
+    line.close()
 
     // Keep both tabs open. They must reconnect to the replacement without
     // manual navigation, then show the same pictures and files.

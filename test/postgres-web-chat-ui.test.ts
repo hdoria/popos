@@ -230,10 +230,13 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(manager.seen.errors).toEqual([])
     await manager.page.context().close()
 
-    // Restarted: both come back to the conversation as it was.
+    // Restarted: both come back to the conversation as it was. Both pages start over by themselves, and that
+    // would cut short a `goto` of the test at that moment.
+    const startedOver = Promise.all([owner.waitForEvent('domcontentloaded'), member.waitForEvent('domcontentloaded')])
     await stop()
     setBrand('Lume')
     await start()
+    await startedOver
     for (const page of [owner, member]) {
       await page.goto(`${url()}/`)
       await page.locator(FIELD).waitFor()

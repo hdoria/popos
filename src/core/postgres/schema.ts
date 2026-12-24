@@ -443,7 +443,9 @@ export const replyReceipts = pgTable(
     tool: text('tool', { enum: RECEIPT_TOOLS }),
     status: text('status', { enum: ['ok', 'failed'] }).notNull(),
     // 0055
-    provider: text('provider', { enum: AI_PROVIDERS })
+    provider: text('provider', { enum: AI_PROVIDERS }),
+    // 0068: an ai_accounts id, or the one an account since removed had
+    account: text('account')
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
@@ -503,6 +505,22 @@ export const messageAttachments = pgTable(
     check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
     check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+// 0069: a person's reactions to a message (src/shared/reactions.ts).
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    emoji: text('emoji').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.personId, t.emoji] }),
+    check('message_reactions_emoji_check', sql.raw('((length(emoji) >= 1) AND (length(emoji) <= 16))')),
+    index('message_reactions_by_person').on(t.personId)
   ]
 )
 

@@ -139,6 +139,12 @@ async function before(
   }
 }
 
+// There to run, fetched first when it wasn't.
+const ready = (program: PlanProgram) => async (): Promise<boolean> => {
+  await program.bin();
+  return true;
+};
+
 function whyNot(attempt: Attempt, outcome: Outcome): SignInFailure {
   if (outcome !== undefined && "failed" in outcome) {
     return outcome.failed;
@@ -166,6 +172,8 @@ export class PlanAccounts {
   // Removed. An account's id is never used again.
   private readonly gone = new Set<string>();
   private readonly waiting: (() => void)[] = [];
+  // The last sign-out asked for. They run one at a time.
+  private leaving: Promise<void> = Promise.resolve();
   private calls = 0;
   private closed = false;
 
@@ -337,11 +345,16 @@ export class PlanAccounts {
   // ---------- signing in ----------
 
   // Starts a sign-in, in place of one still open for this account. What the
-  // account has stays in force until another sign-in is recorded.
+  // account has stays in force until another sign-in is recorded. Its program
+  // runs beside the calls, so it waits for those before it to be gone: whoever
+  // asks keeps two people from waiting for one another (ai-accounts.ts).
   signIn(of: PlanAccount, ends: SignInEnds): AiSignIn {
     const id = randomUUID();
     const folder = this.folders.apart(of.id, id);
     this.cancel(of.id);
+    const earlier = [...this.unsettled.keys()].map(
+      async ({ outcome }) => await outcome
+    );
     let give: Attempt["give"];
     // oxlint-disable-next-line promise/avoid-new -- the person gives it, or never does
     const code = new Promise<string>((resolve) => {
@@ -358,35 +371,44 @@ export class PlanAccounts {
     };
     this.attempts.set(of.id, attempt);
     this.unsettled.set(attempt, of.id);
-    attempt.outcome = this.signing(of, attempt, { code, ends });
+    attempt.outcome = this.signing(of, attempt, { code, earlier, ends });
     return attempt.now;
   }
 
   private async signing(
     of: PlanAccount,
     attempt: Attempt,
-    { code, ends }: { code: Promise<string>; ends: SignInEnds }
+    o: {
+      code: Promise<string>;
+      earlier: readonly Promise<unknown>[];
+      ends: SignInEnds;
+    }
   ): Promise<Outcome> {
+    const { code, ends } = o;
     const tell = (now: SignInState): void => {
       attempt.now = { attempt: attempt.now.attempt, ...now };
     };
+    await Promise.allSettled(o.earlier);
     const made = await this.made(of, attempt, { code, tell });
     clearTimeout(attempt.timer);
     let outcome: Outcome;
-    // Given up, or out of time, just before it was made: nobody keeps it.
-    if (
-      made !== undefined &&
-      "signed" in made &&
-      !attempt.stop.signal.aborted
-    ) {
-      attempt.finishing = true;
-      outcome = await this.keep(of, attempt, { ends, ...made });
-    } else {
-      outcome = made !== undefined && "failed" in made ? made : undefined;
-      await this.discard(of, attempt.folder);
+    try {
+      // Given up, or out of time, just before it was made: nobody keeps it.
+      if (
+        made !== undefined &&
+        "signed" in made &&
+        !attempt.stop.signal.aborted
+      ) {
+        attempt.finishing = true;
+        outcome = await this.keep(of, attempt, { ends, ...made });
+      } else {
+        outcome = made !== undefined && "failed" in made ? made : undefined;
+        await this.discard(of, attempt.folder);
+      }
+    } finally {
+      this.unsettled.delete(attempt);
+      attempt.finishing = false;
     }
-    this.unsettled.delete(attempt);
-    attempt.finishing = false;
     if (this.attempts.get(of.id) !== attempt) {
       return outcome;
     }
@@ -419,8 +441,11 @@ export class PlanAccounts {
     };
     try {
       return await this.run(of, { folder, signal }, async (run) => {
-        // Fetching the program may take longer than either wait.
-        await program.bin();
+        // Fetching the program may take longer than either wait. Whoever gave
+        // up doesn't wait for it, nor do those after them.
+        if (!(await before(signal, ready(program)))) {
+          throw new Error("nobody waits for it any more");
+        }
         this.timed(attempt, PAGE_MS, over);
         const made = await program.signIn(run, {
           code: o.code,
@@ -458,24 +483,47 @@ export class PlanAccounts {
       return { lost: error };
     }
     if (placed?.old !== undefined) {
-      await this.folders.drop(placed.old);
+      await this.dropped(placed.old);
     }
     return { signed: o.signed };
   }
 
   // A sign-in nobody keeps: ended with its provider too, when one was made.
   private async discard(of: PlanAccount, folder: string): Promise<void> {
-    const program = this.o.programs[of.provider];
+    const { credential } = this.o.programs[of.provider];
     try {
-      await access(path.join(folder, program.credential));
-      const signal = AbortSignal.timeout(SIGN_OUT_MS);
-      await this.run(of, { folder, leaving: true, signal }, async (run) => {
-        await program.signOut(run);
-      });
+      await access(path.join(folder, credential));
+      await this.signOut(of, folder);
     } catch {
       // Nothing to sign out of, or to sign out with.
     }
-    await this.folders.drop(folder);
+    await this.dropped(folder);
+  }
+
+  // Never rejects: a sign-in is over whether or not its folder could go.
+  private async dropped(folder: string): Promise<void> {
+    try {
+      await this.folders.drop(folder);
+    } catch {
+      // It goes with its account, or as the server next starts.
+    }
+  }
+
+  // One at a time: removing several accounts would start as many programs.
+  private async signOut(of: PlanAccount, folder: string): Promise<void> {
+    const earlier = this.leaving;
+    const leave = async (): Promise<void> => {
+      await Promise.allSettled([earlier]);
+      const program = this.o.programs[of.provider];
+      const signal = AbortSignal.timeout(SIGN_OUT_MS);
+      if (await before(signal, ready(program))) {
+        await this.run(of, { folder, leaving: true, signal }, async (run) => {
+          await program.signOut(run);
+        });
+      }
+    };
+    this.leaving = leave();
+    await this.leaving;
   }
 
   private timed(attempt: Attempt, ms: number, end: () => void): void {
@@ -573,8 +621,8 @@ export class PlanAccounts {
     );
   }
 
-  // What a program does for an account, in an empty folder that is its home and
-  // where it works. All it started ends with it, or with `signal`.
+  // What a program does for an account, in a folder made for it, which is its
+  // home and where it works. All it started ends with it, or with `signal`.
   private async run<T>(
     of: PlanAccount,
     o: Use,

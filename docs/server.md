@@ -322,6 +322,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
+| `POST /sign-out` | Ends the key the request came with, and no other ([devices](postgres-devices.md#signing-out-the-device-you-are-on)). Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
 | `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
@@ -336,7 +337,7 @@ When the database fails while answering, the request gets `503`, never a refusal
 `src/server/postgres-chat.ts` answers the page's line on the pool the server opened at start, with `PostgresChat`, `ChatSessions` and `answerRpc` (`src/core/postgres/`).
 
 - `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
-- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [the request limit](../src/server/postgres-chat.ts)) and answers it on the line. It serves the chat, channels, team management, board and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
+- `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [what that call may carry](../src/server/rpc-body.ts)) and answers it on the line. It serves the chat, channels, team management, board and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
 - `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
 
 The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
@@ -347,9 +348,9 @@ The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one 
 
 ### Sending files and retrying a message
 
-Use the paperclip, paste an image or drop files into the chat. A file can go on its own or with text. The [server limits](../src/shared/message-attachments.ts) are six attachments, 5 MiB per file and 10 MiB total per message. The app sends the files in the same request as the text. Allow for base64 expansion when setting a proxy's request limit.
+Use the paperclip, paste an image or drop files into the chat. A file can go on its own or with text. The [server limits](../src/shared/message-attachments.ts) are six attachments, 5 MiB per file and 10 MiB total per message. The app sends the files in the same request as the text. Allow for base64 expansion when setting a proxy's request limit. Only the calls that carry files need that much: the server refuses any other past about 8 MB, without reading the rest. A client that doesn't write the call's `id` and `method` first gets the larger limit. A `HEAD` request on a file's address answers from its details, without reading the file.
 
-The server keeps file bytes in a separate PostgreSQL table. Conversation history and live updates carry the file details. Opening or downloading a file checks the person's current access to the message, including the history limit. Losing access stops future downloads. Someone who already saved a file keeps their copy. Files increase the size of the database and its backups. By default, attachments stay in the chat. In a private conversation with an agent you can [share the pictures and PDFs in a single message](postgres-agents.md#files-sent-to-an-agent) with OpenAI. Changing the selection clears that choice. An attachment alone never starts an agent reply.
+The server keeps file bytes in a separate PostgreSQL table. Conversation history and live updates carry the file details. Opening or downloading a file checks the person's current access to the message, including the history limit. Losing access stops future downloads. Someone who already saved a file keeps their copy. Files increase the size of the database and its backups. By default, attachments stay in the chat. In a private conversation with an agent you can [share the pictures and PDFs in a single message](postgres-agents.md#files-sent-to-an-agent) with OpenAI. Changing the selection clears that choice. An agent that answers is told how many files of each kind came with a message, without their names or contents. An attachment alone never starts an agent reply.
 
 If a confirmation goes missing, press Send again with the draft unchanged. After a reload, select the same files again. The tab keeps the draft text and a fingerprint of the pending upload. Once a send succeeds, sending the same text again creates another message.
 
@@ -386,7 +387,7 @@ An agent can answer through a [Claude, ChatGPT or Grok subscription](postgres-ag
 
 - **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
 - **Without it** the accounts don't answer, and signing in says that the program couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
-- **Memory.** A call takes about 150 MB, and 105 MB with Grok. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
+- **Memory.** A call takes about 150 MB, and 105 MB with Grok. The two calls the server runs at once by default fit in a container of 1 GB. Beside them it runs at most one sign-in and one sign-out, each held to the same `TUCANO_AI_PROCESS_MEMORY`. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls, plus two for a sign-in and a sign-out to fit at their limit too, and leave 256 MB for the server.
 - **Disk and network.** The first sign-in of each kind fetches its program into the data directory. The three then take about 850 MB.
 
   | Program | Fetched from | Download | On disk | Talks to |

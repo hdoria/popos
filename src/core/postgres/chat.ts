@@ -63,13 +63,15 @@ import { withoutGoal } from '../job-goal'
 import { channelEditError, mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
-import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
+import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
+import type { AttachmentDetails, AttachmentFile } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
+import { withReactions } from './reaction-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
@@ -210,6 +212,10 @@ export class PostgresChat {
     return attachmentFile(this.pool, who, id)
   }
 
+  async attachmentDetails(who: Pick<Person, 'id'>, id: string): Promise<AttachmentDetails | undefined> {
+    return await attachmentDetails(this.pool, who, id)
+  }
+
   attachmentText(who: Pick<Person, 'id'>, id: string): Promise<string | null> {
     return attachmentText(this.pool, who, id)
   }
@@ -332,7 +338,7 @@ export class PostgresChat {
         if (before.kind === 'conflict') throw new Refusal(L('core.postgresChat.sendConflict'))
         if (before.kind === 'sent') {
           const message = before.messageId ? await messageById(c, before.messageId) : undefined
-          return { by: 'sent-before', message: message ? (await withAttachments(c, [message]))[0] : undefined }
+          return { by: 'sent-before', message: message ? (await withReactions(c, await withAttachments(c, [message])))[0] : undefined }
         }
       }
       // Set aside by its last person: nothing is written there until they bring it back.

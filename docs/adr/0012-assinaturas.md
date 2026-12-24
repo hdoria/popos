@@ -20,6 +20,8 @@ No Grok também: a página é a da xAI, e a tela mostra o código que ela deve p
 
 A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta.
 
+O servidor faz uma entrada por vez. Cada uma é um processo a mais, com o limite de memória de uma chamada, que dura enquanto a pessoa estiver na página do provedor. Contar a entrada nas vagas das chamadas deixaria os agentes com metade delas, ou sem nenhuma, enquanto a pessoa não terminasse. Quem começa outra entrada desiste da própria, cuja página pode ter sido fechada há tempo. A de outra pessoa não se interrompe: o pedido é recusado, e a tela diz para tentar depois. As saídas de conta também são uma por vez, e esperam na fila. Se o servidor para com saídas na fila, elas não são feitas no provedor.
+
 Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova no provedor, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Se o servidor para no meio, a conta também segue como estava, mas ninguém sai da entrada nova no provedor: a pasta é só apagada, o mais tardar no próximo início, quando sai toda pasta que o banco não conhece.
 
 Se a gravação falha, o servidor relê o banco antes de desfazer, porque ele pode ter gravado e só a resposta ter se perdido. Gravada, a entrada nova vale. Se nem reler dá, as duas pastas ficam, a tela diz que falhou, e o próximo início fica com a que o banco conhece.
@@ -106,7 +108,7 @@ Quem conecta a primeira conta a deixa como padrão da instalação. As outras pe
 Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria o `server.key`, as outras contas e a senha do banco em `/proc`. Por isso o alcance dele é imposto pelo kernel, com Landlock, aplicado pelo `setpriv`:
 
 - Lê o sistema (`/usr`, `/etc`) e o próprio programa.
-- Lê e escreve nos dispositivos do contêiner (`/dev`, como `/dev/null`), na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
+- Lê e escreve nos dispositivos do contêiner (`/dev`, como `/dev/null`), na pasta da conta e numa pasta criada para a chamada e apagada depois. Nela o Claude Code encontra o que o agente é instruído a fazer, num arquivo que só o usuário do servidor lê. Nos argumentos, qualquer usuário da máquina que lista os processos leria. Se o servidor cai no meio de uma chamada, a pasta fica até a pasta temporária ser limpa, o que no contêiner acontece ao parar.
 - Não lê `/state`, as outras contas, `/revocations`, `/proc` nem `/tmp`.
 
 O Landlock cobre arquivos, não o resto do que um processo do mesmo usuário pode fazer. Um filtro seccomp, também aplicado pelo `setpriv`, cobre três coisas:
