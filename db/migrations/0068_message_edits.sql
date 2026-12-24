@@ -19,3 +19,10 @@ ALTER TABLE conversations
 UPDATE conversations c
    SET summary_through = (SELECT max(m.seq) FROM messages m WHERE m.conversation_id = c.id AND m.thread_id IS NULL AND m.at <= c.summary_at)
  WHERE c.summary <> '';
+
+-- What a deletion clears besides the message: the question an agent asked about it, closed by then, and the digest of
+-- what was sent. An edit clears the digest too, since it is of the old words.
+ALTER TABLE agent_questions
+  DROP CONSTRAINT agent_questions_question_check,
+  ADD CONSTRAINT agent_questions_question_check CHECK (length(question) BETWEEN 1 AND 300 OR (question = '' AND status = 'cancelled'));
+ALTER TABLE message_receipts ALTER COLUMN content_hash DROP NOT NULL;

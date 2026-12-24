@@ -475,7 +475,8 @@ export const messageReceipts = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull(),
     messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
-    contentHash: text('content_hash').notNull(),
+    // 0068: none once the message was edited or deleted.
+    contentHash: text('content_hash'),
     at: int8('at').notNull()
   },
   (t) => [
@@ -614,7 +615,7 @@ export const agentQuestions = pgTable(
   },
   (t) => [
     unique('agent_questions_reply_id_key').on(t.replyId),
-    check('agent_questions_question_check', sql.raw('((length(question) >= 1) AND (length(question) <= 300))')),
+    check('agent_questions_question_check', sql.raw(`(((length(question) >= 1) AND (length(question) <= 300)) OR ((question = ''::text) AND (status = 'cancelled'::text)))`)),
     check('agent_questions_choices_check', sql.raw(`((jsonb_typeof(choices) = 'array'::text) AND (jsonb_array_length(choices) <= 4))`)),
     check('agent_questions_decisions_check', sql.raw(`((jsonb_typeof(decisions) = 'array'::text) AND ((jsonb_array_length(decisions) >= 1) AND (jsonb_array_length(decisions) <= 4)))`)),
     check('agent_questions_answers_check', sql.raw(`((answers IS NULL) OR ((decisions IS NOT NULL) AND (jsonb_typeof(answers) = 'array'::text) AND (jsonb_array_length(answers) = jsonb_array_length(decisions))))`)),

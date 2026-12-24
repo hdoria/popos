@@ -224,7 +224,8 @@ async function rewrite(
 }
 
 // Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
-// asked, or proposed and nobody decided, is closed. Undefined when it was deleted before.
+// asked, or proposed and nobody decided, is closed. Those rows stay, since what an agent looks up still tells its answer
+// from one that asks or proposes nothing, but without what they said. Undefined when it was deleted before.
 async function erase(
   c: PoolClient,
   conversation: Conversation,
@@ -250,14 +251,18 @@ async function erase(
       RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
     [message.id, now]
   );
+  await c.query(
+    "UPDATE agent_replies SET retry_note = NULL WHERE request_id = $1 AND retry_note IS NOT NULL",
+    [message.id]
+  );
   const asked = await c.query<Ended>(
-    `UPDATE agent_questions q SET status = 'cancelled', answers = NULL, closed_at = $2
+    `UPDATE agent_questions q SET status = 'cancelled', question = '', choices = '[]', decisions = NULL, answers = NULL, closed_at = $2
        FROM agent_replies r WHERE r.id = q.reply_id AND r.request_id = $1 AND q.status = 'open'
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
   const proposed = await c.query<Ended>(
-    `UPDATE tool_approvals t SET status = 'revoked', decided_at = $2
+    `UPDATE tool_approvals t SET status = 'revoked', args = '{}', decided_at = $2
        FROM agent_replies r WHERE r.id = t.reply_id AND r.request_id = $1 AND t.status = 'pending'
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
@@ -455,6 +460,11 @@ export class PostgresMessageEdits {
         return [];
       }
       ended = done.ended ?? [];
+      // The digest of what was sent is of words that are gone. The send is still known if it comes again.
+      await c.query(
+        "UPDATE message_receipts SET content_hash = NULL WHERE message_id = $1",
+        [messageId]
+      );
       const { channelSummary, root } = await forgetSummaries(c, id, own);
       const audience = await readersOf(c, conversation, ownerId);
       const ids = [...new Set([messageId, root ?? messageId])];

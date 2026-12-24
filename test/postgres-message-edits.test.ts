@@ -688,6 +688,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await edit(other, message, "Changed");
       await expect(send(other, id, "Once", again)).resolves.toBe(message);
       await expect(row(message)).resolves.toMatchObject({ text: "Changed" });
+      // What was sent can't be told from its receipt either.
+      const { rows: receipts } = await sql.query(
+        "SELECT content_hash FROM message_receipts WHERE message_id = $1",
+        [message]
+      );
+      expect(receipts).toStrictEqual([{ content_hash: null }]);
       await remove(other, message);
       await expect(send(other, id, "Once", again)).resolves.toBe(message);
       await expect(row(message)).resolves.toMatchObject({ deleted: true });
@@ -1125,6 +1131,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           refusal(boss.call("retryAgentReply", { id: failed?.id }))
         ).resolves.toBe(tooLong);
         expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
+      it("leaves nothing of the directions for a new attempt at a deleted request", async () => {
+        const { dm } = await desk();
+        const request = await send(boss, dm, "Write to Rui");
+        const call = await called(1);
+        call.answer(text(""));
+        await s.settle();
+        const failed = await replyTo(request);
+        await boss.call("retryAgentReply", {
+          id: failed?.id,
+          note: "His number is 7741",
+        });
+        const again = await called(2);
+        expect(again.sent).toContain("7741");
+        again.answer(text("Written"));
+        await s.settle();
+        await remove(boss, request);
+        const { rows } = await sql.query(
+          "SELECT retry_note, status FROM agent_replies WHERE request_id = $1 ORDER BY created_at",
+          [request]
+        );
+        expect(rows).toStrictEqual([
+          { retry_note: null, status: "failed" },
+          { retry_note: null, status: "done" },
+        ]);
       }, 60_000);
 
       it("doesn't call one an edit put in another's place, nor for a file left without words", async () => {
@@ -1708,12 +1740,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               (e) =>
                 e.type === "agent_replies" &&
                 e.replies.some(
-                  (r) =>
-                    r.proposal?.id === open.proposal &&
-                    r.proposal.status === "revoked"
+                  (r) => r.requestId === open.id && r.proposal === undefined
                 )
             )
         );
+        // The row still says there was one, and no longer what it was.
+        const { rows: left } = await sql.query(
+          "SELECT args FROM tool_approvals WHERE id = $1",
+          [open.proposal]
+        );
+        expect(left).toStrictEqual([{ args: {} }]);
+        // The agent's next answer is told only of the one that was decided.
+        const before = s.calls.length;
+        await send(boss, dm, "What is next?");
+        const next = await called(before + 1);
+        expect(next.sent).toContain("Channels you proposed");
+        expect(next.sent).not.toContain("#undefined");
+        next.answer(text("Nothing"));
+        await s.settle();
         const channels = await rooms();
         await refusal(
           boss.call("decideApproval", {
@@ -1785,6 +1829,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             .slice(heard)
             .some((e) => e.type === "agent_replies")
         );
+        const all = await s.pages.replies.replies(owner.id, dm);
+        expect(all.find((r) => r.requestId === request)).not.toHaveProperty(
+          "question"
+        );
+        const { rows } = await sql.query(
+          "SELECT question, choices, decisions, status FROM agent_questions WHERE conversation_id = $1",
+          [dm]
+        );
+        expect(rows).toStrictEqual([
+          { choices: [], decisions: null, question: "", status: "cancelled" },
+        ]);
       }, 60_000);
     });
 
