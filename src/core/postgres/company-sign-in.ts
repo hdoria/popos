@@ -15,7 +15,7 @@ import type {
   MyCompanyAccount,
 } from "../../shared/company-sign-in";
 import { L } from "../../shared/lang";
-import { oidcProblem } from "../oidc/problem";
+import { oidcProblem, sentBack } from "../oidc/problem";
 import type { OidcProblem } from "../oidc/problem";
 import { typedIssuer } from "../oidc/provider";
 import type { CompanyClient, Departure, OidcProviders } from "../oidc/provider";
@@ -370,7 +370,10 @@ export class PostgresCompanySignIn {
       return { status: "elsewhere" };
     }
     if (o.said.error !== null) {
-      return { status: "denied" };
+      const problem = sentBack(o.said.error);
+      return problem === undefined
+        ? { status: "denied" }
+        : { problem, status: "failed" };
     }
     try {
       const { account, subject } = await this.providers.whoCame(
