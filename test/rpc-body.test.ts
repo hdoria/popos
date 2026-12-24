@@ -104,6 +104,8 @@ describe("a call's size", () => {
     const size = RPC_TEXT_BODY + 1;
     const halfway = pieces(call("sendMessage", size), 12);
     await expect(reads(halfway)).resolves.toBe(size);
+    const cut = pieces(call("setMyProfile", size), 12);
+    await expect(reads(cut)).resolves.toBe("too large");
     await expect(reads([call("sendMessage", size)])).resolves.toBe(size);
     await expect(reads([call("setMyProfile", size)])).resolves.toBe(
       "too large"
