@@ -6768,6 +6768,7 @@
   "ui.postgresAgents.stepThreads": "{name} önceki konu dizilerini okuyor.",
   "ui.postgresAgents.stepService": "{name}, {service} hizmetini kullanıyor.",
   "ui.replyRows.queued": "Sırada",
+  "ui.replyRows.writing": "Yazıyor",
   "ui.replyRows.considering": "Yanıt verip vermeyeceğine bakıyor",
   "ui.replyRows.wiki": "Wiki'yi okuyor",
   "ui.replyRows.documents": "Belgeleri okuyor",

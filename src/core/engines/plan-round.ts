@@ -45,6 +45,9 @@ export interface PlanRound {
   // Told when the round starts to wait for its turn, and when it gets it: the
   // time another answer takes is not this one's.
   waits?: (waiting: boolean) => void;
+  // Told the whole text so far, each time there is more. A program that asks
+  // its model again starts it over.
+  wrote?: (text: string) => void;
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own

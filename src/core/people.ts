@@ -393,6 +393,7 @@ export class People {
       case 'message_changed':
       case 'typing':
       case 'agent_replies':
+      case 'agent_draft':
       case 'agent_access':
       case 'ai':
       case 'connections':

@@ -622,6 +622,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     // The pairing page's form says where it was sent from.
     expect((await ask(domain[beta]!, '/pair', { json: {}, headers: { referer: `https://${domain[beta]!}/?code=${tag}secretcode` } })).status).toBe(502)
     await docker('start', `popos-${beta}-server-1`)
+    // The next test updates it, and an update leaves a server that is still starting alone.
+    await expect.poll(async () => await docker('inspect', '--format', '{{.State.Health.Status}}', `popos-${beta}-server-1`), { timeout: 60_000, interval: 500 }).toBe('healthy')
     const { stdout, stderr } = await run('docker', ['logs', `${proxy}-caddy-1`], { env: dockerEnv(process.env), maxBuffer: 1 << 24 })
     expect(stdout + stderr).toContain('/?hidden')
     expect(stdout + stderr).not.toContain('secretcode')

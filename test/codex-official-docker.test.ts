@@ -124,5 +124,12 @@ describe.skipIf(proof !== "1" || codex === "")(
         refused: kept,
       });
     }, 180_000);
+
+    it("tells the words of an answer as the published program writes it, and not what it says of its work", () => {
+      expect(inside("words")).toStrictEqual({
+        said: "Good morning",
+        told: ["Good ", "Good morning"],
+      });
+    }, 180_000);
   }
 );

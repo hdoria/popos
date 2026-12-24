@@ -59,6 +59,9 @@ export interface SignInPage {
 export interface Reading {
   answering: () => boolean;
   next: () => Promise<PlanAnswer | undefined>;
+  // The text so far, and who is told of it (PlanRound.wrote).
+  said: () => string;
+  wrote: ((text: string) => void) | undefined;
 }
 
 // A provider may refuse the sign-in when the model is asked, and the program
@@ -70,11 +73,17 @@ export async function answerOf(
   child: Started,
   o: Reading
 ): Promise<PlanAnswer> {
+  let told = "";
   const until = async (answering: boolean): Promise<PlanAnswer | undefined> => {
     let found: PlanAnswer | undefined;
     while (found === undefined && o.answering() !== answering) {
       // oxlint-disable-next-line no-await-in-loop -- one line after the other
       found = await o.next();
+      const text = o.said();
+      if (found === undefined && text !== told) {
+        told = text;
+        o.wrote?.(text);
+      }
     }
     return found;
   };

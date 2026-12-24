@@ -152,6 +152,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       message_reactions: { event: { type: 'message_reactions', conversationId: 'dm-ana', messageId: 'm', reactions: [] }, is: 'none' },
       message_changed: { event: { type: 'message_changed', message: { id: 'm', conversationId: 'dm-ana', author: { kind: 'person', id: 'ana' }, text: 'x', at: 1 } }, is: 'none' },
       agent_replies: { event: { type: 'agent_replies', conversationId: 'dm-ana', replies: [] }, is: 'none' },
+      agent_draft: { event: { type: 'agent_draft', conversationId: 'dm-ana', replyId: 'r1', draft: 'Half' }, is: 'none' },
       typing: { event: { type: 'typing', conversationId: 'dm-ana', personId: 'ana', at: 1 }, is: 'none' },
       agent_access: { event: { type: 'agent_access', access: { service: 'available', manage: true } }, is: 'none' },
       ai: { event: { type: 'ai' }, is: 'none' },
