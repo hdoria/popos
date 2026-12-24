@@ -19168,13 +19168,13 @@
       "count": 6
     },
     "curly": {
-      "count": 97
+      "count": 96
     },
     "eqeqeq": {
       "count": 1
     },
     "import/consistent-type-specifier-style": {
-      "count": 40
+      "count": 37
     },
     "import/no-cycle": {
       "count": 15
@@ -19192,16 +19192,16 @@
       "count": 15
     },
     "no-nested-ternary": {
-      "count": 29
+      "count": 28
     },
     "no-plusplus": {
       "count": 2
     },
     "no-sequences": {
-      "count": 13
+      "count": 12
     },
     "no-shadow": {
-      "count": 4
+      "count": 3
     },
     "no-use-before-define": {
       "count": 44
@@ -19216,16 +19216,16 @@
       "count": 3
     },
     "promise/catch-or-return": {
-      "count": 6
+      "count": 5
     },
     "promise/prefer-catch": {
-      "count": 5
+      "count": 4
     },
     "react-hooks/exhaustive-deps": {
       "count": 1
     },
     "react/button-has-type": {
-      "count": 107
+      "count": 106
     },
     "react/exhaustive-effect-dependencies": {
       "count": 8
@@ -19270,7 +19270,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 238
+      "count": 231
     },
     "typescript/no-dynamic-delete": {
       "count": 3
@@ -19282,7 +19282,7 @@
       "count": 3
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 15
+      "count": 14
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 4
@@ -19291,7 +19291,7 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 155
+      "count": 145
     },
     "typescript/strict-void-return": {
       "count": 10
@@ -19300,7 +19300,7 @@
       "count": 15
     },
     "unicorn/consistent-function-scoping": {
-      "count": 4
+      "count": 3
     },
     "unicorn/escape-case": {
       "count": 1
@@ -19796,7 +19796,7 @@
       "count": 19
     },
     "import/consistent-type-specifier-style": {
-      "count": 3
+      "count": 1
     },
     "no-nested-ternary": {
       "count": 4

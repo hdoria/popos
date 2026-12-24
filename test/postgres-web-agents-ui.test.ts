@@ -168,6 +168,23 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.waitFor()
     await editor.locator('input').first().fill('Lia')
     await editor.locator('.modal__input input').fill('lia')
+    await editor.getByLabel('Papel').fill('Atende fornecedores')
+    await editor.getByRole('button', { name: 'Trocar', exact: true }).click()
+    await editor.locator('.swatch.c-teal').click()
+    await editor.getByRole('button', { name: 'Feltro' }).click()
+    // Esc closes only the look: the dialog stays, and the page behind hears nothing. The simulated DOM of the other
+    // tests doesn't order the capture phase, so only a real browser tells.
+    await owner.evaluate(() => {
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          document.body.classList.add('heard-esc')
+        }
+      })
+    })
+    await owner.keyboard.press('Escape')
+    await editor.locator('.agent-look-open').waitFor({ state: 'detached' })
+    await expect(editor.isVisible()).resolves.toBeTruthy()
+    await expect(owner.locator('body.heard-esc').count()).resolves.toBe(0)
     await editor.locator('textarea').fill(SECRET)
     await shot(owner, 'owner-new-agent-1280')
     await editor.getByRole('button', { name: 'Criar agente' }).click()
@@ -186,6 +203,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await member.locator('.menu').innerText()).not.toContain('Editar')
     await member.keyboard.press('Escape')
     expect(await member.content()).not.toContain(SECRET)
+    // The look the owner chose, drawn on the member's screen too.
+    await member.locator('.agent-row', { hasText: 'Lia' }).locator('.felt').waitFor()
 
     // Their private conversation, from the sidebar, once it opened: the answer is written while they watch. No
     // way to edit the agent as a member. The DM's own settings are theirs.

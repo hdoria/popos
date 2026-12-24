@@ -1,5 +1,4 @@
 import { CLASSIFIER_FORMATS, CLASSIFIER_JOBS, classifierFor, classifierJobsOf, classifierLabel, classifierList, formatLabel, formatOf, gatewayUrl, JEV_CLASSIFIER, jobAbout, jobLabel, jobNotice, keyOptional, PROVIDERS, providerSpec, vendorName, type ClassifierConfig, type ClassifierFormat, type ClassifierJob, type ClassifierProvider } from '../../../shared/classifiers'
-import { squarePicture } from '../picture-file'
 import { useWorkspacePicture } from './PersonPicture'
 import { SidebarParts, WorkspaceMark } from './Workspaces'
 import { useDesktopLayout, type Density } from './DesktopBar'
@@ -9,7 +8,7 @@ import { nodeOf } from '../../../shared/node-link'
 import { hasMonthlyLimit, safeLimit, SUGGESTED_LIMIT } from '../../../shared/limits'
 import { instructionLengthNote } from '../../../shared/instructions'
 import { skillGroup, skillOrigin } from '../../../shared/skill-groups'
-import { Fragment, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { InHub } from './hub-context'
 import { DocInboxSections } from './docs/DocInbox'
@@ -71,7 +70,6 @@ import {
   modelInfo,
   MODELS,
   type Agent,
-  type AgentColor,
   type Message,
   type Connector,
   type ConnectorAuth,
@@ -118,9 +116,8 @@ import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } f
 import { ProposalCard } from './Tuca'
 import { confirmDeleteAgent, confirmDialog, ContextMenu, type MenuItem, type MenuState } from './Dialogs'
 import { Modal } from './Modal'
-import type { AvatarDefinition } from 'open-bot-avatar'
-import { FACE } from '../../../shared/felt'
-import { AgentAvatar, AVATARS, Icon, type IconName, NumberInput, SleepingToucan, time, tokens, UsageBar } from './ui'
+import { ColorPicker, LookPicker, lookSummary } from './LookPicker'
+import { AgentAvatar, Icon, type IconName, NumberInput, SleepingToucan, time, tokens, UsageBar } from './ui'
 import { Select } from './Select'
 import { AccessPill, type PillOption, type PillTone } from './AccessPill'
 import { UpdateSettings } from './Update'
@@ -136,7 +133,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, lastFollower, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, lastFollower, reservesOf, skillAgentsFor, type Approval, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
 // place; the actions on its line, at the right; one line under it. Tabs, when a page has them,
@@ -232,123 +229,6 @@ export function Sheet({
 
 // ---------- Agent profile / creation ----------
 
-// A square of 128 px: enough for any place it shows.
-const pictureFrom = squarePicture
-
-const COLORS: AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
-
-// The eight colors and one of the person's own, here and in the onboarding.
-export function ColorPicker({ agent, patch }: { agent: Pick<Agent, 'color' | 'customColor'>; patch: (p: Partial<Agent>) => void }): ReactNode {
-  return (
-    <div className="swatches">
-      {COLORS.map((c) => (
-        <button key={c} className={`swatch c-${c} ${!agent.customColor && agent.color === c ? 'is-active' : ''}`} onClick={() => patch({ color: c, customColor: undefined })} aria-label={c} />
-      ))}
-      <label className={`swatch swatch--custom ${agent.customColor ? 'is-active' : ''}`} style={agent.customColor ? ({ '--agent': agent.customColor } as CSSProperties) : undefined} title={L('ui.pages.anotherColor')}>
-        <input type="color" aria-label={L('ui.pages.anotherColor')} value={agent.customColor ?? '#888888'} onChange={(e) => patch({ customColor: e.target.value })} />
-      </label>
-    </div>
-  )
-}
-
-// How an agent looks, in words: its color and its face (a drawn character's name, a picture, or the default).
-export function lookSummary(agent: Pick<Agent, 'color' | 'customColor' | 'picture' | 'avatar'>): [color: string, face: string] {
-  return [agent.customColor ? L('ui.pages.ownColor') : COLOR_NAME()[agent.color], agent.picture ? L('ui.pages.picture') : agent.avatar && agent.avatar.id !== FACE.id ? agent.avatar.name : L('ui.pages.defaultFace')]
-}
-
-// How an agent looks, here and in the onboarding: the face, a drawn character or a picture
-// of the person's own (scaled down here). One at a time. `tile`: the upload is a "+" at the end of
-// the faces (the new-agent screen) instead of a button under them.
-export function LookPicker({ agent, patch, tile = false }: { agent: Pick<Agent, 'name' | 'color' | 'customColor' | 'picture' | 'avatar'> & Partial<Pick<Agent, 'avatarFinish'>>; patch: (p: Partial<Agent>) => void; tile?: boolean }): ReactNode {
-  const [error, setError] = useState('')
-  const fileInput = useRef<HTMLInputElement>(null)
-  const tipId = useId()
-  const base = { name: agent.name || '?', color: agent.color, customColor: agent.customColor }
-  // What squarePicture takes: any size, cut to a square from the middle.
-  const upload = (
-    <input
-      ref={fileInput}
-      type="file"
-      accept="image/png,image/jpeg,image/webp"
-      hidden
-      onChange={(e) => {
-        const file = e.target.files?.[0]
-        e.target.value = ''
-        if (file) pictureFrom(file).then((picture) => (setError(''), patch({ picture, avatar: undefined })), () => setError(L('ui.pages.thatImageDidntOpenTryAnother')))
-      }}
-    />
-  )
-  // The finish, each shown on the character itself, felt first. Flat, the default face is the plain square,
-  // which is no drawn character at all.
-  const finishes: { finish?: AvatarFinish; label: string }[] = [
-    { finish: 'felt', label: L('ui.pages.felt') },
-    { label: L('ui.pages.flat') },
-    { finish: 'fluffy', label: L('ui.pages.fluffy') },
-    { finish: 'glass', label: L('ui.pages.glass') }
-  ]
-  const wearing = (avatar: AvatarDefinition, finish?: AvatarFinish): Pick<Agent, 'avatar' | 'avatarFinish'> => ({ avatar: avatar.id === FACE.id && !finish ? undefined : avatar, avatarFinish: finish })
-  // The characters are shown, and picked, in the finish the agent has; from a picture, in felt.
-  const finish = agent.picture ? 'felt' : agent.avatarFinish
-  const chosen = agent.avatar ?? FACE
-  return (
-    <>
-      <div className="looks">
-        {[FACE, ...AVATARS].map((a) => (
-          <button key={a.id} type="button" className={`look ${!agent.picture && chosen.id === a.id ? 'is-active' : ''}`} title={a.id === FACE.id ? L('ui.pages.defaultFace2') : a.name} onClick={() => patch({ ...wearing(a, finish), picture: undefined })}>
-            {/* Fur and glass are drawn by the graphics card: one of each below is enough, not a whole grid. */}
-            <AgentAvatar agent={{ ...base, ...wearing(a, finish === 'felt' ? 'felt' : undefined) }} size={30} still />
-          </button>
-        ))}
-        {tile && agent.picture && (
-          <span className="look is-active" title={L('ui.pages.yourPicture')}>
-            <AgentAvatar agent={{ ...base, picture: agent.picture }} size={30} />
-          </span>
-        )}
-        {tile && (
-          <span className="look-add">
-            <button type="button" className="look look--add" aria-label={L('ui.pages.uploadAnImage')} aria-describedby={tipId} onClick={() => fileInput.current?.click()}>
-              <Icon name="plus" size={15} />
-            </button>
-            <span className="look-add__tip" role="tooltip" id={tipId}>
-              <strong>{L('ui.pages.uploadAnImage')}</strong>
-              {L('ui.pages.pngJpgOrWebpAnySizeItUses')}
-            </span>
-            {upload}
-          </span>
-        )}
-      </div>
-      {!agent.picture && (
-        <>
-          <span className="field__label">{L('ui.pages.finish')}</span>
-          <div className="looks" role="group" aria-label={L('ui.pages.finish')}>
-            {finishes.map(({ finish, label }) => (
-              <button key={label} type="button" aria-label={label} title={label} className={`look ${agent.avatarFinish === finish ? 'is-active' : ''}`} onClick={() => patch(wearing(chosen, finish))}>
-                <AgentAvatar agent={{ ...base, ...wearing(chosen, finish) }} size={30} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {!tile && (
-        <div className="row row--center">
-          <label className="btn btn--sm">
-            {L('ui.pages.uploadImage')}
-            {upload}
-          </label>
-          {agent.picture && (
-            <>
-              <AgentAvatar agent={{ ...base, picture: agent.picture }} size={30} />
-              <button type="button" className="btn btn--sm btn--ghost" onClick={() => patch({ picture: undefined })}>
-                {L('ui.pages.removeTheImage')}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {error && <span className="field__error">{error}</span>}
-    </>
-  )
-}
 const MEMORY_MODES = (): { value: MemoryMode; label: string; hint: string }[] => [
   { value: 'auto', label: L('ui.pages.savesOnItsOwn'), hint: L('ui.pages.keepsItAndSaysSoInTheMessage') },
   { value: 'approve', label: L('ui.pages.asksForApproval'), hint: L('ui.pages.eachNewMemoryWaitsForYou') },
@@ -438,17 +318,6 @@ function Disclosure({ label, value, open, onToggle, children, id }: { label: str
     </details>
   )
 }
-
-const COLOR_NAME = (): Record<AgentColor, string> => ({
-  sky: L('ui.pages.blue'),
-  indigo: L('ui.pages.indigo'),
-  violet: L('ui.pages.violet'),
-  rose: L('ui.pages.rose'),
-  amber: L('ui.pages.amber'),
-  green: L('ui.pages.green'),
-  teal: L('ui.pages.teal'),
-  graphite: L('ui.pages.graphite')
-})
 
 type Handles = readonly (readonly [string, string])[]
 // What's wrong with an @handle, or nothing.

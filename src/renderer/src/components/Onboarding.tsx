@@ -42,7 +42,8 @@ import {
   type View
 } from '../store'
 import { ModelPicker, usableEngines } from './Harness'
-import { ColorPicker, LookPicker, lookSummary, Popover, Toggle } from './Pages'
+import { ColorPicker, LookPicker, lookSummary } from './LookPicker'
+import { Popover, Toggle } from './Pages'
 import { Composer, MessageList } from './Conversation'
 import { draftAgent, EFFORT, UseDraft } from './Tuca'
 import { describeRoutine } from './Routines'
