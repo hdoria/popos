@@ -9,6 +9,7 @@ import { PostgresChannels } from '../core/postgres/channels'
 import { Refusal } from '../core/postgres/refusal'
 import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
+import { serveChannelAnswers } from './postgres-channel-answers'
 import type { PostgresChatPages } from './postgres-chat'
 
 type ChannelMethod = 'deleteConversation' | 'createChannel' | 'renameChannel' | 'setTopic' | 'setThreads' | 'setChannelMembers' | 'leaveChannel' | 'passChannel' | 'restoreChannel' | 'openPair'
@@ -43,6 +44,7 @@ export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresCha
     const { id, agentIds } = params as Params<'setChannelMembers'>
     await channels.setChannelMembers(person, { id, agentIds })
   })
+  serveChannelAnswers(pages, channels)
   pages.register('leaveChannel', async ({ person, params, now }) => {
     checked('leaveChannel', params)
     const { id, to } = params as Params<'leaveChannel'>

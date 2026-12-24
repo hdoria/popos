@@ -14,6 +14,7 @@ import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
 import { PRODUCT } from './product'
 import { safeOrigin } from './server-address'
+import { isWorkspacePicture } from './workspace-picture'
 
 export type Pairing = { origin: string } & ({ token: string } | { code: string } | { invite: string })
 
@@ -170,17 +171,42 @@ export function serverNote(raw: unknown): ServerNote | null {
 }
 
 // Where a server's page in the desktop app can take the person, from its own workspace menu: one
-// of this computer's workspaces, or a server (that one, or another). The page gets the names and
-// ids only (DesktopPlaces), and what it asks for comes through here, so nothing else does.
-export type Place = { kind: 'workspace'; id: string } | { kind: 'server'; id: string }
+// of this computer's workspaces, or a server (that one, or another). The page gets the ids,
+// the addresses and how each server shows (DesktopPlaces), and what it asks for comes through here, so nothing else does. Or the app's
+// own page (connect), to add a server.
+export type Place = { kind: 'workspace'; id: string } | { kind: 'server'; id: string } | { kind: 'connect' }
 export interface DesktopPlaces {
   workspaces: { id: string; name: string }[] // this computer's
-  servers: { id: string; name: string; open: boolean }[] // open: the one on screen
+  servers: { id: string; name: string; open: boolean; face?: ServerFace }[] // open: the one on screen
+  // On a Mac, in an app that takes its bar away once the page draws the way back: whether the window's buttons are
+  // over the page then (not in full screen). Absent: the app keeps its bar, and the buttons in it.
+  windowButtons?: boolean
+}
+// How a server shows among the others: its workspace's name and picture, as its own page tells the app.
+export interface ServerFace {
+  name: string
+  picture?: string
+}
+// The page could be anyone's, and what it says is drawn in the other servers' pages: a short name, and a picture that
+// is an inline image. Not an address, which would have those pages call wherever it points.
+export function serverFace(raw: unknown): ServerFace | undefined {
+  if (typeof raw !== 'object' || raw === null || !('name' in raw) || typeof raw.name !== 'string') {
+    return undefined
+  }
+  const name = raw.name.trim().slice(0, 80)
+  if (name === '') {
+    return undefined
+  }
+  const picture = 'picture' in raw ? raw.picture : undefined
+  return isWorkspacePicture(picture) && picture.startsWith('data:') ? { name, picture } : { name }
 }
 const PLACE_ID = /^[A-Za-z0-9-]{1,64}$/ // workspaces: uuid7; servers: randomUUID
 export function placeOf(raw: unknown): Place | null {
   if (!raw || typeof raw !== 'object') return null
   const p = raw as Record<string, unknown>
+  if (p.kind === 'connect') {
+    return { kind: 'connect' }
+  }
   if ((p.kind !== 'workspace' && p.kind !== 'server') || typeof p.id !== 'string' || !PLACE_ID.test(p.id)) return null
   return { kind: p.kind, id: p.id }
 }

@@ -64,8 +64,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   }
   // A later attempt must never resurface the private part of a channel from before its first invite.
   if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(rows[0].at) < (await historyLimit(c))) return undefined
-  // A call without an @ was for the sole agent fixed in a solo channel. Recheck before dispatch and publication. An
-  // edit since then chose no other agent: what counts is how the message was sent.
+  // A call without an @ was for the channel's lead (channel-routing.ts) or for the sole agent fixed in a solo channel.
+  // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
   if (rows[0].author_kind === 'routine') {
     // The prompt never chooses an agent. Removing or moving the routine, unpinning the
@@ -78,8 +78,14 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !(rows[0].sent_with_handles ?? mentionedHandles(rows[0].text).length > 0)) {
-    if (conversation.pair || await soleActivePin(c, conversation.members) !== agent.id) return undefined
-    if ((await c.query('SELECT 1 FROM people WHERE active AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
+    if (conversation.answers) {
+      if (conversation.lead !== agent.id) {
+        return undefined
+      }
+    } else {
+      if (conversation.pair || await soleActivePin(c, conversation.members) !== agent.id) return undefined
+      if ((await c.query('SELECT 1 FROM people WHERE active AND id <> $1 LIMIT 1', [person.id])).rowCount) return undefined
+    }
   }
   return { person, conversation, agent, ...(routine ? { routine } : {}), seq: rows[0].seq, requestThreadId: rows[0].thread_id, joinedAfter: rows[0].joined_after_seq }
 }

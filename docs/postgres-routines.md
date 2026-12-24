@@ -2,6 +2,8 @@
 
 Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. Keep that zone stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month. External triggers still require a connector.
 
+You can also ask an agent for one in your conversation with it. It [proposes the routine](postgres-agents.md#a-routine-in-the-persons-dm), and it is saved, already on, only if you approve it.
+
 ## Who can run one
 
 A personal routine belongs to one person. Even an administrator cannot inspect someone else's personal schedule. The person chooses the agent's DM or a channel they read with that agent pinned. **In a channel, the name, request and answer become part of the channel history**, even for a personal routine. Deleting the schedule leaves those messages in place.
@@ -12,7 +14,7 @@ The last administrator to save a shared routine is the person whose permissions 
 
 ## How many an agent may have
 
-An agent may have 10 enabled routines at once, whoever they belong to. `saveRoutine` and `docRemind` refuse one more with "That agent already has too many routines. Delete one and try again.". The limit applies when a routine takes a place: a new one that is on, one that was off, or one that is on and comes from another agent. A record from before full schedules appears paused and takes a place only when someone saves it as enabled.
+An agent may have 10 enabled routines at once, whoever they belong to. `saveRoutine` and `docRemind` refuse one more with "That agent already has too many routines. Delete one and try again.". Approving a routine an agent proposed follows the same limit and fails. The limit applies when a routine takes a place: a new one that is on, one that was off, or one that is on and comes from another agent. A record from before full schedules appears paused and takes a place only when someone saves it as enabled.
 
 Editing, turning off and deleting always work, including for an agent that already has more than 10. Those routines keep running. The agent takes another only once it has fewer than 10.
 
@@ -20,7 +22,7 @@ Each check takes a lock on the agent (`requireRoutineRoom` in `src/core/postgres
 
 ## The team's log
 
-`saveRoutine`, `removeRoutine` and `docRemind` record `routine.created`, `routine.updated` and `routine.removed` in `activity`, in the transaction of the change. A refusal or a rollback records nothing, and a change that cannot be recorded does not happen. Watching a routine, a run and the pause after a failed permission check are not recorded. Archiving or deleting an agent and removing a person have their own entries.
+`saveRoutine`, `removeRoutine`, `docRemind` and that approval record `routine.created`, `routine.updated` and `routine.removed` in `activity`, in the transaction of the change. A refusal or a rollback records nothing, and a change that cannot be recorded does not happen. Watching a routine, a run and the pause after a failed permission check are not recorded. Archiving or deleting an agent and removing a person have their own entries.
 
 An entry has the person, the time, the routine's id and whether the routine is personal or a channel's. The owner and the admins read it in [team history](postgres-team-history.md), which leaves the id out. No entry has the name, request, agent, schedule or destination. Those readers do not see other people's personal routines, nor closed channels they are not in, and an open channel can be closed later.
 

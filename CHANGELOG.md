@@ -8,6 +8,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 - **On PostgreSQL, a new installation starts with its first agent.** The owner's first link opens on two questions: what the first agent does and who will talk to it, which says what AI to connect. The agent's conversation opens next, with questions to start from. It can be skipped and taken up again, and installations that have or had an agent or an AI don't see it. See [The first setup](docs/first-setup.md).
 - **On PostgreSQL, agents go from one installation to another in a file.** Whoever manages agents exports them, with the skills they use, from an agent's page, and brings a file in from **New agent**, after a preview of all it holds. What comes in is in test, with no access to anything, and replaces nothing. A team file from Tucano works too. Routines and channels don't go yet. See [Agents in a file](docs/agent-transfer.md).
+- **On PostgreSQL, a channel can have a lead agent.** In the channel's settings, choose who answers a message that mentions no one: only who is mentioned, or one agent of that channel, which answers when it can help and stays quiet when people talk among themselves. Its answer says why it spoke. Every channel stays as it was until someone chooses. The lead reads each of those messages with AI, and that counts toward the month's limit. See [When no one is mentioned](docs/postgres-agents.md#when-no-one-is-mentioned).
 
 ### Changed
 
