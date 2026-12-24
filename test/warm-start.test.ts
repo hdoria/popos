@@ -1,7 +1,7 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, EngineId, Settings } from '../src/shared/types'
 import { Db } from '../src/core/db'
 import { claudeEngine } from '../src/core/engines/claude'
@@ -97,7 +97,8 @@ describe('a Claude Code process started ahead', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'ws-cli-'))
     const script = join(dir, 'fake-claude.mjs')
-    copyFileSync(join(__dirname, 'fixtures', 'fake-claude.mjs'), script)
+    // It leaves its number once up: how long that takes is the machine's business.
+    writeFileSync(script, `${readFileSync(join(__dirname, 'fixtures', 'fake-claude.mjs'), 'utf-8')}\nwriteFileSync(join(import.meta.dirname, \`up-\${process.pid}\`), '')\n`)
     if (isWin) {
       bin = join(dir, 'claude.cmd')
       writeFileSync(bin, '@"%~dp0\\fake-claude.mjs" %*\r\n')
@@ -115,33 +116,41 @@ describe('a Claude Code process started ahead', () => {
     else if (e.type === 'error') throw new Error(e.message)
     return text
   }
-  const upOf = (text: string): number => Number(/up=(\d+)/.exec(text)?.[1])
-  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const pidOf = (text: string): string | undefined => /pid=(\d+)/.exec(text)?.[1]
+  const pids = (): string[] => readdirSync(dir).flatMap((f) => (f.startsWith('up-') ? [f.slice(3)] : []))
+  // The one that comes up, of those not there before. A busy machine (the whole suite at once) takes seconds to boot node.
+  const started = (before: string[]): Promise<string | undefined> =>
+    vi.waitFor(() => {
+      const now = pids().filter((pid) => !before.includes(pid))
+      expect(now).toHaveLength(1)
+      return now[0]
+    }, { timeout: 20_000, interval: 20 })
 
   it('takes the router’s next turn, already up, and only that one', async () => {
     const engine = claudeEngine(() => bin, async () => ({ env: {} }))
     const turn = (): Turn => ({ ...routerTurn('haiku', dir), prompt: 'quem responde?', signal: new AbortController().signal })
     engine.warm!(routerTurn('haiku', dir))
-    await wait(2500) // a busy machine (the whole suite at once) takes over a second to boot node
-    const warm = await reply(engine.run(turn()))
-    expect(upOf(warm)).toBeGreaterThanOrEqual(1000)
-    const cold = await reply(engine.run(turn())) // the spare is used up: a new process, as before
-    expect(cold.split(' ')[0]).not.toBe(warm.split(' ')[0])
-    expect(upOf(cold)).toBeLessThan(upOf(warm)) // started for this turn (a busy machine may take a second to start it)
+    const ahead = await started([])
+    expect(pidOf(await reply(engine.run(turn())))).toBe(ahead)
+    expect(pids()).toStrictEqual([ahead]) // and nothing else was started for it
+    const cold = pidOf(await reply(engine.run(turn()))) // the spare is used up: a new process, as before
+    expect(cold).not.toBe(ahead)
+    expect(new Set(pids())).toStrictEqual(new Set([ahead, cold]))
     engine.dispose!()
-  }, 30_000)
+  }, 60_000)
 
   it('starts a kept session’s process again, resuming it, for its next turn', async () => {
     const engine = claudeEngine(() => bin, async () => ({ env: {} }))
     const turn = (resume: boolean): Turn => ({ model: 'haiku', effort: 'low', system: 'x', prompt: 'oi', cwd: dir, account: join(dir, 'config'), signal: new AbortController().signal, session: { id: 's1', resume, keep: true } })
     await reply(engine.run(turn(false)))
     engine.dispose!() // as if it had closed after its five minutes
+    const before = pids()
     engine.rewarm!('s1')
-    await wait(2500) // a busy machine (the whole suite at once) takes over a second to boot node
+    const ahead = await started(before)
     const next = await reply(engine.run(turn(true)))
     expect(next).toMatch(/turn=1 resume=true/)
-    expect(upOf(next)).toBeGreaterThanOrEqual(1000)
+    expect(pidOf(next)).toBe(ahead)
     engine.rewarm!('unknown') // never seen: nothing to start
     engine.dispose!()
-  }, 30_000)
+  }, 60_000)
 })
