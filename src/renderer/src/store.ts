@@ -1,3 +1,4 @@
+import { answersInThread, tailOf } from '../../shared/message-versions'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from '../../shared/vault'
 // Renderer state. Everything except the current view comes from the core and
 // is kept in sync by its events; actions go to the core over RPC.
@@ -7,11 +8,13 @@ import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } f
 import { L, setLang } from '../../shared/lang'
 import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
+import type { Skin } from '../../shared/skins'
 import type { HermesPreview } from '../../shared/hermes-import'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
   artifactUrl,
+  isReleased,
   isTeam,
   asSaid,
   type TucaLeave,
@@ -32,6 +35,7 @@ import {
   type ConnectorInput,
   type ConnectorScope,
   type ConnectorTool,
+  type ConnectorPatch,
   type HarnessMcp,
   type Conversation,
   type GrantLevel,
@@ -214,7 +218,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't); 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -329,7 +333,7 @@ function set(update: (s: State) => State): void {
   listeners.forEach((l) => l())
 }
 
-const subscribe = (l: () => void): (() => void) => {
+export const subscribe = (l: () => void): (() => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
 }
@@ -484,6 +488,24 @@ export function timelineOf(s: State, conversationId: string): Message[] {
 }
 
 export const repliesOf = (s: State, conversationId: string, rootId: string): Message[] => conversationIndex(s, conversationId).replies.get(rootId) ?? NO_MESSAGES
+
+// What follows a message where it was written, and goes with the version of it that is shown
+// (src/shared/message-versions.ts). Kept while the conversation's list is the same one: rows ask at every change.
+const followed = new WeakMap<Message[], Map<string, Message[]>>()
+export const answersApart = (s: State, conversationId: string): boolean => {
+  const c = s.conversations.find((x) => x.id === conversationId)
+  return !!c && answersInThread(c, mentionsOnly(s))
+}
+export function tailIn(s: State, m: Message): Message[] {
+  const list = messagesIn(s, m.conversationId)
+  const apart = answersApart(s, m.conversationId)
+  const key = `${m.id}:${apart}`
+  let had = followed.get(list)
+  if (!had) followed.set(list, (had = new Map()))
+  let tail = had.get(key)
+  if (!tail) had.set(key, (tail = tailOf(m, list, apart)))
+  return tail
+}
 
 export function messageById(s: State, id: string, conversationId?: string): Message | undefined {
   if (conversationId) return conversationIndex(s, conversationId).byId.get(id)
@@ -954,6 +976,14 @@ function apply(e: CoreEvent): void {
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
+    // An agent in test goes with the permission, and the conversation with it too.
+    for (const { id } of state.agents.filter((a) => a.testing === true)) {
+      const dm = state.conversations.find((c) => c.kind === 'dm' && c.name === id)
+      if (dm) {
+        apply({ type: 'conversation_removed', id: dm.id })
+      }
+      apply({ type: 'agent_removed', id })
+    }
     set((s) => ({ ...s, agents: s.agents.map(({ ai: _ai, ...agent }) => ({ ...agent, instructions: '' })) }))
   }
   if (onPostgres() && serves('inbox')) {
@@ -1178,6 +1208,18 @@ function apply(e: CoreEvent): void {
           panel: closesPanel ? null : s.panel,
           panelUnder: closesPanel || closes(s.panelUnder) ? null : s.panelUnder,
           panelWide: closesPanel ? false : s.panelWide
+        }
+      }
+      case 'messages_removed': {
+        thoughts.clear(e.ids)
+        const gone = new Set(e.ids)
+        // Its thread closes with it, and the files that went leave the lists.
+        const open = s.panel?.kind === 'thread' && gone.has(s.panel.id)
+        return {
+          ...s,
+          messages: { ...s.messages, [e.conversationId]: messagesIn(s, e.conversationId).filter((m) => !gone.has(m.id)) },
+          artifacts: s.artifacts.filter((a) => !e.artifacts.includes(a.id)),
+          ...(open ? { panel: null, panelWide: false } : {})
         }
       }
       case 'routine_removed':
@@ -1405,6 +1447,9 @@ export async function start(): Promise<void> {
       former: snap.former ?? []
     })
   })
+  // On a server, whose clock is its own: where this person is, for whatever goes by their day.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (snap.zone !== undefined && zone && snap.zone !== zone) updateSettings({ timeZone: zone })
   // Once: the next time the app opens, it opens where it always does.
   const guest = snap.settings.onboarding?.guest
   if (arrival && guest) updateSettings({ onboarding: { ...snap.settings.onboarding!, guest: { ...guest, landed: true } } })
@@ -1685,6 +1730,12 @@ export function setMyTheme(theme: Settings['theme']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
 }
 
+// My own look (shared/skins.ts), saved like the theme.
+export function setMySkin(skin: Skin): void {
+  set((s) => withSettings(s, { ...s.settings, skin }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMySkin', { skin })
+}
+
 // Whether nobody is told when I am writing. It shows with the settings event: refused, it never looks hidden.
 export function setMyTyping(hidden: boolean): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
@@ -1963,6 +2014,7 @@ export const removeConnector = (id: string): void => void fire(L('ui.store.iCoul
 export const reconnectConnector = (id: string): void => void fire(L('ui.store.iCouldntReconnect'), 'reconnectConnector', { id })
 export const setConnectorToken = (id: string, token: string): Promise<void> => call('setConnectorToken', { id, token })
 export const setConnectorIcon = (id: string, icon: string): Promise<void> => call('setConnectorIcon', { id, icon })
+export const updateConnector = (id: string, patch: ConnectorPatch): Promise<void> => call('updateConnector', { id, patch })
 export const setConnectorTimeout = (id: string, timeoutSeconds: number | null): Promise<void> => call('setConnectorTimeout', { id, timeoutSeconds })
 export const ownApp = (provider: AppProvider): Promise<{ clientId?: string; redirectUrl: string }> => call('ownApp', { provider })
 export const setOwnApp = (provider: AppProvider, clientId: string, clientSecret: string): Promise<void> => call('setOwnApp', { provider, clientId, clientSecret })
@@ -2086,7 +2138,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
   // team chat, attachments without a prompt, or an unavailable service.
   const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
-    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
+    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
@@ -2113,6 +2165,7 @@ export const answerDecision = (messageId: string, index: number, answer: Answer 
   void afterDraft(messageId, () => fire(L('ui.store.iCouldntSaveTheAnswer'), 'answerDecision', { messageId, index, answer }))
 export const cancelQuestion = (messageId: string): Promise<void> =>
   afterDraft(messageId, () => fire(L('ui.store.iCouldntCancelTheQuestion'), 'cancelQuestion', { messageId }))
+export const muteReach = (messageId: string, on: boolean): void => void fire(L('ui.reach.iCouldntSaveThat'), 'muteReach', { messageId, on })
 export const submitDecisions = (messageId: string, answers?: (Answer | null)[]): Promise<void> =>
   afterDraft(messageId, () => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId, ...(answers ? { answers } : {}) }))
 
@@ -2141,6 +2194,23 @@ export const typing = (conversationId: string, threadId?: string, opened = false
 }
 
 export const stopRun = (messageId: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopRun', { messageId })
+// A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
+// thread (src/shared/message-rights.ts says who may).
+export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
+export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
+// A thread set aside: one line in the conversation, until something new is said in it. Its panel closes, and a
+// click on the notice brings it back.
+export const archiveThread = async (rootId: string, archived: boolean): Promise<void> => {
+  try {
+    await call('archiveThread', { rootId, archived })
+  } catch (e) {
+    return toast(`${L('ui.store.iCouldntArchiveTheThread')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+  }
+  if (!archived) return
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) openPanel(null)
+  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => void archiveThread(rootId, false) })
+}
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
 export const retryRun = (messageId: string, note?: string): void =>
   void fire(L('ui.store.iCouldntTryAgain'), 'retryRun', { messageId, ...(note ? { note } : {}) })
@@ -2324,6 +2394,8 @@ export const testEngine = (model: string): Promise<{ ok: boolean; message: strin
 export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const localSkills = (): Promise<LocalSkill[]> => call('localSkills')
 export const importSkill = (name: string, data: string): Promise<Skill> => call('importSkill', { name, data })
+// Several at once, for the same agents: what couldn't come says why.
+export const linkSkills = (sources: string[], agents: string[]): Promise<{ linked: number; failed: { source: string; error: string }[] }> => call('linkSkills', { sources, agents })
 export const linkSkill = (source: string, agents: string[] = []): Promise<Skill> => call('linkSkill', { source, agents })
 export const decideSkill = (id: string, approve: boolean): void =>
   void fire(approve ? L('ui.store.iCouldntApproveTheSkill') : L('ui.store.iCouldntRefuseTheSkill'), 'decideSkill', { id, approve })

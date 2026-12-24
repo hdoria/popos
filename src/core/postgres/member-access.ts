@@ -62,7 +62,7 @@ export async function memberAccessIn(db: Tx, actor: Pick<Person, 'role' | 'acces
   const agentIds = [...next.agents, ...current.agents]
   const channelIds = [...next.channels, ...current.channels]
   const active = !agentIds.length ? [] : await db.select({ id: agents.id }).from(agents)
-    .where(and(isNull(agents.archivedAt), sql`${agents.id} = ANY(${sql.param(agentIds)}::text[])`))
+    .where(and(isNull(agents.archivedAt), eq(agents.testing, false), sql`${agents.id} = ANY(${sql.param(agentIds)}::text[])`))
   const open = !channelIds.length ? [] : await db.select({ id: conversations.id }).from(conversations)
     .where(and(eq(conversations.kind, 'channel'), eq(conversations.pair, false), eq(conversations.closed, false),
       eq(conversations.archived, false), sql`${conversations.id} = ANY(${sql.param(channelIds)}::text[])`))

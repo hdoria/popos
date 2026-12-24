@@ -53,9 +53,10 @@ import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { AdminOnly } from './People'
 import { applySource, OutsideSetup, RoutineOutside, sourceHint, sourceOf, SourcePicker, type Source } from './RoutineOutside'
-import { Card, Field, Sheet, Toggle } from './Pages'
+import { Field, Sheet, Toggle, MoreBox } from './Pages'
 import { AgentAvatar, Icon, ownColor, shiftWeek, startOfWeek, weekRange } from './ui'
 import { Modal } from './Modal'
+import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
 import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
@@ -462,7 +463,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
       )}
 
       {draft && (
-        <Modal title={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')} variant="form" onClose={() => setDraft(null)}>
+        <Modal usage="routine" title={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')} variant="form" onClose={() => setDraft(null)}>
           <RoutineForm key={draft.id ?? 'new'} access={access} draft={draft} onChange={setDraft} onClose={() => setDraft(null)} />
         </Modal>
       )}
@@ -1117,6 +1118,10 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
   const lost = pg && !!draft.conversationId && !target && draft.conversationId !== dm?.id
   const canDm = scope !== 'channel' && (!!dm || serves('openDm'))
   const missingTarget = lost || (!target && !canDm)
+  // Folded, the form still says where it posts, and who sees it.
+  const room = channels.find((c) => c.id === target)
+  const place = room ? L('ui.routines.inRoom', { name: room.name }) : team && scope === 'channel' ? L('ui.routines.pickAChannel') : L('ui.routines.inTheDm', { name: agent?.name, hasName: agent?.name != null })
+  const postsLine = team ? `${scope === 'channel' ? L('ui.routines.channels') : saved?.owner && saved.owner !== you && ownerName ? L('ui.routines.onlyForOwnername', { ownerName }) : L('ui.routines.justForMe')} · ${place}` : place
   const set = (patch: Partial<Draft>): void => onChange({ ...draft, ...patch })
   const days = draft.schedule.days
   // How a routine at a time repeats: the days of each week, once, on a date, or a day of every month.
@@ -1244,12 +1249,13 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
 
   return (
     <div className="agent-form routine-form">
-      <Card title={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')}>
-        <div className="grid2">
-          <Field label={L('ui.routines.name')}>
-            <input autoFocus value={draft.name} placeholder={L('ui.routines.goodMorning')} onChange={(e) => set({ name: e.target.value })} />
-          </Field>
-          <Field label={L('ui.routines.agent')}>
+      <section className="card" aria-label={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')}>
+        {/* The name is the form's title, typed where it stands. */}
+        <input className="form-title" autoFocus aria-label={L('ui.routines.name')} value={draft.name} placeholder={L('ui.routines.nameTheRoutine')} onChange={(e) => set({ name: e.target.value })} />
+        <Field group={agents.length <= FACES} label={L('ui.routines.whoDoesIt')}>
+          {agents.length <= FACES ? (
+            <AgentFaces label={L('ui.routines.whoDoesIt')} agents={agents} value={draft.agentId} onPick={(id) => set({ agentId: id, conversationId: '' })} />
+          ) : (
             <Select
               aria-label={L('ui.routines.agent')}
               value={agent?.id ?? null}
@@ -1257,8 +1263,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
               options={agents.map((a) => ({ value: a.id, label: a.name + (a.role ? ` · ${a.role}` : '') }))}
               placeholder={L('ui.routines.pickAnAgent')}
             />
-          </Field>
-        </div>
+          )}
+        </Field>
         <Field label={L('ui.routines.whatToDo')} hint={pg ? undefined : L('ui.routines.asYoudWriteItInAMessageIt')}>
           <textarea rows={4} value={draft.prompt} placeholder={pg ? L('ui.routines.sumUpWhatWeDidThisWeekIn') : L('ui.routines.eGGiveMeASummaryOfWhatsOpen')} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>
@@ -1463,6 +1469,8 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
             </p>
           </div>
         )}
+        {/* On PostgreSQL who reads it is always in sight: a channel that went away asks for another there. */}
+        <MoreBox fields title={team ? L('ui.routines.whoSeesItAndWhere') : L('ui.routines.whereToPost')} sub={postsLine} startOpen={pg || (team && scope === 'channel' && !target)}>
         {showScope && (
           <Field group label={L('ui.routines.whoseItIs')} hint={scope === 'channel' ? L('ui.routines.teamsItPostsInTheChannel') : pg ? undefined : L('ui.routines.yoursItRunsOnYourBehalfAnd', { hasOwner: !!(saved?.owner && saved.owner !== you && ownerName), ownerName })}>
             <div className="segmented segmented--wide" role="radiogroup" aria-label={L('ui.routines.whoseItIs')}>
@@ -1502,8 +1510,9 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
             <Toggle label={L('ui.routines.letMeKnow')} on={watch} onChange={(v) => (setWatch(v), saved?.id && watchRoutine(saved.id, v))} />
           </div>
         )}
+        </MoreBox>
         {locked && <AdminOnly>{scope === 'channel' ? L('ui.routines.onlyAnAdminChangesChannel') : L('ui.routines.thisRoutineIsSomeoneElses', { ownerName, hasOwnerName: ownerName != null })}</AdminOnly>}
-        <div className="row row--between">
+        <div className="row row--between form-foot">
           <span className="hint">
             {!available ? L('ui.postgresAgents.serviceOffMention') : pg ? (mode === 'week' ? '' : serverClock()) : t?.kind === 'poll'
               ? L('ui.routines.whatExistsNowDoesntTrigger')
@@ -1523,7 +1532,7 @@ function RoutineForm({ access, draft, onChange, onClose }: { access: Access; dra
             </button>
           </div>
         </div>
-      </Card>
+      </section>
     </div>
   )
 }

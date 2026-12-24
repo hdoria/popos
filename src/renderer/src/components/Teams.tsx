@@ -11,7 +11,7 @@ import type { AccessView } from '../../../shared/administration'
 import { L } from '../../../shared/lang'
 import type { PersonView } from '../../../shared/people-view'
 import { MAX_TEAM_NAME, MAX_TEAMS, teamPersonRefusal, type TeamLosses, type TeamView } from '../../../shared/teams'
-import { isTeam } from '../../../shared/types'
+import { isReleased } from '../../../shared/types'
 import { NoAnswer, Refused } from '../rpc-errors'
 import { call } from '../rpc'
 import { serves } from '../served'
@@ -267,7 +267,7 @@ function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }:
   const moves = (edits || team.right === 'people') && serves('setTeamPeople')
   const grants = edits && serves('setTeamGrants')
   const off = busy || down || stale
-  const agents = allAgents.filter(isTeam)
+  const agents = allAgents.filter(isReleased)
   const channels = openGroups(conversations)
   const agentChange = rebase(agentDraft, team.agents, agents.map((a) => a.id))
   const channelChange = rebase(channelDraft, team.channels, channels.map((c) => c.id))

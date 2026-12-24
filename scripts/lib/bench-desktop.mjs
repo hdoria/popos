@@ -43,7 +43,7 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
     agents: [{ id: agent.id, name: 'Lia', handle: 'lia', role: '', color: 'sky', modelId: 'sonnet', effort: 'low',
       instructions: '', limit: 0, grants: {}, memory: 'auto', archived: false, computer: false }],
     conversations: channels.map(id => ({ id, kind: 'channel', name: id, members: [agent.id], threads: !!calls.threadMessages })),
-    messages, since, ...opening,
+    messages, since, former: [], ...opening,
   }, { name: 'Sam', installation: 'Benchmark', prefs: { language: 'en', theme: 'light', ...prefs }, methods: ['snapshot', 'markRead', ...Object.keys(calls)] })
   snapshot.settings.holidayDecor = false
   const methods = { snapshot: () => snapshot, markRead: () => {}, ...calls }

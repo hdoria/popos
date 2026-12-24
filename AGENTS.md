@@ -4,7 +4,7 @@
 
 Read "Coding standard" in `CONTRIBUTING.md` before writing code. In short:
 
-- **Before you finish:** run `npm run standard:check` and the tests of what you touched, and show the output. Don't claim that something passes without having run it.
+- **Before you finish:** run `npm run verify` (standard, commit messages, tests and build) and show the output. Don't claim that something passes without having run it.
 - **New files** follow the Ultracite format and rules from the first commit. In a file listed in `oxfmt-legacy.json`, keep the style around your change.
 - **Never** loosen a rule, add an entry to `oxlint-suppressions.json` or `oxfmt-legacy.json`, or run `oxlint --suppress-all` to pass a check, and never run `oxlint --fix` on an old file. Change the code. The one exception is a merge from upstream.
 - **Input from outside** (a request, an answer from a service, a file) is `unknown` until validated. No `any`.
