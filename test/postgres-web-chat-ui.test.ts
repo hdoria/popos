@@ -12,6 +12,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { skipFirstSetup } from './helpers/first-setup'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -132,6 +133,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
     await owner.goto(`${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('geral')
     expect(await owner.locator('.workspace__name').first().innerText()).toBe('Pomar')
@@ -207,7 +209,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
     expect(rows.map((r) => r.text)).toEqual(['Bom dia, equipe.', 'Bom dia! Chegando agora.'])
 
     // Only what the server answers, nothing that leads where it doesn't, and no error.
-    const served = ['snapshot', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines', 'listSkills']
+    const served = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'inbox', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'createChannel', 'openPair', 'openDm', 'createAgent', 'updateAgent', 'agentReplies', 'listRoutines', 'listSkills']
     for (const [who, page, w] of [['owner', owner, ownerWatch], ['member', member, memberWatch]] as const) {
       expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
@@ -217,7 +219,7 @@ describe.skipIf(!ready)('the chat in the browser on PostgreSQL', () => {
       const absent = ['Loja', 'Missões', 'Conectores', 'Cofre', 'Enviar feedback', 'Tuca', ...(who === 'member' ? ['Agentes', 'AGENTES'] : [])]
       expect(sidebar, who).toContain('Conhecimento')
       expect(sidebar, who).toContain('Operação')
-      expect(await page.locator('.stack__add, .messages--empty button').count(), who).toBe(0)
+      expect(await page.locator('.in-room__add, .messages--empty button').count(), who).toBe(0)
       for (const word of absent) expect(sidebar, `${who}: ${word}`).not.toContain(word)
       expect(await page.locator('.modal').count(), `${who}: no dialog over the chat`).toBe(0)
       // Pictures and files go with messages on PostgreSQL (test/postgres-message-attachments-web.test.ts).

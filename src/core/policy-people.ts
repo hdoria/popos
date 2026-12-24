@@ -14,7 +14,7 @@ export const ownerError = (): string => L('core.policyPeople.onlyTheTucanosOwner
 
 // What a person may change of the settings without being an admin: how the app looks to them.
 // Each person's own (kept on them, see People.settingsFor); the owner's are the settings themselves.
-export const PERSONAL_SETTINGS: readonly (keyof Settings)[] = ['theme', 'holidayDecor', 'sounds', 'stepsOpen', 'showThinking', 'channelLayout', 'folded', 'sidebarHidden', 'navOrder', 'agentOrder', 'sectorOrder', 'language', 'viewMode', 'emailReminderAt', 'seenVersion', 'onboarding', 'lastImageFolder']
+export const PERSONAL_SETTINGS: readonly (keyof Settings)[] = ['theme', 'skin', 'looksSeen', 'holidayDecor', 'sounds', 'stepsOpen', 'showThinking', 'channelLayout', 'folded', 'sidebarHidden', 'navOrder', 'agentOrder', 'sectorOrder', 'language', 'viewMode', 'reachOut', 'timeZone', 'emailReminderAt', 'seenVersion', 'onboarding', 'lastImageFolder']
 export const isPersonalSetting = (k: string): boolean => (PERSONAL_SETTINGS as readonly string[]).includes(k)
 
 export type Action =
@@ -84,8 +84,6 @@ export const NEEDS: Record<Method, Need> = {
   markRead: 'anyone',
   snapshot: 'anyone',
   artifactText: 'anyone',
-  editMessage: 'anyone',
-  deleteMessage: 'anyone',
   sendMessage: 'anyone',
   react: 'anyone',
   typing: 'anyone',
@@ -94,6 +92,10 @@ export const NEEDS: Record<Method, Need> = {
   runSteps: 'anyone', // each id is checked against what the person reaches (reachMessage)
   stepOutput: 'anyone', // whoever the reply was for, and admins (the core checks)
   stopRun: 'anyone',
+  editMessage: 'target', // whoever wrote it
+  showVersion: 'target', // the same
+  deleteMessage: 'target', // whoever wrote it, or may delete the conversation it is in
+  archiveThread: 'anyone',
   cancelRequest: 'anyone',
   retryRun: 'anyone',
   continueRun: 'anyone',
@@ -107,9 +109,11 @@ export const NEEDS: Record<Method, Need> = {
   openPair: 'anyone',
   setTopic: 'anyone',
   setChannelMembers: 'anyone',
+  setChannelAnswers: 'anyone',
   deleteConversation: 'target', // one's DM; a channel, admins
   openDm: 'anyone',
   createAgent: 'anyone', // PostgreSQL only: the core refuses them
+  releaseAgent: 'anyone',
   draftAgent: 'anyone',
   updateAgent: 'anyone',
   cancelAgentReply: 'anyone',
@@ -263,6 +267,7 @@ export const NEEDS: Record<Method, Need> = {
   answerDecision: 'target', // who may answer the question (Runner.decidable)
   submitDecisions: 'target',
   cancelQuestion: 'target',
+  muteReach: 'target', // whoever the message was written to
   // agents, skills and the team
   setAgentModels: 'admin',
   saveAgent: 'admin',
@@ -284,6 +289,7 @@ export const NEEDS: Record<Method, Need> = {
   saveSkill: 'admin',
   localSkills: 'admin',
   linkSkill: 'admin',
+  linkSkills: 'admin',
   importSkill: 'admin',
   decideSkill: 'admin',
   restoreSkill: 'admin',
@@ -312,6 +318,7 @@ export const NEEDS: Record<Method, Need> = {
   importHermes: 'owner',
   // connectors, harnesses and this computer
   addConnector: 'admin',
+  updateConnector: 'admin',
   removeConnector: 'admin',
   reconnectConnector: 'admin',
   setConnectorToken: 'admin',
@@ -422,6 +429,12 @@ export const NEEDS: Record<Method, Need> = {
   myEmail: 'anyone',
   askMyEmail: 'anyone',
   confirmMyEmail: 'anyone',
+  companySignIn: 'anyone',
+  connectCompanySignIn: 'anyone',
+  disconnectCompanySignIn: 'anyone',
+  myCompanyAccount: 'anyone',
+  linkCompanyAccount: 'anyone',
+  unlinkCompanyAccount: 'anyone',
   suspendPerson: 'anyone',
   reactivatePerson: 'anyone',
   teams: 'anyone',
@@ -431,6 +444,12 @@ export const NEEDS: Record<Method, Need> = {
   setTeamManagers: 'anyone',
   setTeamGrants: 'anyone',
   teamLosses: 'anyone',
+  teamBoards: 'anyone',
+  teamBoard: 'anyone',
+  saveTeamCard: 'anyone',
+  moveTeamCard: 'anyone',
+  removeTeamCard: 'anyone',
+  setTeamColumns: 'anyone',
   aiSettings: 'anyone',
   aiOptions: 'anyone',
   connectAiProvider: 'anyone',
@@ -457,9 +476,15 @@ export const NEEDS: Record<Method, Need> = {
   setConnectionAccess: 'anyone',
   effectiveAccess: 'anyone',
   setMyTheme: 'anyone',
+  setMySkin: 'anyone',
   setMyLanguage: 'anyone',
   setMyFold: 'anyone',
   setMyTyping: 'anyone',
+  // PostgreSQL only, which answers nothing but to the owner.
+  firstSetup: 'anyone',
+  putOffFirstSetup: 'anyone',
+  arrival: 'anyone',
+  endArrival: 'anyone',
   setWorkspacePicture: 'admin',
   leave: 'anyone', // one's own access (the owner is refused in the core)
   setTelegramToken: 'owner', // the phone is the owner's

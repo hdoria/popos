@@ -137,6 +137,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       voice: { event: { type: 'voice' }, is: 'shown' },
       node: { event: { type: 'node', info: { apps: [], folders: ['/Users/ana/segredo'], links: [] } }, is: 'hidden' },
       message: { event: { type: 'message', message }, is: 'hidden' },
+      messages_removed: { event: { type: 'messages_removed', conversationId: 'dm-ana', ids: ['m-dm'], artifacts: [] }, is: 'hidden' },
       delta: { event: { type: 'delta', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       // PostgreSQL's own, addressed there to one person: the SQLite core passes them to no one.
       workspace_picture: { event: { type: 'workspace_picture', picture: null }, is: 'none' },
@@ -154,6 +155,8 @@ describe('G. every event reaches only who may see what it is about', () => {
       ai: { event: { type: 'ai' }, is: 'none' },
       connections: { event: { type: 'connections' }, is: 'none' },
       my_email: { event: { type: 'my_email' }, is: 'none' },
+      team_board: { event: { type: 'team_board', id: 'team' }, is: 'none' },
+      company_sign_in: { event: { type: 'company_sign_in' }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },

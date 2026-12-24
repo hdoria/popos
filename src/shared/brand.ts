@@ -5,6 +5,7 @@
 // can write a rule, a tag or a script. The identity of the install (ids, data, sessions) is never
 // a brand field.
 import { displayNameProblem, PRODUCT, type ProductManifest } from './product'
+import { DEFAULT_SKIN } from './skins'
 
 export interface ThemeSide {
   accent?: string
@@ -206,14 +207,14 @@ export function readPublicBrand(raw: unknown, product: ProductManifest = PRODUCT
 // accent's text on light surfaces, --toast-ink) and the simple face's (--lv-go, --lv-link). Values are
 // the checked #rrggbb colors and colors made from them: a tint for the soft accent, and the accent
 // darkened (light side) or lightened (dark side) until it reads on the surfaces it is drawn over.
-export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--toast-ink', '--link-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
+export const BRAND_VARS = ['--accent', '--accent-soft', '--accent-text', '--notice', '--on-notice', '--toast-ink', '--link-ink', '--primary', '--primary-text', '--lv-go', '--lv-mark', '--lv-link'] as const
 type BrandVars = Partial<Record<(typeof BRAND_VARS)[number], string>>
 
 // The surfaces each side draws text in the accent's color over (styles.css, leve.css and the
 // server's pages, light and dark): the toast and the panels, Leve's page and cards, the invite's page.
 export const SURFACES = {
   light: { app: ['#fffefb', '#f3f0ea', '#f1ece4'], leve: ['#ffffff', '#f4f1eb', '#f9f8f6'], page: ['#f3f0ea', '#fffefb', '#f6f3ee'] },
-  dark: { app: ['#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
+  dark: { app: ['#2c2a27', '#2a2724', '#1a1917', '#121110'], leve: ['#141312', '#1e1d1b', '#2a2928'], page: ['#141312', '#22201e', '#1a1917'] }
 } as const
 // The invite's dark panel and its text, over the brand's glow.
 const PANEL = { fill: '#1d1a16', ink: '#f7f3ec' }
@@ -247,6 +248,9 @@ export function brandVars(theme: BrandTheme, sideName: 'light' | 'dark'): BrandV
     out['--accent'] = side.accent
     out['--accent-soft'] = rgba(side.accent, alpha)
     out['--accent-text'] = side.accentText
+    // The badges of the sidebar.
+    out['--notice'] = side.accent
+    out['--on-notice'] = side.accentText
     const backgrounds = SURFACES[sideName].app
     out['--toast-ink'] = readableOn(side.accent, backgrounds, towardFor(sideName))
     // A hovered wiki link adds --accent-soft over the page or the person's message bubble.
@@ -274,7 +278,9 @@ const block = (selector: string, vars: Record<string, string>): string => {
 // under html:root[data-brand], one step stronger than the native and the holiday rules, and on the
 // same two triggers styles.css uses: the system's scheme unless the person picked one, or their pick.
 // The question card keeps the brand's accent at Christmas too (styles.css paints it orange then).
-// A side the brand leaves out keeps the native colors.
+// A side the brand leaves out keeps the native colors. A look the person picked (skins.ts) keeps its own:
+// the brand dresses the plain one, and counts two attributes more than skins.css does to win there.
+const PLAIN = `:not([data-skin]:not([data-skin='${DEFAULT_SKIN}'],[data-skin='desktop']))`
 export function brandCss(theme: BrandTheme): string {
   const out: string[] = []
   for (const sideName of ['light', 'dark'] as const) {
@@ -284,8 +290,8 @@ export function brandCss(theme: BrandTheme): string {
     const other = sideName === 'light' ? 'dark' : 'light'
     const rulesFor = (root: string): string =>
       [block(`${root},${root} .conversation .ask`, app), block(`${root} .lv`, lv), go ? `${root} .lv-btn--go{color:${vars['--accent-text']}!important}` : ''].join('')
-    const rules = rulesFor(`html:root[data-brand]:not([data-theme='${other}'])`)
-    if (rules) out.push(`@media (prefers-color-scheme: ${sideName}){${rules}}`, rulesFor(`html:root[data-brand][data-theme='${sideName}']`))
+    const rules = rulesFor(`html:root[data-brand]${PLAIN}:not([data-theme='${other}'])`)
+    if (rules) out.push(`@media (prefers-color-scheme: ${sideName}){${rules}}`, rulesFor(`html:root[data-brand]${PLAIN}[data-theme='${sideName}']`))
   }
   return out.join('\n')
 }

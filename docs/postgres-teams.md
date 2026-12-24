@@ -1,6 +1,6 @@
 # Equipes de pessoas no PostgreSQL
 
-Uma equipe tem nome, pessoas, gestores e uma lista do que concede: agentes e canais abertos. Ela existe para dar o mesmo acesso a um grupo sem editar cada pessoa. As equipes não têm relação com os setores, que agrupam agentes.
+Uma equipe tem nome, pessoas, gestores e uma lista do que concede: agentes e canais abertos. Ela existe para dar o mesmo acesso a um grupo sem editar cada pessoa. As equipes não têm relação com os setores, que agrupam agentes. Cada equipe também tem um [quadro](postgres-team-board.md), com colunas e cartões que só ela, o dono e os administradores veem.
 
 As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`. As [telas](#telas) ficam em Pessoas e papéis.
 
@@ -8,12 +8,13 @@ As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`. As [tel
 
 O acesso efetivo de um membro é a [seleção direta](postgres-member-access.md) mais o que cada equipe dele concede. Uma equipe só acrescenta.
 
-**Equipes só fazem diferença para membros com uma seleção (`picked`).** O dono, os administradores e os membros em `all` já veem todos os canais abertos e agentes. Entrar numa equipe não reduz o acesso de ninguém. Para que as equipes definam o que um membro vê, ponha esse membro em `picked`, mesmo com a seleção vazia.
+**Para agentes e canais, equipes só fazem diferença para membros com uma seleção (`picked`).** O [quadro da equipe](postgres-team-board.md) é de quem está nela, com ou sem seleção. O dono, os administradores e os membros em `all` já veem todos os canais abertos e agentes. Entrar numa equipe não reduz o acesso de ninguém. Para que as equipes definam o que um membro vê, ponha esse membro em `picked`, mesmo com a seleção vazia.
 
 Exemplo: Vendas concede o agente de propostas e o canal geral. Operações concede o canal geral. Uma pessoa está nas duas. Ao sair de Vendas, ela perde o agente e mantém o canal.
 
 - Uma equipe nunca abre um canal fechado, uma conversa entre duas pessoas ou uma conversa com agente. O pedido é recusado com a mesma resposta dada a um id que não existe.
 - Se um canal concedido fecha ou é arquivado, ou se um agente é arquivado, a concessão deixa de contar na hora e some das listas. Ela volta a contar se o recurso voltar, como já acontece com a seleção direta.
+- Um [agente em teste](postgres-agents.md#testing-before-the-team-sees-it) só pode ser concedido depois de liberado.
 - Apagar o agente, o canal ou a equipe apaga as concessões.
 - Um membro em `picked` continua sem poder convidar, mesmo que as equipes lhe deem tudo.
 

@@ -7,12 +7,28 @@ import { AGENT_LIMITS } from "../../shared/agents";
 import { EFFORT_NEEDS } from "../../shared/effort";
 import type { AgentService, ReplyOutcome, ReplyRequest } from "./service";
 
+// The longest a call may think for, however much it is asked to.
+export const callLimit = ({ timeoutMs }: { timeoutMs: number }): number =>
+  timeoutMs * EFFORT_NEEDS.high.times;
+
+// The longest whoever asks waits for its turn, in all: the time for every other
+// answer that runs to go ahead of it once, each with its longest call.
+export const waitLimit = (limits: {
+  running: number;
+  timeoutMs: number;
+}): number => callLimit(limits) * Math.max(1, limits.running - 1);
+
 export class CallTime {
-  // How long it has waited for its turn, so far.
+  // How long it has waited for its turn, so far, and the longest of those waits.
   waited = 0;
+  longestTurn = 0;
+  // The longest a call took, without its wait.
+  slowest = 0;
   private readonly longestWait: number;
   private readonly over: () => void;
   private own?: () => number;
+  // When the call in hand began, had it never waited.
+  private began = 0;
   private since?: number;
   private timer?: NodeJS.Timeout;
 
@@ -24,6 +40,7 @@ export class CallTime {
   // A call begins, with what `own` says is left of its own time.
   start(own: () => number): void {
     this.own = own;
+    this.began = Date.now() - this.waited;
     this.within(own());
   }
 
@@ -37,12 +54,17 @@ export class CallTime {
       this.within(this.longestWait - this.waited);
       return;
     }
-    this.waited += Date.now() - (this.since ?? Date.now());
+    const turn = Date.now() - (this.since ?? Date.now());
+    this.waited += turn;
+    this.longestTurn = Math.max(this.longestTurn, turn);
     this.since = undefined;
     this.within(this.own());
   };
 
   end(): void {
+    const took = (this.since ?? Date.now()) - this.waited - this.began;
+    this.slowest = Math.max(this.slowest, took);
+    this.since = undefined;
     this.own = undefined;
     clearTimeout(this.timer);
   }
@@ -64,7 +86,7 @@ export async function askOnce(
 ): Promise<ReplyOutcome> {
   const { timeoutMs } = AGENT_LIMITS;
   const late = new AbortController();
-  const time = new CallTime(timeoutMs * EFFORT_NEEDS.high.times, () => {
+  const time = new CallTime(waitLimit(AGENT_LIMITS), () => {
     late.abort();
   });
   const over =

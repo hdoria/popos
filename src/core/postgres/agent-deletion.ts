@@ -14,7 +14,12 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
     .returning({ id: agents.id })
   if (!changed) return
 
-  await db.update(conversations).set({ agentIds: sql`array_remove(${conversations.agentIds}, ${id})` })
+  // A channel it led goes back to answering only who is mentioned.
+  await db.update(conversations).set({
+    agentIds: sql`array_remove(${conversations.agentIds}, ${id})`,
+    answers: sql`CASE WHEN ${conversations.leadAgentId} = ${id} THEN 'mention' ELSE ${conversations.answers} END`,
+    leadAgentId: sql`nullif(${conversations.leadAgentId}, ${id})`
+  })
     .where(sql`${id} = ANY(${conversations.agentIds})`)
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))

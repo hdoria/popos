@@ -12,12 +12,13 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
 import { MyAiAccountsCard } from './AiAccounts'
 import { AiProvidersCard } from './AiProviders'
+import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
@@ -31,6 +32,7 @@ import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { SkinPicker } from './SkinPicker'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamsCard } from './Teams'
@@ -125,6 +127,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
         {me?.role === 'member' && !down && onPostgres() && serves('myAiAccounts') && <MyAiAccountsCard key={`my-ai-${me.id}`} />}
         {connects && !down && onPostgres() && serves('connections') && <ConnectionsCard key={`connections-${me?.id}`} />}
+        {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">
@@ -181,12 +184,13 @@ function ProfileCard(): ReactNode {
       {picture && <MyPictureRow name={me.name} />}
       {name && <MyNameForm me={me} />}
       {serves('myEmail', 'askMyEmail', 'confirmMyEmail') && <MyEmailRow key={me.id} personId={me.id} />}
+      {serves('myCompanyAccount', 'linkCompanyAccount', 'unlinkCompanyAccount') && onPostgres() && <MyCompanyAccountRow key={`company-${me.id}`} />}
       {serves('typing', 'setMyTyping') && <TypingRow />}
     </Card>
   )
 }
 
-// ---------- my theme and language ----------
+// ---------- my theme, look and language ----------
 
 function AppearanceCard(): ReactNode {
   const theme = useStore((s) => s.settings.theme ?? 'system')
@@ -206,6 +210,7 @@ function AppearanceCard(): ReactNode {
           ))}
         </div>
       </div>
+      {serves('setMySkin') && <SkinPicker onPick={setMySkin} />}
       {onPostgres() && serves('setMyLanguage') && (
         <div className="key-row people-roles__theme">
           <Icon name="globe" />

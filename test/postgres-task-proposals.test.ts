@@ -1,0 +1,637 @@
+// A to-do and a routine an agent proposes on PostgreSQL (docs/postgres-agents.md#tools-and-approvals), through signed-in
+// pages: what the card shows is what the board or the routines keep, only once whoever asked approves it, once however
+// many decide, and by the rule of the screen that makes the same. Nobody else reads it, the team's history says who
+// approved it without its words, and it goes with the person. The AI service is the test's own: nothing reaches the
+// network. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+
+/* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { openAiService } from "../src/core/postgres/openai-responses";
+import type { Transport } from "../src/core/postgres/openai-responses";
+import { TASK_LIMITS } from "../src/core/postgres/tasks";
+import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveTasks } from "../src/server/postgres-tasks";
+import { serveTeamHistory } from "../src/server/postgres-team-history";
+import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import type { AgentReplyView } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
+import { momentOf } from "../src/shared/tool-approvals";
+import type { ToolProposalView } from "../src/shared/tool-approvals";
+import { MAX_AGENT_ROUTINES } from "../src/shared/types";
+import type {
+  ActivityEntry,
+  Agent,
+  Person,
+  Routine,
+  Task,
+} from "../src/shared/types";
+import { openPage, waitFor } from "./helpers/postgres-page";
+import type { Page } from "./helpers/postgres-page";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const KEY = "fixture-ai-key-that-opens-nothing-1234";
+const owner: Person = {
+  about: "",
+  id: FIXTURE.owner,
+  name: "Ana",
+  role: "owner",
+};
+const member: Person = {
+  about: "",
+  id: FIXTURE.member,
+  name: "Bia",
+  role: "member",
+};
+const leaver: Person = {
+  about: "",
+  id: "person-leaver",
+  name: "Caio",
+  role: "member",
+};
+const PEOPLE = new Map([owner, member, leaver].map((p) => [p.id, p]));
+
+interface Asked {
+  input: { content: unknown }[];
+  instructions: string;
+  tools?: { description: string; name: string }[];
+}
+
+const proposing = (
+  args: unknown,
+  name = "create_task"
+): Record<string, unknown> => ({
+  arguments: JSON.stringify(args),
+  call_id: "call_1",
+  id: "fc_1",
+  name,
+  status: "completed",
+  type: "function_call",
+});
+const TASK = {
+  agent_does_it: true,
+  due: "2027-01-15",
+  notes: "Ask about:\n- the price\n- the date",
+  title: "Call the supplier",
+};
+const ROUTINE = {
+  date: null,
+  month_day: null,
+  name: "Prices",
+  request: "Compare the supplier's prices",
+  times: ["17:30", "09:00"],
+  weekdays: [5, 1],
+};
+
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "ok";
+}
+
+function proposed(
+  p: ToolProposalView | undefined
+): Extract<ToolProposalView, { tool: "create_task" }> {
+  if (p?.tool !== "create_task") {
+    throw new Error("No to-do was proposed");
+  }
+  return p;
+}
+
+function proposedRoutine(
+  p: ToolProposalView | undefined
+): Extract<ToolProposalView, { tool: "create_routine" }> {
+  if (p?.tool !== "create_routine") {
+    throw new Error("No routine was proposed");
+  }
+  return p;
+}
+
+const decide = async (
+  page: Page,
+  id: string,
+  decision: "approved" | "refused" = "approved"
+): Promise<string> =>
+  await refusal(page.call("decideApproval", { decision, id }));
+
+const heard = (page: Page, type: "routines_changed" | "tasks"): number =>
+  page.events().filter((e) => e.type === type).length;
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "a to-do and a routine an agent proposes on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let root = "";
+    let sql: Pool;
+    let serial = 0;
+    const pools: Pool[] = [];
+    const running: {
+      http: Server;
+      list: Page[];
+      pages: PostgresChatPages;
+    }[] = [];
+
+    const stop = async (one: (typeof running)[number]): Promise<void> => {
+      for (const page of one.list) {
+        page.close();
+      }
+      await one.pages.stop();
+      one.http.closeAllConnections();
+      one.http.close();
+    };
+
+    // A server whose AI service proposes `args` to whoever asks for it, and says something to anyone else.
+    const server = async (
+      args: unknown = TASK,
+      tool: "create_routine" | "create_task" = "create_task"
+    ) => {
+      const pool = await startInstallation(alpha);
+      pools.push(pool);
+      const asked: Asked[] = [];
+      const transport: Transport = async (_url, { body }) => {
+        // oxlint-disable-next-line no-unsafe-type-assertion -- the server's own request
+        const request = JSON.parse(body) as Asked;
+        asked.push(request);
+        const wants = /a (?:to-do|routine)/u.test(
+          JSON.stringify(request.input.at(-1))
+        );
+        const output = wants
+          ? proposing(args, tool)
+          : {
+              content: [{ text: "Noted", type: "output_text" }],
+              type: "message",
+            };
+        return {
+          json: async () =>
+            await Promise.resolve({ output: [output], status: "completed" }),
+          status: 200,
+        };
+      };
+      const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport);
+      if (service === undefined) {
+        throw new Error("No such model");
+      }
+      const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+        agents: { limits: { timeoutMs: 30_000 }, service },
+        installation: { name: "Pomar" },
+        log: () => {},
+      });
+      serveTasks(pages, pool);
+      serveTeamHistory(pages, pool);
+      await pages.start();
+      // The server's sign-in, in short: whom the header names.
+      const http = createServer((req, res) => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        const who = PEOPLE.get(String(req.headers["x-person"]));
+        if (who === undefined || !pages.handles(url.pathname)) {
+          res.writeHead(401).end();
+          return;
+        }
+        pages.handle(req, res, url, who);
+      });
+      http.listen(0, "127.0.0.1");
+      await once(http, "listening");
+      // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
+      const { port } = http.address() as AddressInfo;
+      const one = { http, list: [] as Page[], pages };
+      running.push(one);
+      const settle = async (): Promise<void> => {
+        await pages.replies.idle();
+        await pages.chat.idle();
+      };
+      return {
+        asked,
+        idle: settle,
+        page: async (who: Person): Promise<Page> => {
+          const page = await openPage(`http://127.0.0.1:${port}`, {
+            "x-person": who.id,
+          });
+          one.list.push(page);
+          return page;
+        },
+        pool,
+        // Their message, answered, and what its answer proposed to them.
+        say: async (
+          page: Page,
+          conversationId: string,
+          text: string
+        ): Promise<ToolProposalView | undefined> => {
+          await page.call("sendMessage", { conversationId, text });
+          await settle();
+          const [last] = await page.call<AgentReplyView[]>("agentReplies", {
+            conversationId,
+          });
+          return last?.proposal;
+        },
+      };
+    };
+
+    // An agent, and this page's own conversation with it.
+    const desk = async (boss: Page, page: Page) => {
+      const agent = await boss.call<Agent>("createAgent", {
+        handle: `desk-${(serial += 1)}`,
+        name: `Desk ${serial}`,
+      });
+      const dm = await page.call<string>("openDm", { agentId: agent.id });
+      return { agent, dm };
+    };
+    const status = async (id: string): Promise<unknown> => {
+      const { rows } = await sql.query<{ status: string }>(
+        "SELECT status FROM tool_approvals WHERE id = $1",
+        [id]
+      );
+      return rows[0]?.status;
+    };
+    const said = async (conversationId: string): Promise<string> => {
+      const { rows } = await sql.query<{ text: string }>(
+        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+        [conversationId]
+      );
+      return rows[0]?.text ?? "";
+    };
+    const permit = async (permissions: readonly string[]): Promise<void> => {
+      await sql.query("UPDATE member_permissions SET permissions = $1", [
+        [...permissions],
+      ]);
+    };
+
+    beforeAll(async () => {
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-to-do-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+      await sql.query(
+        "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 1)",
+        [leaver.id, leaver.name]
+      );
+    }, 300_000);
+
+    afterEach(async () => {
+      for (const one of running.splice(0)) {
+        await stop(one);
+      }
+      await sql.query("DELETE FROM tasks");
+      await sql.query("DELETE FROM routines");
+      await permit(MEMBER_DEFAULTS);
+    }, 60_000);
+
+    afterAll(async () => {
+      for (const pool of [...pools, sql]) {
+        await pool.end();
+      }
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      discardRevocations(defaultRevocations(root));
+    }, 120_000);
+
+    it("keeps on the board exactly what the card showed, only once approved, and tells nobody else", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const card = proposed(await s.say(page, dm, "note a to-do for me"));
+      const spec = s.asked[0]?.tools?.find((t) => t.name === "create_task");
+      expect(spec?.description).toContain(
+        `, ${new Date().toLocaleDateString("sv-SE")}.`
+      );
+      expect(card).toMatchObject({
+        byAgent: true,
+        due: TASK.due,
+        notes: TASK.notes,
+        status: "pending",
+        title: TASK.title,
+      });
+      await expect(said(dm)).resolves.toContain(TASK.title);
+      await expect(page.call("tasks")).resolves.toStrictEqual([]);
+
+      await expect(decide(page, card.id)).resolves.toBe("ok");
+      const [kept, ...rest] = await page.call<Task[]>("tasks");
+      expect(rest).toStrictEqual([]);
+      expect(kept).toMatchObject({
+        agentId: agent.id,
+        dueAt: momentOf(TASK.due),
+        notes: card.notes,
+        title: card.title,
+      });
+      expect(kept).not.toHaveProperty("conversationId");
+      await waitFor("the news of the board", () => heard(page, "tasks") === 1);
+      // Asked last, so that news on its way would be here by now.
+      await expect(boss.call("tasks")).resolves.toStrictEqual([]);
+      expect(heard(boss, "tasks")).toBe(0);
+
+      // The team's history: who approved what of which agent, never its words.
+      const entries = await boss.call<ActivityEntry[]>("activity", {
+        kind: "agent.proposal",
+      });
+      expect(entries).toMatchObject([
+        {
+          detail: { agent: agent.name, tool: "create_task" },
+          kind: "agent.proposal",
+          personId: member.id,
+        },
+      ]);
+      const { rows } = await sql.query("SELECT * FROM activity");
+      expect(JSON.stringify([entries, rows])).not.toContain("supplier");
+
+      // The agent hears what became of it, and does it once she starts it.
+      await s.say(page, dm, "thanks");
+      expect(s.asked.at(-1)?.instructions).toContain(
+        `To-do "${TASK.title}": they approved it and it went to their board.`
+      );
+      await page.call("startTask", { id: kept?.id });
+      await s.say(page, dm, "and?");
+      expect(JSON.stringify(s.asked.at(-1)?.input)).toContain("15 de janeiro");
+      await expect(page.call("tasks")).resolves.toStrictEqual([]);
+    }, 90_000);
+
+    it("makes one to-do however many approve it at once, and none refused, expired or decided by someone else", async () => {
+      const s = await server({ title: TASK.title });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      const decided = L("core.toolApprovals.decided");
+
+      const refused = proposed(await s.say(page, dm, "note a to-do"));
+      await expect(decide(boss, refused.id)).resolves.toBe(
+        L("core.toolApprovals.notFound")
+      );
+      await expect(decide(page, refused.id, "refused")).resolves.toBe("ok");
+      await expect(decide(page, refused.id)).resolves.toBe(decided);
+      const late = proposed(await s.say(page, dm, "note a to-do again"));
+      await sql.query(
+        "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
+        [late.id]
+      );
+      await decide(page, late.id);
+      await expect(status(late.id)).resolves.toBe("expired");
+      await expect(page.call("tasks")).resolves.toStrictEqual([]);
+
+      const one = proposed(await s.say(page, dm, "note a to-do at last"));
+      const again = await s.page(member);
+      const answers = await Promise.all(
+        [page, again, page].map(async (p) => await decide(p, one.id))
+      );
+      expect(answers.toSorted()).toStrictEqual(
+        ["ok", decided, decided].toSorted()
+      );
+      const kept = await page.call<Task[]>("tasks");
+      expect(kept).toMatchObject([{ title: TASK.title }]);
+      // Nobody was picked, and nothing was said of details or a day.
+      for (const none of ["agentId", "notes", "dueAt"]) {
+        expect(kept[0]).not.toHaveProperty(none);
+      }
+    }, 90_000);
+
+    it("follows the board's own limit, and goes on top of what is there", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await sql.query(
+        "INSERT INTO tasks (id, owner, title, position, created_at) SELECT 'full-' || n, $1, 'Busy', n, 1 FROM generate_series(1, $2::int) n",
+        [member.id, TASK_LIMITS.perPerson]
+      );
+      const card = proposed(await s.say(page, dm, "note a to-do"));
+      await expect(decide(page, card.id)).resolves.toBe("ok");
+      await expect(status(card.id)).resolves.toBe("failed");
+      await expect(page.call("tasks")).resolves.toHaveLength(
+        TASK_LIMITS.perPerson
+      );
+      const told = await boss.call<ActivityEntry[]>("activity", {
+        kind: "agent.proposal",
+        personId: member.id,
+      });
+      const before = told.length;
+
+      await page.call("removeTask", { id: "full-1" });
+      const next = proposed(await s.say(page, dm, "note a to-do now"));
+      expect(s.asked.at(-1)?.instructions).toContain("their board is full");
+      await decide(page, next.id);
+      const [top] = await page.call<Task[]>("tasks");
+      expect(top).toMatchObject({ title: TASK.title });
+      const after = await boss.call<ActivityEntry[]>("activity", {
+        kind: "agent.proposal",
+        personId: member.id,
+      });
+      expect(after).toHaveLength(before + 1);
+    }, 90_000);
+
+    it("needs no right to create channels, and ends when they lose the agent before approving", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await permit(["post", "dm_agents", "talk_to_agents"]);
+      const first = proposed(await s.say(page, dm, "note a to-do"));
+      expect(s.asked[0]?.tools?.map((t) => t.name)).toStrictEqual([
+        "create_task",
+        "create_routine",
+        "ask_question",
+      ]);
+      await decide(page, first.id);
+      await expect(page.call("tasks")).resolves.toHaveLength(1);
+
+      const second = proposed(await s.say(page, dm, "note a to-do too"));
+      await permit(["post", "talk_to_agents"]);
+      await decide(page, second.id);
+      await expect(status(second.id)).resolves.toBe("revoked");
+      await expect(page.call("tasks")).resolves.toHaveLength(1);
+    }, 90_000);
+
+    it("says nothing of it where others read, and forgets its words with the person", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(leaver);
+      const { agent } = await desk(boss, page);
+      const { general } = FIXTURE;
+      const card = proposed(
+        await s.say(page, general, `@${agent.handle} note a to-do`)
+      );
+      await expect(said(general)).resolves.toBe(
+        L("shared.toolApprovals.taskProposedInChannel")
+      );
+      const theirs = await boss.call<AgentReplyView[]>("agentReplies", {
+        conversationId: general,
+      });
+      expect(theirs.filter((r) => r.proposal !== undefined)).toStrictEqual([]);
+      expect(JSON.stringify(boss.events())).not.toContain("supplier");
+      await decide(page, card.id);
+      await expect(page.call("tasks")).resolves.toHaveLength(1);
+
+      const staff = new PostgresAdministration(s.pool);
+      await staff.removePerson(owner.id, leaver.id);
+      await staff.purgePerson(owner.id, leaver.id);
+      const { rows } = await sql.query<{ n: number }>(
+        "SELECT (SELECT count(*) FROM tool_approvals WHERE requested_by = $1)::int + (SELECT count(*) FROM tasks WHERE owner = $1)::int AS n",
+        [leaver.id]
+      );
+      expect(rows).toStrictEqual([{ n: 0 }]);
+    }, 90_000);
+
+    it("keeps in their routines exactly what the card showed, once approved, and runs that", async () => {
+      const s = await server(ROUTINE, "create_routine");
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const card = proposedRoutine(await s.say(page, dm, "make me a routine"));
+      expect(card).toMatchObject({
+        name: ROUTINE.name,
+        prompt: ROUTINE.request,
+        schedule: { days: [1, 5], time: "09:00", times: ["09:00", "17:30"] },
+        status: "pending",
+      });
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.routineProposed", { name: ROUTINE.name })
+      );
+      await expect(page.call("listRoutines")).resolves.toStrictEqual([]);
+
+      const again = await s.page(member);
+      const answers = await Promise.all(
+        [page, again].map(async (p) => await decide(p, card.id))
+      );
+      expect(answers.toSorted()).toStrictEqual(
+        ["ok", L("core.toolApprovals.decided")].toSorted()
+      );
+      const [kept, ...rest] = await page.call<Routine[]>("listRoutines");
+      expect(rest).toStrictEqual([]);
+      expect(kept).toMatchObject({
+        agentId: agent.id,
+        conversationId: dm,
+        enabled: true,
+        name: card.name,
+        prompt: card.prompt,
+        schedule: card.schedule,
+        scope: "me",
+      });
+      expect(kept?.nextAt).toBeGreaterThan(Date.now());
+      await waitFor(
+        "the news of the routines",
+        () => heard(page, "routines_changed") === 1
+      );
+      // Asked last, so that news on its way would be here by now.
+      await expect(boss.call("listRoutines")).resolves.toStrictEqual([]);
+      expect(heard(boss, "routines_changed")).toBe(0);
+
+      // The team's history: that she made one of hers, and nothing of it.
+      const entries = await boss.call<ActivityEntry[]>("activity", {
+        personId: member.id,
+      });
+      expect(entries[0]).toMatchObject({
+        detail: { scope: "me" },
+        kind: "routine.created",
+      });
+      const { rows } = await sql.query(
+        "SELECT * FROM activity WHERE detail::text LIKE '%create_routine%' OR detail::text LIKE '%Prices%'"
+      );
+      expect(rows).toStrictEqual([]);
+
+      // The agent hears what became of it. A run reads the request alone, and proposes nothing.
+      await s.say(page, dm, "thanks");
+      expect(s.asked.at(-1)?.instructions).toContain(
+        `Routine "${ROUTINE.name}": they approved it and it went to their routines.`
+      );
+      await page.call("runRoutine", { id: kept?.id });
+      await s.idle();
+      expect(s.asked.at(-1)?.input).toHaveLength(1);
+      expect(JSON.stringify(s.asked.at(-1)?.input)).toContain(ROUTINE.request);
+      expect(s.asked.at(-1)?.tools ?? []).toStrictEqual([]);
+    }, 90_000);
+
+    it("proposes no routine in a channel, even when the service sends one back", async () => {
+      const s = await server(ROUTINE, "create_routine");
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent } = await desk(boss, page);
+      const { general } = FIXTURE;
+      await expect(
+        s.say(page, general, `@${agent.handle} make me a routine`)
+      ).resolves.toBeUndefined();
+      expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
+        "create_channel",
+        "create_task",
+      ]);
+      const { rows } = await sql.query(
+        "SELECT 1 FROM tool_approvals WHERE tool = 'create_routine' AND conversation_id = $1",
+        [general]
+      );
+      expect(rows).toStrictEqual([]);
+    }, 90_000);
+
+    it("follows the editor's limit and its times when they approve, and none refused is kept", async () => {
+      const day = new Date(Date.now() + 86_400_000).toLocaleDateString("sv-SE");
+      const s = await server(
+        { ...ROUTINE, date: day, times: ["09:00"], weekdays: null },
+        "create_routine"
+      );
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+
+      const refused = proposedRoutine(await s.say(page, dm, "a routine"));
+      await decide(page, refused.id, "refused");
+      // Its day went by while the card waited.
+      const late = proposedRoutine(await s.say(page, dm, "a routine again"));
+      await sql.query(
+        `UPDATE tool_approvals SET args = jsonb_set(args, '{schedule,date}', '"2020-01-15"') WHERE id = $1`,
+        [late.id]
+      );
+      await expect(decide(page, late.id)).resolves.toBe("ok");
+      await expect(status(late.id)).resolves.toBe("failed");
+      await expect(page.call("listRoutines")).resolves.toStrictEqual([]);
+
+      for (let n = 1; n <= MAX_AGENT_ROUTINES; n += 1) {
+        await page.call("saveRoutine", {
+          routine: {
+            agentId: agent.id,
+            conversationId: dm,
+            enabled: true,
+            name: `Busy ${n}`,
+            prompt: "Look",
+            schedule: { days: [1], time: "09:00" },
+          },
+        });
+      }
+      const full = proposedRoutine(await s.say(page, dm, "one more a routine"));
+      await expect(decide(page, full.id)).resolves.toBe("ok");
+      await expect(status(full.id)).resolves.toBe("failed");
+      await expect(page.call("listRoutines")).resolves.toHaveLength(
+        MAX_AGENT_ROUTINES
+      );
+      await s.say(page, dm, "and now?");
+      expect(s.asked.at(-1)?.instructions).toContain(
+        "all the routines you may run"
+      );
+    }, 90_000);
+  }
+);

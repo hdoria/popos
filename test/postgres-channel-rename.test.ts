@@ -307,7 +307,7 @@ describe.skipIf(!PROOF)('renaming a channel on PostgreSQL', () => {
   it('serves renameChannel to signed-in pages, checks its params at the door, and checks the topic', async () => {
     const s = await server()
     const answers = channelMethods(s)
-    expect([...answers.keys()].sort()).toEqual(['createChannel', 'deleteConversation', 'leaveChannel', 'openPair', 'passChannel', 'renameChannel', 'restoreChannel', 'setChannelMembers', 'setThreads', 'setTopic'])
+    expect([...answers.keys()].sort()).toEqual(['createChannel', 'deleteConversation', 'leaveChannel', 'openPair', 'passChannel', 'renameChannel', 'restoreChannel', 'setChannelAnswers', 'setChannelMembers', 'setThreads', 'setTopic'])
     const jon = await newcomer(s, 'Jon Ficticio')
     const id = (await answers.get('createChannel')!({ person: { id: jon }, params: { name: 'do-jon' }, now: Date.now() })) as string
     await answers.get('renameChannel')!({ person: { id: jon }, params: { id, name: 'do-jon-novo' }, now: Date.now() })

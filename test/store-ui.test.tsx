@@ -537,7 +537,7 @@ describe('the ways into the store', () => {
     await draw(<Sidebar />, { agents: [agent('a1', 'lia')], conversations: [{ id: 'c1', kind: 'channel', name: 'geral', members: ['a1'] }] })
     const labels = all('.rail__row .rail__label').map((x) => x.textContent)
     expect(labels.slice(-2)).toEqual(['Operação', 'Loja'])
-    expect(row()!.querySelector('.rail__new')!.textContent).toBe('NOVO')
+    expect(row()!.querySelector('.rail__new')!.textContent).toBe('Novo')
     await click(row()!)
     expect(navigate).toHaveBeenCalledWith({ kind: 'store' })
     await draw(<Sidebar />, { agents: [agent('a1', 'lia')], view: { kind: 'store', item: TEAM } })

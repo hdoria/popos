@@ -15,7 +15,7 @@ Object.assign(globalThis, {
 })
 
 const older: Method[] = ['peopleAndRoles', 'setMyTheme']
-const methods: Method[] = [...older, 'setMyLanguage', 'setMyFold']
+const methods: Method[] = [...older, 'setMySkin', 'setMyLanguage', 'setMyFold']
 const me = { id: 'a', role: 'member', name: 'Ana', about: '' }
 const people = [me, { id: 'b', role: 'owner', name: 'Bia', about: '' }]
 const desk = toAgent({ id: 'desk', name: 'Desk', handle: 'desk', instructions: '', wiki: 'none', archived: true, createdAt: 1, updatedAt: 2 }, true)
@@ -74,6 +74,17 @@ it('offers the app languages beside the theme and applies only the confirmed lan
   expect(lang()).toBe('en')
   expect(radio('en').getAttribute('aria-checked')).toBe('true')
   expect(store.getState().settings.folded).toEqual(settings.folded)
+})
+
+it('offers every look, starts on the plain one and shows the picked one at once', async () => {
+  await act(async () => root.render(<PeopleRolesPage />))
+  const looks = () => [...document.querySelectorAll<HTMLButtonElement>('.people-roles .skins__one')]
+  const on = () => looks().filter(el => el.getAttribute('aria-checked') === 'true').map(el => el.textContent)
+  expect(looks().map(el => el.textContent)).toStrictEqual(['Mata', 'Praia', 'Ipê', 'Sertão', 'Serra', 'Cidade', 'Olinda', 'Papel'])
+  expect(on()).toStrictEqual(['Papel'])
+  await click(looks()[5]!)
+  expect(write).toHaveBeenCalledExactlyOnceWith('setMySkin', { skin: 'cidade' })
+  expect(on()).toStrictEqual(['Cidade'])
 })
 
 it('writes only the clicked section and interprets the archived mark as open', async () => {

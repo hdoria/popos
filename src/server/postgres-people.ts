@@ -13,12 +13,15 @@
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
+import { endArrival } from '../core/postgres/arrival'
+import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
 import type { InviteEmails } from '../core/postgres/invite-email'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
 import { L, LANGS } from '../shared/lang'
 import { isPersonalFold, isTheme } from '../shared/people-view'
+import { isSkin } from '../shared/skins'
 import { isPersonPictureContent } from '../shared/person-picture'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { Method, Params, Result } from '../shared/rpc'
@@ -206,7 +209,7 @@ export function servePeople(
 
   // Derive the change from the locked row, never a tab's copy of the full settings.
   // Setting a mark twice is harmless. Concurrent changes to other sections survive.
-  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }): Promise<void> => {
+  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMySkin'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }): Promise<void> => {
     const mark = 'key' in change
     const patch = mark
       ? `jsonb_build_object('folded',
@@ -226,6 +229,12 @@ export function servePeople(
     if (!isTheme(theme)) refuse('invalid')
     await saveDisplay(person.id, { theme })
   })
+  on('setMySkin', async (person, { skin }) => {
+    if (!isSkin(skin)) {
+      refuse('invalid')
+    }
+    await saveDisplay(person.id, { skin })
+  })
   on('setMyLanguage', async (person, { language }) => {
     if (!LANGS.includes(language)) refuse('invalid')
     await saveDisplay(person.id, { language })
@@ -236,6 +245,17 @@ export function servePeople(
   })
   on('setMyTyping', async (person, { hidden }) => {
     await saveDisplay(person.id, { typingHidden: hidden })
+  })
+
+  // What a new installation still lacks, for its owner (src/shared/first-setup.ts).
+  on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available'))
+  on('putOffFirstSetup', async (person, { later }) => {
+    await putOffFirstSetup(pool, person.id, later)
+  })
+  // What receives someone an invite brought (src/shared/arrival.ts).
+  on('arrival', async (person) => await pages.replies.arrival(person.id))
+  on('endArrival', async (person) => {
+    await endArrival(pool, person.id)
   })
 }
 

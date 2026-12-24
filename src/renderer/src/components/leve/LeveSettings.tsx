@@ -5,6 +5,7 @@
 // devices and how the app looks to them) and "Da empresa", which only whoever looks after the Tucano sees.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, LANGS, langName } from '../../../../shared/lang'
+import { REACH_PER_DAY } from '../../../../shared/types'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { message as errorText } from '../Invite'
@@ -124,6 +125,12 @@ function SoundRow(): ReactNode {
   return <Row icon="bell" color="var(--c-rose)" title={L('ui.leve.leveSettings.soundOnNotifications')} sub={L('ui.leve.leveSettings.whenSomeoneNeedsYouOrFinishes')} right={<Toggle on={sounds !== false} label={L('ui.leve.leveSettings.soundOnNotifications')} onChange={(v) => updateSettings({ sounds: v })} />} />
 }
 
+// Whether a colleague may write first, about something stopped on this person (src/core/reach.ts).
+function ReachRow(): ReactNode {
+  const on = useStore((s) => s.settings.reachOut)
+  return <Row icon="thread" color="var(--c-indigo)" title={L('ui.leve.leveSettings.teamWritesToYouFirst')} sub={L('ui.leve.leveSettings.atMostNADay', { n: REACH_PER_DAY })} right={<Toggle on={on !== false} label={L('ui.leve.leveSettings.teamWritesToYouFirst')} onChange={(v) => updateSettings({ reachOut: v })} />} />
+}
+
 function ThemeRow(): ReactNode {
   const theme = useStore((s) => s.settings.theme ?? 'system')
   return (
@@ -230,7 +237,6 @@ export function LeveSettings(): ReactNode {
 }
 
 function SoloSettings(): ReactNode {
-  const settings = useStore((s) => s.settings)
   const owner = useStore(amOwner)
   const admin = useStore(amAdmin)
   const updates = useUpdate() !== null
@@ -255,6 +261,7 @@ function SoloSettings(): ReactNode {
 
       <Group title={L('ui.leve.leveSettings.notifications')}>
         <SoundRow />
+        <ReachRow />
       </Group>
 
       <Group title={L('ui.leve.leveSettings.appearance')}>
@@ -284,11 +291,6 @@ function SoloSettings(): ReactNode {
       </Group>
 
       <div className="lv-set__foot">
-        {admin && (
-          <button className="lv-link" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: false } })}>
-            {L('ui.leve.leveSettings.seeTheIntroductionAgain')}
-          </button>
-        )}
         <button className="lv-link" onClick={() => void startWithTuca(L('ui.leve.leveSettings.iNeedHelpWithTucano'))}>
           {L('ui.leve.leveSettings.help')}
         </button>
@@ -414,7 +416,6 @@ function TeamGroup({ title, lead, only, note, children }: { title: string; lead:
 }
 
 function TeamSettings(): ReactNode {
-  const settings = useStore((s) => s.settings)
   const admin = useStore(amAdmin)
   const you = useStore((s) => s.you)
   const name = useStore((s) => youPerson(s)?.name ?? s.me.name)
@@ -457,6 +458,7 @@ function TeamSettings(): ReactNode {
         <EditRow icon="user" color="#8e8e93" title={L('ui.leve.leveSettings.name')} sub={L('ui.leve.leveSettings.whatTheTeamAndTheOtherPeople')} value={name} save={rename} />
         <LanguageRow />
         <SoundRow />
+        <ReachRow />
         <ThemeRow />
         <Row
           icon="laptop"
@@ -514,11 +516,6 @@ function TeamSettings(): ReactNode {
       </Calm>
 
       <div className="lv-set__foot">
-        {admin && (
-          <button className="lv-link" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: false } })}>
-            {L('ui.leve.leveSettings.seeTheIntroductionAgain')}
-          </button>
-        )}
         <button className="lv-link" onClick={() => void startWithTuca(L('ui.leve.leveSettings.iNeedHelpWithTucano'))}>
           {L('ui.leve.leveSettings.help')}
         </button>

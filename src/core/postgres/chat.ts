@@ -50,7 +50,7 @@
 // from the pages of whoever left, as setChannelPeople's is. Nothing is written in a channel set aside, by a person or
 // an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
-// its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
+// its readers get their details on it; agents get them only when the person asked for it on the message that calls them
 // (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -101,7 +101,7 @@ export interface SentMessage {
   team: boolean
   replyThreadId: string | undefined
   ownerId: string
-  // The person asked to send this message's pictures and PDFs to the agent it calls.
+  // The person asked to send this message's pictures and PDFs to the agents it calls.
   shareFiles?: boolean
   sharePersonalDocs?: boolean
 }
@@ -152,7 +152,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate; picked?: Message['picked'] })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -349,8 +349,8 @@ export class PostgresChat {
       }
       if (!typed && !attachments.length) return undefined
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
-      // Files go to an agent only from a DM: a channel's message calls no agent with them.
-      if (p.shareFiles && conversation.kind !== 'dm') throw new Refusal(L('core.postgresAgentFiles.dmOnly'))
+      // Between two people nothing calls an agent. Anywhere else, agent-replies.ts knows whom the message calls.
+      if (p.shareFiles && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       const threadId = target ?? question?.threadId
@@ -401,13 +401,14 @@ export class PostgresChat {
 
   // An agent's message in a conversation, written as a person's is: blank text writes nothing, and a `threadId` that
   // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
-  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the message written.
-  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
+  // no one had mentioned it. Returns the message written.
+  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string; picked?: Message['picked'] }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }) }
+      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}) }
     })
   }
 
@@ -606,6 +607,9 @@ export class PostgresChat {
           message.routine = w.run
           to.unread = []
         }
+        if (w.by === 'agent' && w.picked) {
+          message.picked = w.picked
+        }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread)
         const told = w.by === 'agent' ? w.gate.notify : undefined
@@ -616,8 +620,8 @@ export class PostgresChat {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
-          // File-only DMs still require permission to talk privately to that agent.
-          if (message.text || conv.kind === 'dm') {
+          // File-only DMs still require permission to talk privately to that agent. Files asked to go need someone to go to.
+          if (message.text || conv.kind === 'dm' || w.shareFiles) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
             await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
@@ -719,7 +723,7 @@ export async function place(c: PoolClient, personId: string, conversationId: str
 }
 
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })

@@ -3,7 +3,7 @@ import type { CoreEvent, Method, Params, Request, Result, Wire } from '../../sha
 import type { UpdateState } from '../../shared/types'
 import type { OmarchyState } from '../../shared/omarchy'
 import type { WorkspaceList, WorkspaceParts } from '../../shared/workspaces'
-import type { DesktopPlaces, Place } from '../../shared/servers'
+import type { DesktopPlaces, Place, ServerFace } from '../../shared/servers'
 import { NoAnswer, Refused } from './rpc-errors'
 import { serves } from './served'
 
@@ -19,6 +19,7 @@ declare global {
         duplicate: (id: string, name?: string, parts?: WorkspaceParts) => Promise<string>
         setPaused: (paused: boolean, id?: string) => Promise<void>
         switch: (id: string) => Promise<void>
+        rename: (id: string, name: string) => Promise<void>
         setPicture: (id: string, picture: string) => Promise<void>
         subscribe: (cb: (list: WorkspaceList) => void) => () => void
       }
@@ -53,6 +54,8 @@ declare global {
         go: (place: Place) => void
         own: (on: boolean) => void
         os: string // the desktop's process.platform: 'darwin' keeps room for the window's buttons
+        // This server's name and picture, for the others' rail. An older app has none.
+        face?: (face: ServerFace) => void
       }
       onCoreDown?: (cb: () => void) => void // desktop only: a browser reloads on its own
       // desktop, on a Mac: a mouse whose side buttons play the page swipe (Logi Options+) arrives

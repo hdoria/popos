@@ -97,6 +97,28 @@ describe("a server's page in the desktop app", () => {
     expect(desk.own).toHaveBeenLastCalledWith(false)
   })
 
+  it.each([
+    [undefined, undefined],
+    [true, 'mac'],
+    [false, undefined]
+  ])("leaves room for a Mac's window buttons only while they are over the page: %s", async (windowButtons, mark) => {
+    desk.list.mockResolvedValueOnce(windowButtons === undefined ? places : { ...places, windowButtons })
+    await onServer()
+    expect(document.documentElement.dataset.os).toBe(mark)
+    await act(async () => {
+      root.render(<div />)
+    })
+    expect(document.documentElement.dataset.os).toBeUndefined()
+  })
+
+  it("has the way to the app's own page when the app takes its bar away", async () => {
+    desk.list.mockResolvedValueOnce({ ...places, windowButtons: true })
+    await onServer()
+    await click(document.querySelector('.workspace-picker__button')!)
+    await click(item('Conectar a um servidor'))
+    expect(desk.go).toHaveBeenLastCalledWith({ kind: 'connect' })
+  })
+
   it("keeps the app's bar when the app gives no places (it couldn't answer)", async () => {
     desk.list.mockResolvedValueOnce(null as unknown as DesktopPlaces)
     await onServer()

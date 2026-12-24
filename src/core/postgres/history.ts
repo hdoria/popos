@@ -15,7 +15,7 @@
 // Searches don't take the local core's 'busy' pause.
 import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { visibleAgentIds } from '../../shared/access'
+import { seesAgent } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
@@ -41,7 +41,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at'
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at, picked'
 
 // Who reads, as the database has them now.
 interface Reader {
@@ -206,7 +206,7 @@ function pageFor(r: Reader, conv: Conversation, messages: Message[]): Message[] 
   return [{ id: `heritage:${conv.id}`, conversationId: conv.id, author: { kind: 'system' }, text: L('core.people.earlierHistoryVisibleToThe'), at: r.limit }, ...shown]
 }
 
-const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids,
+const CONVERSATION = `SELECT c.id, c.kind, c.name, c.closed, c.label, c.pair, c.owner, c.created_by, c.created_at, c.topic, c.threads, c.archived, c.kept_at, c.agent_ids, c.answers, c.lead_agent_id,
          coalesce(json_agg(json_build_object('id', cp.person_id, 'since', cp.joined_at) ORDER BY cp.joined_at, cp.person_id)
            FILTER (WHERE cp.person_id IS NOT NULL), '[]') AS people
     FROM conversations c LEFT JOIN conversation_people cp ON cp.conversation_id = c.id`
@@ -248,7 +248,6 @@ interface SearchNames {
 // A shared channel can contain an answer by an agent the reader cannot see.
 // Resolve only visible names, including a DM's agent when the person wrote the hit.
 async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
-  const allowed = visibleAgentIds(person, [])
   const ids = new Set<string>()
   const routineIds: string[] = []
   for (const m of hits) {
@@ -257,7 +256,7 @@ async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversa
     if (m.author.kind === 'agent') ids.add(m.author.id)
     if (m.author.kind === 'routine') routineIds.push(m.author.id)
   }
-  const visible = [...ids].filter(id => !allowed || allowed.has(id))
+  const visible = [...ids].filter(id => seesAgent(person, [], id))
   const authors = visible.length ? await drizzleOn(c).select({ id: agents.id, name: agents.name }).from(agents).where(inArray(agents.id, visible)) : []
   const everyone = (await c.query<{ id: string; name: string }>('SELECT id, name FROM people')).rows
   const routines = routineIds.length ? (await c.query<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ANY($1)', [routineIds])).rows : []

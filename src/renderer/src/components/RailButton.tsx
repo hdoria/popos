@@ -10,6 +10,8 @@ interface RailButtonProps {
   badge?: number;
   children: ReactNode;
   className?: string;
+  /** What the active one is, for a screen reader: the page, unless said. */
+  current?: "page" | "true";
   /** A mission or a release just brought it: a dot until it is opened. */
   fresh?: boolean;
   /** A second line under the name. */
@@ -27,6 +29,7 @@ export const RailButton = ({
   badge = 0,
   children,
   className = "",
+  current = "page",
   fresh = false,
   hint,
   hub,
@@ -36,7 +39,7 @@ export const RailButton = ({
   onClick,
 }: RailButtonProps): ReactNode => (
   <button
-    aria-current={active ? "page" : undefined}
+    aria-current={active ? current : undefined}
     aria-expanded={menuOpen}
     aria-haspopup={menuOpen === undefined ? undefined : "menu"}
     className={`rail__item ${active ? "is-active" : ""} ${className}`}

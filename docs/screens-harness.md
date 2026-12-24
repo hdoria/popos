@@ -20,8 +20,14 @@ covers real storage, access and delivery.
 `node scripts/screens.mjs teams` draws the [team screens](postgres-teams.md#telas). Its fake server applies
 each change to its own lists, so the story also creates a team, adds a person and removes them.
 
+`node scripts/screens.mjs team-board` draws [a team's board](postgres-team-board.md#on-the-page) in both themes and on a phone:
+the columns, an open card, a change someone else made meanwhile and the window that edits the columns.
+
 `node scripts/screens.mjs suspension` draws the [suspended accounts](postgres-suspension.md#rpc-e-tela): the list, the
 confirmation, the new link and the history, in both themes and on a narrow window.
+
+`node scripts/screens.mjs looks` draws the [colors and landscapes](postgres-administration.md) in both themes, the
+choice in People and roles, the workspace's menu, the notifications and the drawer of a narrow window.
 
 ## Compare builds
 

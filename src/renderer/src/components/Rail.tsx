@@ -1,7 +1,8 @@
-// The narrow column of icons at the window's left edge: search, the activity
-// bell, the pages (Aprovações, Quadro, Conhecimento, Operação, Loja) and the
-// settings at its foot. The conversations are the column beside it
-// (Sidebar.tsx), which can be hidden while the rail stays.
+// The narrow column of icons at the window's left edge: the servers, when there
+// is more than one (RailServers.tsx), search, the activity bell, the pages
+// (Aprovações, Quadro, Conhecimento, Operação, Loja) and the settings at its
+// foot. The conversations are the column beside it (Sidebar.tsx), which can be
+// hidden while the rail stays.
 import { useCallback, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
@@ -23,14 +24,15 @@ import {
   updateSettings,
   useStore,
 } from "../store";
-import { ActivityButton } from "./Activity";
 import { useDesktopLayout } from "./DesktopBar";
 import { ContextMenu } from "./Dialogs";
 import type { MenuItem, MenuState } from "./Dialogs";
 import { Glyph, hubOf, hubTab, openHub, useHubTabs } from "./Hubs";
 import type { HubId } from "./Hubs";
 import { useSidebarParts } from "./Missions";
+import { NoticesButton } from "./Notices";
 import { RailButton } from "./RailButton";
+import { RailServers } from "./RailServers";
 import {
   setHidden,
   topLabel,
@@ -307,6 +309,7 @@ export const Rail = (): ReactNode => {
       aria-label={L("ui.rail.pages")}
       className={`rail ${menu ? "is-menu-open" : ""}`}
     >
+      <RailServers />
       {desktop && (
         <>
           <RailButton
@@ -318,7 +321,7 @@ export const Rail = (): ReactNode => {
           >
             <Icon name="search" size={GLYPH} />
           </RailButton>
-          <ActivityButton />
+          <NoticesButton />
           <hr className="rail__sep" />
         </>
       )}

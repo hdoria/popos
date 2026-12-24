@@ -1,13 +1,14 @@
 // The caller holds the administration lock and has checked who may remove or purge.
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
+import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
+  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, teamCards, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -41,10 +42,14 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
       SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING`, [id, now])
 
   await forgetEmailOf(c, id)
+  await forgetCompanyAccount(c, id)
   await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
   await clearPersonalItems(db, id)
   // What the installation spent stays, without whom it was for.
   await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
+  // So do the cards of a team's board, without who was on them or wrote them.
+  await db.update(teamCards).set({ personId: null }).where(eq(teamCards.personId, id))
+  await db.update(teamCards).set({ createdBy: null }).where(eq(teamCards.createdBy, id))
   await db.delete(documentArrivals).where(eq(documentArrivals.personId, id))
   await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
@@ -54,12 +59,12 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
-  // In channels the private direction for a retry goes, and what they were asked to approve in a service, whose
-  // arguments only they could read. Published answers stay.
+  // In channels the private direction for a retry goes, and what they were asked to approve in a service or for their
+  // board, whose words only they could read. Published answers stay.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'service_propose')))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))

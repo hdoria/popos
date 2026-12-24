@@ -136,6 +136,17 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.new-agent__test {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 10px;
+  font-size: 13px;
+}
+.new-agent__test .hint {
+  display: block;
+  margin: 2px 0 0;
+}
 .new-agent__more summary {
   padding: 6px 0;
   font-size: 13px;
@@ -187,6 +198,19 @@
   max-width: 420px;
   text-align: center;
 }
+.agent-first--questions {
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 460px;
+  padding: 0 20px;
+}
+.agent-first--questions .btn {
+  height: auto;
+  min-height: 40px;
+  padding: 9px 16px;
+  white-space: normal;
+}
 .agent-first__places {
   display: flex;
   flex-wrap: wrap;
@@ -202,6 +226,31 @@
   width: calc(100% - 40px);
   margin: 0 auto 8px;
   box-sizing: border-box;
+}
+.agent-status.agent-test {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 10px;
+  max-width: calc(var(--chat-w) - 56px);
+  width: calc(100% - 56px);
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.agent-test > .icon {
+  color: var(--warn);
+}
+.agent-test__text {
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
+.agent-test__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .agent-status.is-off {
   flex-direction: row;

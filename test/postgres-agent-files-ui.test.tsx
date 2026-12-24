@@ -1,11 +1,11 @@
 // The composer's choice to send a message's pictures and PDFs to an agent on PostgreSQL (src/shared/agent-files.ts):
-// offered only in a DM with an agent that answers, once a picture or PDF is attached; off until the person ticks it,
-// for that message alone. The server decides what goes; this checks only what the page offers and sends.
+// offered only where the message calls an agent that answers, once a picture or PDF is attached; off until the person
+// ticks it, for that message and those agents alone. The server decides what goes; this checks only what the page offers and sends.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Agent, Conversation } from '../src/shared/types'
+import type { Agent, Conversation, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
 import { setAgentAccess } from '../src/renderer/src/postgres-agents'
@@ -33,15 +33,19 @@ const { Composer } = await import('../src/renderer/src/components/Conversation')
 const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
 
 const lia = { id: 'a1', name: 'Lia', handle: 'lia', role: '', color: 'sky', instructions: '', modelId: '', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false } as Agent
+const rex = { ...lia, id: 'a2', name: 'Rex', handle: 'rex' }
 const dm = { id: 'dm1', kind: 'dm', name: 'a1', members: ['a1'] } as unknown as Conversation
 const channel = { id: 'ch1', kind: 'channel', name: 'geral', members: [] } as unknown as Conversation
+const pair: Conversation = { ...channel, id: 'par', name: '', pair: true, people: [{ id: 'ana', since: 0 }, { id: 'bia', since: 0 }] }
+const ana: Person = { id: 'ana', name: 'Ana', role: 'member', about: '' }
+const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
 const picture = { name: 'foto.png', mime: 'image/png', data: 'iVBORw0KGgo=', url: 'blob:foto' }
 const notes = { name: 'notas.txt', mime: '', data: 'eA==', url: '' }
 const pdf = { name: 'nota.pdf', mime: '', data: 'JVBERi0=', url: '' }
 
 let root: Root
 beforeEach(() => {
-  fake = { ...base, ready: true, people: [{ id: 'ana', name: 'Ana', role: 'member', about: '' }], you: 'ana', agents: [lia], conversations: [dm, channel], messages: {}, settings: {} } as unknown as State
+  fake = { ...base, ready: true, people: [ana], you: 'ana', agents: [lia, rex], conversations: [dm, channel, pair], messages: {}, settings: {} } as unknown as State
   sent.length = 0
   setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } } as never)
   setAgentAccess({ service: 'available', manage: false })
@@ -49,7 +53,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount())
-  for (const id of ['dm1', 'ch1']) {
+  for (const id of ['dm1', 'ch1', 'par']) {
     draftFor(id).setItems([])
     draftFor(id).setText('')
   }
@@ -68,7 +72,12 @@ const tick = async (): Promise<void> => {
     box.dispatchEvent(new window.Event('click', { bubbles: true }))
   })
 }
-const submit = async (): Promise<void> => {
+const type = async (text: string): Promise<void> => {
+  await act(async () => {
+    draftFor('ch1').setText(text)
+  })
+}
+const submit = async (id = dm.id): Promise<void> => {
   const field = document.querySelector('textarea')!
   const proto = window.HTMLTextAreaElement.prototype as unknown as { attachEvent?: () => void; detachEvent?: () => void }
   proto.attachEvent ??= () => {}
@@ -81,7 +90,7 @@ const submit = async (): Promise<void> => {
   await act(async () => {
     field.dispatchEvent(e)
     // Enter starts the send without awaiting the attachment digest or the acknowledgement.
-    await expect.poll(() => draftFor(dm.id).read().sending).toBe(false)
+    await expect.poll(() => draftFor(id).read().sending).toBe(false)
   })
 }
 const shareOf = (): unknown => sent[0]?.[8]
@@ -131,9 +140,92 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(choice()?.checked).toBe(false)
   })
 
-  it('is not offered in a channel, on SQLite, or when agents don’t answer here', async () => {
-    await act(async () => draftFor('ch1').setItems([picture]))
+  it('is offered in a channel only while the message calls an agent, for the ones it calls', async () => {
+    fake = { ...fake, people: [ana, bia] }
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+    })
     await render('ch1', [lia])
+    expect(choice()).toBeNull()
+    await type('look, everyone')
+    expect(choice()).toBeNull()
+    await type('@nobody look')
+    expect(choice()).toBeNull()
+    await type('@lia look')
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
+    await tick()
+    // More words for the same agent keep it; another agent, or none, needs a new click.
+    await type('@lia look at this')
+    expect(choice()?.checked).toBeTruthy()
+    await type('@lia @rex look at this')
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toMatch(/Lia.+Rex/u)
+    await type('@lia look at this')
+    expect(choice()?.checked).toBeFalsy()
+    await tick()
+    await type('look at this')
+    expect(choice()).toBeNull()
+    await type('@lia look at this')
+    expect(choice()?.checked).toBeFalsy()
+    await tick()
+    await submit('ch1')
+    expect(shareOf()).toBeTruthy()
+  })
+
+  // It answers only in a DM until it is released, so a channel never sends it anything.
+  it('is not offered in a channel for an agent still in test', async () => {
+    fake = { ...fake, agents: [lia, { ...rex, testing: true }] }
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+    })
+    await render('ch1', [lia])
+    await type('@rex look')
+    expect(choice()).toBeNull()
+    await type('@lia @rex look')
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
+    expect(document.querySelector('.composer__bar')?.textContent).not.toContain('Rex')
+  })
+
+  it('is offered without an @ where a channel’s one agent answers someone alone', async () => {
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+      draftFor('ch1').setText('what does it say?')
+    })
+    await render('ch1', [lia, rex])
+    expect(choice()).toBeNull()
+    await render('ch1', [lia])
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
+    // No words, nobody called.
+    await type('')
+    expect(choice()).toBeNull()
+  })
+
+  // The server calls no one with the files there, and would refuse the message (channel-routing.ts).
+  it('is offered only with an @ where someone chose who answers', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'setChannelAnswers'] } })
+    fake = { ...fake, conversations: [dm, { ...channel, members: ['a1'], answers: 'lead', lead: 'a1' }, pair] }
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+      draftFor('ch1').setText('what does it say?')
+    })
+    await render('ch1', [lia])
+    expect(choice()).toBeNull()
+    await type('@lia what does it say?')
+    expect(choice()?.checked).toBeFalsy()
+    fake = { ...fake, conversations: [dm, { ...channel, members: ['a1'], answers: 'mention' }, pair] }
+    await type('what does it say?')
+    expect(choice()).toBeNull()
+  })
+
+  it('is not offered between two people, on SQLite, or when agents don’t answer here', async () => {
+    await act(async () => {
+      draftFor('par').setItems([picture])
+      draftFor('par').setText('@lia look')
+    })
+    await render('par', [])
     expect(choice()).toBeNull()
     await act(async () => root.unmount())
 

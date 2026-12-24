@@ -9,6 +9,7 @@ import type { AgentReplyView } from '../src/shared/agents'
 import { L } from '../src/shared/lang'
 import type { ToolProposalView } from '../src/shared/tool-approvals'
 import type { Agent } from '../src/shared/types'
+import { describeSchedule } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
 const calls: { method: string; params: unknown }[] = []
@@ -39,6 +40,8 @@ const proposal = (more: Partial<Extract<ToolProposalView, { tool: 'create_channe
 const reply = (p?: ToolProposalView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', createdAt: 1, ...(p ? { proposal: p } : {}) })
 const why = (): (string | null)[] => [...document.querySelectorAll('[data-proposal="p1"] .approval__why')].map((p) => p.textContent)
 const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
+const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
+const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 describe('a proposal over the field on PostgreSQL', () => {
@@ -145,6 +148,93 @@ describe('a proposal over the field on PostgreSQL', () => {
       expect(serviceCard()?.querySelector('[role="status"]')).toBe(region)
       expect(serviceCard()?.querySelector('.approval__actions')).toBeNull()
       expect(serviceCard()?.querySelector('pre')?.textContent).toBe(call.arguments)
+    }
+  })
+
+  it('shows a to-do whole, as the board would keep it, and the board once it is there', async () => {
+    const task: ToolProposalView = { byAgent: true, createdAt: 1, due: '2027-01-15', expiresAt: 2, id: 'p3', notes: '- the price\n- <b>the date</b>', state: 'pending', status: 'pending', title: 'Call the supplier', tool: 'create_task' }
+    const show = (more: Partial<typeof task>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...task, ...more })], type: 'agent_replies' })
+      })
+    }
+    stored = [reply(task)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'tasks'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const said = (): (string | null)[] => [...(taskCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
+    // The day it says, wherever the reader is: never the one before.
+    const about = ['- the price\n- <b>the date</b>', L('ui.toolApprovals.taskDue', { day: 'sexta-feira, 15 de janeiro de 2027' }), L('ui.toolApprovals.taskByAgent', { agent: 'Desk' })]
+    expect(taskCard()?.querySelector('strong')?.textContent).toBe('Call the supplier')
+    expect(said()).toStrictEqual([...about, L('ui.toolApprovals.taskOnlyYou')])
+    expect(taskCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    const ends = [
+      ['done', 'taskDone'],
+      ['refused', 'refused'],
+      ['expired', 'expired'],
+      ['revoked', 'revoked'],
+      ['failed', 'taskFailed']
+    ] as const
+    for (const [status, key] of ends) {
+      show({ state: 'approved', status })
+      const words = taskCard()?.querySelector('.approval__decided')?.textContent ?? ''
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openBoard')}` : ''
+      expect(words).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(taskCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(said()).toStrictEqual(about)
+    }
+
+    // With only a title it says nobody is picked, and no more.
+    show({ byAgent: undefined, due: undefined, notes: undefined })
+    expect(said()).toStrictEqual([L('ui.toolApprovals.taskUnassigned'), L('ui.toolApprovals.taskOnlyYou')])
+
+    // An agent this page doesn't have is still picked: the card never says that nobody is.
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [{ ...reply({ ...task, due: undefined, notes: undefined }), agentId: 'gone' }], type: 'agent_replies' })
+    })
+    expect(said()).toStrictEqual([L('ui.toolApprovals.taskByAgent', { agent: L('ui.pages.agent') }), L('ui.toolApprovals.taskOnlyYou')])
+  })
+
+  it('shows a routine whole, by the clock of the server, and the routines once it is there', async () => {
+    const routine: ToolProposalView = { createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare:\n- <b>the prices</b>', schedule: { days: [1, 5], time: '09:00', times: ['09:00', '17:30'] }, state: 'pending', status: 'pending', tool: 'create_routine' }
+    const show = (more: Partial<typeof routine>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...routine, ...more })], type: 'agent_replies' })
+      })
+    }
+    stored = [reply(routine)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'listRoutines'], timeZone: 'America/Sao_Paulo' } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const said = (): (string | null)[] => [...(routineCard()?.querySelectorAll('.approval__why') ?? [])].map((p) => p.textContent)
+    const about = [L('ui.toolApprovals.routineWhen', { when: describeSchedule(routine.schedule), zone: 'America/Sao_Paulo' }), routine.prompt, L('ui.toolApprovals.routineHere', { agent: 'Desk' })]
+    expect(about[0]).toContain('17')
+    expect(routineCard()?.querySelector('strong')?.textContent).toBe('Prices')
+    expect(said()).toStrictEqual([...about, L('ui.toolApprovals.routineOnlyYou')])
+    expect(routineCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    const ends = [
+      ['done', 'routineDone'],
+      ['refused', 'refused'],
+      ['expired', 'expired'],
+      ['revoked', 'revoked'],
+      ['failed', 'routineFailed']
+    ] as const
+    for (const [status, key] of ends) {
+      show({ state: 'approved', status })
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openRoutines')}` : ''
+      expect(routineCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(routineCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(said()).toStrictEqual(about)
     }
   })
 })

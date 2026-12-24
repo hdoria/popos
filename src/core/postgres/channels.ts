@@ -14,7 +14,7 @@
 // A #name taken by a closed channel the caller doesn't read gets a number without a word: the suffix can tell that the
 // name was taken, never anything else of that channel.
 //
-// Changes to a channel's name, label, topic, threads or fixed agents take the same turn as its messages and membership
+// Changes to a channel's name, label, topic, threads, fixed agents or lead take the same turn as its messages and membership
 // changes. Lock the row before taking the names lock, as a channel proposal approved there does.
 //
 // Leaving a closed channel, passing it on and bringing one back that was set aside follow the SQLite core's rules
@@ -37,7 +37,8 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { keeperLine } from './channel-keeper'
 import { activity, conversations } from './schema'
-import { activeAgents, activeMembers, sees } from './opening'
+import { releasedAgents } from './agent-rows'
+import { activeMembers, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -51,7 +52,7 @@ interface People {
   ownerId: string
 }
 
-type ChannelChange = { name?: string; label?: string | null; topic?: string | null; threads?: boolean; agentIds?: string[] }
+type ChannelChange = { name?: string; label?: string | null; topic?: string | null; threads?: boolean; agentIds?: string[]; answers?: Conversation['answers']; leadAgentId?: string | null }
 
 // Missing fields preserve the current value. Explicitly clearing a field stores NULL.
 function textChange(conv: Conversation, field: 'label' | 'topic', input?: string): ChannelChange | undefined {
@@ -112,7 +113,7 @@ export class PostgresChannels {
 
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.
-  // `agentIds`: the agents fixed there, of those the maker sees and not set aside; any other is left out.
+  // `agentIds`: the agents fixed there, of those the maker sees, not set aside and released to the team; any other is left out.
   async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now = Date.now()): Promise<string> {
     const out = await transaction(this.pool, (c) => makeChannel(c, who, p, now))
     this.chat.announce(out.events, out.id)
@@ -166,18 +167,36 @@ export class PostgresChannels {
     return this.edit(who.id, p.conversationId, 'reply-location', async (_c, conv) => threadsChange(conv, p.on))
   }
 
-  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees and not set aside.
+  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees, not set aside and released.
   // The ones the caller doesn't see stay as they were (membersFor in src/core/access-policy.ts), so someone shown
   // only some agents never takes away one they don't know of.
   setChannelMembers(who: Pick<Person, 'id'>, p: { id: string; agentIds: string[] }): Promise<void> {
     return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
       if (conv.pair) return undefined
-      const active = new Set((await activeAgents(c)).map((a) => a.id))
+      const active = new Set((await releasedAgents(c)).map((a) => a.id))
       const shown = (id: string): boolean => seesAgent(at.person, [], id)
       const next = [...new Set(p.agentIds)].filter((id) => active.has(id) && shown(id))
       // A pinned, archived agent is absent from the picker. Keep it in place for restoration.
       const all = [...next, ...conv.members.filter((id) => !active.has(id) || !shown(id))]
-      return sameList(all, conv.members) ? undefined : { agentIds: all }
+      // Without its lead, the channel goes back to answering only who is mentioned.
+      const leadGone = conv.lead !== undefined && !all.includes(conv.lead)
+      return sameList(all, conv.members) ? undefined : { agentIds: all, ...(leadGone ? { answers: 'mention', leadAgentId: null } : {}) }
+    })
+  }
+
+  // Who answers a message that mentions no one (channel-routing.ts), by whoever may edit the channel: no agent, or the
+  // lead, one of the agents fixed there that the caller sees, not set aside and released.
+  async setChannelAnswers(who: Pick<Person, 'id'>, p: { id: string; answers: NonNullable<Conversation['answers']>; agentId?: string }): Promise<void> {
+    await this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
+      if (p.answers === 'mention') {
+        return conv.answers === 'mention' ? undefined : { answers: 'mention', leadAgentId: null }
+      }
+      const lead = p.agentId
+      const released = await releasedAgents(c)
+      if (lead === undefined || !conv.members.includes(lead) || !seesAgent(at.person, [], lead) || !released.some((a) => a.id === lead)) {
+        throw new Refusal(L('core.postgresChannels.chooseALead'))
+      }
+      return conv.lead === lead ? undefined : { answers: 'lead', leadAgentId: lead }
     })
   }
 
@@ -283,7 +302,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   const id = randomUUID()
   let agentIds: string[] = []
   if (p.agentIds?.length) {
-    const active = new Set((await activeAgents(c)).map((a) => a.id))
+    const active = new Set((await releasedAgents(c)).map((a) => a.id))
     agentIds = [...new Set(p.agentIds)].filter((a) => active.has(a) && seesAgent(at.person, [], a))
   }
   await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })

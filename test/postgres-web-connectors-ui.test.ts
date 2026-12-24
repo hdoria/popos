@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
@@ -260,6 +261,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       owner.waitForURL(`${url()}/`),
       owner.locator('form[action="./pair"] button').click(),
     ]);
+    await skipFirstSetup(owner);
     await owner.locator(FIELD).waitFor();
     await makeAgent(owner, "Lia");
 

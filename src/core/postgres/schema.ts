@@ -168,6 +168,9 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
+    // 0079: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    answers: text('answers', { enum: ['mention', 'lead'] }),
+    leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull()
@@ -181,6 +184,8 @@ export const conversations = pgTable(
     check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
     check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
     check('conversations_threads_check', sql.raw(`((NOT threads) OR (NOT pair))`)),
+    check('conversations_answers_check', sql.raw(`((answers IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND (answers = ANY (ARRAY['mention'::text, 'lead'::text]))))`)),
+    check('conversations_lead_check', sql.raw(`(((NOT (answers IS DISTINCT FROM 'lead'::text)) = (lead_agent_id IS NOT NULL)) AND ((lead_agent_id IS NULL) OR (lead_agent_id = ANY (agent_ids))))`)),
     // 0006: one DM per person and agent.
     uniqueIndex('conversations_one_dm').on(t.owner, t.name).where(sql.raw(`(kind = 'dm'::text)`))
   ]
@@ -221,10 +226,13 @@ export const messages = pgTable(
     editedAt: int8('edited_at'),
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
-    sentWithHandles: boolean('sent_with_handles')
+    sentWithHandles: boolean('sent_with_handles'),
+    // 0079: why the agent that wrote it was called, when no one had mentioned it.
+    picked: text('picked', { enum: ['lead'] })
   },
   (t) => [
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
+    check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = 'lead'::text)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -394,7 +402,9 @@ export const agents = pgTable(
     // 0055: the AI provider and model it uses; unset, the installation's default.
     aiProvider: text('ai_provider', { enum: AI_PROVIDERS }),
     aiModel: text('ai_model'),
-    aiAccount: text('ai_account')
+    aiAccount: text('ai_account'),
+    // 0075: made and not released to the team yet; only whoever manages agents sees it.
+    testing: boolean('testing').notNull().default(false)
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
@@ -409,7 +419,8 @@ export const agents = pgTable(
     check('agents_effort_check', sql.raw(`(effort = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
-    uniqueIndex('agents_by_handle').on(t.handle)
+    uniqueIndex('agents_by_handle').on(t.handle),
+    index('agents_in_test').on(t.id).where(sql.raw('testing'))
   ]
 )
 
@@ -435,6 +446,8 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
+    // 0079: why this agent, when no one had mentioned it.
+    picked: text('picked', { enum: ['lead'] }),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
@@ -446,6 +459,7 @@ export const agentReplies = pgTable(
     uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
+    check('agent_replies_picked_check', sql.raw(`(picked = 'lead'::text)`)),
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
@@ -459,7 +473,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -553,9 +567,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'service_propose'] as const
 
-// 0009, 0057: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -825,7 +839,49 @@ export const emailLimits = pgTable(
   ]
 )
 
+// 0076: signing in with the company's account (docs/adr/0014).
+export const companySignIn = pgTable(
+  'company_sign_in',
+  {
+    clientId: text('client_id').notNull(),
+    connectedAt: int8('connected_at').notNull(),
+    issuer: text('issuer').notNull(),
+    sealed: text('sealed'),
+    singleton: boolean('singleton').primaryKey().default(true),
+  },
+  () => [
+    check('company_sign_in_singleton_check', sql.raw('singleton')),
+    check(
+      'company_sign_in_issuer_check',
+      sql.raw('((length(issuer) >= 1) AND (length(issuer) <= 500))')
+    ),
+    check(
+      'company_sign_in_client_id_check',
+      sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 500))')
+    ),
+  ]
+)
+
+export const companyAccounts = pgTable(
+  'company_accounts',
+  {
+    account: text('account'),
+    issuer: text('issuer').notNull(),
+    linkedAt: int8('linked_at').notNull(),
+    personId: text('person_id').primaryKey().references(() => people.id),
+    subject: text('subject').notNull(),
+  },
+  (t) => [
+    unique('company_accounts_issuer_subject_key').on(t.issuer, t.subject),
+    check(
+      'company_accounts_subject_check',
+      sql.raw('((length(subject) >= 1) AND (length(subject) <= 255))')
+    ),
+  ]
+)
+
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
+export { teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

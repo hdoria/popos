@@ -6,12 +6,14 @@
 // - openDm: the person's own DM with an agent they see, the same one every time.
 // - deleteAgent: remove an archived agent permanently, for the owner or an administrator.
 // - archiveAgent: set an agent aside or restore it, leaving its history in place.
+// - releaseAgent: give the team an agent made in test (createAgent's `testing`), which only those who manage agents see.
 // - createAgent, updateAgent: name, @handle, role, look (null: the one made from its id), effort, instructions and whether it reads the team wiki (`wiki`: 'none' or
 //   'read'; a new agent doesn't unless asked, an update without it keeps it), by whoever may manage agents. Every
 //   page whose person sees the agent hears of it after the commit (an `agent` event), with its instructions only for
 //   those who manage agents.
 // - agentReplies: the replies this person asked for in a conversation they read. As one changes (queued, with the
-//   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
+//   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed. With
+//   them, for whoever chooses a channel's lead, what keeps it from answering there (channel-routing.ts).
 // - cancelAgentReply: whoever asked stops their own reply while it waits or is with the service, in a conversation
 //   they still read; anyone else's id is not found. Only their pages hear it, after the commit.
 // - pauseAgents: the owner or an administrator stops every agent at once, or lets them work again
@@ -41,7 +43,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'pauseAgents', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'pauseAgents', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -73,7 +75,7 @@ export class PostgresAgentPages {
 
   constructor(
     private readonly pool: Pool,
-    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; reopen?: (personId: string) => void; tell?: (event: CoreEvent) => void; log: (what: string, error: unknown) => void }
+    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; reopen?: (personId: string) => void; manages?: (personId: string) => void; tell?: (event: CoreEvent) => void; log: (what: string, error: unknown) => void }
   ) {}
 
   // The methods a page calls, each checked for its shape before the domain checks who may.
@@ -85,7 +87,7 @@ export class PostgresAgentPages {
         'createAgent',
         async ({ person, params, now }) => {
           const p = checked('createAgent', params)
-          return agents.create(person.id, { name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }) }, now)
+          return agents.create(person.id, { ...(p.testing === undefined ? {} : { testing: p.testing }), name: p.name, ...(p.handle != null ? { handle: p.handle } : {}), ...(typeof p.role === 'string' ? { role: p.role } : {}), ...(p.look === undefined ? {} : { look: p.look }), ...(p.effort === undefined ? {} : { effort: p.effort }), ...(p.instructions != null ? { instructions: p.instructions } : {}), ...(p.wiki !== undefined ? { wiki: p.wiki } : {}), ...(p.ai === undefined ? {} : { ai: p.ai }), ...(p.first === undefined ? {} : { first: p.first }) }, now)
         }
       ],
       [
@@ -98,6 +100,11 @@ export class PostgresAgentPages {
       ['archiveAgent', async ({ person, params, now }) => {
         const p = checked('archiveAgent', params)
         for (const id of await agents.archive(person.id, p.id, p.archived, now)) this.o.reopen?.(id)
+      }],
+      ['releaseAgent', async ({ person, params, now }) => {
+        for (const id of await agents.release(person.id, checked('releaseAgent', params).id, now)) {
+          this.o.reopen?.(id)
+        }
       }],
       ['deleteAgent', async ({ person, params, now }) => agents.delete(person.id, checked('deleteAgent', params).id, now)],
       ['agentReplies', async ({ person, params }) => replies.replies(person.id, checked('agentReplies', params).conversationId)],
@@ -151,11 +158,12 @@ export class PostgresAgentPages {
     await Promise.all(
       people.map(async (person) => {
         let events: CoreEvent[]
+        let tested = false
         try {
           let revision: number
           do {
             revision = this.o.agents.revision
-            events = await this.news(person)
+            ;({ events, tested } = await this.news(person))
           } while (current() && revision !== this.o.agents.revision)
         } catch (error) {
           if (!(error instanceof AgentRefusal)) this.o.log('agents', error)
@@ -163,20 +171,28 @@ export class PostgresAgentPages {
         }
         // A newer permission change can already have committed while its reads are still pending.
         if (!current()) return
+        if (tested) {
+          this.o.manages?.(person.id)
+        }
         this.o.chat.announce(events.map((event) => ({ to: person.id, event })))
       })
     )
   }
 
-  // What this person may do with agents and the agents they see, in one read.
-  private news(person: Pick<Person, 'id'>): Promise<CoreEvent[]> {
+  // What this person may do with agents and the agents they see, in one read. `tested`: they manage agents, and talked to
+  // one that is in test.
+  private news(person: Pick<Person, 'id'>): Promise<{ events: CoreEvent[]; tested: boolean }> {
     return transaction(
       this.pool,
       async (c) => {
         const actor = (await presentPerson(c, person.id)) ?? refuseAgent('not-allowed')
         const manage = (await permissionsIn(c, actor.id)).includes('manage_agents')
         const agents = await visibleAgents(c, actor, manage)
-        return [{ type: 'agent_access', access: { service: this.o.replies.service(), manage } }, ...agents.map((agent): CoreEvent => ({ type: 'agent', agent }))]
+        const dms = manage ? await c.query("SELECT 1 FROM conversations d JOIN agents a ON a.id = d.name AND a.testing WHERE d.kind = 'dm' AND d.owner = $1 LIMIT 1", [actor.id]) : undefined
+        return {
+          events: [{ type: 'agent_access', access: { service: this.o.replies.service(), manage } }, ...agents.map((agent): CoreEvent => ({ type: 'agent', agent }))],
+          tested: dms?.rowCount === 1
+        }
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
     )

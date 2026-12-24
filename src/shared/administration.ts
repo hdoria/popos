@@ -151,11 +151,13 @@ export const ACTIVITY_PAGE_SIZE = 50
 export const AUDIT_KINDS = [
   'agent.created',
   'agent.updated',
+  'agent.released',
   'agent.archived',
   'agent.restored',
   'agent.deleted',
   'agent.paused',
   'agent.resumed',
+  'agent.proposal',
   'person.joined',
   'person.removed',
   'person.suspended',
@@ -164,6 +166,8 @@ export const AUDIT_KINDS = [
   'person.purged',
   'person.renamed',
   'person.email',
+  'person.company_linked',
+  'person.company_unlinked',
   'person.access',
   'person.role',
   'person.roles',
@@ -199,7 +203,9 @@ export const AUDIT_KINDS = [
   'connector.removed',
   'connector.access',
   'connector.used',
-  'connector.action'
+  'connector.action',
+  'company.connected',
+  'company.disconnected'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 

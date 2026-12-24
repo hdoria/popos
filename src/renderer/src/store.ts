@@ -1,3 +1,4 @@
+import { answersInThread, tailOf } from '../../shared/message-versions'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from '../../shared/vault'
 // Renderer state. Everything except the current view comes from the core and
 // is kept in sync by its events; actions go to the core over RPC.
@@ -7,11 +8,13 @@ import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } f
 import { L, setLang } from '../../shared/lang'
 import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
+import type { Skin } from '../../shared/skins'
 import type { HermesPreview } from '../../shared/hermes-import'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
   artifactUrl,
+  isReleased,
   isTeam,
   asSaid,
   type TucaLeave,
@@ -32,6 +35,7 @@ import {
   type ConnectorInput,
   type ConnectorScope,
   type ConnectorTool,
+  type ConnectorPatch,
   type HarnessMcp,
   type Conversation,
   type GrantLevel,
@@ -92,6 +96,8 @@ import { hashToView, viewToHash } from './address'
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import type { Arrival } from '../../shared/arrival'
+import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
 
 export type View =
@@ -111,7 +117,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board' } // every agent's work as cards (components/Board.tsx)
+  | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
   | { kind: 'settings' }
   | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
@@ -154,6 +160,10 @@ export interface State {
   leaves: TucaLeave[] // what I let the Tuca do himself (src/core/tuca-leave.ts)
   tasks: Task[] | null // my to-dos on the board (Quadro), in order; null until the board first asks
   needsName: boolean // a server's first access: the owner says what the agents call them
+  // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
+  firstSetup: FirstSetup | null
+  // What receives someone an invite just brought (components/ArrivalCard.tsx).
+  arrival: Arrival | null
   settings: Settings
   models: Model[]
   agents: Agent[]
@@ -179,6 +189,10 @@ export interface State {
   aiRev: number
   connectionsRev: number
   myEmailRev: number
+  // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
+  teamBoardRevs: Record<string, number>
+  // The company's provider, or my account there, changed (components/CompanySignIn.tsx).
+  companySignInRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
@@ -211,7 +225,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't); 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -247,6 +261,8 @@ let state: State = {
   aiRev: 0,
   connectionsRev: 0,
   myEmailRev: 0,
+  teamBoardRevs: {},
+  companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
   docsRev: 0,
@@ -267,6 +283,8 @@ let state: State = {
   delegations: [],
   leaves: [],
   tasks: null,
+  firstSetup: null,
+  arrival: null,
   needsName: false,
   settings: {
     workspaceName: '',
@@ -325,7 +343,7 @@ function set(update: (s: State) => State): void {
   listeners.forEach((l) => l())
 }
 
-const subscribe = (l: () => void): (() => void) => {
+export const subscribe = (l: () => void): (() => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
 }
@@ -480,6 +498,24 @@ export function timelineOf(s: State, conversationId: string): Message[] {
 }
 
 export const repliesOf = (s: State, conversationId: string, rootId: string): Message[] => conversationIndex(s, conversationId).replies.get(rootId) ?? NO_MESSAGES
+
+// What follows a message where it was written, and goes with the version of it that is shown
+// (src/shared/message-versions.ts). Kept while the conversation's list is the same one: rows ask at every change.
+const followed = new WeakMap<Message[], Map<string, Message[]>>()
+export const answersApart = (s: State, conversationId: string): boolean => {
+  const c = s.conversations.find((x) => x.id === conversationId)
+  return !!c && answersInThread(c, mentionsOnly(s))
+}
+export function tailIn(s: State, m: Message): Message[] {
+  const list = messagesIn(s, m.conversationId)
+  const apart = answersApart(s, m.conversationId)
+  const key = `${m.id}:${apart}`
+  let had = followed.get(list)
+  if (!had) followed.set(list, (had = new Map()))
+  let tail = had.get(key)
+  if (!tail) had.set(key, (tail = tailOf(m, list, apart)))
+  return tail
+}
 
 export function messageById(s: State, id: string, conversationId?: string): Message | undefined {
   if (conversationId) return conversationIndex(s, conversationId).byId.get(id)
@@ -942,6 +978,11 @@ function apply(e: CoreEvent): void {
   }
   if (e.type === 'message') {
     heardMessage(e.message)
+    // Whoever wrote something doesn't need to be received any more. Were this lost, the server ends it on the next page.
+    if (state.arrival !== null && isMine(state, e.message.author)) {
+      set((s) => ({ ...s, arrival: null }))
+      void call('endArrival').catch(() => null)
+    }
   }
   // A delayed update cannot restore a deleted agent. A new session starts from its own snapshot.
   if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
@@ -950,6 +991,14 @@ function apply(e: CoreEvent): void {
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
+    // An agent in test goes with the permission, and the conversation with it too.
+    for (const { id } of state.agents.filter((a) => a.testing === true)) {
+      const dm = state.conversations.find((c) => c.kind === 'dm' && c.name === id)
+      if (dm) {
+        apply({ type: 'conversation_removed', id: dm.id })
+      }
+      apply({ type: 'agent_removed', id })
+    }
     set((s) => ({ ...s, agents: s.agents.map(({ ai: _ai, ...agent }) => ({ ...agent, instructions: '' })) }))
   }
   if (onPostgres() && serves('inbox')) {
@@ -1176,6 +1225,18 @@ function apply(e: CoreEvent): void {
           panelWide: closesPanel ? false : s.panelWide
         }
       }
+      case 'messages_removed': {
+        thoughts.clear(e.ids)
+        const gone = new Set(e.ids)
+        // Its thread closes with it, and the files that went leave the lists.
+        const open = s.panel?.kind === 'thread' && gone.has(s.panel.id)
+        return {
+          ...s,
+          messages: { ...s.messages, [e.conversationId]: messagesIn(s, e.conversationId).filter((m) => !gone.has(m.id)) },
+          artifacts: s.artifacts.filter((a) => !e.artifacts.includes(a.id)),
+          ...(open ? { panel: null, panelWide: false } : {})
+        }
+      }
       case 'routine_removed':
         return { ...s, routines: s.routines.filter((r) => r.id !== e.id) }
       case 'skill':
@@ -1191,6 +1252,12 @@ function apply(e: CoreEvent): void {
       }
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
+      }
+      case 'team_board': {
+        return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
+      }
+      case 'company_sign_in': {
+        return { ...s, companySignInRev: s.companySignInRev + 1 }
       }
       case 'connections': {
         return { ...s, connectionsRev: s.connectionsRev + 1 }
@@ -1276,7 +1343,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
-  if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
+  if (view.kind === 'board') return (view.team === undefined ? serves('tasks', 'saveTask', 'removeTask') : onPostgres() && serves('teamBoard')) ? view : undefined
   if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
   if (view.kind === 'report' || view.kind === 'usage') return reportAllowed(view, s) ? view : undefined
@@ -1368,6 +1435,8 @@ export async function start(): Promise<void> {
       tasks: null,
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
+      firstSetup: snap.postgres?.firstSetup ?? null,
+      arrival: snap.postgres?.arrival ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
@@ -1400,6 +1469,9 @@ export async function start(): Promise<void> {
       former: snap.former ?? []
     })
   })
+  // On a server, whose clock is its own: where this person is, for whatever goes by their day.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (snap.zone !== undefined && zone && snap.zone !== zone) updateSettings({ timeZone: zone })
   // Once: the next time the app opens, it opens where it always does.
   const guest = snap.settings.onboarding?.guest
   if (arrival && guest) updateSettings({ onboarding: { ...snap.settings.onboarding!, guest: { ...guest, landed: true } } })
@@ -1680,6 +1752,12 @@ export function setMyTheme(theme: Settings['theme']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
 }
 
+// My own look (shared/skins.ts), saved like the theme.
+export function setMySkin(skin: Skin): void {
+  set((s) => withSettings(s, { ...s.settings, skin }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMySkin', { skin })
+}
+
 // Whether nobody is told when I am writing. It shows with the settings event: refused, it never looks hidden.
 export function setMyTyping(hidden: boolean): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
@@ -1873,6 +1951,97 @@ export async function openDm(agentId: string): Promise<void> {
   navigate({ kind: 'conversation', id })
 }
 
+export async function openSetupAgent(id: string): Promise<void> {
+  await openDm(id).catch((error: unknown) => {
+    toast(`${L('ui.store.iCouldntOpenTheConversation')} ${error instanceof Error ? error.message : ''}`.trim())
+  })
+}
+
+// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
+// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
+let settling = false
+let settleAsked = 0
+let madeAgent: string | undefined
+export async function settleFirstSetup(made?: string): Promise<void> {
+  settleAsked += 1
+  const asked = settleAsked
+  if (state.firstSetup === null) {
+    if (made !== undefined) {
+      await openSetupAgent(made)
+    }
+    return
+  }
+  madeAgent = made ?? madeAgent
+  if (settling) {
+    return
+  }
+  settling = true
+  try {
+    const firstSetup = await call('firstSetup')
+    const shown = getState().firstSetup
+    const agentId = shown?.later === false ? shown.agentId ?? madeAgent : undefined
+    if (firstSetup === null || firstSetup.agentId !== undefined) {
+      madeAgent = undefined
+    }
+    if (firstSetup === null && agentId !== undefined && !state.agents.some((a) => a.id === agentId && a.archived)) {
+      await openSetupAgent(agentId)
+    }
+    // Putting it off here meanwhile is newer than the answer.
+    set((s) => ({ ...s, firstSetup: firstSetup && { ...firstSetup, later: s.firstSetup?.later ?? firstSetup.later } }))
+  } catch (error) {
+    if (asked === settleAsked) {
+      throw error
+    }
+  } finally {
+    settling = false
+  }
+  // Something changed while the answer was on its way.
+  if (asked !== settleAsked) {
+    await settleFirstSetup()
+  }
+}
+
+// The app opens, or the setup does, even when the choice couldn't be kept for the next time.
+export function putOffFirstSetup(later: boolean): void {
+  set((s) => ({ ...s, firstSetup: s.firstSetup && { ...s.firstSetup, later } }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'putOffFirstSetup', { later })
+}
+
+// Reads again which agents answer someone an invite just brought. Never brings the card back after they wrote something or
+// closed it. One change of access comes as news of each agent, so what comes during a read asks for only one more.
+let arrivalReading = false
+let arrivalStale = false
+export async function settleArrival(): Promise<void> {
+  if (state.arrival === null) {
+    return
+  }
+  arrivalStale = arrivalReading
+  if (arrivalReading) {
+    return
+  }
+  arrivalReading = true
+  try {
+    const arrival = await call('arrival')
+    set((s) => (s.arrival === null ? s : { ...s, arrival }))
+  } catch (error) {
+    // The one more it asked for is still owed, and says whether it worked.
+    if (!arrivalStale) {
+      throw error
+    }
+  } finally {
+    arrivalReading = false
+  }
+  if (arrivalStale) {
+    await settleArrival()
+  }
+}
+
+// The card goes, even when that couldn't be kept for the next time.
+export function endArrival(): void {
+  set((s) => ({ ...s, arrival: null }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'endArrival')
+}
+
 // A click on a colleague in the Leve: their conversation, not their page. Says so when it can't open.
 export const chatWith = (agentId: string): void =>
   void openDm(agentId).catch((e: unknown) => toast(`${L('ui.store.iCouldntOpenTheConversation')} ${e instanceof Error ? e.message : ''}`.trim()))
@@ -1902,6 +2071,7 @@ export const removeConnector = (id: string): void => void fire(L('ui.store.iCoul
 export const reconnectConnector = (id: string): void => void fire(L('ui.store.iCouldntReconnect'), 'reconnectConnector', { id })
 export const setConnectorToken = (id: string, token: string): Promise<void> => call('setConnectorToken', { id, token })
 export const setConnectorIcon = (id: string, icon: string): Promise<void> => call('setConnectorIcon', { id, icon })
+export const updateConnector = (id: string, patch: ConnectorPatch): Promise<void> => call('updateConnector', { id, patch })
 export const setConnectorTimeout = (id: string, timeoutSeconds: number | null): Promise<void> => call('setConnectorTimeout', { id, timeoutSeconds })
 export const ownApp = (provider: AppProvider): Promise<{ clientId?: string; redirectUrl: string }> => call('ownApp', { provider })
 export const setOwnApp = (provider: AppProvider, clientId: string, clientSecret: string): Promise<void> => call('setOwnApp', { provider, clientId, clientSecret })
@@ -2016,7 +2186,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
 // each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
-// person chose to send this message's pictures and PDFs to the DM's agent (src/shared/agent-files.ts).
+// person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts).
 // `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `shareFiles`, and left out when not given.
 export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false, sharePersonalDocs = false): Promise<boolean> => {
@@ -2025,7 +2195,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
   // team chat, attachments without a prompt, or an unavailable service.
   const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
-    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
+    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
@@ -2052,6 +2222,7 @@ export const answerDecision = (messageId: string, index: number, answer: Answer 
   void afterDraft(messageId, () => fire(L('ui.store.iCouldntSaveTheAnswer'), 'answerDecision', { messageId, index, answer }))
 export const cancelQuestion = (messageId: string): Promise<void> =>
   afterDraft(messageId, () => fire(L('ui.store.iCouldntCancelTheQuestion'), 'cancelQuestion', { messageId }))
+export const muteReach = (messageId: string, on: boolean): void => void fire(L('ui.reach.iCouldntSaveThat'), 'muteReach', { messageId, on })
 export const submitDecisions = (messageId: string, answers?: (Answer | null)[]): Promise<void> =>
   afterDraft(messageId, () => fire(L('ui.store.iCouldntSendTheAnswers'), 'submitDecisions', { messageId, ...(answers ? { answers } : {}) }))
 
@@ -2080,6 +2251,23 @@ export const typing = (conversationId: string, threadId?: string, opened = false
 }
 
 export const stopRun = (messageId: string): void => void fire(L('ui.store.iCouldntStopTheReply'), 'stopRun', { messageId })
+// A message of mine sent again with other words, or shown in another of its versions; one gone for good, with its
+// thread (src/shared/message-rights.ts says who may).
+export const editMessage = (messageId: string, text: string): Promise<void> => call('editMessage', { messageId, text })
+export const showVersion = (messageId: string, n: number): Promise<void> => fire(L('ui.store.iCouldntSwitchVersions'), 'showVersion', { messageId, n })
+export const deleteMessage = (messageId: string): Promise<void> => fire(L('ui.store.iCouldntDeleteTheMessage'), 'deleteMessage', { messageId })
+// A thread set aside: one line in the conversation, until something new is said in it. Its panel closes, and a
+// click on the notice brings it back.
+export const archiveThread = async (rootId: string, archived: boolean): Promise<void> => {
+  try {
+    await call('archiveThread', { rootId, archived })
+  } catch (e) {
+    return toast(`${L('ui.store.iCouldntArchiveTheThread')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+  }
+  if (!archived) return
+  if (state.panel?.kind === 'thread' && state.panel.id === rootId) openPanel(null)
+  toast(L('ui.store.threadArchived'), { label: L('ui.store.undo'), run: () => void archiveThread(rootId, false) })
+}
 export const cancelRequest = (id: string): Promise<void> => fire(L('ui.delegationActions.couldNotCancel'), 'cancelRequest', { id })
 export const retryRun = (messageId: string, note?: string): void =>
   void fire(L('ui.store.iCouldntTryAgain'), 'retryRun', { messageId, ...(note ? { note } : {}) })
@@ -2263,6 +2451,8 @@ export const testEngine = (model: string): Promise<{ ok: boolean; message: strin
 export const saveSkill = (skill: SkillInput, expectedAt?: number): Promise<Skill> => call('saveSkill', { skill, ...(expectedAt === undefined ? {} : { expectedAt }) })
 export const localSkills = (): Promise<LocalSkill[]> => call('localSkills')
 export const importSkill = (name: string, data: string): Promise<Skill> => call('importSkill', { name, data })
+// Several at once, for the same agents: what couldn't come says why.
+export const linkSkills = (sources: string[], agents: string[]): Promise<{ linked: number; failed: { source: string; error: string }[] }> => call('linkSkills', { sources, agents })
 export const linkSkill = (source: string, agents: string[] = []): Promise<Skill> => call('linkSkill', { source, agents })
 export const decideSkill = (id: string, approve: boolean): void =>
   void fire(approve ? L('ui.store.iCouldntApproveTheSkill') : L('ui.store.iCouldntRefuseTheSkill'), 'decideSkill', { id, approve })

@@ -54,7 +54,7 @@ export function UsagePage(): ReactNode {
 
 // What the AI did outside a reply, for everyone together: how much, never for whom.
 function OutsideReplies({ others }: { others: NonNullable<UsageReport['others']> }): ReactNode {
-  const names = { agents: L('ui.usage.agentDrafts'), documents: L('ui.usage.documents'), summaries: L('ui.usage.summaries'), wiki: L('ui.usage.wiki') }
+  const names = { agents: L('ui.usage.agentDrafts'), documents: L('ui.usage.documents'), leads: L('ui.usage.leads'), summaries: L('ui.usage.summaries'), wiki: L('ui.usage.wiki') }
   return (
     <section className="read-group usage-card">
       <h2>{L('ui.usage.behindTheScenes')}</h2>
@@ -605,6 +605,7 @@ function Backstage({ u }: { u: UsageReport }): ReactNode {
   const rows = [
     { key: 'router', name: L('ui.usage.router'), what: L('ui.usage.picksWhoRepliesInChannels'), tokens: of('router') },
     { key: 'memory', name: L('ui.usage.memory'), what: L('ui.usage.summarizesConversationsAnd'), tokens: of('memory') },
+    { key: 'reach', name: L('ui.usage.agentsWritingFirst'), what: L('ui.usage.findsWhatIsStoppedOnYou'), tokens: of('reach') },
     ...(tuca ? [{ key: 'tuca', name: 'Tuca', what: L('ui.usage.helpsYouWithTucanoAndBuilds'), tokens: of(tuca.id) }] : [])
   ]
   const total = rows.reduce((a, r) => a + r.tokens, 0)

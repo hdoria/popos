@@ -93,14 +93,14 @@ function checkDestination(conv: Conversation, actor: Person, ownerId: string, ag
 }
 
 // A to-do's text as kept, as on SQLite: no control characters but newlines, trimmed, no longer than `max`.
-const cleanText = (s: string, max: number): string =>
+export const cleanText = (s: string, max: number): string =>
   s
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '')
     .trim()
     .slice(0, max)
 
 // What a page sent for one field: absent (keep it), cleared (null, '' or 0 where the page clears with it), or a value.
-const KEEP = Symbol('keep')
+export const KEEP = Symbol('keep')
 const CLEAR = null
 
 function idOf(v: unknown): string | undefined {
@@ -109,13 +109,13 @@ function idOf(v: unknown): string | undefined {
   return v as string
 }
 
-function titleOf(v: unknown): string {
+export function titleOf(v: unknown): string {
   if (typeof v !== 'string') invalid()
   const title = cleanText(v as string, MAX_TASK_TITLE).replace(/\s+/g, ' ')
   return title || refuse('core.index.writeWhatIsToBeDone')
 }
 
-function notesOf(v: unknown): string | null | typeof KEEP {
+export function notesOf(v: unknown): string | null | typeof KEEP {
   if (v === undefined) return KEEP
   if (v === null) return CLEAR
   if (typeof v !== 'string') invalid()
@@ -129,7 +129,7 @@ function textIdOf(v: unknown): string | null | typeof KEEP {
   return v as string
 }
 
-function dueOf(v: unknown): number | null | typeof KEEP {
+export function dueOf(v: unknown): number | null | typeof KEEP {
   if (v === undefined) return KEEP
   if (v === null || v === 0) return CLEAR
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > TASK_LIMITS.dueAt) invalid()
@@ -169,6 +169,91 @@ function asked(input: unknown): Asked {
   return out
 }
 
+// Whoever acts, while they are here.
+async function whoActs(c: PoolClient, actorId: string): Promise<Person> {
+  return (await presentPerson(c, actorId)) ?? refuse('core.postgresTasks.notAllowed')
+}
+
+// The agents this person sees now, set-aside ones left out.
+async function agentsSeen(c: PoolClient, actor: Person): Promise<Set<string>> {
+  return new Set((await activeAgents(c)).filter((agent) => seesAgent(actor, [], agent.id)).map((agent) => agent.id))
+}
+
+// The write of a to-do, in the caller's transaction.
+async function saveIn(c: PoolClient, actorId: string, a: Asked, now: number, limit: number): Promise<Task> {
+  await shareAdministration(c)
+  const actor = await whoActs(c, actorId)
+  await lockTasks(c, actor.id)
+  const db = drizzleOn(c)
+  const prev = a.id
+    ? ((
+        await db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.id, a.id), eq(tasks.owner, actor.id)))
+      )[0] ?? gone())
+    : undefined
+  const seen = await agentsSeen(c, actor)
+  const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
+  if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
+  const agentChanged = agentId !== (prev?.agentId ?? null)
+  // A stale board may clear the channel automatically on reassignment.
+  // A retry can carry the same agent. Require a separate DM choice.
+  const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
+  const keepDeleted = prev?.deletedConversationId != null && (
+    a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || clearWithAgent
+  )
+  let conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
+  const checkId = clearWithAgent ? prev?.conversationId : conversationId
+  if (checkId && (checkId !== prev?.conversationId || agentChanged || clearWithAgent)) {
+    const channel = (await conversationAt(c, checkId)) ?? unavailable()
+    const ownerId = await ownerIdIn(c)
+    // Only a destination blocked before the reassignment can be kept without validating the new agent here.
+    if (checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId)) conversationId = checkId
+    else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
+  }
+  const fields = {
+    title: a.title,
+    notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
+    agentId,
+    conversationId,
+    deletedConversationId: keepDeleted ? prev.deletedConversationId : null,
+    dueAt: a.dueAt === KEEP ? (prev?.dueAt ?? null) : a.dueAt
+  }
+  if (prev) {
+    const position = a.position === KEEP ? prev.position : a.position
+    const [row] = await db
+      .update(tasks)
+      .set({ ...fields, position })
+      .where(and(eq(tasks.id, prev.id), eq(tasks.owner, actor.id)))
+      .returning()
+    return shown(row!, seen)
+  }
+  const [held] = await db
+    .select({ n: count(), top: min(tasks.position) })
+    .from(tasks)
+    .where(eq(tasks.owner, actor.id))
+  if ((held?.n ?? 0) >= limit) refuse('core.postgresTasks.tooMany')
+  const position = a.position === KEEP ? (held?.top == null ? 0 : held.top - 1) : a.position
+  const [row] = await db
+    .insert(tasks)
+    .values({
+      id: randomUUID(),
+      owner: actor.id,
+      ...fields,
+      position,
+      createdAt: now
+    })
+    .returning()
+  return shown(row!, seen)
+}
+
+// A new to-do at the top of this person's list, by the screen's rule, in the transaction of the decision that approved
+// it (src/core/postgres/tool-approvals.ts). Whoever calls holds the conversation's lock already, as a start does.
+export async function addTask(c: PoolClient, actorId: string, task: { title: string; notes?: string; dueAt?: number; agentId?: string }, now: number): Promise<void> {
+  await saveIn(c, actorId, asked(task), now, TASK_LIMITS.perPerson)
+}
+
 export class PostgresTasks {
   private readonly limit: number
 
@@ -184,9 +269,9 @@ export class PostgresTasks {
     return transaction(
       this.pool,
       async (c) => {
-        const actor = await this.actor(c, actorId)
+        const actor = await whoActs(c, actorId)
         const rows = await drizzleOn(c).select().from(tasks).where(eq(tasks.owner, actor.id)).orderBy(asc(tasks.position), asc(tasks.createdAt), asc(tasks.id))
-        const seen = await this.seenAgents(c, actor)
+        const seen = await agentsSeen(c, actor)
         return rows.map((r) => shown(r, seen))
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
@@ -196,73 +281,7 @@ export class PostgresTasks {
   // A new to-do (no id) at the top of the list, or this person's own one changed. Fields left out keep what they had.
   async save(actorId: string, input: unknown, now = Date.now()): Promise<Task> {
     const a = asked(input)
-    return transaction(this.pool, async (c) => {
-      await shareAdministration(c)
-      const actor = await this.actor(c, actorId)
-      await lockTasks(c, actor.id)
-      const db = drizzleOn(c)
-      const prev = a.id
-        ? ((
-            await db
-              .select()
-              .from(tasks)
-              .where(and(eq(tasks.id, a.id), eq(tasks.owner, actor.id)))
-          )[0] ?? gone())
-        : undefined
-      const seen = await this.seenAgents(c, actor)
-      const agentId = a.agentId === KEEP ? (prev?.agentId ?? null) : a.agentId
-      if (a.agentId !== KEEP && agentId && !seen.has(agentId)) refuse('core.index.pickOneOfTheTeamsAgents')
-      const agentChanged = agentId !== (prev?.agentId ?? null)
-      // A stale board may clear the channel automatically on reassignment.
-      // A retry can carry the same agent. Require a separate DM choice.
-      const clearWithAgent = a.agentId !== KEEP && a.conversationId === CLEAR
-      const keepDeleted = prev?.deletedConversationId != null && (
-        a.conversationId === KEEP || a.conversationId === prev.deletedConversationId || clearWithAgent
-      )
-      let conversationId = a.conversationId === KEEP || keepDeleted ? (prev?.conversationId ?? null) : a.conversationId
-      const checkId = clearWithAgent ? prev?.conversationId : conversationId
-      if (checkId && (checkId !== prev?.conversationId || agentChanged || clearWithAgent)) {
-        const channel = (await conversationAt(c, checkId)) ?? unavailable()
-        const ownerId = await ownerIdIn(c)
-        // Only a destination blocked before the reassignment can be kept without validating the new agent here.
-        if (checkId === prev?.conversationId && destinationError(channel, actor, ownerId, prev.agentId)) conversationId = checkId
-        else if (conversationId) checkDestination(channel, actor, ownerId, agentId)
-      }
-      const fields = {
-        title: a.title,
-        notes: a.notes === KEEP ? (prev?.notes ?? null) : a.notes,
-        agentId,
-        conversationId,
-        deletedConversationId: keepDeleted ? prev.deletedConversationId : null,
-        dueAt: a.dueAt === KEEP ? (prev?.dueAt ?? null) : a.dueAt
-      }
-      if (prev) {
-        const position = a.position === KEEP ? prev.position : a.position
-        const [row] = await db
-          .update(tasks)
-          .set({ ...fields, position })
-          .where(and(eq(tasks.id, prev.id), eq(tasks.owner, actor.id)))
-          .returning()
-        return shown(row!, seen)
-      }
-      const [held] = await db
-        .select({ n: count(), top: min(tasks.position) })
-        .from(tasks)
-        .where(eq(tasks.owner, actor.id))
-      if ((held?.n ?? 0) >= this.limit) refuse('core.postgresTasks.tooMany')
-      const position = a.position === KEEP ? (held?.top == null ? 0 : held.top - 1) : a.position
-      const [row] = await db
-        .insert(tasks)
-        .values({
-          id: randomUUID(),
-          owner: actor.id,
-          ...fields,
-          position,
-          createdAt: now
-        })
-        .returning()
-      return shown(row!, seen)
-    })
+    return transaction(this.pool, async (c) => await saveIn(c, actorId, a, now, this.limit))
   }
 
   // This person's to-do taken off their list. Whether one was: anything else (another's, one gone, an id no one
@@ -271,7 +290,7 @@ export class PostgresTasks {
     if (typeof id !== 'string' || !id || id.length > TASK_LIMITS.id) return false
     return transaction(this.pool, async (c) => {
       await shareAdministration(c)
-      const actor = await this.actor(c, actorId)
+      const actor = await whoActs(c, actorId)
       await lockTasks(c, actor.id)
       const removed = await drizzleOn(c)
         .delete(tasks)
@@ -279,16 +298,6 @@ export class PostgresTasks {
         .returning({ id: tasks.id })
       return removed.length > 0
     })
-  }
-
-  // Whoever acts, while they are here.
-  private async actor(c: PoolClient, actorId: string): Promise<Person> {
-    return (await presentPerson(c, actorId)) ?? refuse('core.postgresTasks.notAllowed')
-  }
-
-  // The agents this person sees now, set-aside ones left out.
-  private async seenAgents(c: PoolClient, actor: Person): Promise<Set<string>> {
-    return new Set((await activeAgents(c)).filter((agent) => seesAgent(actor, [], agent.id)).map((agent) => agent.id))
   }
 }
 

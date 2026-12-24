@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
-import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
+import { Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
+import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/FirstSetup'
+import { useArrivalNews } from './components/ArrivalCard'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
@@ -20,25 +22,31 @@ import { StorePage } from './components/store/Store'
 import { RoutinesPage } from './components/Routines'
 import { WikiView } from './components/Wiki'
 import { Onboarding } from './components/Onboarding'
-import { Intro } from './components/Intro'
 import { MiniAppPage, MiniAppsPage } from './components/MiniApp'
 import { Hub, hubTab } from './components/Hubs'
 import { CoachLayer } from './components/Coach'
 import { Dialogs } from './components/Dialogs'
 import { AgentCardLayer } from './components/AgentCard'
+import { LooksWindow } from './components/Looks'
 import { WhatsNew } from './components/Update'
-import { UsageAsk } from './components/UsageSetting'
+import { UsageInvite } from './components/UsageSetting'
+import { startUsage } from './usage'
 import { CoreDown, Toasts } from './components/Toast'
 import { BOOT_SLOW_MS, bootScreen } from '../../shared/boot-screen'
 import { Icon } from './components/ui'
 import { NameModal } from './components/People'
 import { InviteDialogs, JoinedNotice } from './components/InviteFlow'
+import { useSkin } from './skin'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { onPostgres, serves } from './served'
 import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
+const TeamBoardPage = lazy(async () => {
+  const m = await import('./components/TeamBoard')
+  return { default: m.TeamBoardPage }
+})
 const OrgPage = lazy(() => import('./components/OrgChart').then((m) => ({ default: m.OrgPage })))
 const ReportPage = lazy(() => import('./components/Report').then((m) => ({ default: m.ReportPage })))
 const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ default: m.SkillsPage })))
@@ -56,14 +64,19 @@ export function App(): ReactNode {
   const atHome = home.kind === view?.kind && (home.kind !== 'conversation' || (view.kind === 'conversation' && home.id === view.id))
   const theme = useStore((s) => s.settings.theme)
   const language = useStore((s) => s.settings.language)
-  const intro = useStore((s) => s.ready && s.settings.onboarding?.done === false)
-  // A server's page in the desktop app on a Mac: the window's buttons are over it, as over the app's own.
+  // The first setup is the only introduction in PopOS: Tucano's own (Intro.tsx) never opens, and stays to keep merging cleanly.
+  const intro = useStore((s) => s.ready && s.firstSetup?.later === false)
+  useFirstSetupNews()
+  useArrivalNews()
+  // For the shortcuts only. The room the styles leave for the window's buttons (<html data-os='mac'>) comes with the
+  // workspace menu (Workspaces.tsx), which is what puts them over this page.
   const mac = useStore((s) => s.platform === 'mac') || window.tucano?.places?.os === 'darwin'
   const navOpen = useStore((s) => s.navOpen)
   const tab = hubTab(view)
   const omarchy = useOmarchy()
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
+  useEffect(startUsage, [])
   useEffect(() => { layout.hide() }, [view])
   // Save once per tab, even if the person moved to another screen before the reload.
   useEffect(() => {
@@ -84,11 +97,14 @@ export function App(): ReactNode {
     document.documentElement.lang = tagOf(language)
   }, [language])
 
-  useEffect(() => {
-    document.documentElement.dataset['os'] = mac ? 'mac' : 'other'
-  }, [mac])
-
   useEffect(() => paintOmarchy(omarchy, theme), [omarchy, theme])
+
+  // The look (skins.css) is Completo's: the introduction and Leve have their own. Before the first frame is painted.
+  const skin = useSkin()
+  useLayoutEffect(() => {
+    if (intro || leve) delete document.documentElement.dataset['skin']
+    else document.documentElement.dataset['skin'] = skin ?? 'desktop'
+  }, [skin, intro, leve])
 
   // Christmas: the hat and the red come from styles.css under this mark.
   const holiday = useHoliday()
@@ -169,7 +185,7 @@ export function App(): ReactNode {
   if (intro)
     return (
       <>
-        <Intro />
+        <FirstSetup />
         <Dialogs />
         <Toasts />
         <CoreDown />
@@ -207,9 +223,9 @@ export function App(): ReactNode {
       <SidebarResize />
       <main className="main">
         {view.kind !== 'conversation' && <DesktopCornerControls />}
-        {!layout.focus && <HolidayLights />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
+        {view.kind === 'conversation' && <FirstSetupNotice />}
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
           {view.kind === 'agent' && (onPostgres() ? <PostgresAgentPage key={view.id} id={view.id} /> : <AgentPage key={view.id} id={view.id} />)}
@@ -231,7 +247,7 @@ export function App(): ReactNode {
           )}
           {view.kind === 'wiki' && !tab && <WikiView />}
           {view.kind === 'org' && <OrgPage />}
-          {view.kind === 'board' && <BoardPage />}
+          {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage key={view.team} id={view.team} />)}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
           {view.kind === 'missions' && <MissionsPage />}
@@ -247,9 +263,10 @@ export function App(): ReactNode {
       <Dialogs />
       <InviteDialogs />
       <NameModal />
-      {/* Both are settled with updateSettings: not offered where it doesn't answer (served.ts). */}
+      {/* Settled with updateSettings: not offered where it doesn't answer (served.ts). */}
+      {serves('updateSettings') && <LooksWindow />}
       {serves('updateSettings') && <WhatsNew />}
-      {serves('updateSettings') && <UsageAsk />}
+      {serves('updateSettings') && <UsageInvite />}
       <Lightbox />
       <ImageMenu />
       {!onPostgres() && <JoinedNotice />}

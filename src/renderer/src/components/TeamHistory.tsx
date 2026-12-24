@@ -86,6 +86,18 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'person.email': {
       return L('ui.teamHistory.email')
     }
+    case 'person.company_linked': {
+      return L('ui.teamHistory.companyLinked')
+    }
+    case 'person.company_unlinked': {
+      return L('ui.teamHistory.companyUnlinked')
+    }
+    case 'company.connected': {
+      return L('ui.teamHistory.companyConnected', { issuer: text('issuer') ?? '' })
+    }
+    case 'company.disconnected': {
+      return L('ui.teamHistory.companyDisconnected')
+    }
     case 'person.role':
       return role ? L('ui.people.changedWhoSRoleToRole', { who, role }) : L('ui.teamHistory.updated')
     case 'person.roles':
@@ -116,11 +128,17 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return `${L('ui.people.deleted')} ${L('ui.people.agent')}`
     case 'agent.restored':
       return `${L('ui.people.restored')} ${L('ui.people.agent')}`
+    case 'agent.released': {
+      return L('ui.teamHistory.releasedAgent')
+    }
     case 'agent.paused': {
       return L('ui.teamHistory.pausedAgents')
     }
     case 'agent.resumed': {
       return L('ui.teamHistory.resumedAgents')
+    }
+    case 'agent.proposal': {
+      return L('ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
     }
     case 'document.folder_access':
       return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')

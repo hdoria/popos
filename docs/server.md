@@ -176,6 +176,27 @@ When a message doesn't go, the log has a line that starts with `[email]` and the
 
 At most 3,000 sign-in codes and invites go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
+## Signing in with the company's account
+
+The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
+
+1. In **Pessoas e papéis** (People and roles), under **Entrada pela empresa** (Company sign-in), choose **Conectar provedor** and copy the return address. It is `https://<your address>/sign-in/company/callback`, built from `TUCANO_URL`.
+2. In the provider, create a web application and register that address in it.
+3. Back in the dialog, paste the provider's address and the client's id and secret. The server asks the provider who it is before it keeps anything.
+4. Each person links their own account, in the same place, under **Você** (You).
+
+| Provider | Its address (issuer) |
+|---|---|
+| Google | `https://accounts.google.com` |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`, with the tenant's id and not `common` |
+| Okta | `https://<your org>.okta.com` |
+
+- **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
+- Whoever runs the provider can sign in as anyone who linked an account.
+- Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.
+- A provider inside your own network needs its origin in `TUCANO_CONNECTOR_INTERNAL_ORIGINS`, as a [connector](postgres-connectors.md) does.
+- When it fails, the log has `[server] company sign-in failed:` and the kind of failure: `client` is a wrong id or secret, `protocol` an answer that isn't OpenID Connect, `unreachable` and `timeout` a provider that is down. It never has the account or the code.
+
 ## Activating the owner
 
 An installation starts with no one in it. Activate its owner once, on the server, as the user that runs Tucano:
@@ -187,7 +208,7 @@ node out/main/server.js pair                  # a one-time link that signs a bro
 
 `owner` starts the database as the server does, with the same checks. Then, in one transaction, it creates the owner and one key, and writes the key to `owner.key` in the data directory. On POSIX the file is created with mode `0600`. On Windows, restrict the data directory to the account that runs the server before running `owner`. [Node's file mode bits](https://nodejs.org/docs/latest-v24.x/api/fs.html#file-modes) cannot set per-user permissions on Windows. The transaction commits only once the file is on disk. The key is never printed. `owner` refuses to run, and writes nothing, when the database has anyone in it already: an owner, someone removed, or people restored from a copy. So it never replaces an owner and never brings back a key a restore took away. It also refuses when `owner.key` already exists. The server never writes that file, so restarting it makes no new key.
 
-Open the link that `pair` prints in the owner's browser. Keep `owner.key` in a password manager and delete the file: it opens the installation as its owner. Run `pair` again for each new browser or phone of the owner. Each one gets a key of its own.
+Open the link that `pair` prints in the owner's browser. A new installation opens on [its first setup](first-setup.md): the first agent and its AI. Keep `owner.key` in a password manager and delete the file: it opens the installation as its owner. Run `pair` again for each new browser or phone of the owner. Each one gets a key of its own.
 
 `owner` also makes a channel everyone reads (`geral`, or `general` in English) with the owner, so a new installation opens on it. When upgrading from the sign-in release, the server creates this channel at startup only if there is an active owner and no conversations. Existing conversations and their access rules stay as they are.
 
@@ -346,7 +367,7 @@ The opening includes the person's visible conversations, messages, team, agents 
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. A private reply outside a thread can also use personal notes and the saved DM summary. Documents in Knowledge remain separate. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
 
-The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
+The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). Each team has [a board of its own](postgres-team-board.md), whose cards its people share. You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
 
 ### Sending files and retrying a message
 

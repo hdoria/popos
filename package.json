@@ -1,6 +1,6 @@
 {
   "name": "tucano",
-  "version": "0.8.5",
+  "version": "0.9.0",
   "private": true,
   "description": "Tucano: your team of AI agents on your computer, with scopes, approvals and budgets.",
   "homepage": "https://tucano.sh",
@@ -24,6 +24,7 @@
     "format:check": "oxfmt --check",
     "standard:baseline": "node scripts/standard/baseline.ts",
     "standard:check": "npm run format:check && npm run lint && npm run standard:baseline && npm run typecheck",
+    "verify": "npm run standard:check && node scripts/standard/commit-message.ts --range origin/main..HEAD && npm test -- --testTimeout=60000 --hookTimeout=60000 && npm run build",
     "dist": "sh scripts/dist.sh",
     "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
     "install-app": "npm run dist && sh scripts/install-app.sh",
@@ -83,6 +84,7 @@
     "@softeria/ms-365-mcp-server": "0.191.0",
     "electron-updater": "^6.8.11",
     "gsap": "^3.14.2",
+    "jose": "^6.2.12",
     "keytar": "file:vendor/keytar",
     "qrcode-generator": "^2.0.4",
     "smol-toml": "^1.9.1",
