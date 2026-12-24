@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
   connection,
@@ -260,12 +261,7 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
       owner.locator('form[action="./pair"] button').click(),
     ]);
     await owner.locator(FIELD).waitFor();
-    await owner.getByRole("button", { name: "Novo agente" }).click();
-    const editor = owner.locator(".agent-editor");
-    await editor.locator("input").first().fill("Lia");
-    await editor.locator(".modal__input input").fill("lia");
-    await editor.getByRole("button", { name: "Criar agente" }).click();
-    await editor.waitFor({ state: "detached" });
+    await makeAgent(owner, "Lia");
 
     // The network drops the first times the list is read, as Chromium does when
     // it changes. Enough of them bring the button, and the list still comes.

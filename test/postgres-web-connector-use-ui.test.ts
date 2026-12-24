@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
   connection,
@@ -274,12 +275,7 @@ describe.skipIf(!ready)("an agent using a service in the browser", () => {
       page.locator('form[action="./pair"] button').click(),
     ]);
     await page.locator(FIELD).waitFor();
-    await page.getByRole("button", { name: "Novo agente" }).click();
-    const editor = page.locator(".agent-editor");
-    await editor.locator("input").first().fill("Lia");
-    await editor.locator(".modal__input input").fill("lia");
-    await editor.getByRole("button", { name: "Criar agente" }).click();
-    await editor.waitFor({ state: "detached" });
+    await makeAgent(page, "Lia");
 
     await openPeople(page);
     const dialog = page.getByRole("dialog");
