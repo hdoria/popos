@@ -20,6 +20,8 @@ Deleting an agent removes its role and instructions. The name and look stay on t
 
 ## Making an agent
 
+The first agent of a new installation comes from [the first setup](first-setup.md).
+
 **New agent** asks for the agent in two steps, and nothing reaches the server before **Create agent**. The code is in `src/renderer/src/components/NewAgent.tsx`.
 
 1. **Who it is.** The name, a color and a face. A new agent starts with one of the eight colors. The handle comes from the name until someone types another one under **Change**. The person can't continue with a malformed handle, or with one that belongs to an agent they can see. The server checks again, against people's names too, and its refusal brings the person back to this step.
@@ -27,7 +29,7 @@ Deleting an agent removes its role and instructions. The name and look stay on t
 
 The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
 
-The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`).
+The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`). If the agent's role is still a template's and an AI is connected, whoever manages agents also sees three questions to start with, and one click sends one (`StarterQuestions.tsx`).
 
 ## An agent's page
 

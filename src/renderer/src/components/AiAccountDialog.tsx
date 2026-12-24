@@ -33,6 +33,8 @@ import { message } from "./Invite";
 import { Modal } from "./Modal";
 import { Icon } from "./ui";
 
+import "../people-roles.css";
+
 const POLL_MS = 1500;
 // How long a status waits before its words show, so they are heard.
 const SPEAK_MS = 100;

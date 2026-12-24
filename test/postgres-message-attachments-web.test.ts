@@ -15,6 +15,7 @@ import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { skipFirstSetup } from './helpers/first-setup'
 import { openPage } from './helpers/postgres-page'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
@@ -153,6 +154,7 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     const code = /\?code=([\w-]+)/.exec(cli('pair'))![1]!
     await owner.goto(`${url()}/?code=${code}`)
     await Promise.all([owner.waitForURL(`${url()}/`), owner.locator('form[action="./pair"] button').click()])
+    await skipFirstSetup(owner)
     await owner.locator(FIELD).waitFor()
 
     const people = new PostgresPeople(admin)

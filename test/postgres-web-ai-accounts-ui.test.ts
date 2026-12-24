@@ -48,6 +48,7 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { skipFirstSetup } from "./helpers/first-setup";
 import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
@@ -363,7 +364,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   const its = (...args: string[]): string =>
     docker("exec", container, ...args).trim();
 
-  const enter = async (page: Page, name?: string): Promise<void> => {
+  const pair = async (page: Page, name?: string): Promise<void> => {
     const said = docker(
       "exec",
       container,
@@ -378,6 +379,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       page.waitForURL(`${url()}/`),
       page.locator('form[action="./pair"] button').click(),
     ]);
+  };
+  const enter = async (page: Page, name?: string): Promise<void> => {
+    await pair(page, name);
     await page.locator(FIELD).waitFor();
   };
 
@@ -459,7 +463,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     // A command beside the server leaves its files as they are: the program it
     // is running from, above all.
     its("sh", "-c", "echo > /state/program && chmod 500 /state/program");
-    await enter(page);
+    await pair(page);
+    await skipFirstSetup(page);
     expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
@@ -973,4 +978,65 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await account(ours, "Claude de Bia").waitFor({ state: "detached" });
     expect(errors).toStrictEqual([]);
   }, 300_000);
+
+  it("connects the owner's own subscription from the first setup, which answers nobody else", async () => {
+    // As a new installation is: nothing connected, made or ever put off.
+    const before = await open(1280);
+    await enter(before);
+    await openPeople(before);
+    for (const name of ["Claude de Ana 2", "ChatGPT de Ana", "Grok pessoal"]) {
+      await account(before, name)
+        .getByRole("button", { name: "Remover" })
+        .click();
+      await before
+        .getByRole("dialog")
+        .getByRole("button", { name: "Remover" })
+        .click();
+      await account(before, name).waitFor({ state: "detached" });
+    }
+    await before.context().close();
+    await admin.query(
+      "TRUNCATE agents, activity, ai_default CASCADE; UPDATE people SET prefs = prefs - 'firstSetup'"
+    );
+    const mine = `${GOOD}fourth-OO15`;
+    const page = await open(1280);
+    await pair(page);
+    const setup = page.locator(".first-setup");
+    const go = setup.getByRole("button", { name: "Continuar" });
+    await setup.getByLabel("Nome do agente").waitFor();
+    await go.click();
+    await page
+      .getByRole("heading", { name: "Quem vai falar com Lia?" })
+      .waitFor();
+    await setup.getByRole("radio", { name: "Só eu" }).check();
+    await go.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /^Claude/u }).click();
+    await dialog.getByLabel("Código da página").fill(mine);
+    await page.keyboard.press("Enter");
+    const questions = page.getByRole("region", {
+      name: "Comece por uma destas ou escreva a sua.",
+    });
+    await questions.waitFor();
+    await expect(setup.count()).resolves.toBe(0);
+    await both(page, "first-setup-mine");
+    await questions.getByRole("button").first().click();
+    await page.getByText("Respondo por fourth.").waitFor();
+
+    // What the setup said before the choice holds.
+    await admin.query(
+      "INSERT INTO people (id, name, role, created_at) VALUES ('person-rui', 'Rui Ficticio', 'admin', 1)"
+    );
+    const rui = await open(1280);
+    await enter(rui, "Rui Ficticio");
+    await expect(
+      rui.locator(".first-setup, .email-banner").count()
+    ).resolves.toBe(0);
+    await openDmOn(rui, "Lia");
+    await sayOn(rui, "Bom dia");
+    await rui
+      .getByText("a assinatura escolhida para mim não atende todo mundo")
+      .waitFor();
+    expect(errors).toStrictEqual([]);
+  }, 180_000);
 });
