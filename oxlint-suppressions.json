@@ -896,16 +896,13 @@
   },
   "scripts/check-english-copy.mjs": {
     "curly": {
-      "count": 10
+      "count": 7
     },
     "import/newline-after-import": {
       "count": 1
     },
     "no-await-in-loop": {
-      "count": 17
-    },
-    "no-empty": {
-      "count": 1
+      "count": 15
     },
     "no-plusplus": {
       "count": 2
@@ -918,9 +915,6 @@
     },
     "one-var": {
       "count": 2
-    },
-    "prefer-template": {
-      "count": 1
     },
     "promise/avoid-new": {
       "count": 3
@@ -941,13 +935,10 @@
       "count": 1
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
-      "count": 2
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 5
+      "count": 1
     },
     "typescript/no-unsafe-return": {
       "count": 1
@@ -956,10 +947,10 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-void-return": {
       "count": 5
@@ -974,7 +965,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 1

@@ -63,11 +63,16 @@ A later run passed 1,695, skipped 64, and failed the Claude sign-in fixture's tr
 Clean upstream reproduced Wiki Git timeouts; its isolated engine-setup file passed all 14 tests.
 These local failures are retained here rather than described as a fully green local suite.
 
-Run the layout check after building:
+Run the layout check after building, with a running Docker engine:
 
 ```sh
 node scripts/check-english-copy.mjs /path/to/report
 ```
+
+It creates its own [disposable PostgreSQL](postgres-proof.md), starts the built server on it, signs in
+as the made-up owner and removes all of it at the end. It measures the People and roles page and Wiki
+settings, at 1280 and 900 px. The figures and screenshots above came from the Settings page the app
+had before PostgreSQL. A run that is killed midway leaves its `postgres-proof` containers behind.
 
 By default it uses Playwright Chromium. `TUCANO_BROWSER_CHANNEL=msedge` or `chrome` selects an
 installed browser. `--baseline` records the same evidence without enforcing the two-line target.
