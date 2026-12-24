@@ -3,7 +3,7 @@
 // goes out to OpenAI through fetch, and here fetch answers in its place as a
 // model that makes the file it is asked for, so nothing leaves the machine. It
 // takes only the fixture key and refuses any address that isn't this machine's.
-const KEY = "Bearer fixture-only-not-a-key";
+export const KEY = "Bearer fixture-only-not-a-key";
 const local = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//u;
 const original = globalThis.fetch;
 
