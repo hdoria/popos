@@ -289,7 +289,7 @@ export class PlanAccounts {
   ): Promise<boolean> {
     const full = (): boolean =>
       this.calls >= this.o.processes || (alone && this.alone.has(id));
-    const waited = full();
+    const waited = full() && !signal.aborted && !this.closed;
     if (waited) {
       waits?.(true);
     }

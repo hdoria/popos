@@ -1,0 +1,68 @@
+// How long whoever asked a model waits for it. A subscription answers one call
+// at a time, so a call may wait for its turn behind one that thinks for long:
+// that time is apart from its own, and has its own limit over all its calls.
+import { AGENT_LIMITS } from "../../shared/agents";
+import { EFFORT_NEEDS } from "../../shared/effort";
+
+export class CallTime {
+  // How long it has waited for its turn, so far.
+  waited = 0;
+  private readonly longestWait: number;
+  private readonly over: () => void;
+  private own?: () => number;
+  private since?: number;
+  private timer?: NodeJS.Timeout;
+
+  constructor(longestWait: number, over: () => void) {
+    this.longestWait = longestWait;
+    this.over = over;
+  }
+
+  // A call begins, with what `own` says is left of its own time.
+  start(own: () => number): void {
+    this.own = own;
+    this.within(own());
+  }
+
+  // What ReplyRequest.waits tells. After the call ended, nothing.
+  readonly waits = (waiting: boolean): void => {
+    if (this.own === undefined) {
+      return;
+    }
+    if (waiting) {
+      this.since = Date.now();
+      this.within(this.longestWait - this.waited);
+      return;
+    }
+    this.waited += Date.now() - (this.since ?? Date.now());
+    this.since = undefined;
+    this.within(this.own());
+  };
+
+  end(): void {
+    this.own = undefined;
+    clearTimeout(this.timer);
+  }
+
+  private within(ms: number): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(this.over, ms);
+    // As with AbortSignal.timeout, nobody stays up for it alone.
+    this.timer.unref();
+  }
+}
+
+// The same for one call that is asked once, as AbortSignal.timeout would.
+export function oneCall(): {
+  signal: AbortSignal;
+  waits: (waiting: boolean) => void;
+} {
+  const { timeoutMs } = AGENT_LIMITS;
+  const late = new AbortController();
+  const time = new CallTime(timeoutMs * EFFORT_NEEDS.high.times, () => {
+    late.abort();
+  });
+  const from = Date.now();
+  time.start(() => from + time.waited + timeoutMs - Date.now());
+  return { signal: late.signal, waits: time.waits };
+}
