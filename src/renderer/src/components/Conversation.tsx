@@ -129,6 +129,7 @@ import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
+import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -974,15 +975,24 @@ const backstageRow = (message: Message): ReactNode => <MessageRow message={messa
 // `plain`: as a thread's own heading, where a request reads whole.
 // `earlier`: the replies this one goes on from (continuations), shown in its activity instead of on their own.
 export const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, ask, askReplies, fold = false, earlier = NO_REPLIES }: { message: Message; grouped: boolean; replies?: Message[]; plain?: boolean; ask?: Message; askReplies?: Message[]; fold?: boolean; earlier?: Message[] }): ReactNode {
-  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen } = useStore((s) => ({
+  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen, mine } = useStore((s) => ({
     me: s.me, team: teamMode(s), leve: isLeve(s),
     agent: message.author.kind === 'agent' ? agentById(s, message.author.id) : undefined,
     approval: message.run?.approvalId ? s.approvals.find((a) => a.id === message.run!.approvalId) : undefined,
     folded: !plain && isRequestRow(s, message),
     other: message.author.kind === 'person' && !isMine(s, message.author) ? personName(s, message.author.id) : undefined,
     liveBrowser: message.author.kind === 'agent' && liveBrowserOn(s, message),
-    threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id
+    threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id,
+    mine: plain !== true && changeable(s, message)
   }))
+  const [opened, setOpened] = useState(false)
+  const editing = mine && opened
+  const edit = (): void => {
+    setOpened(true)
+  }
+  const doneEditing = (): void => {
+    setOpened(false)
+  }
   const attached = useStore((s) => (message.author.kind === 'person' ? attachedTo(s, message.id) : NO_ATTACHED))
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
@@ -1028,7 +1038,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // A shared source copies only a final message's text. The server checks access again at save time.
   const keepText = onPostgres() && serves('wikiKeepMessage') && where === 'open' && !!message.text.trim() &&
     (message.author.kind === 'person' || (message.author.kind === 'agent' && (!message.run || message.run.status === 'done')))
-  const hasFooter = keepText || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
+  const hasFooter = keepText || (mine && !editing) || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
   const resumable = !!message.run && (message.run.status === 'paused' || (CUT.includes(message.run.status) && canContinue(message.run)))
   const retryable = !!message.run && (['failed', 'stopped', 'interrupted'].includes(message.run.status) || (message.run.status === 'limit_reached' && (!agent || !overMonthlyLimit(agent.used, agent.limit))))
 
@@ -1079,19 +1089,26 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       const own = text.replace(/^(Quero alguém novo no time|I want someone new on the team): /, '')
       return (
         <div className="lvm lvm--me" data-id={message.id}>
-          {own && (
-            <div className="lvm__bubble">
-              <div className="md lvm__text">
-                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
+          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+            {own && (
+              <div className="lvm__bubble">
+                <div className="md lvm__text">
+                  <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </MessageWords>
           {attached.length > 0 && (
             <div className="artifacts artifacts--mine">
               {attached.map((a) => (
                 <ArtifactCard key={a.id} id={a.id} />
               ))}
             </div>
+          )}
+          {mine && !editing && (
+            <span className="lvm__tools">
+              <OwnMessageTools message={message} onEdit={edit} />
+            </span>
           )}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
@@ -1119,7 +1136,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval approval={approval} agent={agent} />}
-          {words}
+          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+            {words}
+          </MessageWords>
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
@@ -1238,20 +1257,22 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        {text && quiet ? null : text ? (
-          <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
-            {agent && message.run?.status !== 'working' ? (
-              <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
-            ) : (
-              <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.author.kind === 'agent' ? readable(text) : text)}</MessageMarkdown>
-            )}
-            {ytIds.length > 0 && (
-              <div className="yt-cards">
-                {ytIds.map((id) => <YouTubePreviewCard key={id} id={id} />)}
-              </div>
-            )}
-          </ReadingText>
-        ) : null}
+        <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          {text && quiet ? null : text ? (
+            <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
+              {agent && message.run?.status !== 'working' ? (
+                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
+              ) : (
+                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.author.kind === 'agent' ? readable(text) : text)}</MessageMarkdown>
+              )}
+              {ytIds.length > 0 && (
+                <div className="yt-cards">
+                  {ytIds.map((id) => <YouTubePreviewCard key={id} id={id} />)}
+                </div>
+              )}
+            </ReadingText>
+          ) : null}
+        </MessageWords>
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -1332,6 +1353,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               <span className="msg__tools">
                 {copyable && <CopyMarkdown text={message.text} />}
                 {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
+                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}

@@ -66,7 +66,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       .innerJoin(agents, eq(agents.id, r.agentId))
       .innerJoin(messages, and(eq(messages.id, r.requestId), eq(messages.conversationId, r.conversationId)))
       .leftJoin(cp, and(eq(cp.conversationId, r.conversationId), eq(cp.personId, id)))
-      .where(and(inArray(r.id, ids), eq(r.requestedBy, id), isNull(agents.archivedAt), eq(conversations.archived, false),
+      .where(and(inArray(r.id, ids), eq(r.requestedBy, id), isNull(agents.archivedAt), eq(conversations.archived, false), isNull(messages.deletedAt),
         or(isNull(cp.joinedAfterSeq), eq(cp.keptAccess, true), gt(messages.seq, cp.joinedAfterSeq))))
     const visible = new Map(rows.filter((row) => seesAgent(me, [], row.agentId) && !missingFor(row.kind, permissions).length && sees(me, {
       id: row.conversationId, name: row.name, kind: row.kind, members: [],

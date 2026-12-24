@@ -1,0 +1,73 @@
+# Editar e apagar mensagens no PostgreSQL
+
+Quem escreveu uma mensagem pode mudar o texto dela ou apagá-la. Ninguém muda a mensagem de outra pessoa nem a de um agente, também não o dono da instalação.
+
+As regras ficam em `src/core/postgres/message-edits.ts`, e `src/server/postgres-message-edits.ts` as liga às páginas. Tudo roda numa transação só, que segura a linha da conversa. Por isso, a mudança espera o envio, o resumo ou a resposta que estiver sendo gravado ali, e eles a enxergam depois do commit.
+
+## Quem pode
+
+| Ação | O que a pessoa precisa ter |
+| --- | --- |
+| Editar | Ter escrito a mensagem, ainda poder lê-la e poder enviar mensagens. Num canal guardado, ninguém edita |
+| Apagar | Ter escrito a mensagem e ainda poder lê-la. Vale também num canal guardado e para quem perdeu a permissão de enviar |
+
+Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca existiu.
+
+## O que muda
+
+| Onde | Edição | Remoção |
+| --- | --- | --- |
+| Texto | O novo no lugar do antigo, com "(editada)" e o horário. O antigo não fica guardado | Sai do banco. No lugar fica "Mensagem apagada", com a conversa que nasceu dela |
+| Fotos e arquivos da mensagem | Ficam | Saem do banco, também para quem tem o endereço deles |
+| Busca | Acha o texto novo | Não acha mais |
+| Não lidas | Não muda | Deixa de contar |
+| Páginas abertas de quem lê | Mudam, na ordem em que as coisas aconteceram na conversa | Igual |
+| Chamada de agente | Nenhum agente é chamado de novo, nem se o texto novo citar um | A resposta que estava na fila ou em andamento é cancelada, e a pergunta aberta fecha |
+| Ação já aprovada ou recusada | Não muda | Não muda |
+| Ação à espera de aprovação | Continua | Sai da caixa de entrada e não pode mais ser aprovada |
+
+Editar com o mesmo texto não muda nada, e a página não recebe aviso. Apagar de novo também não. Uma mensagem sem texto só pode existir se tiver foto ou arquivo: sem eles, o servidor pede para apagar.
+
+Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Uma edição que chega depois da remoção é recusada.
+
+O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada.
+
+## O que os agentes leem
+
+A partir da resposta seguinte, o agente lê o texto novo de uma mensagem editada, e uma apagada não vai mais no pedido, nem com as fotos e os arquivos.
+
+Uma resposta em andamento segue estas regras:
+
+- **Edição do pedido:** o agente termina com o texto que já leu.
+- **Edição que tira a citação do agente, antes de ele começar:** ele não é mais chamado.
+- **Remoção do pedido:** a resposta é cancelada, e a chamada ao serviço de IA, interrompida.
+- **Remoção de outra mensagem que ele leu:** ela fica fora das próximas rodadas da mesma resposta. O que já saiu para o serviço de IA não volta.
+- **Edição ou remoção numa conversa lateral que ele pesquisou:** a resposta para sem ser publicada, porque o que ele achou mudou.
+
+## Resumos
+
+Um resumo feito por IA pode repetir o que a mensagem dizia. Por isso:
+
+| Resumo | Edição | Remoção |
+| --- | --- | --- |
+| Do canal e da conversa lateral, feito por IA a partir da mensagem | Sai, também se alguém tiver acertado o texto depois | Igual |
+| Do canal e da conversa lateral, escrito à mão desde o começo | Fica | Fica |
+| Da conversa privada | Fica: é um texto da própria pessoa | Sai, se foi escrito depois da mensagem. A tela avisa antes de confirmar |
+
+Quem quiser pede um resumo novo, que já nasce sem o texto antigo.
+
+## O que fica
+
+- O que alguém copiou de propósito: página da wiki, documento, lembrança ou tarefa.
+- A resposta de um agente ou de uma pessoa que repete o texto. Cada um apaga só o que escreveu.
+- As cópias de segurança. A mensagem volta se uma cópia feita antes da remoção for restaurada.
+
+A lista de citações de uma resposta de agente aponta para a mensagem. Quem abre a citação vê a mensagem como está agora.
+
+## No banco
+
+A migração `0068_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `messages`. Uma mensagem apagada mantém a linha, para a conversa que nasceu dela continuar no lugar, e o banco recusa que ela tenha texto.
+
+As páginas usam `editMessage` e `deleteMessage`. A mudança chega como `message_changed`, com a mensagem inteira como está agora, só a quem a lê.
+
+Os testes estão em `test/postgres-message-edits.test.ts` e `test/postgres-message-edits-ui.test.tsx`.

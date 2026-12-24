@@ -20975,6 +20975,39 @@ button.agent-card__now:hover {
   min-height: 0;
 }
 
+/* A person's own message after it was sent: its words open to change where they are, what stands in place of a
+   deleted one's, and the mark that they are not the first ones. */
+.msg__edit {
+  display: grid;
+  gap: 8px;
+  width: min(620px, 100%);
+}
+.msg--me .msg__body:has(> .msg__edit) {
+  justify-self: stretch;
+  max-width: none;
+}
+.msg__edit textarea {
+  min-height: 58px;
+}
+.msg__edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.msg__edit-row .muted {
+  flex: 1 1 200px;
+}
+.msg__gone {
+  margin: 0;
+  color: var(--text-3);
+  font-style: italic;
+}
+.msg__edited {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
 /* What every approval says the same way, and why the router picked who it did: behind a "?". */
 .approval__help,
 .system-line__help {

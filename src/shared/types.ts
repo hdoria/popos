@@ -695,6 +695,10 @@ export interface Message {
   // A person's pictures and files kept with the message on PostgreSQL (src/core/postgres/attachments.ts): their details,
   // never their bytes, which only the server's /artifact route gives, to whoever may read the message.
   attachments?: Artifact[]
+  // PostgreSQL: when its author last changed its words, or deleted it. A deleted message has no words and no files, and
+  // stays where it was, with its thread.
+  editedAt?: number
+  deletedAt?: number
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it

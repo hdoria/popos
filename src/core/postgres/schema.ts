@@ -211,9 +211,13 @@ export const messages = pgTable(
     threadSummaryUntil: int8('thread_summary_until'),
     threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
-    seq: int8('seq').notNull().generatedAlwaysAsIdentity()
+    seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
+    // 0068: its author changed its words, or deleted it. A deleted one has none.
+    editedAt: int8('edited_at'),
+    deletedAt: int8('deleted_at')
   },
   (t) => [
+    check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.

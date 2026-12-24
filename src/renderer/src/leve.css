@@ -2649,6 +2649,25 @@ button.lv-grow-row:hover {
   color: var(--lv-ink-3);
   min-height: 32px;
 }
+/* Changing and deleting my own message: there when it is pointed at, or always on a touch screen. They take back most
+   of the space they keep, so the conversation stays as tight as it was. */
+.lvm__tools {
+  display: inline-flex;
+  gap: 4px;
+  margin: -6px 0 -18px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.lvm:hover .lvm__tools,
+.lvm:focus-within .lvm__tools {
+  opacity: 1;
+}
+@media (hover: none) {
+  .lvm__tools {
+    margin-bottom: 0;
+    opacity: 1;
+  }
+}
 .lvm__note {
   margin: 0;
   color: var(--lv-ink-3);

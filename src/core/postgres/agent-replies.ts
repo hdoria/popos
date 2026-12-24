@@ -123,6 +123,9 @@ export interface AgentRepliesOptions {
 interface Reading {
   contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'> & { background?: ReplyTurn }
+  // What each message said when it first read them. One edited meanwhile changes nothing here; the words of one
+  // deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
+  words?: Map<string, string>
   notes?: ReplyNotes
   // What became of the channels it proposed here, read once: a decision taken meanwhile changes no answer in progress.
   outcomes?: Map<string, string>
@@ -639,7 +642,7 @@ export class AgentReplies implements ChatAgents {
       }
       const built = await this.request(c, row, a, state, notes?.prompt)
       if (!built) return undefined
-      const { sent, ...context } = built
+      const { sent, withdrawn, ...context } = built
       const { background, ...request } = context
       if (filesRefusal(service.takes, request.input.flatMap((t) => t.files ?? []).map((f) => ({ ...f, size: f.data.length })))) {
         return 'files-unsupported' as const
@@ -677,7 +680,8 @@ export class AgentReplies implements ChatAgents {
       if (this.stopped || call.signal.aborted) return 'ended' as const
       state.startedAt ??= Date.now()
       if (this.remaining(state) <= 0) return 'timeout' as const
-      const input = personal ? [personal, ...request.input] : request.input
+      const standing = withdrawn.size ? request.input.filter((t) => !withdrawn.has(t)) : request.input
+      const input = personal ? [personal, ...standing] : standing
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, state)
       return { response, offered, asks, dm, reads, services: services.tools }
     })
@@ -705,7 +709,7 @@ export class AgentReplies implements ChatAgents {
         if (!built) {
           return false
         }
-        const { sent: _sent, ...context } = built
+        const { sent: _sent, withdrawn: _withdrawn, ...context } = built
         return isDeepStrictEqual(state.initial, context)
           && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
           && await stillGranted(c, a, state.uses)
@@ -950,8 +954,8 @@ export class AgentReplies implements ChatAgents {
   // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go. What the agent knows
   // of the person in private comes apart, as the turn that goes first. What became of the channels it proposed goes with
-  // the messages that proposed them.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[] } | undefined> {
+  // the messages that proposed them. `withdrawn`: the turns whose message was deleted since the first round.
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[]; withdrawn: Set<ReplyTurn> } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -959,19 +963,23 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; task: boolean }>(
-      `SELECT id, author_kind, author_id, text,
+    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; task: boolean }>(
+      `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
+          AND (deleted_at IS NULL OR id = ANY($10))
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       // Read where the person wrote. A new thread for the answer has no earlier context.
-      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel]
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, [...(state.words?.keys() ?? [])]]
     )
+    state.words ??= new Map(rows.map((r) => [r.id, r.text]))
+    const { words } = state
+    const withdrawn = new Set<ReplyTurn>()
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
     const names = new Map(
       [
@@ -986,7 +994,7 @@ export class AgentReplies implements ChatAgents {
     const shown: string[] = []
     for (const m of rows) {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id
-      const body = agentInput(m.text, channel && m.task).slice(0, this.limits.input)
+      const body = agentInput(words.get(m.id) ?? m.text, channel && m.task).slice(0, this.limits.input)
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.
@@ -994,6 +1002,9 @@ export class AgentReplies implements ChatAgents {
       used += text.length
       shown.unshift(m.id)
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
+      if (m.deleted) {
+        withdrawn.add(turn)
+      }
       if (m.id === row.request_id) {
         calling = turn
         if (row.parent_reply_id) {
@@ -1031,7 +1042,7 @@ export class AgentReplies implements ChatAgents {
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
     const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions, proposed.length ? `Channels you proposed in this conversation, and what became of each:\n${proposed.join('\n')}` : ''].filter(Boolean).join('\n\n')
-    return { instructions, input, ...(background ? { background: { role: 'user', text: background.text } } : {}), sent: background?.sent ?? [] }
+    return { instructions, input, ...(background ? { background: { role: 'user', text: background.text } } : {}), sent: background?.sent ?? [], withdrawn }
   }
 
   // The pictures and PDFs of the message that called this reply, read again now: only in the asker's DM, only that

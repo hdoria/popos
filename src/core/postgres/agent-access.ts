@@ -42,8 +42,8 @@ interface AgentRequest {
 
 // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
 // conversation, hold what calling it takes there and see the agent, which is not set aside (and is the DM's
-// own, in a DM); the calling message is still there, and from after they last came in. A proposal's decision
-// (tool-approvals.ts) checks the same.
+// own, in a DM); the calling message is still there, not deleted by its author, and from after they last came in.
+// A proposal's decision (tool-approvals.ts) checks the same.
 export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'offer' | 'attempt'): Promise<Asked | undefined> {
   const person = await presentPerson(c, row.requested_by)
   const conversation = await conversationAt(c, row.conversation_id, purpose === 'offer' ? undefined : 'FOR SHARE')
@@ -54,7 +54,7 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   const { rows } = await c.query<{ seq: string; at: string; text: string; author_kind: string; author_id: string; thread_id: string | null; joined_after_seq: string | null }>(
     `SELECT m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, p.joined_after_seq FROM messages m
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
-     WHERE m.id = $1 AND m.conversation_id = $2 AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
+     WHERE m.id = $1 AND m.conversation_id = $2 AND m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
     [row.request_id, row.conversation_id, person.id]
   )
   if (!rows[0]) return undefined
