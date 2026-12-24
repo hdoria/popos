@@ -50210,9 +50210,6 @@
     "unicorn/prefer-dom-node-text-content": {
       "count": 5
     },
-    "unicorn/prefer-set-has": {
-      "count": 1
-    },
     "unicorn/text-encoding-identifier-case": {
       "count": 1
     },

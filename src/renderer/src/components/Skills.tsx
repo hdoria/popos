@@ -34,17 +34,17 @@ type Place = { kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'review'
 type Draft = { input: SkillInput; expectedAt?: number }
 
 // Skills are the admins': a member reads them (what the agents follow), changes nothing.
-export function SkillsPage(): ReactNode {
+export function SkillsPage({ id }: { id?: string }): ReactNode {
   const admin = useStore(reportAdmin)
   if (!serves('saveSkill')) return null
   // Discard any draft, archived list and version history on loss of access.
-  return <Skills key={admin ? 'manage' : 'read'} admin={admin} />
+  return <Skills key={admin ? 'manage' : 'read'} admin={admin} at={id} />
 }
 
-function Skills({ admin }: { admin: boolean }): ReactNode {
+function Skills({ admin, at }: { admin: boolean; at: string | undefined }): ReactNode {
   const pg = onPostgres()
   const skills = useStore((s) => s.skills)
-  const [place, setPlace] = useState<Place>({ kind: 'list' })
+  const [place, setPlace] = useState<Place>(at === undefined ? { kind: 'list' } : { kind: 'skill', id: at })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [adding, setAdding] = useState(false)
   const [showArchived, setShowArchived] = useState(false)

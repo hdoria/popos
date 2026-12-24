@@ -80,7 +80,7 @@ import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -100,8 +100,9 @@ export type View =
   | { kind: 'vault'; tab?: 'keys' | 'logins' | 'sessions' | 'log' } // the Cofre (components/Vault.tsx); in Leve, Logins guardados, and Onde você entrou for 'sessions'
   | { kind: 'memory' }
   | { kind: 'wiki'; title?: string; edit?: boolean; tab?: 'pages' | 'pending' | 'sources' | 'review'; source?: string } // the wiki's home (a tab), a page (being edited), or a source
-  | { kind: 'routines' }
-  | { kind: 'skills' }
+  // agent: only that one's routines, at first. id: that skill open, at first.
+  | { kind: 'routines'; agent?: string }
+  | { kind: 'skills'; id?: string }
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
@@ -1179,7 +1180,7 @@ function recheckReports(s: State): State {
 const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'agents' | 'people' | 'you'>): View | undefined => {
   if (!view) return undefined
   if (view.kind === 'conversation') return s.conversations.some((c) => c.id === view.id) ? view : undefined
-  if (view.kind === 'agent') return serves('saveAgent') && s.agents.some((a) => a.id === view.id) ? view : undefined
+  if (view.kind === 'agent') return (serves('saveAgent') || (onPostgres() && managesAgents(false))) && s.agents.some((a) => a.id === view.id) ? view : undefined
   if (view.kind === 'people') return peoplePageServed() ? view : undefined
   if (view.kind === 'approvals') return serves('inbox') ? view : undefined
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
