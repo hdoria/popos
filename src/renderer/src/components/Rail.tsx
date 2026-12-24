@@ -23,13 +23,13 @@ import {
   updateSettings,
   useStore,
 } from "../store";
-import { ActivityButton } from "./Activity";
 import { useDesktopLayout } from "./DesktopBar";
 import { ContextMenu } from "./Dialogs";
 import type { MenuItem, MenuState } from "./Dialogs";
 import { Glyph, hubOf, hubTab, openHub, useHubTabs } from "./Hubs";
 import type { HubId } from "./Hubs";
 import { useSidebarParts } from "./Missions";
+import { NoticesButton } from "./Notices";
 import { RailButton } from "./RailButton";
 import {
   setHidden,
@@ -318,7 +318,7 @@ export const Rail = (): ReactNode => {
           >
             <Icon name="search" size={GLYPH} />
           </RailButton>
-          <ActivityButton />
+          <NoticesButton />
           <hr className="rail__sep" />
         </>
       )}
