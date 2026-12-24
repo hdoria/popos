@@ -386,7 +386,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
-    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here.
     const page = ['peopleAndRoles', 'connections', 'docs']
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {

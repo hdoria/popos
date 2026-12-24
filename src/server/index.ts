@@ -44,6 +44,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
+import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
@@ -850,6 +851,7 @@ try {
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
+  serveTyping(postgresChat, pool)
   servePeople(postgresChat, pool, pairing, service.accounts)
   signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {

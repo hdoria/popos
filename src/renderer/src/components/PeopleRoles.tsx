@@ -12,7 +12,7 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, toast, useStore, youPerson } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
@@ -29,7 +29,7 @@ import { MyEmailRow } from './MyEmail'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
-import { Card, LanguagePicker, Page, ServerPictureRow } from './Pages'
+import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
@@ -151,6 +151,23 @@ export function PeopleRolesPage(): ReactNode {
   )
 }
 
+// ---------- when I am writing ----------
+
+// Whether the others see when I am writing (docs/postgres-typing.md).
+function TypingRow(): ReactNode {
+  const shown = useStore((s) => s.settings.typingHidden !== true)
+  return (
+    <div className="key-row">
+      <Icon name="edit" />
+      <div className="grow">
+        <strong>{L('ui.typingLine.showMine')}</strong>
+        <p className="muted small">{L('ui.typingLine.showMineLead')}</p>
+      </div>
+      <Toggle label={L('ui.typingLine.showMine')} on={shown} onChange={(on) => { setMyTyping(!on) }} />
+    </div>
+  )
+}
+
 // ---------- my name ----------
 
 // The profile's own picture and form (MyPictureRow, MyNameForm), each while this server answers it.
@@ -164,6 +181,7 @@ function ProfileCard(): ReactNode {
       {picture && <MyPictureRow name={me.name} />}
       {name && <MyNameForm me={me} />}
       {serves('myEmail', 'askMyEmail', 'confirmMyEmail') && <MyEmailRow key={me.id} personId={me.id} />}
+      {serves('typing', 'setMyTyping') && <TypingRow />}
     </Card>
   )
 }

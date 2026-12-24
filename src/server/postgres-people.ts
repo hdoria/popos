@@ -201,7 +201,7 @@ export function servePeople(
 
   // Derive the change from the locked row, never a tab's copy of the full settings.
   // Setting a mark twice is harmless. Concurrent changes to other sections survive.
-  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'>): Promise<void> => {
+  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }): Promise<void> => {
     const mark = 'key' in change
     const patch = mark
       ? `jsonb_build_object('folded',
@@ -228,6 +228,9 @@ export function servePeople(
   on('setMyFold', async (person, { key, marked }) => {
     if (!isPersonalFold(key)) refuse('invalid')
     await saveDisplay(person.id, { key, marked })
+  })
+  on('setMyTyping', async (person, { hidden }) => {
+    await saveDisplay(person.id, { typingHidden: hidden })
   })
 }
 

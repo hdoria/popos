@@ -23059,6 +23059,51 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   border-color: var(--border-strong);
 }
 
+/* Who else is writing: in the room under the field, so nothing moves as it comes and goes. */
+.typing-line {
+  position: absolute;
+  inset: auto 28px 1px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.side-panel--thread .typing-line {
+  inset-inline: 16px;
+}
+.typing-line__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.typing-line__dots {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+}
+.typing-line__dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentcolor;
+  animation: bd-typing 1.2s infinite;
+}
+.typing-line__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-line__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-line__dots i {
+    animation: none;
+  }
+}
+
 /* Back to the end: small, at the column's right, never over the words. */
 .conversation .messages__jump {
   justify-content: flex-end;

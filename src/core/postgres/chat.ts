@@ -726,7 +726,7 @@ function present(at: Place): Person {
 }
 
 // The caller and the conversation, when they read it; otherwise why not, as People.conversationError says it.
-function reach(at: Place): [Person, Conversation] {
+export function reach(at: Place): [Person, Conversation] {
   const person = present(at)
   if (!at.conversation) throw new Refusal(L('core.people.thatConversationNoLonger'))
   if (!sees(person, at.conversation, at.ownerId)) throw new Refusal(L('core.people.thatConversationBelongsTo'))

@@ -431,6 +431,7 @@ export class People {
       case 'thread_summary':
       case 'message_reactions':
       case 'message_changed':
+      case 'typing':
       case 'agent_replies':
       case 'agent_access':
       case 'ai':

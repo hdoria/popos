@@ -457,6 +457,7 @@ export const NEEDS: Record<Method, Need> = {
   setMyTheme: 'anyone',
   setMyLanguage: 'anyone',
   setMyFold: 'anyone',
+  setMyTyping: 'anyone',
   setWorkspacePicture: 'admin',
   leave: 'anyone', // one's own access (the owner is refused in the core)
   setTelegramToken: 'owner', // the phone is the owner's

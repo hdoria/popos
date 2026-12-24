@@ -148,6 +148,7 @@ import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reaction
 import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
+import { TypingLine } from './TypingLine'
 import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedStepsCard } from './Decisions'
 import { AskStrip } from './AskStrip'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
@@ -4661,6 +4662,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           </button>
         </div>
       </div>
+      <TypingLine conversationId={conversationId} threadId={threadId} />
     </div>
   )
 }
