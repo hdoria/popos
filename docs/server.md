@@ -241,6 +241,7 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
 - **SSH tunnel**, the simplest: run `ssh -L 7337:127.0.0.1:7337 you@your-server`, then open the link `pair` printed on your computer.
 - **Tailscale** (or another private network): set `TUCANO_HOST` to the server's Tailscale address, and `TUCANO_URL` to the address people open.
 - **A reverse proxy with HTTPS** (Caddy, nginx) on a domain of yours: keep Tucano on `127.0.0.1` and point the proxy at it. Set `TUCANO_URL` to the address people open, so `pair` prints it, and `TUCANO_TRUST_PROXY=1`, so wrong keys are counted per visitor rather than all as the proxy. Turn off response buffering for `/events`, which is a live event stream, and keep the proxy's access log off or without query strings, since pairing and invite links carry their codes. For example, with Caddy:
+- **A folder of an address already in use** (`https://example.com/os`): set `TUCANO_URL` to the whole address, folder included, and have the proxy take the folder off before it hands the request over and send `/os` to `/os/`. The cookie, the web app and the links stay inside the folder. It is meant for trying Tucano beside another system: both share the browser's origin, so a flaw in one reaches the other, the desktop app keeps only the host and can't reach a folder, and signing in by email or with the company's account was not tried there. For real use, give it an address of its own.
 
   ```
   tucano.example.com {

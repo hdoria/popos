@@ -238,7 +238,7 @@ describe('the invite page', () => {
   it('a code that lets no one in gets a page that says so, with nothing about the team', () => {
     const html = page('pt', { info: {} })
     expect(html).toContain('Este convite não vale mais')
-    expect(html).toContain('<a href="/">')
+    expect(html).toContain('<a href="./">')
     expect(html).not.toContain('<form')
     expect(html).not.toContain('Costa')
     expect(html).not.toContain('Eduardo')

@@ -23,6 +23,8 @@ export interface PairDoor {
   nameOf(person: string | null): string | undefined
   // This server's brand on the pages (src/server/brand.ts); the product's when unset.
   brand?: PageBrand
+  // The folder this server answers in (src/shared/base-path.ts); the root when unset.
+  base?: string
 }
 
 const USED =
@@ -35,8 +37,8 @@ export function prefetching(req: Pick<IncomingMessage, 'headers'>): boolean {
   return /prefetch|prerender|preview/i.test([h['sec-purpose'], h['purpose'], h['x-purpose'], h['x-moz']].flat().filter(Boolean).join(' '))
 }
 
-export const cookieFor = (req: Pick<IncomingMessage, 'headers'>, key: string): string =>
-  `tucano=${key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`
+export const cookieFor = (req: Pick<IncomingMessage, 'headers'>, key: string, base = '/'): string =>
+  `tucano=${key}; HttpOnly; SameSite=Lax; Path=${base}; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`
 
 // Same-origin, not no-referrer: with no-referrer the browser sends a form's POST with `Origin: null`,
 // which /join and /pair (rightly) refuse as another site's.
@@ -107,6 +109,6 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
     if (form) return htmlPage(res, usedPage(door.brand ?? DEFAULT_PAGE_BRAND), 410)
     return void res.writeHead(410, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ error: USED }))
   }
-  if (form) return void res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, key), location: '/', 'cache-control': 'no-store' }).end()
+  if (form) return void res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, key, door.base), location: door.base ?? '/', 'cache-control': 'no-store' }).end()
   res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify({ key }))
 }

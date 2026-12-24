@@ -17,7 +17,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
-import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -72,13 +72,14 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
+import { basePath } from '../shared/base-path'
 import { TUCANO_SCHEME } from '../shared/identity'
 import { inviteLink, type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, signinOf, unauthorizedText } from './people'
-import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
+import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
@@ -112,7 +113,7 @@ const page = join(import.meta.dirname, '..', 'renderer')
 // A brand with problems stops the server, which says what they are.
 const brand = (() => {
   try {
-    return loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page })
+    return brandAt(loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page }), basePath(process.env.TUCANO_URL))
   } catch (error) {
     return refuseToStart(error)
   }
@@ -304,7 +305,8 @@ const pairDoor: PairDoor = {
   mint: async (person, label, madeAt, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt, by }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
-  brand: brand.page
+  brand: brand.page,
+  base: brand.base
 }
 
 // What needs the desktop's core (uploads, files, documents, a server's folders, agents' pages, MCP, a connector's
@@ -514,8 +516,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     return app ? json(res, 400, { error }) : again(error)
   }
   if (app) return json(res, 200, { key: out.key })
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''
-  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
+  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, out.key, brand.base), location: './', 'cache-control': 'no-store' }).end()
 }
 
 // A one-time code that signs a device in as this person, as the link the phone opens and as the browser's. `by`: whoever
