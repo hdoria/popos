@@ -375,7 +375,19 @@ describe.runIf(unix)("a call", () => {
     );
     stop.abort();
     await expect(answer).resolves.toMatchObject({ ok: false });
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.starts).toHaveLength(0);
+  });
+
+  // It could be renewing its sign-in, which it loses when it is ended then.
+  it("starts nothing when it may no longer be sent", async () => {
+    await expect(
+      host.answer(
+        of(ONE),
+        { ...ROUND, still: async () => await delay(500, false) },
+        never
+      )
+    ).resolves.toMatchObject({ ok: false, reason: "unavailable" });
+    expect(fake.starts).toHaveLength(0);
   });
 
   it("ends in time, whatever still holds its output", async () => {

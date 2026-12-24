@@ -111,5 +111,18 @@ describe.skipIf(proof !== "1" || codex === "")(
         expired: kept,
       });
     }, 180_000);
+
+    it("keeps a sign-in it was renewing when its call ended before it was sent", () => {
+      const kept = {
+        first: "unavailable",
+        next: "answered",
+        renewed: 1,
+        sent: 0,
+      };
+      expect(inside("unsent")).toStrictEqual({
+        cancelled: kept,
+        refused: kept,
+      });
+    }, 180_000);
   }
 );

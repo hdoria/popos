@@ -21,7 +21,7 @@ import { start } from "./confined";
 import type { Confine, Started } from "./confined";
 import { onlyThese, PlanFolders } from "./plan-folders";
 import type { Placed } from "./plan-folders";
-import { UnsettledError } from "./plan-program";
+import { RENEW_MS, UnsettledError } from "./plan-program";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
 import { UNASKED } from "./plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
@@ -29,8 +29,6 @@ import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 const PAGE_MS = 30_000;
 const SIGN_IN_MS = 10 * 60_000;
 const SIGN_OUT_MS = 20_000;
-// How long a program ended while it may be renewing its sign-in has to do it.
-const RENEW_MS = 5000;
 
 export interface PlanAccount {
   id: string;
@@ -597,7 +595,7 @@ export class PlanAccounts {
       return await work({
         account: folder,
         home,
-        launch: async (args, env) =>
+        launch: async (args, env, still) =>
           await this.launch(of, args, {
             children,
             env,
@@ -607,6 +605,7 @@ export class PlanAccounts {
               signal.aborted ||
               this.closed ||
               (this.gone.has(of.id) && o.leaving !== true),
+            still,
           }),
         whole: async (child, saving) => {
           const running = this.running.get(child);
@@ -638,6 +637,7 @@ export class PlanAccounts {
       folder: string;
       home: string;
       over: () => boolean;
+      still?: (() => Promise<boolean>) | undefined;
     }
   ): Promise<Started> {
     let bin: string;
@@ -646,8 +646,8 @@ export class PlanAccounts {
     } catch {
       throw MISSING;
     }
-    const refuse = (): void => {
-      if (o.over()) {
+    const refuse = (still = true): void => {
+      if (!still || o.over()) {
         throw new Error("nobody waits for it any more");
       }
     };
@@ -665,7 +665,7 @@ export class PlanAccounts {
     if (command === null) {
       throw MISSING;
     }
-    refuse();
+    refuse(await o.still?.());
     const child = start(command, {
       cwd: o.home,
       env: o.env,

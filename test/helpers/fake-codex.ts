@@ -198,7 +198,10 @@ const answers = {
     return { requirements, supportsIndependentSpeedModes: true };
   },
   initialize: ({ capabilities }) => { silent = capabilities.optOutNotificationMethods ?? []; return { userAgent: "stand-in" }; },
-  "account/read": () => ({ requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null }),
+  "account/read": async () => {
+    if (await ask("account", {}) === "renews") writeFileSync(file, read(file) + " renewed");
+    return { requiresOpenaiAuth: true, account: existsSync(file) ? { type: "chatgpt", email: "ana@example.com", planType: "plus" } : null };
+  },
   "account/login/start": async (params) => {
     const how = await ask("page", {});
     if (how === "quits") process.exit(1);
@@ -258,6 +261,9 @@ export async function fakeCodex(
     status?: () => FakeStatus | Promise<FakeStatus>;
     // Asked each time a conversation begins, before the model is.
     begins?: () => FakeStatus | Promise<FakeStatus>;
+    // Asked each time it is to say whose account it is, which it does once it
+    // asked OpenAI about it.
+    settles?: () => FakeStatus | Promise<FakeStatus>;
     // Asked each time it is to show the page.
     page?: () => FakeStatus;
     // Asked each time it is to say what it runs with.
@@ -291,6 +297,9 @@ export async function fakeCodex(
       }
       case "/thread": {
         return (await o.begins?.()) ?? "said";
+      }
+      case "/account": {
+        return (await o.settles?.()) ?? "said";
       }
       case "/page": {
         return o.page?.() ?? "said";

@@ -14,7 +14,6 @@ import type { ClaudeAccount } from "./claude-round";
 import type { Started } from "./confined";
 import { answerOf, UNSURE } from "./plan-program";
 import type { NotSignedIn, PlanProgram, Run, SignedIn } from "./plan-program";
-import { UNASKED } from "./plan-round";
 import type { PlanAnswer } from "./plan-round";
 import { ToolLists } from "./tool-list";
 
@@ -78,13 +77,13 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
       const list = await lists.open(round.tools);
       let held: NodeJS.Timeout | undefined;
       try {
+        // It may renew its sign-in as soon as it starts, and ended then would
+        // lose it: it starts only once the conversation may go to it.
         const child = await run.launch(
           roundArgs(round),
-          roundEnvironment(round, { ...run, tools: list.url })
+          roundEnvironment(round, { ...run, tools: list.url }),
+          round.still
         );
-        if (!(await round.still())) {
-          return UNASKED;
-        }
         child.end(roundInput(round));
         const output = new ClaudeOutput(round.tools);
         const lines = child.lines[Symbol.asyncIterator]();

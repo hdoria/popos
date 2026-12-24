@@ -109,19 +109,24 @@ export class FakeOpenAi extends ProviderItself {
   // sign-in says of itself doesn't tell. And how many answers break off first.
   refuses = 0;
   breaks = 0;
-  // The one token it renews, the one it takes with a conversation, and how many
-  // times it gave others.
+  // The one token it renews, the one it takes, and how many times it gave
+  // others.
   private renews = "R0";
   private takes = "";
   renewed = 0;
 
   // Leaves `folder` as a person's sign-in would.
-  seed(folder: string, plan: string, o: { expired?: true } = {}): void {
+  seed(
+    folder: string,
+    plan: string,
+    o: { expired?: true; revoked?: true } = {}
+  ): void {
     mkdirSync(folder, { mode: 0o700, recursive: true });
     const expires = o.expired === true ? now() - HOUR : now() + 24 * HOUR;
     const signed = token(plan, { expires, n: 0 });
     this.renews = "R0";
-    this.takes = signed;
+    // One taken back before its time: nothing in the folder says so.
+    this.takes = o.revoked === true ? "" : signed;
     writeFileSync(
       path.join(folder, "auth.json"),
       JSON.stringify({
@@ -166,7 +171,10 @@ export class FakeOpenAi extends ProviderItself {
       }
       this.refuses -= 1;
     }
-    const [status, said] = await this.reply(url, body);
+    const [status, said] =
+      url.includes("/backend-api/") && authorization !== `Bearer ${this.takes}`
+        ? [401, { error: { code: "token_expired" } }]
+        : await this.reply(url, body);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
   }

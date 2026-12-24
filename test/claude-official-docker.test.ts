@@ -191,6 +191,16 @@ describe.skipIf(proof !== "1" || claude === "")(
       });
     }, 180_000);
 
+    it("keeps a sign-in it had to renew when its call ended before it was sent", () => {
+      expect(inside("unsent")).toStrictEqual(
+        same("cancelled, refused", {
+          before: 0,
+          first: "unavailable",
+          next: "answered",
+        })
+      );
+    }, 180_000);
+
     it("signs in at the page to any plan, and asks for no workspace's settings", () => {
       const kept = { kept: 1, revoked: 0, settings: 0, strangers: [] };
       expect(inside("signIn")).toStrictEqual({

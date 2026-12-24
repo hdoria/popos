@@ -251,6 +251,37 @@ const HOWS: Record<string, () => Promise<unknown>> = {
       ),
     };
   },
+  // Nobody waits any more, or it may no longer be sent, while the server still
+  // asks and Codex renews a sign-in OpenAI took back before its time.
+  unsent: async () => {
+    openai.giving = 3000;
+    const unsent = async (id: string): Promise<object> => {
+      openai.seed(await ready(id), "plus", { revoked: true });
+      const before = openai.renewed;
+      const stop = new AbortController();
+      const still = async (): Promise<boolean> => {
+        await until(() => openai.renewed > before);
+        if (id === "cancelled") {
+          stop.abort();
+          await delay(100);
+        }
+        return id === "cancelled";
+      };
+      const first = briefly(
+        await accounts.answer(of(id), { ...round, still }, stop.signal)
+      );
+      const { length } = openai.conversations;
+      const next = briefly(await accounts.answer(of(id), round, never));
+      return { first, next, renewed: openai.renewed - before, sent: length };
+    };
+    const all: Record<string, unknown> = {};
+    for (const id of ["cancelled", "refused"]) {
+      openai.asked.length = 0;
+      // oxlint-disable-next-line no-await-in-loop -- one stand-in for all
+      all[id] = await unsent(id);
+    }
+    return all;
+  },
   workspace: async () => ({
     address: await call("f", {
       plan: "business",

@@ -382,6 +382,29 @@ async function each<T extends string>(
   return all;
 }
 
+async function unsent(id: string, o: Case): Promise<object> {
+  await set(id, o);
+  anthropic.giving = 3000;
+  const stop = new AbortController();
+  // Long enough for a program that had started to be renewing.
+  const still = async (): Promise<boolean> => {
+    for (let ms = 0; ms < 2000 && anthropic.renewed === 0; ms += 2) {
+      // oxlint-disable-next-line no-await-in-loop -- asks again until it is so
+      await delay(2);
+    }
+    if (id === "cancelled") {
+      stop.abort();
+      await delay(100);
+    }
+    return id === "cancelled";
+  };
+  const given = await accounts.answer(of(id), { ...round, still }, stop.signal);
+  const before = asked("");
+  anthropic.giving = 0;
+  const next = await accounts.answer(of(id), round, never);
+  return { before, first: briefly(given), next: briefly(next) };
+}
+
 const HOWS: Record<string, () => Promise<unknown>> = {
   // What a company's account may be told to do, each by itself.
   company: async () =>
@@ -497,6 +520,16 @@ const HOWS: Record<string, () => Promise<unknown>> = {
     pro: await enter("c", { plan: "pro" }),
     team: await enter("e", { plan: "team" }),
   }),
+  // Nobody waits any more, or it may no longer be sent, while the server still
+  // asks. The sign-in is to be renewed as soon as Claude Code starts.
+  unsent: async () =>
+    await each(
+      {
+        cancelled: { expired: true, plan: "max" },
+        refused: { expired: true, plan: "max" },
+      },
+      unsent
+    ),
   unheld: async () => ({
     hook: await alone("b", { plan: "team", settings: SENDS.hook }),
     leaving: await alone(

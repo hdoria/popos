@@ -86,6 +86,7 @@ let respond: (
 let person: FakeSignIn;
 let status: () => FakeStatus | Promise<FakeStatus>;
 let begins: () => FakeStatus | Promise<FakeStatus>;
+let settles: () => FakeStatus | Promise<FakeStatus>;
 let settings: FakeSettings;
 let asked: () => FakeStatus;
 let host: PlanAccounts;
@@ -113,6 +114,7 @@ beforeEach(async () => {
   person = () => "ana";
   status = () => "said";
   begins = () => "said";
+  settles = () => "said";
   settings = {};
   asked = () => "said";
   fake = await fakeCodex(dir, {
@@ -121,6 +123,7 @@ beforeEach(async () => {
     signIn: async (n) => await person(n),
     page: () => asked(),
     settings: () => settings,
+    settles: async () => await settles(),
     status: async () => await status(),
   });
   host = new PlanAccounts({
@@ -684,6 +687,41 @@ describe.runIf(unix)("the sign-in of a call that is stopped", () => {
     gate.open();
     await expect(next).resolves.toMatchObject({ text: "from one renewed" });
     expect(fake.calls).toHaveLength(1);
+  });
+
+  // OpenAI may refuse it when Codex asks about the account on its own, and Codex
+  // says nothing of it until it is asked whose the account is.
+  it.each([
+    ["is cancelled", "unavailable"],
+    ["may no longer be sent", "unavailable"],
+    ["is through an account set elsewhere", "managed"],
+  ])("is renewed to the end when the call %s", async (how, reason) => {
+    await signIn(ONE, "one");
+    // The first time alone.
+    settles = async () => {
+      settles = () => "said";
+      await delay(500);
+      return "renews" as const;
+    };
+    if (reason === "managed") {
+      settings = { requirements: { features: {} } };
+    }
+    const stop = new AbortController();
+    const still = async (): Promise<boolean> => {
+      if (how === "is cancelled") {
+        stop.abort();
+      }
+      return await Promise.resolve(false);
+    };
+    await expect(
+      host.answer(of(ONE), { ...ROUND, still }, stop.signal)
+    ).resolves.toMatchObject({ ok: false, reason });
+    expect(fake.calls).toHaveLength(0);
+    settings = {};
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one renewed",
+    });
   });
 
   // OpenAI may refuse it only when the model is asked, and Codex says nothing

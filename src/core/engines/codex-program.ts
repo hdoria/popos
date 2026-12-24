@@ -2,6 +2,7 @@
 // spoken to in JSON-RPC over its own input and output, and ended with it.
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { rootCertificates } from "node:tls";
 
 import { isRecord } from "../ai/service";
@@ -28,7 +29,7 @@ import {
 } from "./codex-round";
 import type { Started } from "./confined";
 import { Outlet } from "./outlet";
-import { answerOf, UNSURE } from "./plan-program";
+import { answerOf, RENEW_MS, UNSURE } from "./plan-program";
 import type {
   NotSignedIn,
   PlanProgram,
@@ -198,12 +199,40 @@ async function signIn(
     : UNSURE;
 }
 
-// Asks the model. Why it wasn't asked, when it wasn't.
+// Codex asks OpenAI about the account on its own as it starts, says nothing of
+// it, and renews a sign-in refused there. It says how the account is only once
+// it is done.
+async function settled(codex: Conversation): Promise<void> {
+  const slow = new AbortController();
+  try {
+    await Promise.race([
+      codex.ask("account/read", {}),
+      delay(RENEW_MS, undefined, { signal: slow.signal }),
+    ]);
+  } finally {
+    slow.abort();
+  }
+}
+
+// Asks the model, if the account may be used. Why it wasn't asked, when it
+// wasn't.
 async function ask(
   round: PlanRound,
   run: Run,
   codex: Conversation
 ): Promise<PlanAnswer | undefined> {
+  const { setElsewhere, signedIn } = await standing(codex);
+  // Before the sign-in itself, whose kind a workspace may set too.
+  if (signedIn !== undefined && setElsewhere === true) {
+    return { ok: false, reason: "managed" };
+  }
+  if (signedIn === false) {
+    return { ok: false, reason: "signed-out" };
+  }
+  // Ended before it said, or can't tell: that says nothing of the account.
+  if (signedIn === undefined || setElsewhere === undefined) {
+    return UNASKED;
+  }
   const started = await codex.ask("thread/start", threadOf(round, run.home));
   const thread = isRecord(started) ? started.thread : undefined;
   if (!isRecord(thread)) {
@@ -228,25 +257,14 @@ export function codexProgram(bin: () => Promise<string>): PlanProgram {
       await writeFile(path.join(run.home, CATALOG), catalog(round.model));
       const child = await launch(run, roundArgs(run.home));
       const codex = new Conversation(child);
-      const { setElsewhere, signedIn } = await run.whole(
-        child,
-        standing(codex)
-      );
-      // Ended before it said: that tells nothing of the account.
-      if (signedIn === undefined) {
-        return UNASKED;
-      }
-      // Before the sign-in itself, whose kind a workspace may set too.
-      if (setElsewhere === true) {
-        return { ok: false, reason: "managed" };
-      }
-      if (!signedIn) {
-        return { ok: false, reason: "signed-out" };
-      }
-      if (setElsewhere === undefined) {
-        return UNASKED;
-      }
-      const why = await run.whole(child, ask(round, run, codex));
+      const asked = async (): Promise<PlanAnswer | undefined> => {
+        const why = await ask(round, run, codex);
+        if (why !== undefined) {
+          await settled(codex);
+        }
+        return why;
+      };
+      const why = await run.whole(child, asked());
       if (why !== undefined) {
         return why;
       }
