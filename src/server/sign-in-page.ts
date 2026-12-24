@@ -17,6 +17,8 @@ export type SignInStep =
 
 export interface SignInPage {
   brand: PageBrand;
+  // Whether the company's account opens it too (docs/adr/0014).
+  company?: boolean | undefined;
   error?: string | undefined;
   lang: Lang;
   // This device's key was taken away.
@@ -40,7 +42,10 @@ input[aria-invalid]{border-color:var(--bad)}
 input.code{height:60px;font-size:28px;font-weight:600;letter-spacing:.28em;font-variant-numeric:tabular-nums;padding-left:20px}
 .wrap main .go{height:50px;border:0;border-radius:12px;font:inherit;font-weight:650;cursor:pointer;width:100%}
 button{background:var(--go);color:#fff}
+.wrap main a.go{display:grid;place-items:center;margin-top:16px;height:auto;min-height:50px;padding:12px;text-align:center;text-decoration:none;color:var(--ink);box-shadow:inset 0 0 0 1px var(--field)}
+.wrap main a.alone{margin-top:24px;background:var(--go);color:#fff;box-shadow:none}
 .wrap main .link{background:none;border:0;padding:0;min-height:44px;font:inherit;font-size:15px;color:var(--go-ink);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.wrap main a.link{display:inline-flex;align-items:center}
 .more{display:flex;flex-wrap:wrap;column-gap:20px;margin-top:12px;align-items:center}
 .again{display:grid}.again>*{grid-area:1/1}.again span{color:var(--ink3);font-size:15px;align-self:center;animation:gone 0s var(--wait) forwards}
 .again form{visibility:hidden;animation:here 0s var(--wait) forwards}
@@ -65,6 +70,15 @@ const go = (text: string): string =>
 
 const wrong = (page: SignInPage): string =>
   page.error === undefined ? "" : ' aria-invalid="true" aria-describedby="err"';
+
+// The way in with the company's account: a link, so it takes no script. Alone,
+// it is the page's one way in.
+function companyLink(page: SignInPage, alone: boolean): string {
+  const text = esc(L("shared.signIn.company"));
+  return page.company === true
+    ? `<a class="go${alone ? " alone" : ""}" href="./sign-in/company?lang=${esc(page.lang)}">${text}</a>`
+    : "";
+}
 
 const change = (page: SignInPage, text: string): string =>
   form(
@@ -148,7 +162,9 @@ function said(page: SignInPage, step: SignInStep): Said {
   }
   const asks = step.step === "email";
   return {
-    inner: asks ? emailStep(page, step.email ?? "") : "",
+    inner:
+      (asks ? emailStep(page, step.email ?? "") : "") +
+      companyLink(page, !asks),
     text: asks
       ? L("shared.signIn.emailText")
       : L("shared.signIn.noEmail", { product }),
@@ -163,6 +179,25 @@ const languages = (picked: Lang): string =>
       : `<a href="./?lang=${esc(l)}" hreflang="${esc(tagOf(l))}" lang="${esc(tagOf(l))}">${esc(langName(l))}</a>`
   ).join("");
 
+// The card every page of signing in is, the company account's too
+// (company-sign-in-page.ts). `inner` and `foot` are HTML; the rest is text.
+export function signInCard(o: {
+  brand: PageBrand;
+  foot?: string;
+  inner: string;
+  lang: Lang;
+  tab: string;
+  text: string;
+  title: string;
+}): string {
+  return [
+    `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">`,
+    `<title>${esc(o.tab)}</title><style>${STYLE}</style>${pageHead(o.brand)}`,
+    `<div class="wrap"><main>${pageMark(o.brand)}<h1>${esc(o.title)}</h1><p>${esc(o.text)}</p>${o.inner}</main>`,
+    `${o.foot ?? ""}</div></html>`,
+  ].join("");
+}
+
 // The caller renders it inside inLang(page.lang).
 export function signInPage(page: SignInPage, step: SignInStep): string {
   const { inner, text, title } = said(page, step);
@@ -174,15 +209,17 @@ export function signInPage(page: SignInPage, step: SignInStep): string {
     page.error === undefined
       ? ""
       : `<p class="err" id="err" role="alert">${esc(page.error)}</p>`;
-  const { brand } = page;
-  const tab =
-    step.step === "email" || step.step === "no-email"
-      ? title
-      : `${title} · ${brand.name}`;
-  return [
-    `<!doctype html><html lang="${esc(tagOf(page.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">`,
-    `<title>${esc(tab)}</title><style>${STYLE}</style>${pageHead(brand)}`,
-    `<div class="wrap"><main>${pageMark(brand)}<h1>${esc(title)}</h1><p>${esc(text)}</p>${removed}${error}${inner}</main>`,
-    `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(page.lang)}</nav></div></html>`,
-  ].join("");
+  const { brand, lang } = page;
+  return signInCard({
+    brand,
+    foot: `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(lang)}</nav>`,
+    inner: removed + error + inner,
+    lang,
+    tab:
+      step.step === "email" || step.step === "no-email"
+        ? title
+        : `${title} · ${brand.name}`,
+    text,
+    title,
+  });
 }

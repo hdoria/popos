@@ -81,7 +81,7 @@ export interface ConversationRow {
   archived: boolean
   kept_at: string | null
   agent_ids: string[]
-  // 0076: who answers what mentions no one (channel-routing.ts).
+  // 0077: who answers what mentions no one (channel-routing.ts).
   answers: Conversation['answers'] | null
   lead_agent_id: string | null
   people: ChannelPerson[]

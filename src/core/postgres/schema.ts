@@ -168,7 +168,7 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0076: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    // 0077: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
     answers: text('answers', { enum: ['mention', 'lead'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
@@ -227,7 +227,7 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0076: why the agent that wrote it was called, when no one had mentioned it.
+    // 0077: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead'] })
   },
   (t) => [
@@ -446,7 +446,7 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0076: why this agent, when no one had mentioned it.
+    // 0077: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead'] }),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
@@ -836,6 +836,47 @@ export const emailLimits = pgTable(
   (t) => [
     check('email_limits_n_check', sql.raw('(n > 0)')),
     index('email_limits_since').on(t.since),
+  ]
+)
+
+// 0076: signing in with the company's account (docs/adr/0014).
+export const companySignIn = pgTable(
+  'company_sign_in',
+  {
+    clientId: text('client_id').notNull(),
+    connectedAt: int8('connected_at').notNull(),
+    issuer: text('issuer').notNull(),
+    sealed: text('sealed'),
+    singleton: boolean('singleton').primaryKey().default(true),
+  },
+  () => [
+    check('company_sign_in_singleton_check', sql.raw('singleton')),
+    check(
+      'company_sign_in_issuer_check',
+      sql.raw('((length(issuer) >= 1) AND (length(issuer) <= 500))')
+    ),
+    check(
+      'company_sign_in_client_id_check',
+      sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 500))')
+    ),
+  ]
+)
+
+export const companyAccounts = pgTable(
+  'company_accounts',
+  {
+    account: text('account'),
+    issuer: text('issuer').notNull(),
+    linkedAt: int8('linked_at').notNull(),
+    personId: text('person_id').primaryKey().references(() => people.id),
+    subject: text('subject').notNull(),
+  },
+  (t) => [
+    unique('company_accounts_issuer_subject_key').on(t.issuer, t.subject),
+    check(
+      'company_accounts_subject_check',
+      sql.raw('((length(subject) >= 1) AND (length(subject) <= 255))')
+    ),
   ]
 )
 

@@ -7,6 +7,7 @@ import type { FirstSetup } from './first-setup'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
+import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
 import type { ChannelAnswers, MiniApp } from './types'
 
 // What a mini-app's call comes back as (src/core/mini-apps.ts callMiniApp).
@@ -102,8 +103,8 @@ export interface Api {
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
-  // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, in a DM, send this
-  // message's pictures and PDFs to its agent's AI service (src/shared/agent-files.ts); off unless asked, each message
+  // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
+  // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
@@ -437,6 +438,15 @@ export interface Api {
   myEmail: () => MyEmail
   askMyEmail: (p: { email: string }) => PendingEmail | { retryAt: number }
   confirmMyEmail: (p: { code: string }) => ConfirmedEmail
+  // PostgreSQL: signing in with the company's account (docs/adr/0014). The owner connects the provider: without a
+  // clientSecret the one kept stays, an empty one says the provider takes this server without any.
+  companySignIn: () => CompanySignIn
+  connectCompanySignIn: (p: { issuer: string; clientId: string; clientSecret?: string }) => CompanySignIn
+  disconnectCompanySignIn: () => void
+  // My own account there. Linking starts at `path`, which this browser opens within a couple of minutes.
+  myCompanyAccount: () => MyCompanyAccount
+  linkCompanyAccount: () => { path: string }
+  unlinkCompanyAccount: () => void
   setPush(p: { handle: string | null; tag?: string }): { on: boolean } // this phone's push handle (the relay's), or none; on: this Tucano sends pushes
   removeDevice(p: { id: string }): void // one of mine signs out now (Device.id)
   // Harnesses connected over MCP (src/core/mcp.ts): my keys, a new one (the key is shown once), one gone.
@@ -633,6 +643,8 @@ export type CoreEvent =
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   // PostgreSQL: the address this person signs in with changed: their pages read myEmail() again.
   | { type: 'my_email' }
+  // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
+  | { type: 'company_sign_in' }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
@@ -640,7 +652,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

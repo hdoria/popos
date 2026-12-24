@@ -18,6 +18,7 @@ import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
 import { MyAiAccountsCard } from './AiAccounts'
 import { AiProvidersCard } from './AiProviders'
+import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
 import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
@@ -126,6 +127,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
         {me?.role === 'member' && !down && onPostgres() && serves('myAiAccounts') && <MyAiAccountsCard key={`my-ai-${me.id}`} />}
         {connects && !down && onPostgres() && serves('connections') && <ConnectionsCard key={`connections-${me?.id}`} />}
+        {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (
           <p className="note note--error">
@@ -182,6 +184,7 @@ function ProfileCard(): ReactNode {
       {picture && <MyPictureRow name={me.name} />}
       {name && <MyNameForm me={me} />}
       {serves('myEmail', 'askMyEmail', 'confirmMyEmail') && <MyEmailRow key={me.id} personId={me.id} />}
+      {serves('myCompanyAccount', 'linkCompanyAccount', 'unlinkCompanyAccount') && onPostgres() && <MyCompanyAccountRow key={`company-${me.id}`} />}
       {serves('typing', 'setMyTyping') && <TypingRow />}
     </Card>
   )

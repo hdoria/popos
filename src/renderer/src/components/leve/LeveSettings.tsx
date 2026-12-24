@@ -237,7 +237,6 @@ export function LeveSettings(): ReactNode {
 }
 
 function SoloSettings(): ReactNode {
-  const settings = useStore((s) => s.settings)
   const owner = useStore(amOwner)
   const admin = useStore(amAdmin)
   const updates = useUpdate() !== null
@@ -292,11 +291,6 @@ function SoloSettings(): ReactNode {
       </Group>
 
       <div className="lv-set__foot">
-        {admin && (
-          <button className="lv-link" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: false } })}>
-            {L('ui.leve.leveSettings.seeTheIntroductionAgain')}
-          </button>
-        )}
         <button className="lv-link" onClick={() => void startWithTuca(L('ui.leve.leveSettings.iNeedHelpWithTucano'))}>
           {L('ui.leve.leveSettings.help')}
         </button>
@@ -422,7 +416,6 @@ function TeamGroup({ title, lead, only, note, children }: { title: string; lead:
 }
 
 function TeamSettings(): ReactNode {
-  const settings = useStore((s) => s.settings)
   const admin = useStore(amAdmin)
   const you = useStore((s) => s.you)
   const name = useStore((s) => youPerson(s)?.name ?? s.me.name)
@@ -523,11 +516,6 @@ function TeamSettings(): ReactNode {
       </Calm>
 
       <div className="lv-set__foot">
-        {admin && (
-          <button className="lv-link" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: false } })}>
-            {L('ui.leve.leveSettings.seeTheIntroductionAgain')}
-          </button>
-        )}
         <button className="lv-link" onClick={() => void startWithTuca(L('ui.leve.leveSettings.iNeedHelpWithTucano'))}>
           {L('ui.leve.leveSettings.help')}
         </button>
