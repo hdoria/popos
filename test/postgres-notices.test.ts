@@ -16,8 +16,10 @@ import type { AgentGate, ChatDelivery } from "../src/core/postgres/chat";
 import { PostgresChat } from "../src/core/postgres/chat";
 import { inboxFor } from "../src/core/postgres/inbox";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
+import { seeConversation } from "../src/core/postgres/notices";
 import { readNotices } from "../src/core/postgres/notices-to-read";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { transaction } from "../src/core/postgres/transaction";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { INBOX_NOTICES } from "../src/shared/inbox-notices";
 import type { Snapshot } from "../src/shared/rpc";
@@ -479,6 +481,73 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       readNotices(pool, bia.id, { ids: [m.id] }, 11)
     ).resolves.toBeFalsy();
   });
+
+  it.each<[string, (db: Pool, id: string, of: string[]) => Promise<boolean>]>([
+    [
+      "listed",
+      async (db, id, [, ...ids]) => await readNotices(db, id, { ids }, 9),
+    ],
+    [
+      "of a channel",
+      async (db, id, [channel = ""]) =>
+        await transaction(
+          db,
+          async (c) => await seeConversation(c, id, channel, 9)
+        ),
+    ],
+  ])(
+    "takes the notices %s in one order, for two devices never to wait for one another",
+    async (_which, readThem) => {
+      const [ana, bia] = [await newcomer(), await newcomer()];
+      const id = await room([ana, bia]);
+      const sent = [
+        await say(ana, id, `${bia.at}, one`),
+        await say(ana, id, `${bia.at}, two`),
+      ];
+      const [low = "", high = ""] = sent.map((m) => m.id).toSorted();
+      // As they lie on the disk, and read that way: the last comes first.
+      for (const table of [
+        "message_notices SET why = why WHERE message_id",
+        "messages SET text = text WHERE id",
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await sql.query(`UPDATE ${table} = $1`, [low]);
+      }
+      const name = `notices-order-${id}`;
+      const device = new Pool({
+        ...connection(alpha, "app"),
+        application_name: name,
+        options:
+          "-c enable_indexscan=off -c enable_indexonlyscan=off -c enable_bitmapscan=off -c enable_hashjoin=off -c enable_mergejoin=off",
+      });
+      const other = await sql.connect();
+      try {
+        const lock =
+          "SELECT 1 FROM message_notices WHERE person_id = $1 AND message_id = $2 FOR UPDATE";
+        await other.query("BEGIN");
+        await other.query(lock, [bia.id, low]);
+        const reading = readThem(device, bia.id, [id, high, low]);
+        await expect
+          .poll(async () => {
+            const { rowCount } = await sql.query(
+              "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'",
+              [name]
+            );
+            return rowCount;
+          })
+          .toBe(1);
+        // It waits for the first with nothing in hand.
+        const free = await sql.query(`${lock} SKIP LOCKED`, [bia.id, high]);
+        expect(free.rowCount).toBe(1);
+        await other.query("COMMIT");
+        await expect(reading).resolves.toBeTruthy();
+        await expect(toRead(bia)).resolves.toStrictEqual([]);
+      } finally {
+        other.release(true);
+        await device.end();
+      }
+    }
+  );
 
   it("refuses what is no list of messages, and anyone without access", async () => {
     const ana = await newcomer();

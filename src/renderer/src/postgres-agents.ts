@@ -29,6 +29,8 @@ function remember(id: string, list: AgentReplyView[]): void {
 let pendingAtOpen = new Set<string>()
 // How many times the server said something of a conversation's replies: a read that started before is older news.
 const said = new Map<string, number>()
+// Their last news of each conversation. Never what a read brought, which may be ahead of the news still to come.
+const news = new Map<string, AgentReplyView[]>()
 const listeners = new Set<() => void>()
 const wake = (): void => listeners.forEach((l) => l())
 const subscribe = (l: () => void): (() => void) => {
@@ -40,6 +42,7 @@ const subscribe = (l: () => void): (() => void) => {
 export function forgetAgentReplies(id: string): void {
   said.set(id, (said.get(id) ?? 0) + 1)
   pendingAtOpen.delete(id)
+  news.delete(id)
   replies.delete(id)
   if (board.has(id)) {
     board = new Map(board)
@@ -59,8 +62,18 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
     board.set(r.conversationId, list)
   }
   replies.clear()
+  news.clear()
   said.clear()
   wake()
+}
+
+const stepsOf = (list: AgentReplyView[]): string => JSON.stringify(list.map((r) => r.step))
+const restOf = (list: AgentReplyView[]): string => JSON.stringify(list.map(({ step: _step, ...rest }) => rest))
+
+// Whether all this news says is what a reply went to read. Asked before agentNews takes it in.
+export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>): boolean {
+  const last = news.get(e.conversationId)
+  return last !== undefined && restOf(last) === restOf(e.replies) && stepsOf(last) !== stepsOf(e.replies)
 }
 
 // The server's news about them (store.ts's apply).
@@ -68,6 +81,7 @@ export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent
   if (e.type === 'agent_access') access = e.access
   else {
     remember(e.conversationId, e.replies)
+    news.set(e.conversationId, e.replies)
     said.set(e.conversationId, (said.get(e.conversationId) ?? 0) + 1)
   }
   wake()

@@ -354,6 +354,35 @@ describe("the page", () => {
     expect(inbox).toHaveBeenCalledOnce();
   });
 
+  it("never shows the old words of one edited while the list was on its way", async () => {
+    await show([]);
+    let late: (old: Inbox) => void = noop;
+    inbox.mockReturnValueOnce(
+      new Promise((resolve) => {
+        late = resolve;
+      })
+    );
+    await news({ type: "inbox" });
+    const now: InboxNotice = { ...called, text: "Never mind" };
+    inbox.mockResolvedValueOnce({ ...empty, notices: [now] });
+    await news({
+      type: "message_changed",
+      message: { ...first, id: called.id, text: now.text, editedAt: 9 },
+    });
+    await act(async () => {
+      late({ ...empty, notices: [called] });
+      await Promise.resolve();
+    });
+    expect(text()).toContain(now.text);
+    expect(text()).not.toContain(called.text);
+    // Both reads were answered: an edit of one that isn't listed asks for nothing.
+    await news({
+      type: "message_changed",
+      message: { ...first, text: "Where was it?", editedAt: 10 },
+    });
+    expect(inbox).toHaveBeenCalledTimes(2);
+  });
+
   it("speaks only of decisions to a server without it", async () => {
     await show([], { served: ["inbox"] });
     expect(text()).toContain(L("ui.pages.approvalsQuestionsDocuments"));

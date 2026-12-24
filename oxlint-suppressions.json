@@ -37612,10 +37612,10 @@
       "count": 1
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 14
+      "count": 11
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 13
+      "count": 7
     }
   },
   "test/home-link.test.ts": {
