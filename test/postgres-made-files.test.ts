@@ -47,7 +47,8 @@ const { owner } = FIXTURE;
 const Sent = z.object({
   input: z.array(
     z.object({
-      content: z.unknown(),
+      // A call and its result have none.
+      content: z.unknown().optional(),
       output: z.string().optional(),
       role: z.string().optional(),
       type: z.string().optional(),

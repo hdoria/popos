@@ -192,13 +192,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('keeping chat attachments
     expect(events).toEqual([])
   })
 
-  it('refuses pre-invite history, non-human messages, unsupported bytes and a full destination', async () => {
+  it('refuses pre-invite history, what a routine asks, unsupported bytes and a full destination', async () => {
     const folderId = await personal(member)
     const old = await attach('earlier.txt', 'Earlier', general, 1_700_000_000_010)
-    const agent = await attach('agent.txt', 'Agent')
-    await pool.query("UPDATE messages SET author_kind = 'agent', author_id = 'example-agent' WHERE id = $1", [agent.messageId])
+    const routine = await attach('routine.txt', 'Routine')
+    await pool.query("UPDATE messages SET author_kind = 'routine', author_id = 'example-routine' WHERE id = $1", [routine.messageId])
     const wrongKind = await attach('wrong.pdf', 'Plain text')
-    for (const file of [old, agent, wrongKind]) {
+    for (const file of [old, routine, wrongKind]) {
       await expect(docs.saveFromArtifact(member, { folderId, artifactId: file.id, consent: true })).rejects.toBeInstanceOf(Refusal)
     }
     const limited = new PostgresDocuments(pool, { limits: { totalBytes: 1 }, told: () => events.push({ event: { type: 'docs' } }) })
