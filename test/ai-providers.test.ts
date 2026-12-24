@@ -17,6 +17,8 @@ import { fetchTransport, isRecord, records } from "../src/core/ai/service";
 import type {
   HttpAnswer,
   Probe,
+  ReadContinuation,
+  ReadExchange,
   ReplyRequest,
   Transport,
 } from "../src/core/ai/service";
@@ -91,6 +93,31 @@ function serving(
 
 const read = { args: { page: "Fruit" }, id: "call_1", name: WIKI.name };
 
+const resultsFor = (
+  { callIds, items }: ReadContinuation,
+  outputs: string[]
+): ReadExchange => ({
+  items,
+  results: callIds.map((callId, i) => ({ callId, output: outputs[i] ?? "" })),
+});
+
+// Each result a request carries, in its provider's own words: the call it
+// belongs to, what it says and, where one is given, the name of the tool.
+const resultsIn = (body: Record<string, unknown> = {}): unknown[][] => {
+  const messages = records(body.messages);
+  return [
+    ...records(messages.at(-1)?.content),
+    ...messages.filter((m) => m.role === "tool"),
+    ...records(body.input).filter((i) =>
+      ["function_call_output", "function_result"].includes(String(i.type))
+    ),
+  ].map((r) => [
+    r.tool_use_id ?? r.tool_call_id ?? r.call_id,
+    r.output ?? r.content ?? records(r.result)[0]?.text,
+    ...(typeof r.name === "string" ? [r.name] : []),
+  ]);
+};
+
 describe.each(KEY_PROVIDERS)("%s", (provider) => {
   it("sends the key only in a header, over HTTPS, and the model asked for", async () => {
     const { ask, sent, service } = serving(provider, () =>
@@ -124,7 +151,7 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
     expect(first.calls).toStrictEqual([
       { arguments: JSON.stringify(read.args), name: WIKI.name },
     ]);
-    const reads = [{ ...first.continuation, output: '{"text":"a pear"}' }];
+    const reads = [resultsFor(first.continuation, ['{"text":"a pear"}'])];
     await expect(ask({ reads })).resolves.toMatchObject({
       ok: true,
       text: "Pear",
@@ -160,7 +187,7 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
       service: "Tracker",
       tool: "read_issue",
     });
-    const reads = [{ ...first.continuation, output: '{"said":"seven"}' }];
+    const reads = [resultsFor(first.continuation, ['{"said":"seven"}'])];
     await expect(ask({ reads, tools })).resolves.toMatchObject({
       ok: true,
       text: "Found",
@@ -168,14 +195,65 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
     expect(JSON.stringify(sent[1]?.body)).toContain("seven");
   });
 
-  it("never turns several calls into something that goes on", async () => {
-    const { ask } = serving(provider, () =>
-      says(provider, { calls: [read, { ...read, id: "call_2" }] })
+  it("goes on after several lookups with each result tied to its own call", async () => {
+    // Out of order, as a provider may send them.
+    const calls = [
+      { args: { page: "Fruit" }, id: "call_3", name: WIKI.name },
+      { args: { query: "tree" }, id: "call_1", name: "wiki_search" },
+      { args: { page: "Seeds" }, id: "call_2", name: WIKI.name },
+    ];
+    const { ask, sent } = serving(provider, () =>
+      says(provider, sent.length === 1 ? { calls } : { text: "Pear" })
     );
-    const answer = await ask({ tools: [WIKI] });
-    expect(answer).toMatchObject({ ok: true });
-    expect(answer).not.toHaveProperty("continuation");
+    const first = await ask({ tools: [WIKI, READ_TOOLS.wiki_search] });
+    if (!first.ok || first.continuation === undefined) {
+      throw new Error("the lookups did not go on");
+    }
+    expect(first.calls?.map((c) => c.name)).toStrictEqual(
+      calls.map((c) => c.name)
+    );
+    expect(first.continuation.callIds).toStrictEqual(calls.map((c) => c.id));
+    const reads = [
+      resultsFor(first.continuation, ["the fruit", "the tree", "the seeds"]),
+    ];
+    await expect(ask({ reads })).resolves.toMatchObject({ text: "Pear" });
+    const named = (name: string): string[] =>
+      provider === "gemini" ? [name] : [];
+    expect(resultsIn(sent[1]?.body)).toStrictEqual([
+      ["call_3", "the fruit", ...named(WIKI.name)],
+      ["call_1", "the tree", ...named("wiki_search")],
+      ["call_2", "the seeds", ...named(WIKI.name)],
+    ]);
+  });
+
+  it("goes nowhere with calls it can't tell apart", async () => {
+    for (const id of ["call_1", "", "call\n2"]) {
+      const { ask } = serving(provider, () =>
+        says(provider, { calls: [read, { ...read, id }] })
+      );
+      const answer = await ask({ tools: [WIKI] });
+      expect(answer).toMatchObject({ ok: true });
+      expect(answer).not.toHaveProperty("continuation");
+      expect(answer.ok && answer.calls).toHaveLength(2);
+    }
+  });
+
+  it("gives back several calls that each go alone, and never one of them", async () => {
+    const propose = {
+      args: { arguments: "{}", service: "Tracker", tool: "close" },
+      name: "service_propose",
+    };
+    const { ask } = serving(provider, () =>
+      says(provider, {
+        calls: [
+          { ...propose, id: "call_1" },
+          { ...propose, id: "call_2" },
+        ],
+      })
+    );
+    const answer = await ask({ tools: [SERVICE_TOOLS.service_propose] });
     expect(answer.ok && answer.calls).toHaveLength(2);
+    expect(answer.ok && answer.continuation?.callIds).toHaveLength(2);
   });
 
   it("ignores a call when no tool was offered", async () => {
@@ -361,14 +439,19 @@ const failedInside = async (status_code: unknown) =>
   await serving("minimax", () => ok({ base_resp: { status_code } })).ask();
 
 describe("what one provider does its own way", () => {
-  it("asks Anthropic for one tool at a time and strict arguments", async () => {
+  it("asks Anthropic for strict arguments, and one tool at a time where none just reads", async () => {
     const { ask, sent } = serving("anthropic", () =>
       says("anthropic", { text: "Hi" })
     );
     await ask({ tools: [WIKI] });
+    await ask({ tools: [SERVICE_TOOLS.service_propose] });
     expect(sent[0]?.body).toMatchObject({
-      tool_choice: { disable_parallel_tool_use: true, type: "auto" },
+      tool_choice: { disable_parallel_tool_use: false, type: "auto" },
       tools: [{ name: WIKI.name, strict: true }],
+    });
+    expect(sent[1]?.body.tool_choice).toStrictEqual({
+      disable_parallel_tool_use: true,
+      type: "auto",
     });
   });
 
@@ -380,15 +463,37 @@ describe("what one provider does its own way", () => {
     expect(sent[0]?.body.store).toBeFalsy();
   });
 
+  it("asks OpenAI for several calls at once only where a tool just reads", async () => {
+    const { ask, sent } = serving("openai", () =>
+      says("openai", { text: "Hi" })
+    );
+    const { service_propose, service_tools } = SERVICE_TOOLS;
+    await ask({ tools: [WIKI] });
+    await ask({ tools: [service_propose] });
+    await ask({ tools: [service_propose, service_tools] });
+    expect(sent.map((s) => s.body.parallel_tool_calls)).toStrictEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
   it("lets OpenRouter use only providers that keep nothing", async () => {
     const { ask, sent } = serving("openrouter", () =>
       says("openrouter", { text: "Hi" })
     );
     await ask();
-    expect(sent[0]?.body).toMatchObject({
-      parallel_tool_calls: false,
-      provider: { data_collection: "deny" },
-    });
+    await ask({ tools: [WIKI] });
+    await ask({ tools: [SERVICE_TOOLS.service_propose] });
+    for (const { body } of sent) {
+      expect(body).toMatchObject({ provider: { data_collection: "deny" } });
+    }
+    // One call at a time where none of the tools just reads.
+    expect(sent.map((s) => s.body.parallel_tool_calls)).toStrictEqual([
+      undefined,
+      true,
+      false,
+    ]);
     const failed = serving("openrouter", () =>
       ok({ error: { code: 502, message: "down" } })
     );
