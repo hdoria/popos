@@ -53,6 +53,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const [look, setLook] = useState<AgentLook | undefined>(() => (id === undefined ? newLook() : undefined))
   // The same. Null is the installation's default.
   const [ai, setAi] = useState<AiChoice | null | undefined>(undefined)
+  const shownLook = look ?? (agent && lookOf(agent))
   const wikiShown = readWiki ?? agent?.wiki === 'read'
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -141,7 +142,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         <span className="hint">{L('ui.postgresAgents.handleHint')}</span>
       </label>
       <AgentRoleField value={role ?? agent?.role ?? ''} onChange={(value) => { setRole(value); setError(null) }} />
-      <AgentLookField name={name} value={look ?? lookOf(agent ?? newLook())} onChange={(value) => { setLook(value); setError(null) }} />
+      {shownLook && <AgentLookField name={name} value={shownLook} onChange={(value) => { setLook(value); setError(null) }} />}
       <label className="field">
         <span className="field__label">{L('ui.postgresAgents.instructions')}</span>
         <textarea rows={6} value={instructions} maxLength={AGENT_LIMITS.instructions} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />

@@ -137,6 +137,10 @@ const escape = async (target: Element): Promise<void> => {
     await Promise.resolve();
   });
 };
+const pressed = (): (string | null)[] =>
+  [
+    ...document.querySelectorAll('.agent-look__panel [aria-pressed="true"]'),
+  ].map((choice) => choice.getAttribute("aria-label"));
 const save = async (): Promise<Record<string, unknown>> => {
   await click(find(".modal__foot .btn--primary"));
   const [params] = sent;
@@ -208,16 +212,54 @@ describe("an agent's role, look and instructions in its editor", () => {
     await open("a1", close);
     await type(input("ui.pages.role"), "Buys");
     await click(find(".agent-look button"));
+    const focus = vi.spyOn(window.HTMLElement.prototype, "focus");
+    // The page behind the dialog, which closes its own panels on Esc.
+    const behind = vi.fn<() => void>();
+    window.addEventListener("keydown", behind);
     // A clicked button has no focus in Safari, so the key can come from anywhere.
     await escape(document.body);
     expect(document.querySelector(".agent-look__panel")).toBeNull();
     expect(close).not.toHaveBeenCalled();
+    expect(behind).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", behind);
+    expect(focus).toHaveBeenCalledOnce();
     expect(input("ui.pages.role").getAttribute("value")).toBe("Buys");
     await escape(find(".agent-look button"));
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("gives a new agent the color it is shown with, and keeps it when only a face is picked", async () => {
+  it("names each choice and says which one is active", async () => {
+    await open("a1");
+    await click(find(".agent-look button"));
+    expect(pressed()).toStrictEqual([
+      L("ui.pages.rose"),
+      L("ui.pages.defaultFace2"),
+      L("ui.pages.flat"),
+    ]);
+    await click(find(".swatch.c-teal"));
+    await click(find(`[aria-label="${L("ui.pages.felt")}"]`));
+    expect(pressed()).toStrictEqual([
+      L("ui.pages.teal"),
+      L("ui.pages.defaultFace2"),
+      L("ui.pages.felt"),
+    ]);
+  });
+
+  it("saves the color a new agent is shown with, though nobody touched it", async () => {
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.99).mockReturnValue(0);
+    await open();
+    await type(input("ui.postgresAgents.name"), "Helper");
+    expect(labelled("ui.pages.look").textContent).toContain(
+      L("ui.pages.graphite")
+    );
+    await expect(save()).resolves.toStrictEqual({
+      instructions: "",
+      look: { color: "graphite" },
+      name: "Helper",
+    });
+  });
+
+  it("keeps the color of a new agent when only a face is picked", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.99);
     await open();
     expect(labelled("ui.pages.look").textContent).toContain(

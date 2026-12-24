@@ -59,19 +59,21 @@ export function AgentLookField({
   const toggle = useRef<HTMLButtonElement>(null);
   const id = useId();
   // Only the look closes: while it is open, the dialog leaves Esc to it
-  // (Modal.tsx).
+  // (Modal.tsx), and the page behind hears nothing.
   useEffect(() => {
     const close = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         setOpen(false);
         toggle.current?.focus();
       }
     };
     if (open) {
-      window.addEventListener("keydown", close);
+      window.addEventListener("keydown", close, true);
     }
     return () => {
-      window.removeEventListener("keydown", close);
+      window.removeEventListener("keydown", close, true);
     };
   }, [open]);
   const agent = { name: name.trim() || "?", ...value };
