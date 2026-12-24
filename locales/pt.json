@@ -9174,7 +9174,7 @@
   "ui.postgresAgents.newTitle": "Novo agente",
   "ui.postgresAgents.name": "Nome",
   "ui.postgresAgents.nameNeeded": "Dê um nome ao agente.",
-  "ui.postgresAgents.archiveBody": "O agente para de responder e as rotinas ficam pausadas. Perguntas e aprovações pendentes serão encerradas. O histórico continua disponível. Alterações sem salvar serão perdidas.",
+  "ui.postgresAgents.archiveBody": "O agente para de responder e as rotinas ficam pausadas. Perguntas e aprovações pendentes serão encerradas. O histórico continua disponível.",
   "ui.postgresAgents.restoreTitle": "Reativar {name}?",
   "ui.postgresAgents.historyOnly": "Agente arquivado. Você ainda pode ler a conversa com {name}.",
   "ui.postgresAgents.deleteTitle": "Apagar {name} de vez?",
