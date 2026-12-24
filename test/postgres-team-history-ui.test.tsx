@@ -15,14 +15,13 @@ const departed = { id: 'left', name: 'Noa Fictício', role: 'member' as const, a
 const entry = { id: 'row', at: 5_000, personId: reader.id, kind: 'person.removed', target: departed.id }
 const access: AccessView = { id: reader.id, role: 'admin', permissions: ['manage_members'], roles: [] }
 const state = { people: [reader], settings: {}, invitesRev: 0, agents: [] as string[], conversations: [] }
-const myAccess = vi.fn(async () => access)
+const readAccess = vi.fn(async () => access)
 const removedPeople = vi.fn(async (): Promise<Result<'removedPeople'>> => [departed])
 const purgePerson = vi.fn(async (_params: Params<'purgePerson'>): Promise<void> => {})
 const activity = vi.fn(async (_params: Params<'activity'>): Promise<ActivityEntry[]> => [entry])
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, params: unknown) => {
-    if (method === 'myAccess') return myAccess()
-    if (method === 'peopleAndRoles') return Promise.resolve({ people: state.people, roles: [], members: [] })
+    if (method === 'peopleAndRoles') return readAccess().then((own) => ({ access: own, people: state.people, roles: [], members: [] }))
     if (method === 'removedPeople') return removedPeople()
     if (method === 'activity') return activity(params as Params<'activity'>)
     if (method === 'teams') return Promise.resolve([])
@@ -51,7 +50,7 @@ const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleR
 const { setServed } = await import('../src/renderer/src/served')
 let root: ReturnType<typeof createRoot>
 const draw = async (...history: Method[]): Promise<void> => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', ...history] } })
+  setServed({ postgres: { methods: ['peopleAndRoles', ...history] } })
   await act(async () => root.render(<PeopleRolesPage />))
 }
 const open = (): Promise<void> => draw('activity', 'removedPeople')
@@ -80,7 +79,7 @@ afterEach(async () => {
 })
 
 it.each(['owner', 'admin'] as const)('shows read-only departures for the %s when purge is not served', async (role) => {
-  myAccess.mockResolvedValueOnce({ ...access, role })
+  readAccess.mockResolvedValueOnce({ ...access, role })
   await open()
   expect(departures()!.textContent).toContain(L('ui.teamHistory.recent'))
   expect(departures()!.textContent).toContain(departed.name)
@@ -96,7 +95,7 @@ it('keeps departures read-only for an admin even when the server offers purge', 
 })
 
 it('asks the owner about the named person, then refreshes recent names and the current activity filter', async () => {
-  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   const left = { ...departed, id: 'other', name: 'Ari Fictícia', purgedAt: 4_000 }
   removedPeople.mockResolvedValueOnce([left, departed]).mockResolvedValueOnce([left, { ...departed, purgedAt: 6_000 }])
   await withPurge()
@@ -126,7 +125,7 @@ it('asks the owner about the named person, then refreshes recent names and the c
 })
 
 it('hides old names if purge is refused and retries reads only', async () => {
-  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   purgePerson.mockRejectedValueOnce(new Error('internal details'))
   await withPurge()
   await click(L('ui.personExit.purge'))
@@ -140,7 +139,7 @@ it('hides old names if purge is refused and retries reads only', async () => {
 })
 
 it('closes the purge dialog during an access check and keeps it closed after demotion', async () => {
-  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   await withPurge()
   await click(L('ui.personExit.purge'))
   state.people = [reader]
@@ -151,11 +150,11 @@ it('closes the purge dialog during an access check and keeps it closed after dem
 })
 
 it('does not ask unless both the base role and the permission allow it', async () => {
-  myAccess.mockResolvedValueOnce({ ...access, role: 'member' }).mockResolvedValueOnce({ ...access, permissions: ['manage_roles'] })
+  readAccess.mockResolvedValueOnce({ ...access, role: 'member' }).mockResolvedValueOnce({ ...access, permissions: ['manage_roles'] })
   await open()
   state.people = [reader]
   await open()
-  expect(myAccess).toHaveBeenCalledTimes(2)
+  expect(readAccess).toHaveBeenCalledTimes(2)
   expect(removedPeople).not.toHaveBeenCalled()
   expect(activity).not.toHaveBeenCalled()
   expect(departures()).toBeNull()
@@ -280,7 +279,7 @@ it('hides old results immediately during an access check and ignores a late repl
   activity.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
   await filter(L('ui.people.kind'), 'person')
   let decide!: (a: AccessView) => void
-  myAccess.mockReturnValueOnce(new Promise((resolve) => { decide = resolve }))
+  readAccess.mockReturnValueOnce(new Promise((resolve) => { decide = resolve }))
   state.people = [reader]
   await open()
   expect(log()).toBeNull()
@@ -293,7 +292,7 @@ it('hides old results immediately during an access check and ignores a late repl
 
 it('does not fall back to prior access if the server cannot confirm it', async () => {
   await open()
-  myAccess.mockRejectedValueOnce(new Error('unavailable'))
+  readAccess.mockRejectedValueOnce(new Error('unavailable'))
   state.people = [reader]
   await open()
   expect(document.body.textContent).not.toContain(departed.name)

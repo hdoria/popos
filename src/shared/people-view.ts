@@ -18,6 +18,8 @@ export const isPersonalFold = (key: string): boolean => PERSONAL_FOLDS.has(key)
 export type PersonView = Pick<PersonAdmin, 'id' | 'name' | 'role'> & Partial<Pick<PersonAdmin, 'roles' | 'permissions'>>
 
 export interface PeopleAndRoles {
+  // The reader's own, from the same reading as the lists.
+  access: AccessView
   people: PersonView[]
   suspended?: PersonAdmin[] // accounts without access until reactivated, only for whoever oversees
   roles: RoleView[] // every role for whoever oversees; for anyone else only their own, with no other holder
@@ -26,7 +28,7 @@ export interface PeopleAndRoles {
 
 export const oversees = (a: Pick<Holder, 'permissions'>): boolean => a.permissions.includes('manage_members') || a.permissions.includes('manage_roles')
 
-export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; suspended?: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): PeopleAndRoles {
+export function readableBy(reader: Pick<Holder, 'id' | 'permissions'>, all: { people: PersonAdmin[]; suspended?: PersonAdmin[]; roles: RoleView[]; members: Permission[] }): Omit<PeopleAndRoles, 'access'> {
   if (oversees(reader)) return { people: all.people, suspended: all.suspended ?? [], roles: all.roles, members: all.members }
   const own = all.people.find((p) => p.id === reader.id)
   return {

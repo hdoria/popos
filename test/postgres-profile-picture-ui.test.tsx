@@ -15,12 +15,12 @@ Object.assign(globalThis, {
 })
 
 const PIC = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
-const SERVED: Method[] = ['myAccess', 'peopleAndRoles', 'setMyTheme', 'setMyName', 'setMyPicture']
+const SERVED: Method[] = ['peopleAndRoles', 'setMyTheme', 'setMyName', 'setMyPicture']
 const ana = { id: 'ana', name: 'Ana Lima', role: 'member', about: '' }
 const bia = { id: 'bia', name: 'Bia Souza', role: 'owner', about: '' }
 const ACCESS = { id: ana.id, role: ana.role, roles: [], permissions: ['post'] }
 // Caio appears in the roles list but the opening did not include him in this reader's roster.
-const VIEW = { people: [ana, bia, { id: 'caio', name: 'Caio Prado', role: 'member' }], roles: [], members: [] }
+const VIEW = { access: ACCESS, people: [ana, bia, { id: 'caio', name: 'Caio Prado', role: 'member' }], roles: [], members: [] }
 const setMyPicture = vi.fn(async (_params: unknown) => undefined)
 let emit: (e: CoreEvent) => void
 vi.mock('../src/renderer/src/rpc', () => ({
@@ -32,7 +32,6 @@ vi.mock('../src/renderer/src/rpc', () => ({
       messages: [], agents: [], conversations: [], memories: [], connectors: [], artifacts: [],
       approvals: [], browsers: [], computers: [], routines: [], skills: [], postgres: { methods: SERVED }
     }
-    if (method === 'myAccess') return ACCESS
     if (method === 'peopleAndRoles') return VIEW
     if (method === 'setMyPicture') return setMyPicture(params)
     throw new Error(`Unexpected RPC: ${method}`)

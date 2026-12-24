@@ -56,20 +56,21 @@ export function PeopleRolesPage(): ReactNode {
   const people = useStore((s) => s.people)
   const invitesRev = useStore((s) => s.invitesRev)
   // A people event may be a demotion. Hide history and close access editors until this list is verified.
-  const [loaded, setLoaded] = useState<{ access: AccessView; view: PeopleAndRoles; people: typeof people } | null>(null)
-  const { access, view } = loaded ?? {}
+  const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people } | null>(null)
+  const view = loaded?.view
+  const access = view?.access
   const [invites, setInvites] = useState<PendingInvite[] | null>(null)
   const [error, setError] = useState(false)
   const [tries, setTries] = useState(0)
 
   useEffect(() => {
     let live = true
-    void Promise.all([call('myAccess'), call('peopleAndRoles')]).then(
-      ([access, view]) => live && (setLoaded({ access, view, people }), setError(false)),
+    void call('peopleAndRoles').then(
+      (view) => live && (setLoaded({ view, people }), setError(false)),
       () => {
         if (!live) return
         // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
-        setLoaded((last) => (last && people.some((p) => p.id === last.access.id && p.role === last.access.role) ? last : null))
+        setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
         setError(true)
       }
     )
@@ -132,7 +133,7 @@ export function PeopleRolesPage(): ReactNode {
             </button>
           </p>
         )}
-        {access && view && (
+        {access && (
           <>
             <YouCard access={access} canLeave={loaded?.people === people && access.role !== 'owner' && serves('leave')} />
             <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />

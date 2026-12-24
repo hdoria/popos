@@ -19523,7 +19523,7 @@
       "count": 7
     },
     "no-shadow": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 15
@@ -45228,7 +45228,7 @@
   },
   "test/postgres-display-preferences-ui.test.tsx": {
     "curly": {
-      "count": 4
+      "count": 3
     },
     "no-await-in-loop": {
       "count": 1
@@ -46783,7 +46783,7 @@
   },
   "test/postgres-member-access-ui.test.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -47606,7 +47606,7 @@
   },
   "test/postgres-person-exit-ui.test.tsx": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -47732,7 +47732,7 @@
   },
   "test/postgres-profile-picture-ui.test.tsx": {
     "curly": {
-      "count": 4
+      "count": 3
     },
     "no-void": {
       "count": 1
@@ -49483,7 +49483,7 @@
   },
   "test/postgres-team-history-ui.test.tsx": {
     "curly": {
-      "count": 6
+      "count": 5
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -49585,7 +49585,7 @@
   },
   "test/postgres-teams-ui.test.tsx": {
     "curly": {
-      "count": 11
+      "count": 10
     },
     "func-names": {
       "count": 1
@@ -51728,7 +51728,7 @@
       "count": 2
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -51752,7 +51752,7 @@
       "count": 5
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "unicorn/prefer-query-selector": {
       "count": 1
@@ -52499,7 +52499,7 @@
   },
   "test/postgres-workspace-picture-ui.test.tsx": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-void": {
       "count": 1

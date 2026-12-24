@@ -4,7 +4,7 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes cus
 
 The web server calls `PostgresAdministration` through `src/server/postgres-people.ts`. For `peopleAndRoles`, the server identifies the reader from the session. The page sends no person id.
 
-One read-only `REPEATABLE READ` transaction on one connection covers the reader's permissions, people, roles and member defaults. An unknown or removed reader gets a refusal. The next request reads the current access again.
+One read-only `REPEATABLE READ` transaction on one connection covers the reader's permissions, people, roles and member defaults. The answer carries the reader's own access with the lists, so what the page offers and what it shows are the same version. An unknown or removed reader gets a refusal. The next request reads the current access again.
 
 - Everyone sees the member defaults and each current person's name and base role.
 - Readers with `manage_members` or `manage_roles` also see all custom roles, their holders and each person's roles and permissions.

@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 })
 
-const older: Method[] = ['myAccess', 'peopleAndRoles', 'setMyTheme']
+const older: Method[] = ['peopleAndRoles', 'setMyTheme']
 const methods: Method[] = [...older, 'setMyLanguage', 'setMyFold']
 const me = { id: 'a', role: 'member', name: 'Ana', about: '' }
 const people = [me, { id: 'b', role: 'owner', name: 'Bia', about: '' }]
@@ -25,8 +25,7 @@ vi.mock('../src/renderer/src/rpc', () => ({
   connect: async (apply: typeof emit) => void (emit = apply),
   disconnect() {},
   call: async (method: string, params: unknown) => {
-    if (method === 'myAccess') return { ...me, roles: [], permissions: ['post'] }
-    if (method === 'peopleAndRoles') return { people, roles: [], members: [] }
+    if (method === 'peopleAndRoles') return { access: { ...me, roles: [], permissions: ['post'] }, people, roles: [], members: [] }
     if (method === 'snapshot') return {
       you: me.id, people, settings, agents: [desk], postgres: { methods },
       conversations: [{ id: 'dm', kind: 'dm', name: desk.id, members: [desk.id], owner: me.id }],
