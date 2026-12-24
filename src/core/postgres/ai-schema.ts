@@ -192,6 +192,7 @@ export const aiMonths = pgTable(
   {
     month: text("month").primaryKey(),
     tokens: bigint("tokens", { mode: "number" }).notNull(),
+    held: bigint("held", { mode: "number" }).notNull().default(0),
   },
   () => [
     check(
@@ -199,5 +200,6 @@ export const aiMonths = pgTable(
       sql.raw("(month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'::text)")
     ),
     check("ai_months_tokens_check", sql.raw("(tokens >= 0)")),
+    check("ai_months_held_check", sql.raw("(held >= 0)")),
   ]
 );

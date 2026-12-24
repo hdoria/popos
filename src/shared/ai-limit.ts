@@ -8,6 +8,9 @@ export interface MonthlyLimit {
   limit: number | null;
   // What counts toward it so far this month, with or without a limit.
   used: number;
+  // The part of `used` that is only room: of calls in progress, and of those
+  // that ended without a count, which may have been billed.
+  held: number;
 }
 
 export const MAX_AI_LIMIT = 1_000_000_000_000;

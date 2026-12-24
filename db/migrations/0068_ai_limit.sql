@@ -7,9 +7,11 @@ CREATE TABLE ai_limit (
 
 -- One row per month, as the server's clock has it. It names nobody and points at no conversation, so what was used
 -- stays when either is deleted. A call in progress counts for the room it took.
+-- `held` is the part of `tokens` no count vouches for: calls in progress, and those that ended without one.
 CREATE TABLE ai_months (
   month text PRIMARY KEY CHECK (month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
-  tokens bigint NOT NULL CHECK (tokens >= 0)
+  tokens bigint NOT NULL CHECK (tokens >= 0),
+  held bigint NOT NULL DEFAULT 0 CHECK (held >= 0)
 );
 
 -- From the counts there are. Every month of them: near its turn, the server's clock and this one's may be in two.

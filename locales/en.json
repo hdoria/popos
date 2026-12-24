@@ -10479,6 +10479,7 @@
   "ui.aiLimit.about": "Every call to the AI services here counts, for everyone together: replies, routines, summaries, wiki and documents. That is why it can be more than the total above.",
   "ui.aiLimit.usedNoLimit": "tokens this month, no limit",
   "ui.aiLimit.usedOf": "of {limit} tokens this month",
+  "ui.aiLimit.held": "{held} of that is set aside for calls still running or that ended without a final count, such as those someone stopped. The AI service may have billed them.",
   "ui.aiLimit.left": "{percent}% used, {left} left. A call needs room for all it may use, so they can stop a little before the limit.",
   "ui.aiLimit.reached": "No room left for another call: agents, summaries, wiki and documents stop asking the AI until the month turns or the limit goes up.",
   "ui.aiLimit.field": "Tokens a month",

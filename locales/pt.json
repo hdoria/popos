@@ -10479,6 +10479,7 @@
   "ui.aiLimit.about": "Conta toda chamada aos serviços de IA daqui, somadas para todo mundo: respostas, rotinas, resumos, wiki e documentos. Por isso pode passar do total acima.",
   "ui.aiLimit.usedNoLimit": "tokens neste mês, sem limite",
   "ui.aiLimit.usedOf": "de {limit} tokens neste mês",
+  "ui.aiLimit.held": "Desse total, {held} estão reservados para chamadas em andamento ou que terminaram sem a contagem final, como as que alguém interrompeu. O serviço de IA pode ter cobrado por elas.",
   "ui.aiLimit.left": "{percent}% usado, faltam {left}. Cada chamada precisa de espaço para tudo o que pode gastar, então elas podem parar um pouco antes do limite.",
   "ui.aiLimit.reached": "Não cabe mais nenhuma chamada: agentes, resumos, wiki e documentos param de usar a IA até o mês virar ou o limite subir.",
   "ui.aiLimit.field": "Tokens por mês",

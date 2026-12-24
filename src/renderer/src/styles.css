@@ -8482,6 +8482,7 @@ kbd {
   background: var(--danger);
 }
 .usage-limit__total,
+.usage-limit__held,
 .usage-limit__state p {
   margin: 0;
 }

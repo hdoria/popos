@@ -86,13 +86,14 @@ function used(outcome: ReplyOutcome, room: number): number {
   return tokens ?? (UNUSED.has(outcome.reason) ? 0 : room);
 }
 
-// One statement: of two calls that arrive together, the second reads what the
+// All of the room is held until the call ends, and what no count vouches for
+// stays held. One statement: of two calls that arrive together, the second reads what the
 // first took.
 async function take(pool: Pool, month: string, room: number): Promise<boolean> {
   const { rowCount } = await pool.query(
-    `INSERT INTO ai_months AS m (month, tokens)
-     SELECT $1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
-     ON CONFLICT (month) DO UPDATE SET tokens = m.tokens + excluded.tokens
+    `INSERT INTO ai_months AS m (month, tokens, held)
+     SELECT $1, $2::bigint, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM ai_limit WHERE tokens < $2::bigint)
+     ON CONFLICT (month) DO UPDATE SET tokens = m.tokens + excluded.tokens, held = m.held + excluded.held
       WHERE m.tokens + excluded.tokens <= coalesce((SELECT tokens FROM ai_limit), 9223372036854775807)`,
     [month, room]
   );
@@ -102,11 +103,11 @@ async function take(pool: Pool, month: string, room: number): Promise<boolean> {
 async function giveBack(
   pool: Pool,
   month: string,
-  tokens: number
+  { held, tokens }: { held: number; tokens: number }
 ): Promise<void> {
   await pool.query(
-    "UPDATE ai_months SET tokens = tokens - $2 WHERE month = $1",
-    [month, tokens]
+    "UPDATE ai_months SET tokens = tokens - $2, held = held - $3 WHERE month = $1",
+    [month, tokens, held]
   );
 }
 
@@ -135,10 +136,14 @@ export function limited(
         return { ok: false, reason: "unavailable", unsent: true };
       }
       const outcome = await service.reply(request, signal);
-      const left = room - used(outcome, room);
-      if (left !== 0) {
+      const spent = used(outcome, room);
+      const held = Math.max(0, spent - (outcome.tokens ?? 0));
+      if (spent !== room || held !== room) {
         try {
-          await giveBack(pool, month, left);
+          await giveBack(pool, month, {
+            held: room - held,
+            tokens: room - spent,
+          });
         } catch (error) {
           failed?.(error);
         }
@@ -152,10 +157,14 @@ export function limited(
 export async function monthlyLimit(db: Tx, now: number): Promise<MonthlyLimit> {
   const [limit] = await db.select({ tokens: aiLimit.tokens }).from(aiLimit);
   const [month] = await db
-    .select({ tokens: aiMonths.tokens })
+    .select({ held: aiMonths.held, tokens: aiMonths.tokens })
     .from(aiMonths)
     .where(eq(aiMonths.month, monthOf(now)));
-  return { limit: limit?.tokens ?? null, used: month?.tokens ?? 0 };
+  return {
+    held: month?.held ?? 0,
+    limit: limit?.tokens ?? null,
+    used: month?.tokens ?? 0,
+  };
 }
 
 // Null: no limit. Returns the one there was.
