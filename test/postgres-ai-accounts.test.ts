@@ -16,7 +16,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -73,7 +73,7 @@ import type {
   FakeSignIn,
   FakeStatus,
 } from "./helpers/fake-codex";
-import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
+import { fakeGrok, GROK_CODE, GROK_PAGE, keptIn } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import { Gate } from "./helpers/gate";
@@ -914,7 +914,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           );
           const there = readFileSync(`${inForce(folder)}/auth.json`, "utf-8");
           await expect(s.ask(agent.id)).resolves.toMatchObject({
-            said: `from ${there}`,
+            said: `from ${keptIn(there)}`,
           });
         }
       },
@@ -1678,12 +1678,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           said: L("core.agentNotes.accountPrivate"),
         });
         const folder = inForce(path.join(dir, "ai-accounts", account));
-        expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe("codex");
+        const kept = () => keptIn(readFileSync(`${folder}/auth.json`, "utf-8"));
+        expect(kept()).toBe("codex");
         gate.open();
         await vi.waitFor(() => {
-          expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe(
-            "codex renewed"
-          );
+          expect(kept()).toBe("codex renewed");
         });
         opens = () => "said";
         expect([...codex.calls, ...grok.calls]).toHaveLength(0);
@@ -1695,38 +1694,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("says a Grok account is signed out to its person alone, and stays theirs once signed in to again", async () => {
-      const s = await server();
-      const { accounts } = s.ai;
-      const account = await s.connectAtPage("Popcode", "xai");
-      await accounts.setAudience(owner, { audience: "owner", id: account });
-      const [{ id: model }] = modelsOf({ account, provider: "xai" });
-      const agent = await s.agent({ account, model, provider: "xai" });
-      const file = path.join(
-        inForce(path.join(dir, "ai-accounts", account)),
-        "auth.json"
-      );
-      const both = async () => {
-        const theirs = await s.ask(agent.id);
-        const { reason, said } = await s.ask(agent.id, "Hello?", owner);
-        return [theirs.reason, theirs.said, reason ?? said];
-      };
-      const refused = ["account-private", L("core.agentNotes.accountPrivate")];
-      await rm(file);
-      await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
-      await expect(states(sql)).resolves.toStrictEqual([
-        { status: "signed-out" },
-      ]);
-      person = () => "again";
-      const { attempt } = await accounts.signIn(owner, account);
-      await vi.waitFor(async () => {
-        const its = { attempt, id: account };
-        const now = await accounts.signInNow(owner, its);
-        expect(now?.state).toBe("done");
-      });
-      await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
-      expect(grok.calls).toHaveLength(1);
-    }, 60_000);
+    it.each<[string, (file: string) => Promise<void>]>([
+      [
+        "gone",
+        async (file) => {
+          await rm(file);
+        },
+      ],
+      [
+        "damaged",
+        async (file) => {
+          await writeFile(file, '{"cut":{"key":"on');
+        },
+      ],
+    ])(
+      "says a Grok account whose sign-in is %s is signed out to its person alone, and stays theirs once signed in to again",
+      async (_how, harm) => {
+        const s = await server();
+        const { accounts } = s.ai;
+        const account = await s.connectAtPage("Popcode", "xai");
+        await accounts.setAudience(owner, { audience: "owner", id: account });
+        const [{ id: model }] = modelsOf({ account, provider: "xai" });
+        const agent = await s.agent({ account, model, provider: "xai" });
+        const file = path.join(
+          inForce(path.join(dir, "ai-accounts", account)),
+          "auth.json"
+        );
+        const both = async () => {
+          const theirs = await s.ask(agent.id);
+          const { reason, said } = await s.ask(agent.id, "Hello?", owner);
+          return [theirs.reason, theirs.said, reason ?? said];
+        };
+        const refused = [
+          "account-private",
+          L("core.agentNotes.accountPrivate"),
+        ];
+        await harm(file);
+        await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
+        await expect(states(sql)).resolves.toStrictEqual([
+          { status: "signed-out" },
+        ]);
+        person = () => "again";
+        const { attempt } = await accounts.signIn(owner, account);
+        await vi.waitFor(async () => {
+          const its = { attempt, id: account };
+          const now = await accounts.signInNow(owner, its);
+          expect(now?.state).toBe("done");
+        });
+        await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
+        expect(grok.calls).toHaveLength(1);
+      },
+      60_000
+    );
 
     it("tells each program how much the agent thinks", async () => {
       const s = await server();

@@ -1,10 +1,12 @@
 // Grok Build as a subscription's program (docs/adr/0012): `grok` with a prompt
 // file for a call, `grok login` for the account.
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { rootCertificates } from "node:tls";
 
+import { isRecord } from "../ai/service";
+import { parseJson } from "./cli";
 import type { Started } from "./confined";
 import {
   AGENT,
@@ -15,6 +17,7 @@ import {
   grokEnvironment,
   GrokOutput,
   grokPage,
+  ITS_NAMES,
   isSignedIn,
   LOOK,
   MACHINE,
@@ -24,6 +27,7 @@ import {
   SIGN_IN,
   SIGN_OUT,
 } from "./grok-round";
+import { Outlet } from "./outlet";
 import { hasSignIn } from "./plan-folders";
 import { answerOf, UNSURE } from "./plan-program";
 import type { PlanProgram, Run, SignInPage } from "./plan-program";
@@ -33,7 +37,15 @@ import { ToolLists } from "./tool-list";
 const PAGE_MS = 200;
 const CREDENTIAL = "auth.json";
 
-async function launch(
+type Launch = (
+  run: Run,
+  args: readonly string[],
+  files: Record<string, string>,
+  still?: PlanRound["still"]
+) => Promise<Started>;
+
+async function launchThrough(
+  outlet: Outlet,
   run: Run,
   args: readonly string[],
   files: Record<string, string>,
@@ -45,14 +57,15 @@ async function launch(
       await writeFile(path.join(run.home, name), text, { mode: 0o600 });
     })
   );
-  const child = await run.launch(args, grokEnvironment(run), still);
+  const env = grokEnvironment({ ...run, out: await outlet.url() });
+  const child = await run.launch(args, env, still);
   child.end();
   return child;
 }
 
 // Whether it says someone is signed in. Any use of it renews a sign-in near its
 // end first, and ended half way it would lose it. This one asks no model.
-async function looked(run: Run): Promise<boolean> {
+async function looked(launch: Launch, run: Run): Promise<boolean> {
   const child = await launch(run, LOOK, { [CONFIG]: grokConfig(run) });
   const read = async (): Promise<string> => {
     let said = "";
@@ -65,20 +78,42 @@ async function looked(run: Run): Promise<boolean> {
   return isSignedIn(await run.whole(child, read()));
 }
 
+// Whether it could still renew what the file keeps, which it only ever writes
+// whole. One cut, or with nothing to renew it with, never answers again. In
+// doubt the account keeps it.
+async function isRenewable(file: string): Promise<boolean> {
+  try {
+    const kept = parseJson(await readFile(file, "utf-8"));
+    return Object.values(kept ?? {}).some(
+      (one) =>
+        isRecord(one) &&
+        typeof one.refresh_token === "string" &&
+        one.refresh_token !== ""
+    );
+  } catch {
+    return true;
+  }
+}
+
 // Why its sign-in can't be used now, if it can't. With one it could not renew,
 // Grok would ask its model with none at all, over and over.
-async function unusable(run: Run): Promise<PlanFailure | undefined> {
+async function unusable(
+  launch: Launch,
+  run: Run
+): Promise<PlanFailure | undefined> {
   // It says how it was before it renewed it: the second look sees what came of
   // the first.
-  if ((await looked(run)) || (await looked(run))) {
+  if ((await looked(launch, run)) || (await looked(launch, run))) {
     return undefined;
   }
-  return (await hasSignIn(path.join(run.account, CREDENTIAL)))
+  const file = path.join(run.account, CREDENTIAL);
+  return (await hasSignIn(file)) && (await isRenewable(file))
     ? "unavailable"
     : "signed-out";
 }
 
 async function ask(
+  launch: Launch,
   round: PlanRound,
   run: Run,
   tools: string | undefined
@@ -115,18 +150,20 @@ export function grokProgram(
   machine: readonly string[] = MACHINE
 ): PlanProgram {
   const lists = new ToolLists();
+  const outlet = new Outlet(ITS_NAMES);
+  const launch: Launch = async (...of) => await launchThrough(outlet, ...of);
   return {
     answer: async (round, run) => {
-      const reason = await unusable(run);
+      const reason = await unusable(launch, run);
       if (reason !== undefined) {
         return { ok: false, reason };
       }
       if (round.tools.length === 0) {
-        return await ask(round, run, undefined);
+        return await ask(launch, round, run, undefined);
       }
       const list = await lists.open(round.tools);
       try {
-        return await ask(round, run, list.url);
+        return await ask(launch, round, run, list.url);
       } finally {
         list.close();
       }
@@ -139,6 +176,7 @@ export function grokProgram(
       return await bin();
     },
     close: async () => {
+      await outlet.close();
       await lists.close();
     },
     credential: CREDENTIAL,

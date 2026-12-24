@@ -62,16 +62,21 @@ export const MACHINE = [
 export const LOOK = ["models"];
 export const isSignedIn = (said: string): boolean =>
   /^You are logged in /mu.test(said);
+// The names it asks: for the sign-in, and for the model.
+export const ITS_NAMES = ["auth.x.ai", "cli-chat-proxy.grok.com"];
 export const SIGN_IN = ["login", "--device-auth"];
 export const SIGN_OUT = ["logout"];
 
 // All it is started with: nothing of the server's own environment. What it
 // writes beside the sign-in goes with the call. The image has no certificate
-// authorities of the system's, so it is given Node's.
+// authorities of the system's, so it is given Node's. `out`: its way to its
+// names, and to no other (outlet.ts).
 export const grokEnvironment = (o: {
   account: string;
   home: string;
+  out: string;
 }): Record<string, string> => ({
+  ALL_PROXY: o.out,
   BROWSER: "/bin/false",
   GROK_AUTH_PATH: path.join(o.account, "auth.json"),
   GROK_DISABLE_AUTOUPDATER: "1",
@@ -91,7 +96,11 @@ export const grokEnvironment = (o: {
   GROK_TURN_SUMMARY: "0",
   GROK_WORKFLOWS: "0",
   HOME: o.home,
+  HTTPS_PROXY: o.out,
+  HTTP_PROXY: o.out,
   LANG: "C.UTF-8",
+  // Where it reads our tools.
+  NO_PROXY: "127.0.0.1",
   PATH: SYSTEM_PATH,
   SSL_CERT_FILE: path.join(o.home, AUTHORITIES),
   TMPDIR: o.home,

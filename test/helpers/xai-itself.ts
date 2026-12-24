@@ -3,19 +3,20 @@
 // settings that turn on what the server turns off, a team's own, a skill, and
 // a model that asks for one of our tools. Nothing here opens anything.
 import { createServer } from "node:http";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { parseJson } from "../../src/core/engines/cli";
 import { listen } from "./fake-claude";
+import { ProviderItself } from "./provider-itself";
+import type { Asked } from "./provider-itself";
 
-export interface Asked {
-  body: string;
-  // The sign-in it came with, by the refresh token given with it.
-  by: string;
-  method: string;
-  url: string;
-}
+// The sign-in it came with, by the refresh token given with it.
+export const signedInAs = ({ authorization = "" }: Asked): string => {
+  const [, claims = ""] = authorization.split(".");
+  const its = parseJson(Buffer.from(claims, "base64url").toString("utf-8"));
+  return typeof its?.n === "string" ? its.n : "";
+};
 
 const part = (v: object): string =>
   Buffer.from(JSON.stringify(v)).toString("base64url");
@@ -112,8 +113,7 @@ function calls(res: ServerResponse): void {
   res.end();
 }
 
-export class FakeXai {
-  readonly asked: Asked[] = [];
+export class FakeXai extends ProviderItself {
   // Whether it gives a code to sign in with, and whether the person at its
   // page allows the sign-in: undefined while they decide.
   offers = true;
@@ -133,16 +133,26 @@ export class FakeXai {
   url = "";
   private looks = 0;
   private latest = "";
+  // The models it says it has, as Grok asks for them. Unset: it says nothing.
+  catalog: object | undefined;
   private readonly server: Server;
 
   constructor() {
+    super();
     this.server = createServer((req, res) => {
-      void this.reply(req, res);
+      void this.heard(req, res);
     });
   }
 
-  async listen(): Promise<void> {
-    this.url = await listen(this.server);
+  // `certificate`: at xAI's own names, as provider-itself.ts says. Unset: at
+  // an address of its own, which `environment` gives.
+  async listen(certificate?: string): Promise<void> {
+    if (certificate === undefined) {
+      this.url = await listen(this.server);
+      return;
+    }
+    this.url = "https://auth.x.ai";
+    await super.listen(certificate);
   }
 
   close(): void {
@@ -178,20 +188,8 @@ export class FakeXai {
       .map((a) => `${a.method} ${a.url}`);
   }
 
-  private async reply(req: IncomingMessage, res: ServerResponse) {
-    const pieces: Buffer[] = [];
-    for await (const piece of req as AsyncIterable<Buffer>) {
-      pieces.push(piece);
-    }
-    const [, claims = ""] = (req.headers.authorization ?? "").split(".");
-    const its = parseJson(Buffer.from(claims, "base64url").toString("utf-8"));
-    const asked = {
-      by: typeof its?.n === "string" ? its.n : "",
-      body: Buffer.concat(pieces).toString("utf-8"),
-      method: req.method ?? "",
-      url: req.url ?? "",
-    };
-    this.asked.push(asked);
+  // What it answers, wherever it is asked.
+  protected async serve(asked: Asked, res: ServerResponse): Promise<void> {
     if (asked.method === "POST" && isModels(asked.url)) {
       if (this.refusing > 0) {
         this.refusing -= 1;
@@ -292,6 +290,9 @@ export class FakeXai {
         jwks_uri: `${url}/jwks`,
         token_endpoint: `${url}/oauth2/token`,
       };
+    }
+    if (address.endsWith("/models")) {
+      return this.catalog;
     }
     if (isTeams(address)) {
       return TEAM;
