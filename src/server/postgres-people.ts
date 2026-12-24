@@ -94,8 +94,10 @@ export function servePeople(
 
   const accessOf = async (person: Person): Promise<AccessView> => (await admin.access(person.id)) ?? refuse('not-allowed')
 
+  // Kept for a page from before the lists carried it, open while the server is updated.
   on('myAccess', (person) => accessOf(person))
-  // One snapshot: the reader's access and what it filters are the same version (PostgresAdministration.peopleAndRoles).
+  // One snapshot: the reader's access, sent with it, and what it filters are the same version
+  // (PostgresAdministration.peopleAndRoles).
   on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {

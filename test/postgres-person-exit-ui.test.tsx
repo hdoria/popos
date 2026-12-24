@@ -12,12 +12,11 @@ Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, N
 const me = { id: 'me', name: 'Nilo Fictício', role: 'member' }
 const access: AccessView = { id: me.id, role: 'member', permissions: [], roles: [] }
 const state = { people: [me], settings: {}, invitesRev: 0 }
-const myAccess = vi.fn(async () => access)
+const readAccess = vi.fn(async () => access)
 const leave = vi.fn(async (..._params: unknown[]): Promise<void> => {})
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, ...params: unknown[]) => {
-    if (method === 'myAccess') return myAccess()
-    if (method === 'peopleAndRoles') return Promise.resolve({ people: state.people, roles: [], members: [] })
+    if (method === 'peopleAndRoles') return readAccess().then((own) => ({ access: own, people: state.people, roles: [], members: [] }))
     if (method === 'leave') return leave(...params)
     throw Error(method)
   }
@@ -43,7 +42,7 @@ const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleR
 const { setServed } = await import('../src/renderer/src/served')
 let root: ReturnType<typeof createRoot>
 const draw = async (...methods: Method[]): Promise<void> => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', ...methods] } })
+  setServed({ postgres: { methods: ['peopleAndRoles', ...methods] } })
   await act(async () => root.render(<PeopleRolesPage />))
 }
 const dialog = () => document.querySelector('[role=dialog]')
@@ -61,7 +60,7 @@ afterEach(async () => {
 })
 
 it.each(['member', 'admin'] as const)('lets a %s cancel or explicitly leave without sending a person id', async (role) => {
-  myAccess.mockResolvedValueOnce({ ...access, role })
+  readAccess.mockResolvedValueOnce({ ...access, role })
   await draw()
   expect(button(L('ui.personExit.leave'))).toBeUndefined()
   await draw('leave')
@@ -82,7 +81,7 @@ it.each(['member', 'admin'] as const)('lets a %s cancel or explicitly leave with
 it('hides the action and closes a pending confirmation when access changes to owner', async () => {
   await draw('leave')
   await click(L('ui.personExit.leave'))
-  myAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
+  readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   state.people = [me]
   await draw('leave')
   expect(dialog()).toBeNull()

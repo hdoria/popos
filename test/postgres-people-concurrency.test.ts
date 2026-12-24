@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import type { PendingInvite } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
+import { oversees } from '../src/shared/people-view'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresChatPages } from '../src/server/postgres-chat'
@@ -296,6 +297,7 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const before = await view()
     const ownerDetails = (v: PeopleAndRoles) => v.people.find((p) => p.id === owner.id)?.permissions
     expect(!!ownerDetails(before)).toBe(change !== 'gain')
+    expect(before.access).toStrictEqual(await page.call('myAccess'))
 
     const during = await readAcrossChange(view, 4, async () => {
       if (change === 'gain') await grant()
@@ -312,6 +314,11 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
       return
     }
     const after = await view()
+    // What the page offers follows `access`: it says the same as the lists, before and after.
+    for (const v of [during, after]) {
+      expect(oversees(v.access)).toBe(!!ownerDetails(v))
+      expect(v.access.roles.map((r) => r.id)).toStrictEqual(v.people.find((p) => p.id === reader.id)?.roles)
+    }
     if (change === 'gain') {
       expect(ownerDetails(after)).toContain('manage_roles')
       expect(after.roles.find((r) => r.id === role.id)?.holders).toEqual([reader.id])

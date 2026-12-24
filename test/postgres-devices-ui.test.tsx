@@ -55,7 +55,7 @@ beforeEach(() => {
   removeDevice.mockClear()
   confirmDialog.mockClear()
   state = { you: 'ana', people: [{ id: 'ana', name: 'Ana Lima', role: 'member', about: '' }], settings: {}, invitesRev: 0 }
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', 'setMyTheme', 'myDevices', 'removeDevice'] } } as never)
+  setServed({ postgres: { methods: ['peopleAndRoles', 'setMyTheme', 'myDevices', 'removeDevice'] } } as never)
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -88,7 +88,7 @@ it('asks before disconnecting the device this page is on', async () => {
 })
 
 it('is not offered where the server does not answer both methods', async () => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', 'setMyTheme', 'myDevices'] } } as never)
+  setServed({ postgres: { methods: ['peopleAndRoles', 'setMyTheme', 'myDevices'] } } as never)
   await draw()
   expect(card()).toBeNull()
   expect(myDevices).not.toHaveBeenCalled()

@@ -329,6 +329,8 @@ async function rolesIn(c: PoolClient): Promise<{ members: Permission[]; roles: R
   return { members: PERMISSIONS.filter((p) => members.includes(p)), roles: rows.map((r) => toRole(r, r.holders)) }
 }
 
+const accessView = (h: Holder, roles: AccessView['roles']): AccessView => ({ id: h.id, role: h.role, roles, permissions: [...h.permissions] })
+
 // Role rows are already sorted by name. Walk each membership once to keep that order for each person.
 function withRoles(all: Map<string, Named>, roles: RoleView[]): PersonAdmin[] {
   const people = new Map<string, PersonAdmin>()
@@ -408,13 +410,13 @@ export class PostgresAdministration {
         const h = await holder(c, personId)
         if (!h) return undefined
         const { rows } = await c.query<{ id: string; name: string }>('SELECT r.id, r.name FROM person_roles pr JOIN roles r ON r.id = pr.role_id WHERE pr.person_id = $1 ORDER BY lower(r.name)', [personId])
-        return { id: h.id, role: h.role, roles: rows, permissions: [...h.permissions] }
+        return accessView(h, rows)
       },
       READ
     )
   }
 
-  // Read and filter the people screen in the same snapshot as the reader's permissions.
+  // The people screen, read and filtered in the same snapshot as the reader's own access, which goes with it.
   peopleAndRoles(actorId: string): Promise<PeopleAndRoles> {
     return transaction(
       this.pool,
@@ -422,7 +424,8 @@ export class PostgresAdministration {
         const all = await holders(c)
         const reader = all.get(actorId) ?? refuse('not-allowed')
         const { roles, members } = await rolesIn(c)
-        return readableBy(reader, { people: withRoles(all, roles), suspended: await suspendedIn(c), roles, members })
+        const held = roles.filter((r) => r.holders.includes(reader.id)).map((r) => ({ id: r.id, name: r.name }))
+        return { access: accessView(reader, held), ...readableBy(reader, { people: withRoles(all, roles), suspended: await suspendedIn(c), roles, members }) }
       },
       READ
     )

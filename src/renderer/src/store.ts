@@ -1575,7 +1575,7 @@ export const goForward = (): void =>
   })
 
 // The people page works on servers predating personal language and sidebar choices too.
-export const peoplePageServed = (): boolean => onPostgres() && serves('myAccess', 'peopleAndRoles', 'setMyTheme')
+export const peoplePageServed = (): boolean => onPostgres() && serves('peopleAndRoles', 'setMyTheme')
 // My own theme, kept with my other preferences on the server; at once here, and on my other pages by its event.
 export function setMyTheme(theme: Settings['theme']): void {
   set((s) => withSettings(s, { ...s.settings, theme }))
