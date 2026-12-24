@@ -41,4 +41,4 @@ The choice is kept with the owner's preferences (`people.prefs.firstSetup`), so 
 | `putOffFirstSetup` | Puts it off or takes it up again. Refused for everyone but the owner |
 | `createAgent` with `first: true` | Makes the first agent, or returns the one already there. Refused for everyone but the owner |
 
-The introduction Tucano opens (`Intro.tsx`) never opens on PostgreSQL.
+This is the only introduction in PopOS. The one Tucano opens (`Intro.tsx`) never opens, and nothing offers it: its file stays as Tucano wrote it, to keep merging cleanly, and the mini-apps still use its `useDark`.

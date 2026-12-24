@@ -19157,7 +19157,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 106
+      "count": 105
     },
     "react/exhaustive-effect-dependencies": {
       "count": 8
@@ -19202,7 +19202,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 229
+      "count": 228
     },
     "typescript/no-dynamic-delete": {
       "count": 3
@@ -23659,7 +23659,7 @@
       "count": 2
     },
     "react/button-has-type": {
-      "count": 14
+      "count": 12
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -23668,7 +23668,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 33
+      "count": 31
     },
     "typescript/strict-boolean-expressions": {
       "count": 13

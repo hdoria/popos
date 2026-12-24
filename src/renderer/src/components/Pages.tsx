@@ -4003,10 +4003,6 @@ export function SettingsPage(): ReactNode {
                 <textarea rows={5} value={settings.context} onChange={(e) => updateSettings({ context: e.target.value })} />
               </Field>
               <div className="row">
-                {/* What the person already set (the short sidebar, the tour) stays as it was. */}
-                <button className="btn btn--sm" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: false } })}>
-                  {L('ui.pages.seeTheIntroductionAgain')}
-                </button>
                 {settings.onboarding?.checklistHidden && (
                   <button className="btn btn--sm" onClick={() => updateSettings({ onboarding: { ...settings.onboarding, done: true, checklistHidden: false } })}>
                     {L('ui.pages.showTheMissions')}
