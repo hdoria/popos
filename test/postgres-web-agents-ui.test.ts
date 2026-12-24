@@ -172,6 +172,19 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.getByRole('button', { name: 'Trocar', exact: true }).click()
     await editor.locator('.swatch.c-teal').click()
     await editor.getByRole('button', { name: 'Feltro' }).click()
+    // Esc closes only the look: the dialog stays, and the page behind hears nothing. The simulated DOM of the other
+    // tests doesn't order the capture phase, so only a real browser tells.
+    await owner.evaluate(() => {
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          document.body.classList.add('heard-esc')
+        }
+      })
+    })
+    await owner.keyboard.press('Escape')
+    await editor.locator('.agent-look-open').waitFor({ state: 'detached' })
+    await expect(editor.isVisible()).resolves.toBeTruthy()
+    await expect(owner.locator('body.heard-esc').count()).resolves.toBe(0)
     await editor.locator('textarea').fill(SECRET)
     await shot(owner, 'owner-new-agent-1280')
     await editor.getByRole('button', { name: 'Criar agente' }).click()
