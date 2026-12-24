@@ -84,6 +84,11 @@ function Steps({ row }: { row: ExecutionRow }): ReactNode {
   const longest = Math.max(1, ...(steps ?? []).map((s) => s.ms ?? 0))
   return (
     <div className="exec-steps">
+      {row.account && (
+        <span className="muted">
+          {row.account.name === undefined ? L('ui.aiAccounts.goneGroup') : L('ui.aiAccounts.group', { name: row.account.name })}
+        </span>
+      )}
       {failed ? (
         <p className="read-empty">{L('ui.executions.couldntOpenTheSteps')}</p>
       ) : !steps ? (

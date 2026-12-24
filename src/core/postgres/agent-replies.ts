@@ -868,7 +868,7 @@ export class AgentReplies implements ChatAgents {
       const ms = Math.round(performance.now() - started)
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name
-      return { outcome, receipt: { provider: service.provider, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
+      return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {
