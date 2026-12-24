@@ -1013,6 +1013,41 @@ describe.runIf(unix)("signing in", () => {
     });
   });
 
+  it("signs out too of the sign-in being recorded as its account goes", async () => {
+    const reached = new Gate();
+    const gate = new Gate();
+    host.signIn(of(ONE), {
+      keep: async () => {
+        reached.open();
+        await gate.passed();
+        throw new Error("no such account");
+      },
+    });
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    const { attempt } = host.signInNow(ONE) ?? { attempt: "" };
+    const given = Promise.allSettled([host.code(ONE, attempt, `${GOOD}one`)]);
+    await reached.passed();
+    const removed = host.remove(of(ONE));
+    await expect(
+      Promise.race([removed, delay(1000, "still there")])
+    ).resolves.toBe("still there");
+    gate.open();
+    await removed;
+    await expect(given).resolves.toMatchObject([
+      { reason: new Error("no such account") },
+    ]);
+    expect(fake.starts.at(-1)).toMatchObject({
+      args: ["auth", "logout"],
+      found: [".credentials.json"],
+    });
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([]);
+  });
+
   it("never runs what waited for an account removed meanwhile", async () => {
     await host.close();
     host = make({ processes: 1 });
