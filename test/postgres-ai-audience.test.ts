@@ -25,6 +25,7 @@ import {
 import type { SignInEnds } from "../src/core/engines/plan-accounts";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
+import { PostgresAdministration } from "../src/core/postgres/administration";
 import { AgentDrafts } from "../src/core/postgres/agent-drafts";
 import { PostgresAgents } from "../src/core/postgres/agents";
 import type { PlanPrograms } from "../src/core/postgres/ai-accounts";
@@ -36,6 +37,7 @@ import { DocumentQuestions } from "../src/core/postgres/document-questions";
 import { PostgresDocuments } from "../src/core/postgres/documents";
 import { drizzleOn } from "../src/core/postgres/drizzle";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
+import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
@@ -965,6 +967,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.ask(ana, agentId)).resolves.toMatchObject({
         status: "done",
       });
+    }, 60_000);
+
+    it("isn't offered to someone an invite just brought, until it answers everyone", async () => {
+      const s = await server();
+      const id = await s.connect();
+      const { id: agentId } = await s.agent(through(id));
+      const people = new PostgresPeople(s.pool);
+      const invite = await new PostgresAdministration(s.pool).createInvite(
+        owner,
+        { role: "member" }
+      );
+      const came = await people.join(invite.code, "Bia Ficticia");
+      if ("error" in came) {
+        throw new Error(came.error);
+      }
+      const offered = async (): Promise<string[] | undefined> => {
+        const card = await s.replies.arrival(came.person.id);
+        return card?.agentIds.filter((one) => one === agentId);
+      };
+
+      await expect(offered()).resolves.toStrictEqual([]);
+      await s.ai.accounts.setAudience(ana, { audience: "everyone", id });
+      await expect(offered()).resolves.toStrictEqual([agentId]);
     }, 60_000);
 
     it("tells the open pages when its person's access changes, and that nothing answers once it is gone", async () => {
