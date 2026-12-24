@@ -398,8 +398,11 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(stored).toEqual(['done', 'done', 'done'])
 
     // Without an AI service: the page says so, people still talk, and no answer is promised or comes.
+    // Both pages start over by themselves, and that would cut short a `goto` of the test at that moment.
+    const startedOver = Promise.all([owner.waitForEvent('domcontentloaded'), member.waitForEvent('domcontentloaded')])
     await stop()
     await start(false)
+    await startedOver
     await member.goto(`${url()}/${dm}`)
     await member.locator(FIELD).waitFor()
     await member.getByText('Agentes não respondem neste servidor agora. Suas mensagens para Lia Nova ficam salvas, mas não vai ter resposta.').waitFor()
